@@ -121,9 +121,10 @@ void __cdecl GLI_fn_vHwPointShadowFace(const float *a4_xLight, long lFace, float
     }
 }
 
-long __cdecl GLI_fn_bHwSphereMeetsLight(const float *a16_xObject, const float *a4_xSphere, const float *a4_xLight)
+unsigned long __cdecl GLI_fn_ulHwSphereLightFaces(const float *a16_xObject, const float *a4_xSphere, const float *a4_xLight)
 {
-    float a3_xWorld[3], xScale = 0.0f, xDistance2 = 0.0f, xReach;
+    float a3_xWorld[3], xScale = 0.0f, xDistance2 = 0.0f, xReach, xRadius;
+    unsigned long ulFaces = 0;
     long lAxis;
 
     for ( lAxis = 0 ; lAxis < 3 ; lAxis++ )
@@ -136,8 +137,30 @@ long __cdecl GLI_fn_bHwSphereMeetsLight(const float *a16_xObject, const float *a
                            + a16_xObject[8 + lAxis] * a4_xSphere[2] + a16_xObject[12 + lAxis] - a4_xLight[lAxis];
         xDistance2 += a3_xWorld[lAxis] * a3_xWorld[lAxis];
     }
-    xReach = a4_xSphere[3] * sqrtf(xScale) + a4_xLight[3];
-    return xDistance2 < xReach * xReach;
+    xRadius = a4_xSphere[3] * sqrtf(xScale);
+    xReach = xRadius + a4_xLight[3];
+    if ( xDistance2 >= xReach * xReach )
+    {
+        return 0;
+    }
+    /* a face's quarter turn wide view: along its axis at least as far as across the two
+       others, the sphere's radius (times the square root of 2) given */
+    xRadius *= 1.41421356f;
+    for ( lAxis = 0 ; lAxis < 3 ; lAxis++ )
+    {
+        float xA = fabsf(a3_xWorld[(lAxis + 1) % 3]), xB = fabsf(a3_xWorld[(lAxis + 2) % 3]);
+        float xAcross = xA > xB ? xA : xB;
+
+        if ( a3_xWorld[lAxis] + xRadius >= xAcross )
+        {
+            ulFaces |= 1ul << (2 * lAxis);          /* + axis: faces 0, 2, 4 */
+        }
+        if ( -a3_xWorld[lAxis] + xRadius >= xAcross )
+        {
+            ulFaces |= 1ul << (2 * lAxis + 1);      /* - axis: faces 1, 3, 5 */
+        }
+    }
+    return ulFaces;
 }
 
 long __cdecl GLI_fn_lHwAddShadowRect(float a_a4_xRect[GLI_C_lHwNbShadowRects][4], long lNbRects,

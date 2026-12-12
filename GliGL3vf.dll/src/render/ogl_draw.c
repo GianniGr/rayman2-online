@@ -303,6 +303,7 @@ typedef struct GLI_tdstGLHwDraw_
 
 #define C_lNbHwDraws        0x400           /* element draws kept back */
 static GLI_tdstGLHwDraw gs_a_stHwDraw[C_lNbHwDraws];
+static unsigned char gs_a_ucPointShadowFaces[C_lNbHwDraws];    /* per draw, the faces a moving light's map shows it in */
 static long gs_lNbHwDraws = 0;
 static uint32_t gs_a_ulHwStage[C_ulHwRingSize / 4];     /* the ring's words, staged */
 static GLsizeiptr gs_ulHwStageFirst = 0;    /* the first staged byte, up to gs_ulHwRingUsed */
@@ -1310,7 +1311,7 @@ static void fn_vSetPointShadowed(long bShadowed, const float *a_xLights)
 }
 
 /* each moving light's map: per cube face, the element draws kept back whose bounding sphere
-   meets the light's, both faces, the distance to the light; only with the per-pixel program
+   may show in it within the light's far radius, both faces, the distance to the light; only with the per-pixel program
    (the map is read per pixel) */
 static void fn_vDrawPointShadows(void)
 {
@@ -1360,6 +1361,12 @@ static void fn_vDrawPointShadows(void)
         {
             continue;
         }
+        for ( i = 0 ; i < gs_lNbHwDraws ; i++ )
+        {
+            gs_a_ucPointShadowFaces[i] = (unsigned char)GLI_fn_ulHwSphereLightFaces(
+                (const float *)((const unsigned char *)gs_a_ulHwStage + gs_a_stHwDraw[i].ulDataOffset),
+                gs_a_stHwDraw[i].a4_xSphere, a_a4_xLight[lLight]);
+        }
         M_GL(Uniform4fv)(gs_iUShadowPointLight, 1, a_a4_xLight[lLight]);
         M_GL(Uniform1f)(gs_iUShadowPointNear, gs_a_xPointShadowNear[lLight]);
         for ( lFace = 0 ; lFace < 6 ; lFace++ )
@@ -1373,8 +1380,7 @@ static void fn_vDrawPointShadows(void)
             {
                 const GLI_tdstGLHwDraw *p_stHwDraw = &gs_a_stHwDraw[i];
 
-                if ( !GLI_fn_bHwSphereMeetsLight((const float *)((const unsigned char *)gs_a_ulHwStage + p_stHwDraw->ulDataOffset),
-                                                 p_stHwDraw->a4_xSphere, a_a4_xLight[lLight]) )
+                if ( (gs_a_ucPointShadowFaces[i] & (1u << lFace)) == 0 )
                 {
                     continue;
                 }
