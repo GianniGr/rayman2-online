@@ -115,6 +115,9 @@ typedef ptrdiff_t       GLintptr;
 #define GL_DEPTH_ATTACHMENT         0x8D00
 #define GL_DEPTH_COMPONENT          0x1902
 #define GL_DEPTH_COMPONENT24        0x81A6
+#define GL_RGBA16F                  0x881A
+#define GL_HALF_FLOAT               0x140B
+#define GL_COLOR_ATTACHMENT0        0x8CE0
 #define GL_TEXTURE_CUBE_MAP         0x8513
 #define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
 #define GL_TEXTURE_WRAP_R           0x8072
@@ -245,6 +248,12 @@ void __cdecl GLI_fn_vSetViewport(long lScreenWidth, long lScreenHeight, long lDr
 void __cdecl GLI_fn_vClearBuffers(long bZBuffer, long bColor, unsigned long ulColor);
 void __cdecl GLI_fn_vDrawBitmap(const unsigned int *p_ulRGBA, long lWidth, long lHeight,
                                 long lLeft, long lTop, long lRight, long lBottom);
+/* the frame's target: the window, or with the tone map a floating-point picture (made or
+   dropped as the engine asks), bound for the frame's draws */
+void __cdecl GLI_fn_vBindFrameTarget(void);
+/* with the tone map: the picture brought into the window (before the swap); the window is
+   then bound until GLI_fn_vBindFrameTarget */
+void __cdecl GLI_fn_vToneMap(void);
 /* ---- Hardware branch (ogl_hw.c) ----------------------------------------------------- */
 /* the elements made since the last report, in the log (at the frame's beginning) */
 void __cdecl GLI_fn_vReportHwElements(void);

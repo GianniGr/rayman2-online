@@ -21,7 +21,7 @@ through regular merges of [rayman2-pc-decomp](https://github.com/Torisutan/rayma
   the original's picture.
 - **Anti-aliasing** for the Vulkan renderer (Graphics page, ubi.ini `AntiAliasing` 1, 2, 4, 8):
   multisampling smooths the edges of polygons (off, 2x to 8x as far as the graphics card goes).
-- **HDR** for the Vulkan renderer (Graphics page, ubi.ini `HDR` 0, 1): the picture is drawn
+- **HDR** for the Vulkan and OpenGL renderers (Graphics page, ubi.ini `HDR` 0, 1): the picture is drawn
   with more range, so overlapping glows, fire and light beams no longer burn to flat white,
   then brought back into the screen's range by a tone map that leaves colours below 80 %
   brightness as they are (whites come out about 10 % dimmer). Off by default.

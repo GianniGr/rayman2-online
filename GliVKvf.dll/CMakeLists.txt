@@ -33,7 +33,7 @@ foreach(szShader GLI_TLVertex.vert GLI_TLVertex.frag GLI_HwElement.vert GLI_Tone
   add_custom_command(OUTPUT ${szSpv}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${R2_VK_GEN}
     COMMAND ${R2_GLSLC} --target-env=vulkan1.2 -O -o ${szSpv} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_HwLight.glsl
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_HwLight.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_ToneMap.glsl
     COMMENT "GliVKvf: ${szShader}"
     VERBATIM)
   list(APPEND R2_VK_SPV ${szSpv})
@@ -94,7 +94,7 @@ foreach(szMap "GLI_HwShadow.vert|GLI_HwShadow.vert|"
   add_custom_command(OUTPUT ${szSpv}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${R2_VK_GEN}
     COMMAND ${R2_GLSLC} --target-env=vulkan1.2 -O ${lDefines} -o ${szSpv} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_HwLight.glsl
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_HwLight.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_ToneMap.glsl
             ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_HwShadow.glsl
     COMMENT "GliVKvf: ${szShader} (${szOut})"
     VERBATIM)

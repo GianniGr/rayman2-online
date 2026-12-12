@@ -19,7 +19,7 @@ set(R2_GL3_SOURCES
 # The shaders (shaders/, without #version: shared by the GL drivers) as string literals in a
 # generated header, rebuilt when a shader file changes; the resident elements' lighting is the
 # Vulkan driver's file (GliVKvf.dll/shaders/GLI_HwLight.glsl, its GLI_GL branch), and so is
-# the actors' shadow at a point (GLI_HwShadow.glsl)
+# the actors' shadow at a point (GLI_HwShadow.glsl) and the tone map's curve (GLI_ToneMap.glsl)
 set(R2_GL3_SHADERS
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_TLVertex.vert
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_TLVertex.frag
@@ -28,11 +28,14 @@ set(R2_GL3_SHADERS
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_HwElement.frag
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_HwShadow.vert
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_HwShadow.frag
-  ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/GLI_HwShadow.glsl)
+  ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/GLI_HwShadow.glsl
+  ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/GLI_ToneMap.glsl
+  ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_ToneMap.vert
+  ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_ToneMap.frag)
 set(R2_GL3_SHADER_H ${CMAKE_CURRENT_BINARY_DIR}/gen/GliGL3vf/GLI_Shaders.h)
 add_custom_command(OUTPUT ${R2_GL3_SHADER_H}
   COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GL3_SHADER_H}"
-          "-DNAMES=gs_szTLVertexShader$<SEMICOLON>gs_szTLFragmentShader$<SEMICOLON>gs_szHwLightShader$<SEMICOLON>gs_szHwElementShader$<SEMICOLON>gs_szHwFragmentShader$<SEMICOLON>gs_szHwShadowShader$<SEMICOLON>gs_szHwShadowFragmentShader$<SEMICOLON>gs_szHwShadowShade"
+          "-DNAMES=gs_szTLVertexShader$<SEMICOLON>gs_szTLFragmentShader$<SEMICOLON>gs_szHwLightShader$<SEMICOLON>gs_szHwElementShader$<SEMICOLON>gs_szHwFragmentShader$<SEMICOLON>gs_szHwShadowShader$<SEMICOLON>gs_szHwShadowFragmentShader$<SEMICOLON>gs_szHwShadowShade$<SEMICOLON>gs_szToneMapCurve$<SEMICOLON>gs_szToneMapVertexShader$<SEMICOLON>gs_szToneMapFragmentShader"
           "-DFILES=$<JOIN:${R2_GL3_SHADERS},$<SEMICOLON>>"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed.cmake
   DEPENDS ${R2_GL3_SHADERS} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed.cmake

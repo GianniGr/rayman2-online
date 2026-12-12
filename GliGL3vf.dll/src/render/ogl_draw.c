@@ -150,6 +150,21 @@ static float gs_xScreenHeight = 480.0f;
 static long gs_lDrawableWidth = 640;
 static long gs_lDrawableHeight = 480;
 
+/* the tone map (GLD_PC_C_lQualityToneMap, as the Vulkan driver's C_lVKQualityToneMap): the
+   frame drawn into a floating-point picture of the drawable's size, which keeps what additive
+   blending puts above white, brought into the window's range before the swap by the Vulkan
+   driver's curve (GLI_fn_vToneMap); gs_uiTargetFramebuffer 0: the window is the target */
+#define C_lGLQualityToneMap 3
+#define C_lToneMapUnit      6           /* the picture's texture unit in the pass */
+static GLI_tdstGLProgram gs_stToneMapProgram;
+static GLuint gs_uiToneMapVertexArray = 0;  /* none: the triangle comes from the vertex index */
+static GLuint gs_uiTargetFramebuffer = 0;
+static GLuint gs_uiTargetColor = 0;
+static GLuint gs_uiTargetDepth = 0;
+static long gs_lTargetWidth = 0;
+static long gs_lTargetHeight = 0;
+static long gs_bTargetFailed = 0;       /* GL cannot draw into it: the window, not asked again */
+
 #if defined(USE_PROFILER)
 /* draws and vertices of the frame, plotted at each flip (GLI_fn_vSwapBuffers) */
 static long gs_lNbDraws = 0;
@@ -659,6 +674,133 @@ static void fn_vInitHwRenderer(void)
     }
 }
 
+/* the tone map's picture and depth gone; the window is the target */
+static void fn_vDestroyFrameTarget(void)
+{
+    if ( gs_uiTargetFramebuffer != 0 )
+    {
+        M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
+        M_GL(DeleteFramebuffers)(1, &gs_uiTargetFramebuffer);
+    }
+    if ( gs_uiTargetColor != 0 )
+    {
+        M_GL(DeleteTextures)(1, &gs_uiTargetColor);
+    }
+    if ( gs_uiTargetDepth != 0 )
+    {
+        M_GL(DeleteTextures)(1, &gs_uiTargetDepth);
+    }
+    gs_uiTargetFramebuffer = gs_uiTargetColor = gs_uiTargetDepth = 0;
+    gs_lTargetWidth = gs_lTargetHeight = 0;
+}
+
+/* a texture of the target (on the pass's unit: unit 0's binding is the draws'), one level */
+static GLuint fn_uiMakeTargetTexture(GLint iFormat, GLenum eFormat, GLenum eType)
+{
+    GLuint uiTexture = 0;
+
+    M_GL(GenTextures)(1, &uiTexture);
+    M_GL(ActiveTexture)(GL_TEXTURE0 + C_lToneMapUnit);
+    M_GL(BindTexture)(GL_TEXTURE_2D, uiTexture);
+    M_GL(TexImage2D)(GL_TEXTURE_2D, 0, iFormat, gs_lDrawableWidth, gs_lDrawableHeight, 0, eFormat, eType, NULL);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+    M_GL(ActiveTexture)(GL_TEXTURE0);
+    return uiTexture;
+}
+
+/* the tone map's picture (16-bit floats) and depth at the drawable's size; 0 when GL cannot */
+static long fn_bMakeFrameTarget(void)
+{
+    gs_uiTargetColor = fn_uiMakeTargetTexture(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT);
+    gs_uiTargetDepth = fn_uiMakeTargetTexture(GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT);
+    M_GL(GenFramebuffers)(1, &gs_uiTargetFramebuffer);
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
+    M_GL(FramebufferTexture2D)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gs_uiTargetColor, 0);
+    M_GL(FramebufferTexture2D)(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, gs_uiTargetDepth, 0);
+    M_GL(DrawBuffer)(GL_COLOR_ATTACHMENT0);
+    M_GL(ReadBuffer)(GL_COLOR_ATTACHMENT0);
+    if ( M_GL(CheckFramebufferStatus)(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE || M_GL(GetError)() != GL_NO_ERROR )
+    {
+        SDL_Log("GliGL3: the tone map's picture is not complete: no tone map");
+        fn_vDestroyFrameTarget();
+        return 0;
+    }
+    gs_lTargetWidth = gs_lDrawableWidth;
+    gs_lTargetHeight = gs_lDrawableHeight;
+    return 1;
+}
+
+/*
+ ----------------------------------------------------------------------------------------
+  Description : the frame's target bound: with the tone map asked (and its pass built), the
+                floating-point picture, made again when the drawable's size changed;
+                otherwise the window
+ ----------------------------------------------------------------------------------------
+ */
+void __cdecl GLI_fn_vBindFrameTarget(void)
+{
+    long bToneMap = gs_stToneMapProgram.uiProgram != 0 && !gs_bTargetFailed
+                    && GLI_g_GetQuality != NULL && GLI_g_GetQuality(C_lGLQualityToneMap) == 1;
+
+    if ( gs_uiProgram == 0 )
+    {
+        return;
+    }
+    if ( gs_uiTargetFramebuffer != 0
+         && (!bToneMap || gs_lTargetWidth != gs_lDrawableWidth || gs_lTargetHeight != gs_lDrawableHeight) )
+    {
+        fn_vDestroyFrameTarget();
+    }
+    if ( bToneMap && gs_uiTargetFramebuffer == 0 && !fn_bMakeFrameTarget() )
+    {
+        gs_bTargetFailed = 1;
+        if ( GLI_g_SetQualityLimit != NULL )
+        {
+            GLI_g_SetQualityLimit(C_lGLQualityToneMap, 0);
+        }
+    }
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
+}
+
+/*
+ ----------------------------------------------------------------------------------------
+  Description : with the tone map, the frame's picture brought into the window by one
+                triangle over it (no depth, no blending); the window stays bound until the
+                next GLI_fn_vBindFrameTarget, and every state the draws set is set again
+ ----------------------------------------------------------------------------------------
+ */
+void __cdecl GLI_fn_vToneMap(void)
+{
+    if ( gs_uiTargetFramebuffer == 0 )
+    {
+        return;
+    }
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
+    M_GL(Viewport)(0, 0, gs_lTargetWidth, gs_lTargetHeight);
+    M_GL(UseProgram)(gs_stToneMapProgram.uiProgram);
+    M_GL(BindVertexArray)(gs_uiToneMapVertexArray);
+    M_GL(Disable)(GL_DEPTH_TEST);
+    M_GL(Disable)(GL_BLEND);
+    M_GL(Disable)(GL_SCISSOR_TEST);
+    M_GL(Disable)(GL_CULL_FACE);
+    M_GL(Disable)(GL_CLIP_DISTANCE0);
+    M_GL(ColorMask)(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    M_GL(ActiveTexture)(GL_TEXTURE0 + C_lToneMapUnit);
+    M_GL(BindTexture)(GL_TEXTURE_2D, gs_uiTargetColor);
+    M_GL(ActiveTexture)(GL_TEXTURE0);
+    M_GL(DrawArrays)(GL_TRIANGLES, 0, 3);
+    gs_p_stProgram = &gs_stToneMapProgram;  /* the next draw's program is selected anew */
+    M_GL(Viewport)(0, 0, gs_lDrawableWidth, gs_lDrawableHeight);
+#if defined(RAYMAN2_PERFORMANCE)
+    gs_stCache.bValid = 0;
+    gs_bStatesChanged = 1;
+#endif /* RAYMAN2_PERFORMANCE */
+}
+
 /*
  ----------------------------------------------------------------------------------------
   Description : GL functions, shader program, vertex buffer; with the context current
@@ -717,6 +859,23 @@ long __cdecl GLI_fn_bInitRenderer(void)
     M_GL(Disable)(GL_DITHER);
 
     fn_vInitHwRenderer();
+    /* the tone map's pass; none: the window stays the target */
+    if ( fn_bLinkProgram(&gs_stToneMapProgram, fn_uiCompileShader(GL_VERTEX_SHADER, gs_szToneMapVertexShader, NULL),
+                         fn_uiCompileShader(GL_FRAGMENT_SHADER, gs_szToneMapCurve, gs_szToneMapFragmentShader, NULL),
+                         NULL, 0) )
+    {
+        M_GL(Uniform1i)(gs_stToneMapProgram.iUTexture, C_lToneMapUnit);
+        M_GL(GenVertexArrays)(1, &gs_uiToneMapVertexArray);
+    }
+    else
+    {
+        SDL_Log("GliGL3: the tone map's shaders do not build: no tone map");
+    }
+    if ( GLI_g_SetQualityLimit != NULL )
+    {
+        GLI_g_SetQualityLimit(C_lGLQualityToneMap, gs_stToneMapProgram.uiProgram != 0 ? 1 : 0);
+    }
+    gs_bTargetFailed = 0;
     M_GL(UseProgram)(gs_uiProgram);
     GLI_fn_vResetRenderStates();
     return 1;
@@ -731,6 +890,14 @@ void __cdecl GLI_fn_vCloseRenderer(void)
     if ( gs_uiProgram != 0 )
     {
         fn_vCloseHwRenderer();
+        fn_vDestroyFrameTarget();
+        if ( gs_stToneMapProgram.uiProgram != 0 )
+        {
+            M_GL(DeleteProgram)(gs_stToneMapProgram.uiProgram);
+            M_GL(DeleteVertexArrays)(1, &gs_uiToneMapVertexArray);
+        }
+        memset(&gs_stToneMapProgram, 0, sizeof(gs_stToneMapProgram));
+        gs_uiToneMapVertexArray = 0;
         M_GL(DeleteProgram)(gs_uiProgram);
         M_GL(DeleteBuffers)(1, &gs_uiVertexBuffer);
         M_GL(DeleteVertexArrays)(1, &gs_uiVertexArray);
@@ -797,6 +964,7 @@ void __cdecl GLI_fn_vSetViewport(long lScreenWidth, long lScreenHeight, long lDr
     gs_xScreenHeight = (float)(lScreenHeight > 0 ? lScreenHeight : 1);
     gs_lDrawableWidth = lDrawableWidth;
     gs_lDrawableHeight = lDrawableHeight;
+    GLI_fn_vBindFrameTarget();
     M_GL(Viewport)(0, 0, lDrawableWidth, lDrawableHeight);
     M_GL(Uniform2f)(gs_p_stProgram->iUScreenSize, gs_xScreenWidth, gs_xScreenHeight);
 }
@@ -1279,7 +1447,7 @@ static long fn_bMakePointShadowMaps(void)
     if ( M_GL(CheckFramebufferStatus)(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE )
     {
         SDL_Log("GliGL3: the moving lights' shadow maps' target is not complete: no such maps");
-        M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
+        M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
         M_GL(DeleteFramebuffers)(1, &gs_uiPointShadowFramebuffer);
         M_GL(DeleteTextures)(GLI_C_lHwNbPointShadows, gs_a_uiPointShadowMap);
         gs_uiPointShadowFramebuffer = 0;
@@ -1287,7 +1455,7 @@ static long fn_bMakePointShadowMaps(void)
         gs_bPointShadowFailed = 1;
         return 0;
     }
-    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
     return 1;
 }
 
@@ -1393,7 +1561,7 @@ static void fn_vDrawPointShadows(void)
     M_GL(Uniform4f)(gs_iUShadowPointLight, 0.0f, 0.0f, 0.0f, 0.0f);
     M_GL(DisableVertexAttribArray)(C_lAttribHwEndPosition);
     M_GL(ColorMask)(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
     M_GL(Viewport)(0, 0, gs_lDrawableWidth, gs_lDrawableHeight);
 #if defined(RAYMAN2_PERFORMANCE)
     gs_stCache.bValid = 0;
@@ -1474,14 +1642,14 @@ static long fn_bMakeShadowMap(void)
     if ( M_GL(CheckFramebufferStatus)(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE )
     {
         SDL_Log("GliGL3: the shadow map's target is not complete: no shadow map");
-        M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
+        M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
         M_GL(DeleteFramebuffers)(1, &gs_uiShadowFramebuffer);
         M_GL(DeleteTextures)(1, &gs_uiShadowMap);
         gs_uiShadowFramebuffer = gs_uiShadowMap = 0;
         gs_bShadowMapFailed = 1;
         return 0;
     }
-    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
     return 1;
 }
 
@@ -1594,7 +1762,7 @@ static void fn_vDrawShadowMap(void)
     M_GL(DisableVertexAttribArray)(C_lAttribHwEndPosition);
     M_GL(ColorMask)(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     M_GL(Disable)(GL_POLYGON_OFFSET_FILL);
-    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
     M_GL(Viewport)(0, 0, gs_lDrawableWidth, gs_lDrawableHeight);
 #if defined(RAYMAN2_PERFORMANCE)
     gs_stCache.bValid = 0;
