@@ -14,7 +14,7 @@
 
 #include "GLI/GLD.h"
 
-static long GLD_PC_s_a_lQuality[GLD_PC_C_lNbQualities] = { 1, 100, 1, 0, 0, 0, 0, 0, 0 };
+static long GLD_PC_s_a_lQuality[GLD_PC_C_lNbQualities] = { 1, 100, 1, 0, 0, 0, 0, 0, 0, 0 };
 static long GLD_PC_s_a_lQualityLimit[GLD_PC_C_lNbQualities];
 
 void __cdecl GLD_PC_vSetQuality(long lQuality, long lValue)

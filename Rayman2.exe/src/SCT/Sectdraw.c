@@ -168,6 +168,8 @@ long SCT_fn_lSendSectorToViewportStatic(void *_p_stAbsolutePositionOfCamera, voi
 				long lDrawMask = _lDrawMask;
 				ACP_tdxIndex xNbMapLights = SECT_fn_xSendStaticLightsToViewportForMap(_p_stVpt, _hSprObjSector, &lDrawMask);
 
+				SECT_fn_vActivateMovingLights();	/* the luminous actors' lights (SCT/Specif/SectMov.c) */
+
 				HIE_fn_vSendStaticWorldToViewport(_p_stVpt, _hSprObjSector, lDrawMask, lCullingResult);
 				if (xNbMapLights)
 					GLI_vPopLightsInViewport(_p_stVpt, (unsigned long)xNbMapLights);
@@ -317,6 +319,10 @@ void SCT_fn_vSendSectorWhereIAmToViewport(void *_p_stAbsolutePositionOfCamera, v
 	a_lCullingResultArray = alloca(sizeof(long) * (LST2_M_StaticGetNumberOfElements(&(hSectorObject->stListOfSectorsInGraphicInteraction)) +1 ));
 
 	SECT_fn_vSendDynamicLightsFromWhereIAmToViewport(_p_stVpt, _hSprObjSector);
+#if defined(RAYMAN2_ADVANCED_SETTINGS)
+	/* the luminous actors' lights (SCT/Specif/SectMov.c) */
+	SECT_fn_vSendMovingLightsToViewport(_p_stVpt, (MTH3D_tdstVector *)_p_stAbsolutePositionOfCamera, _hSprObjSector);
+#endif /* RAYMAN2_ADVANCED_SETTINGS */
 	HIE_fn_bInitCameraMatrixStack(_p_stVpt);
 
 	if (!GAM_g_bInGameMenu)

@@ -79,6 +79,9 @@
 /* ubi.ini key in the same section: 1 the scenery lit by its sector's lights in place of its
    RLI, 0 (default) the RLI (docs/PLAN.md "VKL" L1); the Lighting page's "Dynamic lighting" */
 #define GAM_C_szIniSceneryLights            "SceneryLights"
+/* ubi.ini key in the same section: 1 the luminous actors (lums, fires) light what is near them,
+   0 (default) not (docs/PLAN.md "Lights" L1); no menu entry yet */
+#define GAM_C_szIniMovingLights             "MovingLights"
 
 /* The text of a fork handle in the current language (FON_fn_szGetTextPointerForHandle) */
 extern char *GAM_fn_szGetAdvancedSettingsText(long hText);

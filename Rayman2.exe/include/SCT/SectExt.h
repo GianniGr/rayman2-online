@@ -219,6 +219,11 @@ for														\
 struct HIE_tdstSuperObject_;
 short __cdecl SECT_fn_xSendStaticLightsToViewportForMap(void *_p_stVpt, struct HIE_tdstSuperObject_ *_hSprObjSector,
                                                         long *_p_lDrawMask);
+/* SCT/Specif/SectMov.c: the luminous actors' lights sent to the viewport (docs/PLAN.md "Lights"
+   L1); nothing with the setting off */
+void __cdecl SECT_fn_vSendMovingLightsToViewport(void *_p_stVpt, MTH3D_tdstVector *_p_stCamera,
+                                                 struct HIE_tdstSuperObject_ *_hSprObjSector);
+void __cdecl SECT_fn_vActivateMovingLights(void);
 #endif /* RAYMAN2_ADVANCED_SETTINGS */
 
 #endif
