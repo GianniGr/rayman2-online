@@ -1325,6 +1325,7 @@ __declspec(dllexport) void __cdecl GLI_DRV_vSetCamera(const GLI_tdstHwCamera *p_
     {
         gs_stCamera = *p_stCamera;
         GLI_fn_vSetShadowView(gs_stCamera.stShadow.a16_xValue);
+        GLI_fn_vSetPointShadows(&gs_stCamera.a_a4_xPointShadow[0][0], gs_stCamera.a_xPointShadowNear);
     }
 }
 
@@ -1403,8 +1404,10 @@ static long fn_bSendElement(GLI_tdxHandleToHwElement hElement, GLI_tdxHandleToHw
     {
         GLI_tdstHwLightData *p_stOut = GLI_M_p_stHwDrawLight(p_stData, lLight);
 
-        /* the pairs only where their rays measure them */
-        fn_vClassForRecord((GLI_fn_lHwRays() & C_lHwRayShadows) ? gs_a_stObjectLight[lLight].ulClassSlot : 0,
+        /* the pairs only where their rays measure them; a moving light's number always (its
+           cube, where the shadows are not ray traced) */
+        fn_vClassForRecord(((GLI_fn_lHwRays() & C_lHwRayShadows) || GLI_M_bHwClassMoving(gs_a_stObjectLight[lLight].ulClassSlot))
+                           ? gs_a_stObjectLight[lLight].ulClassSlot : 0,
                            &p_stOut->a4_ulKind[2], &p_stOut->a4_ulKind[3]);
     }
     lDrawn = GLI_fn_bDrawHwElement(gs_a_stChunk[hElement->lChunk].hBuffer, hElement->ulOffset, hElement->ulIndexOffset,
@@ -1419,6 +1422,9 @@ static long fn_bSendElement(GLI_tdxHandleToHwElement hElement, GLI_tdxHandleToHw
         GLI_fn_vDrawHwCaster(gs_a_stChunk[hElement->lChunk].hBuffer, hElement->ulOffset, hElement->ulIndexOffset,
                              hEndBuffer, ulEndVertexOffset, (uint32_t)hElement->lNbIndices, ulOffset, p_stData->a16_xObject, hElement->a4_xSphere);
     }
+    /* any draw near a moving light: into its cube, where the shadows are not ray traced */
+    GLI_fn_vDrawHwPointCaster(gs_a_stChunk[hElement->lChunk].hBuffer, hElement->ulOffset, hElement->ulIndexOffset,
+                              hEndBuffer, ulEndVertexOffset, (uint32_t)hElement->lNbIndices, ulOffset, p_stData->a16_xObject, hElement->a4_xSphere);
 #if defined(WIDE_POINTERS)
     /* only opaque draws cast: a blended glow or a colour-keyed cut-out would stop rays as a whole face;
        a morph's structure would be its start's shape: it does not cast rays */

@@ -270,6 +270,13 @@ long __cdecl GLI_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOffset
 /* the drawn actors' shadow map, where the shadows are not ray traced: the frame's view
    (GLI_tdstHwCamera.stShadow; all 0: none), and a drawn actor's element drawn into it */
 void __cdecl GLI_fn_vSetShadowView(const float *a16_xShadow);
+/* the moving lights with a shadow cube (the camera's: GLI_C_lHwNbPointShadows of world position
+   and far radius, far 0: none; their near radius), and a drawn element that may shadow them */
+void __cdecl GLI_fn_vSetPointShadows(const float *a_xLights, const float *a_xNear);
+void __cdecl GLI_fn_vDrawHwPointCaster(VkBuffer hBuffer, VkDeviceSize ulVertexOffset, VkDeviceSize ulIndexOffset,
+                                       VkBuffer hEndBuffer, VkDeviceSize ulEndVertexOffset,
+                                       uint32_t ulNbIndices, uint32_t ulDataOffset, const float *a16_xObject,
+                                       const float *a4_xSphere);
 void __cdecl GLI_fn_vDrawHwCaster(VkBuffer hBuffer, VkDeviceSize ulVertexOffset, VkDeviceSize ulIndexOffset,
                                   VkBuffer hEndBuffer, VkDeviceSize ulEndVertexOffset, uint32_t ulNbIndices, uint32_t ulDataOffset, const float *a16_xObject,
                                   const float *a4_xSphere);

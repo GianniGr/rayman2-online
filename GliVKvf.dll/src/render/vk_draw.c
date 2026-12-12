@@ -66,7 +66,8 @@
 #define C_ulHwDrawRange     0x10000u    /* the most one draw reads (2500 points of an object) */
 #define C_ulHwStopsOffset   256u        /* the shadow rays' counts per object and light (rays, stopped; vk_hw.c's pairs) */
 #define C_ulHwCheckBytes    (C_ulHwStopsOffset + 8u * 0x10000u) /* the lighting check's counts and the shadow rays', at the start of the data */
-#define C_ulHwShadowViewBytes 256u      /* after them: the shadow map's view (GLI_tdstVKShadowView) */
+#define C_ulHwShadowViewBytes 512u      /* after them: the shadow map's view (GLI_tdstVKShadowView), */
+#define C_ulHwPointShadowOffset (C_ulHwCheckBytes + 256u)   /* then the moving lights' cubes' (4 floats each) */
 #define C_eShadowMapFormat  VK_FORMAT_D32_SFLOAT
 
 /* sampler of an address mode pair: bit 1 U clamps, bit 0 V clamps */
@@ -178,6 +179,42 @@ static long                  gs_bShadowMapLaidOut = 0;   /* a map drawn once: th
 static long                  gs_bShadowMapOpen = 0;      /* the frame's shadow commands recording */
 static float                 gs_a16_xShadow[16];         /* the engine's view (all 0: none) */
 static GLI_tdstVKShadowView  gs_stShadowView;
+static long                  gs_bShadowCommandsOpen = 0; /* the submission's shadow commands recording */
+
+/* the moving lights' shadow cubes, where the shadows are not ray traced and the lighting per
+   pixel (as the OpenGL driver's): the element draws near a light (GLI_fn_vDrawHwPointCaster)
+   kept, then drawn by the shadow commands at the submission into the faces of a depth cube per
+   light (one image, GLI_C_lHwNbPointShadows x 6 layers) they may show in; the per-pixel elements'
+   shader reads them compared (set 1, bindings 5 and 6; binding 7 the lights, in the frame's
+   per-draw data at C_ulHwPointShadowOffset) */
+#define C_lPointShadowSize      256         /* a face's texels across */
+#define C_lNbPointCasters       0x400
+typedef struct GLI_tdstVKPointCaster_
+{
+    VkBuffer        hBuffer;
+    VkBuffer        hEndBuffer;
+    VkDeviceSize    ulVertexOffset;
+    VkDeviceSize    ulIndexOffset;
+    VkDeviceSize    ulEndVertexOffset;
+    uint32_t        ulNbIndices;
+    uint32_t        ulDataOffset;
+    VkDescriptorSet hSet;               /* a cut-out's texture */
+    float           xAlphaRef;
+    unsigned char   a_ucFaces[GLI_C_lHwNbPointShadows];    /* per light, the faces it may show in */
+} GLI_tdstVKPointCaster;
+static VkShaderModule        gs_hPointShadowShader = VK_NULL_HANDLE;
+static VkShaderModule        gs_hPointShadowFragmentShader = VK_NULL_HANDLE;
+static VkImage               gs_hPointShadowMap = VK_NULL_HANDLE;
+static VkDeviceMemory        gs_hPointShadowMemory = VK_NULL_HANDLE;
+static VkImageView           gs_a_hPointShadowCube[GLI_C_lHwNbPointShadows];
+static VkImageView           gs_a_hPointShadowFace[GLI_C_lHwNbPointShadows * 6];
+static VkSampler             gs_hPointShadowSampler = VK_NULL_HANDLE;
+static VkPipeline            gs_hPointShadowPipeline = VK_NULL_HANDLE;  /* VK_NULL_HANDLE: no cubes */
+static long                  gs_bPointShadowLaidOut = 0;    /* the image shader-readable */
+static float                 gs_a_a4_xPointShadow[GLI_C_lHwNbPointShadows][4];
+static float                 gs_a_xPointShadowNear[GLI_C_lHwNbPointShadows];
+static GLI_tdstVKPointCaster gs_a_stPointCaster[C_lNbPointCasters];
+static long                  gs_lNbPointCasters = 0;
 #define C_ulKeyHwMap    0x8000ul    /* a resident element's draw that reads the shadow map */
 static long                  gs_lHwRays = 0;         /* C_lHwRay* of this frame */
 static VkDescriptorSetLayout gs_hHwSetLayout = VK_NULL_HANDLE;      /* their per-draw data */
@@ -314,7 +351,7 @@ static void fn_vImageBarrier(VkCommandBuffer hCommands, VkImage hImage, VkImageA
     stBarrier.image = hImage;
     stBarrier.subresourceRange.aspectMask = ulAspect;
     stBarrier.subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS;
-    stBarrier.subresourceRange.layerCount = 1;
+    stBarrier.subresourceRange.layerCount = VK_REMAINING_ARRAY_LAYERS;
     memset(&stInfo, 0, sizeof(stInfo));
     stInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
     stInfo.imageMemoryBarrierCount = 1;
@@ -883,8 +920,109 @@ static void fn_vChooseColorFormat(void)
 
 /* each frame's buffer of the resident elements' per-draw data and its set (none: the
    elements are drawn by the PC branch) */
+/* the moving lights' cubes: one depth image of GLI_C_lHwNbPointShadows x 6 layers, a cube view
+   per light (read), a view per face (drawn into), the compared sampler; 0 when one fails */
+static void fn_vDestroyShadowMap(void);
+
+static long fn_bCreatePointShadowMap(void)
+{
+    VkImageCreateInfo stInfo;
+    VkImageViewCreateInfo stView;
+    VkMemoryRequirements stNeeds;
+    VkMemoryAllocateInfo stAlloc;
+    VkSamplerCreateInfo stSampler;
+    long lType, i;
+
+    if ( gs_hPointShadowShader == VK_NULL_HANDLE || gs_hPointShadowFragmentShader == VK_NULL_HANDLE )
+    {
+        return 0;
+    }
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    stInfo.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+    stInfo.imageType = VK_IMAGE_TYPE_2D;
+    stInfo.format = C_eShadowMapFormat;
+    stInfo.extent.width = (uint32_t)C_lPointShadowSize;
+    stInfo.extent.height = (uint32_t)C_lPointShadowSize;
+    stInfo.extent.depth = 1;
+    stInfo.mipLevels = 1;
+    stInfo.arrayLayers = (uint32_t)(GLI_C_lHwNbPointShadows * 6);
+    stInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    stInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    stInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    stInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    stInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if ( M_VK(CreateImage)(GLI_g_hVKDevice, &stInfo, NULL, &gs_hPointShadowMap) != VK_SUCCESS )
+    {
+        gs_hPointShadowMap = VK_NULL_HANDLE;
+        return 0;
+    }
+    M_VK(GetImageMemoryRequirements)(GLI_g_hVKDevice, gs_hPointShadowMap, &stNeeds);
+    lType = GLI_fn_lFindVKMemoryType(stNeeds.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if ( lType < 0 )
+    {
+        lType = GLI_fn_lFindVKMemoryType(stNeeds.memoryTypeBits, 0);
+    }
+    memset(&stAlloc, 0, sizeof(stAlloc));
+    stAlloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    stAlloc.allocationSize = stNeeds.size;
+    stAlloc.memoryTypeIndex = (uint32_t)lType;
+    if ( lType < 0 || M_VK(AllocateMemory)(GLI_g_hVKDevice, &stAlloc, NULL, &gs_hPointShadowMemory) != VK_SUCCESS )
+    {
+        gs_hPointShadowMemory = VK_NULL_HANDLE;
+        return 0;
+    }
+    M_VK(BindImageMemory)(GLI_g_hVKDevice, gs_hPointShadowMap, gs_hPointShadowMemory, 0);
+    memset(&stView, 0, sizeof(stView));
+    stView.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    stView.image = gs_hPointShadowMap;
+    stView.format = C_eShadowMapFormat;
+    stView.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    stView.subresourceRange.levelCount = 1;
+    for ( i = 0 ; i < GLI_C_lHwNbPointShadows ; i++ )
+    {
+        stView.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
+        stView.subresourceRange.baseArrayLayer = (uint32_t)(6 * i);
+        stView.subresourceRange.layerCount = 6;
+        if ( M_VK(CreateImageView)(GLI_g_hVKDevice, &stView, NULL, &gs_a_hPointShadowCube[i]) != VK_SUCCESS )
+        {
+            gs_a_hPointShadowCube[i] = VK_NULL_HANDLE;
+            return 0;
+        }
+    }
+    for ( i = 0 ; i < GLI_C_lHwNbPointShadows * 6 ; i++ )
+    {
+        stView.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        stView.subresourceRange.baseArrayLayer = (uint32_t)i;
+        stView.subresourceRange.layerCount = 1;
+        if ( M_VK(CreateImageView)(GLI_g_hVKDevice, &stView, NULL, &gs_a_hPointShadowFace[i]) != VK_SUCCESS )
+        {
+            gs_a_hPointShadowFace[i] = VK_NULL_HANDLE;
+            return 0;
+        }
+    }
+    /* compared and filtered 2 x 2 (as GL's GL_LEQUAL compare with linear filtering) */
+    memset(&stSampler, 0, sizeof(stSampler));
+    stSampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    stSampler.magFilter = VK_FILTER_LINEAR;
+    stSampler.minFilter = VK_FILTER_LINEAR;
+    stSampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    stSampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    stSampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    stSampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    stSampler.compareEnable = VK_TRUE;
+    stSampler.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    if ( M_VK(CreateSampler)(GLI_g_hVKDevice, &stSampler, NULL, &gs_hPointShadowSampler) != VK_SUCCESS )
+    {
+        gs_hPointShadowSampler = VK_NULL_HANDLE;
+        return 0;
+    }
+    return 1;
+}
+
 /* the shadow map's image, sampler and depth-only pipeline; none (gs_hShadowMapPipeline
-   VK_NULL_HANDLE) when one cannot be made */
+   VK_NULL_HANDLE) when one cannot be made, nor when the moving lights' cubes cannot (their
+   bindings are in the same set) */
 static void fn_vCreateShadowMap(void)
 {
     VkPushConstantRange a_stPush[2];
@@ -924,13 +1062,14 @@ static void fn_vCreateShadowMap(void)
     stSampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     M_VK(CreateSampler)(GLI_g_hVKDevice, &stSampler, NULL, &gs_hShadowMapSampler);
 
-    /* the view (vertex), a cut-out's alpha (fragment, GLI_HwShadow.frag) */
+    /* the view (vertex), a cut-out's alpha (fragment, GLI_HwShadow.frag), a moving light's
+       world position, far and near radius (its cube's faces) */
     a_stPush[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
     a_stPush[0].offset = 0;
     a_stPush[0].size = 16 * sizeof(float);
     a_stPush[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     a_stPush[1].offset = 16 * sizeof(float);
-    a_stPush[1].size = sizeof(float);
+    a_stPush[1].size = 9 * sizeof(float);
     a_hSetLayout[0] = gs_hSetLayout;
     a_hSetLayout[1] = gs_hHwSetLayout;
     memset(&stLayout, 0, sizeof(stLayout));
@@ -1028,11 +1167,58 @@ static void fn_vCreateShadowMap(void)
     {
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: the shadow map's pipeline failed: no shadow map");
         gs_hShadowMapPipeline = VK_NULL_HANDLE;
+        return;
+    }
+    /* the moving lights' cube faces: the same states but their shaders and size, no bias (the
+       depth is the distance, written by the fragment shader) */
+    a_stStage[0].module = gs_hPointShadowShader;
+    a_stStage[1].module = gs_hPointShadowFragmentShader;
+    stViewport.width = (float)C_lPointShadowSize;
+    stViewport.height = (float)C_lPointShadowSize;
+    stScissor.extent.width = (uint32_t)C_lPointShadowSize;
+    stScissor.extent.height = (uint32_t)C_lPointShadowSize;
+    stRaster.depthBiasEnable = VK_FALSE;
+    if ( !fn_bCreatePointShadowMap()
+         || M_VK(CreateGraphicsPipelines)(GLI_g_hVKDevice, VK_NULL_HANDLE, 1, &stInfo, NULL, &gs_hPointShadowPipeline) != VK_SUCCESS )
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: the moving lights' shadow cubes failed: no shadow map");
+        gs_hPointShadowPipeline = VK_NULL_HANDLE;
+        fn_vDestroyShadowMap();
     }
 }
 
 static void fn_vDestroyShadowMap(void)
 {
+    long i;
+
+    if ( gs_hPointShadowPipeline != VK_NULL_HANDLE )
+        M_VK(DestroyPipeline)(GLI_g_hVKDevice, gs_hPointShadowPipeline, NULL);
+    if ( gs_hPointShadowSampler != VK_NULL_HANDLE )
+        M_VK(DestroySampler)(GLI_g_hVKDevice, gs_hPointShadowSampler, NULL);
+    for ( i = 0 ; i < GLI_C_lHwNbPointShadows * 6 ; i++ )
+    {
+        if ( i < GLI_C_lHwNbPointShadows && gs_a_hPointShadowCube[i] != VK_NULL_HANDLE )
+            M_VK(DestroyImageView)(GLI_g_hVKDevice, gs_a_hPointShadowCube[i], NULL);
+        if ( gs_a_hPointShadowFace[i] != VK_NULL_HANDLE )
+            M_VK(DestroyImageView)(GLI_g_hVKDevice, gs_a_hPointShadowFace[i], NULL);
+    }
+    if ( gs_hPointShadowMap != VK_NULL_HANDLE )
+        M_VK(DestroyImage)(GLI_g_hVKDevice, gs_hPointShadowMap, NULL);
+    if ( gs_hPointShadowMemory != VK_NULL_HANDLE )
+        M_VK(FreeMemory)(GLI_g_hVKDevice, gs_hPointShadowMemory, NULL);
+    if ( gs_hPointShadowShader != VK_NULL_HANDLE )
+        M_VK(DestroyShaderModule)(GLI_g_hVKDevice, gs_hPointShadowShader, NULL);
+    if ( gs_hPointShadowFragmentShader != VK_NULL_HANDLE )
+        M_VK(DestroyShaderModule)(GLI_g_hVKDevice, gs_hPointShadowFragmentShader, NULL);
+    memset(gs_a_hPointShadowCube, 0, sizeof(gs_a_hPointShadowCube));
+    memset(gs_a_hPointShadowFace, 0, sizeof(gs_a_hPointShadowFace));
+    gs_hPointShadowPipeline = VK_NULL_HANDLE;
+    gs_hPointShadowSampler = VK_NULL_HANDLE;
+    gs_hPointShadowMap = VK_NULL_HANDLE;
+    gs_hPointShadowMemory = VK_NULL_HANDLE;
+    gs_hPointShadowShader = gs_hPointShadowFragmentShader = VK_NULL_HANDLE;
+    gs_bPointShadowLaidOut = 0;
+    gs_lNbPointCasters = 0;
     if ( gs_hShadowMapPipeline != VK_NULL_HANDLE )
         M_VK(DestroyPipeline)(GLI_g_hVKDevice, gs_hShadowMapPipeline, NULL);
     if ( gs_hShadowMapLayout != VK_NULL_HANDLE )
@@ -1090,11 +1276,11 @@ static void fn_vCreateHwData(void)
     stPool.poolSizeCount = (gs_hHwShadowFragmentShader != VK_NULL_HANDLE) ? 3 : 2;
     if ( gs_hShadowMapShader != VK_NULL_HANDLE )
     {
-        /* the shadow map and its view */
+        /* the shadow map and its view, the moving lights' cubes and their lights */
         a_stPoolSize[stPool.poolSizeCount].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        a_stPoolSize[stPool.poolSizeCount].descriptorCount = C_lNbFrames;
+        a_stPoolSize[stPool.poolSizeCount].descriptorCount = (1 + GLI_C_lHwNbPointShadows) * C_lNbFrames;
         a_stPoolSize[stPool.poolSizeCount + 1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        a_stPoolSize[stPool.poolSizeCount + 1].descriptorCount = C_lNbFrames;
+        a_stPoolSize[stPool.poolSizeCount + 1].descriptorCount = 2 * C_lNbFrames;
         stPool.poolSizeCount += 2;
     }
     stPool.pPoolSizes = a_stPoolSize;
@@ -1145,6 +1331,7 @@ static void fn_vCreateHwData(void)
         {
             VkDescriptorImageInfo stImage;
             VkDescriptorBufferInfo stView;
+            long lCube;
 
             stImage.sampler = gs_hShadowMapSampler;
             stImage.imageView = gs_hShadowMapView;
@@ -1162,6 +1349,24 @@ static void fn_vCreateHwData(void)
             stWrite.pBufferInfo = &stView;
             stWrite.pImageInfo = NULL;
             M_VK(UpdateDescriptorSets)(GLI_g_hVKDevice, 1, &stWrite, 0, NULL);
+            /* the moving lights' cubes (bindings 5, 6) and their lights (7) */
+            for ( lCube = 0 ; lCube < GLI_C_lHwNbPointShadows ; lCube++ )
+            {
+                stImage.sampler = gs_hPointShadowSampler;
+                stImage.imageView = gs_a_hPointShadowCube[lCube];
+                stWrite.dstBinding = (uint32_t)(5 + lCube);
+                stWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                stWrite.pBufferInfo = NULL;
+                stWrite.pImageInfo = &stImage;
+                M_VK(UpdateDescriptorSets)(GLI_g_hVKDevice, 1, &stWrite, 0, NULL);
+            }
+            stView.offset = C_ulHwPointShadowOffset;
+            stView.range = GLI_C_lHwNbPointShadows * 4 * sizeof(float);
+            stWrite.dstBinding = 7;
+            stWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            stWrite.pBufferInfo = &stView;
+            stWrite.pImageInfo = NULL;
+            M_VK(UpdateDescriptorSets)(GLI_g_hVKDevice, 1, &stWrite, 0, NULL);
         }
         ((uint32_t *)p_vData)[10] = gs_bHitCheck ? 1u : 0u;
         p_stFrame->p_ucHwData = (unsigned char *)p_vData;
@@ -1171,7 +1376,7 @@ static void fn_vCreateHwData(void)
 long __cdecl GLI_fn_bInitRenderer(void)
 {
     VkDescriptorSetLayoutBinding stBinding;
-    VkDescriptorSetLayoutBinding a_stHwBinding[5];
+    VkDescriptorSetLayoutBinding a_stHwBinding[8];
     VkDescriptorSetLayoutCreateInfo stSetLayout;
     VkDescriptorSetLayout a_hSetLayout[2];
     VkDescriptorPoolSize stPoolSize;
@@ -1265,9 +1470,12 @@ long __cdecl GLI_fn_bInitRenderer(void)
     gs_hTLMapFragmentShader = fn_hCreateShader(gs_a_ulTLMapFragmentShader, sizeof(gs_a_ulTLMapFragmentShader));
     gs_hHwMapFragmentShader = fn_hCreateShader(gs_a_ulHwMapFragmentShader, sizeof(gs_a_ulHwMapFragmentShader));
     gs_hShadowMapFragmentShader = fn_hCreateShader(gs_a_ulShadowMapFragmentShader, sizeof(gs_a_ulShadowMapFragmentShader));
+    gs_hPointShadowShader = fn_hCreateShader(gs_a_ulPointShadowShader, sizeof(gs_a_ulPointShadowShader));
+    gs_hPointShadowFragmentShader = fn_hCreateShader(gs_a_ulPointShadowFragmentShader, sizeof(gs_a_ulPointShadowFragmentShader));
     if ( gs_hShadowMapShader == VK_NULL_HANDLE || gs_hHwMapVertexShader == VK_NULL_HANDLE
          || gs_hHwPixelMapVertexShader == VK_NULL_HANDLE || gs_hTLMapFragmentShader == VK_NULL_HANDLE
-         || gs_hHwMapFragmentShader == VK_NULL_HANDLE || gs_hShadowMapFragmentShader == VK_NULL_HANDLE )
+         || gs_hHwMapFragmentShader == VK_NULL_HANDLE || gs_hShadowMapFragmentShader == VK_NULL_HANDLE
+         || gs_hPointShadowShader == VK_NULL_HANDLE || gs_hPointShadowFragmentShader == VK_NULL_HANDLE )
     {
         SDL_Log("GliVK: the shadow map's shaders failed: no shadow map");
         fn_vDestroyShadowMap();
@@ -1323,7 +1531,14 @@ long __cdecl GLI_fn_bInitRenderer(void)
         a_stHwBinding[stSetLayout.bindingCount + 1] = a_stHwBinding[0];
         a_stHwBinding[stSetLayout.bindingCount + 1].binding = 4;
         a_stHwBinding[stSetLayout.bindingCount + 1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        stSetLayout.bindingCount += 2;
+        /* the moving lights' cubes and their lights (the same data, written at the submission) */
+        a_stHwBinding[stSetLayout.bindingCount + 2] = a_stHwBinding[stSetLayout.bindingCount];
+        a_stHwBinding[stSetLayout.bindingCount + 2].binding = 5;
+        a_stHwBinding[stSetLayout.bindingCount + 3] = a_stHwBinding[stSetLayout.bindingCount];
+        a_stHwBinding[stSetLayout.bindingCount + 3].binding = 6;
+        a_stHwBinding[stSetLayout.bindingCount + 4] = a_stHwBinding[stSetLayout.bindingCount + 1];
+        a_stHwBinding[stSetLayout.bindingCount + 4].binding = 7;
+        stSetLayout.bindingCount += 5;
     }
     stSetLayout.pBindings = a_stHwBinding;
     M_VK(CreateDescriptorSetLayout)(GLI_g_hVKDevice, &stSetLayout, NULL, &gs_hHwSetLayout);
@@ -1621,8 +1836,168 @@ static void fn_vEndRendering(void)
     }
 }
 
-/* the shadow map's commands of the submission ended and put in its list, before the
-   frame's; the view the elements' shaders read written (the map drawn or not) */
+static void fn_vElementBuffers(VkBuffer hBuffer, VkDeviceSize ulVertexOffset, VkBuffer hEndBuffer,
+                               VkDeviceSize ulEndVertexOffset, VkBuffer *a_hBuffer, VkDeviceSize *a_ulOffset);
+
+/* the submission's shadow commands begun, once */
+static void fn_vOpenShadowCommands(GLI_tdstVKFrame *p_stFrame)
+{
+    VkCommandBufferBeginInfo stBegin;
+
+    if ( gs_bShadowCommandsOpen )
+    {
+        return;
+    }
+    M_VK(ResetCommandBuffer)(p_stFrame->hShadowCommands, 0);
+    memset(&stBegin, 0, sizeof(stBegin));
+    stBegin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    stBegin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    M_VK(BeginCommandBuffer)(p_stFrame->hShadowCommands, &stBegin);
+    gs_bShadowCommandsOpen = 1;
+}
+
+/* a caster's texture and alpha reference: a cut-out (alpha test, colour key, a texture with
+   alpha) casts the texels the element shader keeps; anything else every texel (below 0) */
+static VkDescriptorSet fn_hCasterTexture(float *p_xAlphaRef)
+{
+    VkDescriptorSet hSet = gs_stWhite.a_hSet[0];
+
+    *p_xAlphaRef = -1.0f;
+    if ( gs_p_stTexture != NULL && gs_p_stTexture->bAlphaFormat
+         && (gs_a_ulRenderState[GLI_D3DRS_ALPHATESTENABLE] || gs_a_ulRenderState[GLI_D3DRS_COLORKEYENABLE]) )
+    {
+        long lAddress = ((gs_a_ulStageState[GLI_D3DTSS_ADDRESSU] == GLI_D3DTADDRESS_CLAMP) ? 2 : 0)
+                      | ((gs_a_ulStageState[GLI_D3DTSS_ADDRESSV] == GLI_D3DTADDRESS_CLAMP) ? 1 : 0);
+
+        hSet = GLI_fn_hGetTextureSet(gs_p_stTexture, lAddress);
+        *p_xAlphaRef = 0.5f / 255.0f;
+        if ( gs_a_ulRenderState[GLI_D3DRS_ALPHATESTENABLE]
+             && (float)(gs_a_ulRenderState[GLI_D3DRS_ALPHAREF] & 0xff) / 255.0f > *p_xAlphaRef )
+        {
+            *p_xAlphaRef = (float)(gs_a_ulRenderState[GLI_D3DRS_ALPHAREF] & 0xff) / 255.0f;
+        }
+    }
+    return hSet;
+}
+
+/* the moving lights' cubes of the submission: per light with a caster, each face cleared and
+   drawn from the casters that may show in it (as the OpenGL driver's); the lights the
+   elements' shader reads written (far 0: no cube). The image is made shader-readable once
+   before any cube is drawn (the shader reads none then, but its binding is there) */
+static void fn_vDrawPointShadows(GLI_tdstVKFrame *p_stFrame)
+{
+    float (*a_a4_xLight)[4] = (float (*)[4])(p_stFrame->p_ucHwData + C_ulHwPointShadowOffset);
+    VkCommandBuffer hCommands = p_stFrame->hShadowCommands;
+    long a_bCasts[GLI_C_lHwNbPointShadows];
+    long lLight, lFace, i, bAny = 0;
+
+    memset(a_a4_xLight, 0, GLI_C_lHwNbPointShadows * 4 * sizeof(float));
+    if ( gs_hPointShadowPipeline == VK_NULL_HANDLE )
+    {
+        return;
+    }
+    for ( lLight = 0 ; lLight < GLI_C_lHwNbPointShadows ; lLight++ )
+    {
+        a_bCasts[lLight] = 0;
+        for ( i = 0 ; i < gs_lNbPointCasters && !a_bCasts[lLight] ; i++ )
+        {
+            a_bCasts[lLight] = gs_a_stPointCaster[i].a_ucFaces[lLight] != 0;
+        }
+        bAny |= a_bCasts[lLight];
+    }
+    if ( !bAny )
+    {
+        if ( !gs_bPointShadowLaidOut )
+        {
+            fn_vOpenShadowCommands(p_stFrame);
+            fn_vImageBarrier(hCommands, gs_hPointShadowMap, VK_IMAGE_ASPECT_DEPTH_BIT,
+                             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                             VK_PIPELINE_STAGE_2_NONE, 0,
+                             VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            gs_bPointShadowLaidOut = 1;
+        }
+        gs_lNbPointCasters = 0;
+        return;
+    }
+    fn_vOpenShadowCommands(p_stFrame);
+    /* after the reads of the last cubes (the frames before, on the same queue) */
+    fn_vImageBarrier(hCommands, gs_hPointShadowMap, VK_IMAGE_ASPECT_DEPTH_BIT,
+                     VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                     VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    for ( lLight = 0 ; lLight < GLI_C_lHwNbPointShadows ; lLight++ )
+    {
+        float a5_xLight[5];
+
+        if ( !a_bCasts[lLight] )
+        {
+            continue;
+        }
+        memcpy(a5_xLight, gs_a_a4_xPointShadow[lLight], 4 * sizeof(float));
+        a5_xLight[4] = gs_a_xPointShadowNear[lLight];
+        for ( lFace = 0 ; lFace < 6 ; lFace++ )
+        {
+            VkRenderingAttachmentInfo stDepth;
+            VkRenderingInfo stInfo;
+            float a16_xFace[16];
+
+            memset(&stDepth, 0, sizeof(stDepth));
+            stDepth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            stDepth.imageView = gs_a_hPointShadowFace[6 * lLight + lFace];
+            stDepth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            stDepth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            stDepth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            stDepth.clearValue.depthStencil.depth = 1.0f;
+            memset(&stInfo, 0, sizeof(stInfo));
+            stInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+            stInfo.renderArea.extent.width = (uint32_t)C_lPointShadowSize;
+            stInfo.renderArea.extent.height = (uint32_t)C_lPointShadowSize;
+            stInfo.layerCount = 1;
+            stInfo.pDepthAttachment = &stDepth;
+            M_VK(CmdBeginRendering)(hCommands, &stInfo);
+            M_VK(CmdBindPipeline)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hPointShadowPipeline);
+            GLI_fn_vHwPointShadowFace(gs_a_a4_xPointShadow[lLight], lFace, a16_xFace);
+            M_VK(CmdPushConstants)(hCommands, gs_hShadowMapLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, 16 * sizeof(float), a16_xFace);
+            M_VK(CmdPushConstants)(hCommands, gs_hShadowMapLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 20 * sizeof(float),
+                                   sizeof(a5_xLight), a5_xLight);
+            for ( i = 0 ; i < gs_lNbPointCasters ; i++ )
+            {
+                const GLI_tdstVKPointCaster *p_stCaster = &gs_a_stPointCaster[i];
+                VkBuffer a_hBuffer[2];
+                VkDeviceSize a_ulOffset[2];
+
+                if ( (p_stCaster->a_ucFaces[lLight] & (1u << lFace)) == 0 )
+                {
+                    continue;
+                }
+                M_VK(CmdPushConstants)(hCommands, gs_hShadowMapLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 16 * sizeof(float),
+                                       sizeof(float), &p_stCaster->xAlphaRef);
+                M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hShadowMapLayout, 0, 1,
+                                            &p_stCaster->hSet, 0, NULL);
+                M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hShadowMapLayout, 1, 1,
+                                            &p_stFrame->hHwSet, 1, &p_stCaster->ulDataOffset);
+                fn_vElementBuffers(p_stCaster->hBuffer, p_stCaster->ulVertexOffset, p_stCaster->hEndBuffer,
+                                   p_stCaster->ulEndVertexOffset, a_hBuffer, a_ulOffset);
+                M_VK(CmdBindVertexBuffers)(hCommands, 0, 2, a_hBuffer, a_ulOffset);
+                M_VK(CmdBindIndexBuffer)(hCommands, p_stCaster->hBuffer, p_stCaster->ulIndexOffset, VK_INDEX_TYPE_UINT16);
+                M_VK(CmdDrawIndexed)(hCommands, p_stCaster->ulNbIndices, 1, 0, 0, 0);
+            }
+            M_VK(CmdEndRendering)(hCommands);
+        }
+        memcpy(a_a4_xLight[lLight], gs_a_a4_xPointShadow[lLight], 4 * sizeof(float));
+    }
+    fn_vImageBarrier(hCommands, gs_hPointShadowMap, VK_IMAGE_ASPECT_DEPTH_BIT,
+                     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    gs_bPointShadowLaidOut = 1;
+    gs_lNbPointCasters = 0;
+}
+
+/* the shadow commands of the submission ended and put in its list, before the frame's: the
+   actors' map, the moving lights' cubes; the views the elements' shaders read written (drawn
+   or not) */
 static void fn_vCloseShadowMap(GLI_tdstVKFrame *p_stFrame, VkCommandBufferSubmitInfo *a_stCommands, long *p_lNbCommands)
 {
     GLI_tdstVKShadowView *p_stView;
@@ -1632,30 +2007,53 @@ static void fn_vCloseShadowMap(GLI_tdstVKFrame *p_stFrame, VkCommandBufferSubmit
         return;
     }
     p_stView = (GLI_tdstVKShadowView *)(p_stFrame->p_ucHwData + C_ulHwCheckBytes);
-    if ( !gs_bShadowMapOpen )
+    if ( gs_bShadowMapOpen )
+    {
+        M_VK(CmdEndRendering)(p_stFrame->hShadowCommands);
+        fn_vImageBarrier(p_stFrame->hShadowCommands, gs_hShadowMap, VK_IMAGE_ASPECT_DEPTH_BIT,
+                         VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                         VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        gs_stShadowView.a4_lCount[0] = 1;
+        memcpy(p_stView, &gs_stShadowView, sizeof(gs_stShadowView));
+        gs_bShadowMapOpen = 0;
+        gs_bShadowMapLaidOut = 1;
+    }
+    else
     {
         p_stView->a4_lCount[0] = 0;
-        return;
     }
-    M_VK(CmdEndRendering)(p_stFrame->hShadowCommands);
-    fn_vImageBarrier(p_stFrame->hShadowCommands, gs_hShadowMap, VK_IMAGE_ASPECT_DEPTH_BIT,
-                     VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                     VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    M_VK(EndCommandBuffer)(p_stFrame->hShadowCommands);
-    memset(&a_stCommands[*p_lNbCommands], 0, sizeof(a_stCommands[*p_lNbCommands]));
-    a_stCommands[*p_lNbCommands].sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-    a_stCommands[*p_lNbCommands].commandBuffer = p_stFrame->hShadowCommands;
-    (*p_lNbCommands)++;
-    gs_stShadowView.a4_lCount[0] = 1;
-    memcpy(p_stView, &gs_stShadowView, sizeof(gs_stShadowView));
-    gs_bShadowMapOpen = 0;
-    gs_bShadowMapLaidOut = 1;
+    fn_vDrawPointShadows(p_stFrame);
+    if ( gs_bShadowCommandsOpen )
+    {
+        M_VK(EndCommandBuffer)(p_stFrame->hShadowCommands);
+        memset(&a_stCommands[*p_lNbCommands], 0, sizeof(a_stCommands[*p_lNbCommands]));
+        a_stCommands[*p_lNbCommands].sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
+        a_stCommands[*p_lNbCommands].commandBuffer = p_stFrame->hShadowCommands;
+        (*p_lNbCommands)++;
+        gs_bShadowCommandsOpen = 0;
+    }
 }
 
 void __cdecl GLI_fn_vSetShadowView(const float *a16_xShadow)
 {
     memcpy(gs_a16_xShadow, a16_xShadow, sizeof(gs_a16_xShadow));
+}
+
+/* the lights whose far radius is above the cube's near plane have a cube */
+void __cdecl GLI_fn_vSetPointShadows(const float *a_xLights, const float *a_xNear)
+{
+    long lLight;
+
+    memcpy(gs_a_a4_xPointShadow, a_xLights, sizeof(gs_a_a4_xPointShadow));
+    memcpy(gs_a_xPointShadowNear, a_xNear, sizeof(gs_a_xPointShadowNear));
+    for ( lLight = 0 ; lLight < GLI_C_lHwNbPointShadows ; lLight++ )
+    {
+        if ( !(gs_a_a4_xPointShadow[lLight][3] > GLI_C_xHwPointShadowNear) )
+        {
+            gs_a_a4_xPointShadow[lLight][3] = 0.0f;
+        }
+    }
 }
 
 /* an element's vertex bindings: its own, then a morph's end element's (VK_NULL_HANDLE: its own
@@ -1688,18 +2086,13 @@ void __cdecl GLI_fn_vDrawHwCaster(VkBuffer hBuffer, VkDeviceSize ulVertexOffset,
     if ( !gs_bShadowMapOpen )
     {
         /* the submission's first caster: the map cleared, the view's centre on whole texels */
-        VkCommandBufferBeginInfo stBegin;
         VkRenderingAttachmentInfo stDepth;
         VkRenderingInfo stInfo;
 
         memcpy(gs_stShadowView.a16_xShadow, gs_a16_xShadow, sizeof(gs_a16_xShadow));
         GLI_fn_vHwSnapShadowView(gs_stShadowView.a16_xShadow);
         gs_stShadowView.a4_lCount[1] = 0;
-        M_VK(ResetCommandBuffer)(hCommands, 0);
-        memset(&stBegin, 0, sizeof(stBegin));
-        stBegin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        stBegin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        M_VK(BeginCommandBuffer)(hCommands, &stBegin);
+        fn_vOpenShadowCommands(p_stFrame);
         /* after the reads of the last map (the frames before, on the same queue) */
         fn_vImageBarrier(hCommands, gs_hShadowMap, VK_IMAGE_ASPECT_DEPTH_BIT,
                          VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
@@ -1725,24 +2118,7 @@ void __cdecl GLI_fn_vDrawHwCaster(VkBuffer hBuffer, VkDeviceSize ulVertexOffset,
                                gs_stShadowView.a16_xShadow);
         gs_bShadowMapOpen = 1;
     }
-    /* a cut-out (alpha test, colour key, a texture with alpha) casts the texels the element
-       shader keeps; anything else every texel */
-    xAlphaRef = -1.0f;
-    hSet = gs_stWhite.a_hSet[0];
-    if ( gs_p_stTexture != NULL && gs_p_stTexture->bAlphaFormat
-         && (gs_a_ulRenderState[GLI_D3DRS_ALPHATESTENABLE] || gs_a_ulRenderState[GLI_D3DRS_COLORKEYENABLE]) )
-    {
-        long lAddress = ((gs_a_ulStageState[GLI_D3DTSS_ADDRESSU] == GLI_D3DTADDRESS_CLAMP) ? 2 : 0)
-                      | ((gs_a_ulStageState[GLI_D3DTSS_ADDRESSV] == GLI_D3DTADDRESS_CLAMP) ? 1 : 0);
-
-        hSet = GLI_fn_hGetTextureSet(gs_p_stTexture, lAddress);
-        xAlphaRef = 0.5f / 255.0f;
-        if ( gs_a_ulRenderState[GLI_D3DRS_ALPHATESTENABLE]
-             && (float)(gs_a_ulRenderState[GLI_D3DRS_ALPHAREF] & 0xff) / 255.0f > xAlphaRef )
-        {
-            xAlphaRef = (float)(gs_a_ulRenderState[GLI_D3DRS_ALPHAREF] & 0xff) / 255.0f;
-        }
-    }
+    hSet = fn_hCasterTexture(&xAlphaRef);
     M_VK(CmdPushConstants)(hCommands, gs_hShadowMapLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 16 * sizeof(float),
                            sizeof(float), &xAlphaRef);
     M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hShadowMapLayout, 0, 1, &hSet, 0, NULL);
@@ -1754,6 +2130,48 @@ void __cdecl GLI_fn_vDrawHwCaster(VkBuffer hBuffer, VkDeviceSize ulVertexOffset,
     M_VK(CmdDrawIndexed)(hCommands, ulNbIndices, 1, 0, 0, 0);
     gs_stShadowView.a4_lCount[1] = (int32_t)GLI_fn_lHwAddShadowRect(gs_stShadowView.a_a4_xRect, gs_stShadowView.a4_lCount[1],
                                                                     a16_xObject, a4_xSphere, gs_stShadowView.a16_xShadow);
+}
+
+/* a drawn element near a moving light kept for its cube (fn_vDrawPointShadows), with the
+   faces its bounding sphere may show in; where the shadows are not ray traced and the lighting
+   is per pixel (the cubes are read per pixel) */
+void __cdecl GLI_fn_vDrawHwPointCaster(VkBuffer hBuffer, VkDeviceSize ulVertexOffset, VkDeviceSize ulIndexOffset,
+                                       VkBuffer hEndBuffer, VkDeviceSize ulEndVertexOffset,
+                                       uint32_t ulNbIndices, uint32_t ulDataOffset, const float *a16_xObject,
+                                       const float *a4_xSphere)
+{
+    GLI_tdstVKPointCaster *p_stCaster;
+    unsigned long a_ulFaces[GLI_C_lHwNbPointShadows];
+    long lLight, bAny = 0;
+
+    if ( gs_hPointShadowPipeline == VK_NULL_HANDLE || gs_bShadows || !gs_bPixelLighting || !gs_bFrameOpen
+         || gs_lNbPointCasters >= C_lNbPointCasters )
+    {
+        return;
+    }
+    for ( lLight = 0 ; lLight < GLI_C_lHwNbPointShadows ; lLight++ )
+    {
+        a_ulFaces[lLight] = gs_a_a4_xPointShadow[lLight][3] > 0.0f
+                            ? GLI_fn_ulHwSphereLightFaces(a16_xObject, a4_xSphere, gs_a_a4_xPointShadow[lLight]) : 0;
+        bAny |= a_ulFaces[lLight] != 0;
+    }
+    if ( !bAny )
+    {
+        return;
+    }
+    p_stCaster = &gs_a_stPointCaster[gs_lNbPointCasters++];
+    p_stCaster->hBuffer = hBuffer;
+    p_stCaster->hEndBuffer = hEndBuffer;
+    p_stCaster->ulVertexOffset = ulVertexOffset;
+    p_stCaster->ulIndexOffset = ulIndexOffset;
+    p_stCaster->ulEndVertexOffset = ulEndVertexOffset;
+    p_stCaster->ulNbIndices = ulNbIndices;
+    p_stCaster->ulDataOffset = ulDataOffset;
+    p_stCaster->hSet = fn_hCasterTexture(&p_stCaster->xAlphaRef);
+    for ( lLight = 0 ; lLight < GLI_C_lHwNbPointShadows ; lLight++ )
+    {
+        p_stCaster->a_ucFaces[lLight] = (unsigned char)a_ulFaces[lLight];
+    }
 }
 
 /* the frame's command buffer sent: waits for the acquired image on its first submission,
@@ -1899,6 +2317,8 @@ static void fn_vBeginCommands(void)
     gs_bShadows = 0;
     gs_lHwRays = 0;
     gs_bShadowMapOpen = 0;
+    gs_bShadowCommandsOpen = 0;
+    gs_lNbPointCasters = 0;
 #if defined(WIDE_POINTERS)
     if ( gs_hHwShadowFragmentShader != VK_NULL_HANDLE && gs_a_stFrame[gs_lFrame].hHwSet != VK_NULL_HANDLE )
     {

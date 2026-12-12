@@ -9,7 +9,7 @@ through regular merges of [rayman2-pc-decomp](https://github.com/Torisutan/rayma
   splashes, the fairy and shots (Rayman's own too) light the walls, floors and characters near
   them, each lum in its own colour (yellow, red, blue, green, purple); with per-pixel lighting
   each casts a soft local glow; with shadows on they cast shadows too (Vulkan with ray
-  tracing; OpenGL with per-pixel lighting: the two nearest the camera).
+  tracing; otherwise, with per-pixel lighting, the two nearest the camera, OpenGL and Vulkan).
   Hardware renderers (OpenGL, Vulkan).
 - **Anisotropic texture filtering** for the Vulkan renderer: ubi.ini `Anisotropy=2`, `4`, `8` or
   `16` keeps textures seen at a slant sharp (default 1, the original's filter).

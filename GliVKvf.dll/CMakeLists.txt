@@ -69,13 +69,16 @@ add_custom_command(OUTPUT ${szSpv}
   VERBATIM)
 list(APPEND R2_VK_SPV ${szSpv})
 # the drawn actors' shadow map, where the shadows are not ray traced: its depth-only vertex
-# shader, and the elements' shaders that read it (GLI_HW_SHADOW_MAP, GLI_HwShadow.glsl)
+# shader, and the elements' shaders that read it (GLI_HW_SHADOW_MAP, GLI_HwShadow.glsl); the
+# moving lights' cubes: their pass (GLI_HW_POINT_MAP), read per pixel (GLI_HW_POINT_SHADOW)
 foreach(szMap "GLI_HwShadow.vert|GLI_HwShadow.vert|"
               "GLI_HwElementMap.vert|GLI_HwElement.vert|-DGLI_HW_SHADOW_MAP"
               "GLI_HwElementPixelMap.vert|GLI_HwElement.vert|-DGLI_HW_PIXEL;-DGLI_HW_SHADOW_MAP"
               "GLI_TLVertexMap.frag|GLI_TLVertex.frag|-DGLI_HW_SHADOW_MAP"
-              "GLI_HwElementMap.frag|GLI_HwElement.frag|-DGLI_HW_SHADOW_MAP"
-              "GLI_HwShadow.frag|GLI_HwShadow.frag|")
+              "GLI_HwElementMap.frag|GLI_HwElement.frag|-DGLI_HW_SHADOW_MAP;-DGLI_HW_POINT_SHADOW"
+              "GLI_HwShadow.frag|GLI_HwShadow.frag|"
+              "GLI_HwShadowPoint.vert|GLI_HwShadow.vert|-DGLI_HW_POINT_MAP"
+              "GLI_HwShadowPoint.frag|GLI_HwShadow.frag|-DGLI_HW_POINT_MAP")
   string(REPLACE "|" ";" lMap "${szMap}")
   list(GET lMap 0 szOut)
   list(GET lMap 1 szShader)
@@ -97,7 +100,7 @@ endforeach()
 set(R2_VK_SHADER_H ${R2_VK_GEN}/GLI_Shaders.h)
 add_custom_command(OUTPUT ${R2_VK_SHADER_H}
   COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_VK_SHADER_H}"
-          "-DNAMES=gs_a_ulTLVertexShader$<SEMICOLON>gs_a_ulTLFragmentShader$<SEMICOLON>gs_a_ulHwElementShader$<SEMICOLON>gs_a_ulToneMapVertexShader$<SEMICOLON>gs_a_ulToneMapFragmentShader$<SEMICOLON>gs_a_ulHwFragmentShader$<SEMICOLON>gs_a_ulHwElementCheckShader$<SEMICOLON>gs_a_ulHwElementPixelShader$<SEMICOLON>gs_a_ulHwShadowFragmentShader$<SEMICOLON>gs_a_ulShadowMapShader$<SEMICOLON>gs_a_ulHwElementMapShader$<SEMICOLON>gs_a_ulHwElementPixelMapShader$<SEMICOLON>gs_a_ulTLMapFragmentShader$<SEMICOLON>gs_a_ulHwMapFragmentShader$<SEMICOLON>gs_a_ulShadowMapFragmentShader"
+          "-DNAMES=gs_a_ulTLVertexShader$<SEMICOLON>gs_a_ulTLFragmentShader$<SEMICOLON>gs_a_ulHwElementShader$<SEMICOLON>gs_a_ulToneMapVertexShader$<SEMICOLON>gs_a_ulToneMapFragmentShader$<SEMICOLON>gs_a_ulHwFragmentShader$<SEMICOLON>gs_a_ulHwElementCheckShader$<SEMICOLON>gs_a_ulHwElementPixelShader$<SEMICOLON>gs_a_ulHwShadowFragmentShader$<SEMICOLON>gs_a_ulShadowMapShader$<SEMICOLON>gs_a_ulHwElementMapShader$<SEMICOLON>gs_a_ulHwElementPixelMapShader$<SEMICOLON>gs_a_ulTLMapFragmentShader$<SEMICOLON>gs_a_ulHwMapFragmentShader$<SEMICOLON>gs_a_ulShadowMapFragmentShader$<SEMICOLON>gs_a_ulPointShadowShader$<SEMICOLON>gs_a_ulPointShadowFragmentShader"
           "-DFILES=$<JOIN:${R2_VK_SPV},$<SEMICOLON>>"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed_spv.cmake
   DEPENDS ${R2_VK_SPV} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed_spv.cmake

@@ -233,12 +233,23 @@ bool GLI_fn_bLightFactor(GLI_tdstHwLightData stData, vec3 stPosition, vec3 stNor
 }
 
 #ifdef GLI_HW_POINT_SHADOW
-/* the moving lights' own shadow maps (the OpenGL driver's, per pixel): the distance to the
-   light over its far radius, nearest of what it lights, in a cube about it; u_PointShadow
-   world position and far radius (0: no map) */
+/* the moving lights' own shadow maps (per pixel, where the shadows are not ray traced): the
+   distance to the light over its far radius, nearest of what it lights, in a cube about it;
+   u_PointShadow world position and far radius (0: no map) */
+#if defined(GLI_GL)
 uniform samplerCubeShadow u_PointShadowMap0;
 uniform samplerCubeShadow u_PointShadowMap1;
 uniform vec4 u_PointShadow[2];
+#else
+/* the cubes, and the lights in the frame's per-draw data, written at the submission (vk_draw.c) */
+layout(set = 1, binding = 5) uniform samplerCubeShadow u_PointShadowMap0;
+layout(set = 1, binding = 6) uniform samplerCubeShadow u_PointShadowMap1;
+layout(set = 1, binding = 7, std430) readonly buffer GLI_tdstHwPointShadow
+{
+    vec4 a_vLight[2];
+} g_stPointShadow;
+#define u_PointShadow g_stPointShadow.a_vLight
+#endif /* GLI_GL */
 const float C_xPointShadowBias = 0.04;      /* world units, and as much again per 100 of distance */
 
 /* the share of a moving light that reaches the point (object space position and normal) */
