@@ -11,6 +11,12 @@
   the viewport's list beside the sector's dynamic lights, so the scenery and the characters
   near them are lit by the engine's light pipeline, as by any other light of the list. The
   family's colour and range come from a table (gs_a_stLuminousFamily).
+
+  The lums of one family come in kinds (yellow, red, blue, green, purple, ...) that its
+  scripts tell apart by the state, which the levels number differently; what tells them apart
+  on screen is the texture drawn, named by its colour (gra01j: jaune, gra01r: rouge, ...). After
+  a luminous actor's send the texture it drew last gives its light's colour (gs_a_stTextureColour,
+  the textures' average colours, measured), kept per actor for the frames after.
  =======================================================================================
  */
 #if defined(RAYMAN2_ADVANCED_SETTINGS)
@@ -30,6 +36,9 @@
 #include "SCT/Sector.h"
 #include "SCT/SectExt.h"
 #include "HIE/HIE_types.h"
+#include "GLI/GLI_types.h"
+#include "GLI/GLI_BigGlobals.h"
+#include "GLI/GLI_globals.h"
 
 extern tdstObjectType g_stObjectTypes;
 extern int g_lActiveLightCount;
@@ -54,9 +63,49 @@ static const SECT_tdstLuminousFamily gs_a_stLuminousFamily[] =
 	{ "flaque_plouf_lave",	1.00f, 0.40f, 0.10f,	1.0f, 6.0f },
 	{ "ly",					0.60f, 0.80f, 1.00f,	1.0f, 8.0f },
 	{ "megashoot",			0.60f, 0.80f, 1.00f,	0.5f, 4.0f },
-	{ "gen_shoot_zde",		0.60f, 0.80f, 1.00f,	0.5f, 4.0f }
+	{ "gen_shoot_zde",		0.60f, 0.80f, 1.00f,	0.5f, 4.0f },
+	{ "projectiles",		0.86f, 1.00f, 1.00f,	1.0f, 8.0f }	/* Rayman's shot */
 };
 #define C_lNbLuminousFamilies	((long)(sizeof(gs_a_stLuminousFamily) / sizeof(gs_a_stLuminousFamily[0])))
+
+/* a drawn texture's light colour: the part of its file name that names it, and its average
+   colour (alpha-weighted, scaled to a brightest channel of 1), measured on the levels' textures */
+typedef struct SECT_tdstTextureColour_
+{
+	char		*szPart;
+	MTH_tdxReal	xR, xG, xB;
+} SECT_tdstTextureColour;
+
+static const SECT_tdstTextureColour gs_a_stTextureColour[] =
+{
+	{ "j_my_ad",			1.00f, 0.89f, 0.33f },	/* gra01j .. gra03j: yellow lums */
+	{ "r_my_ad",			1.00f, 0.33f, 0.33f },	/* red */
+	{ "b_my_ad",			0.40f, 0.84f, 1.00f },	/* blue */
+	{ "v_my_ad",			0.40f, 1.00f, 0.62f },	/* green */
+	{ "_lum_my_ad",			0.97f, 0.64f, 1.00f },	/* purple */
+	{ "_lumbl_my_ad",		0.97f, 0.64f, 1.00f },
+	{ "lums_anneau",		0.93f, 0.51f, 1.00f },	/* the purple ring */
+	{ "lums_corps_rouge",	1.00f, 0.00f, 0.00f },
+	{ "lums_corps_bleu",	0.00f, 0.41f, 1.00f },
+	{ "lums_corps_mauve",	1.00f, 0.27f, 0.91f },
+	{ "lums_corps_orange",	1.00f, 0.56f, 0.00f },
+	{ "lums_corpsvert",		0.57f, 1.00f, 0.02f },
+	{ "lums_corps_blanc",	0.34f, 0.88f, 1.00f },
+	{ "lums_corps_ad",		1.00f, 0.53f, 0.00f },
+	{ "flamp_",				1.00f, 0.42f, 0.12f },	/* flames */
+	{ "shoot_white",		0.86f, 1.00f, 1.00f }	/* Rayman's shot */
+};
+#define C_lNbTextureColours		((long)(sizeof(gs_a_stTextureColour) / sizeof(gs_a_stTextureColour[0])))
+
+/* per actor drawn, the colour its texture gave: its entry in gs_a_stTextureColour + 1 */
+#define C_lNbActorColours		1024
+typedef struct SECT_tdstActorColour_
+{
+	HIE_tdstSuperObject	*hActor;
+	unsigned char		ucColour;
+} SECT_tdstActorColour;
+static SECT_tdstActorColour gs_a_stActorColour[C_lNbActorColours];
+#define M_lActorColourSlot(hActor)	((long)(((unsigned long)(hActor) >> 4) & (C_lNbActorColours - 1)))
 
 /* per family type of the level: its entry in the table + 1, 0 none; made again at a level */
 static unsigned char gs_a_ucFamilyEntry[C_lMaxFamilies];
@@ -75,6 +124,7 @@ static void SECT_fn_vFindLuminousFamilies(void)
 	long							lEntry;
 
 	memset(gs_a_ucFamilyEntry, 0, sizeof(gs_a_ucFamilyEntry));
+	memset(gs_a_stActorColour, 0, sizeof(gs_a_stActorColour));
 	gs_ulNbFamilies = LST2_M_DynamicGetNumberOfElements(&g_stObjectTypes.hFamilyType);
 	for (hType = LST2_M_DynamicGetFirstElement(&g_stObjectTypes.hFamilyType);
 	     hType != NULL && ulType < C_lMaxFamilies;
@@ -89,14 +139,28 @@ static void SECT_fn_vFindLuminousFamilies(void)
 	strncpy(gs_szFamiliesLevel, g_stEngineStructure.szLevelName, sizeof(gs_szFamiliesLevel) - 1);
 }
 
+/* the actor's entry in gs_a_stLuminousFamily + 1, 0 when its family gives no light */
+static long SECT_fn_lLuminousEntry(HIE_tdstSuperObject *_hActor)
+{
+	tdstEngineObject	*p_stObject = (tdstEngineObject *)HIE_fn_hGetSuperObjectObject(_hActor);
+	long				lFamily;
+
+	if (p_stObject == NULL || p_stObject->h_StandardGame == NULL)
+		return 0;
+	lFamily = (long)M_ObjectGetFamilyType(p_stObject);
+	if (lFamily < 0 || lFamily >= C_lMaxFamilies)
+		return 0;
+	return (long)gs_a_ucFamilyEntry[lFamily];
+}
+
 /* one sector's drawn luminous actors into the nearest lights */
 static long SECT_fn_lFindMovingLights(SECT_tdxHandleOfSectorObject _hSectorObject, MTH3D_tdstVector *_p_stCamera,
                                       long _lNbLights)
 {
 	SECT_tdxHandleOfElementLstCharacter	hCharacter;
 	HIE_tdstSuperObject					*hCharacterSO;
-	tdstEngineObject					*p_stObject;
 	const SECT_tdstLuminousFamily		*p_stFamily;
+	const SECT_tdstActorColour			*p_stColour;
 	MTH3D_tdstVector					*p_stPlace, stDiff;
 	MTH_tdxReal							xDistance;
 	ACP_tdxIndex						xI;
@@ -108,13 +172,10 @@ static long SECT_fn_lFindMovingLights(SECT_tdxHandleOfSectorObject _hSectorObjec
 		hCharacterSO = hCharacter->hPointerOfCharacter;
 		if (hCharacterSO == NULL || !(HIE_fn_lGetSuperObjectDrawMask(hCharacterSO) & GLI_C_lDrawNothing))
 			continue;
-		p_stObject = (tdstEngineObject *)HIE_fn_hGetSuperObjectObject(hCharacterSO);
-		if (p_stObject == NULL || p_stObject->h_StandardGame == NULL)
+		lFamily = SECT_fn_lLuminousEntry(hCharacterSO);
+		if (lFamily == 0)
 			continue;
-		lFamily = (long)M_ObjectGetFamilyType(p_stObject);
-		if (lFamily < 0 || lFamily >= C_lMaxFamilies || gs_a_ucFamilyEntry[lFamily] == 0)
-			continue;
-		p_stFamily = &gs_a_stLuminousFamily[gs_a_ucFamilyEntry[lFamily] - 1];
+		p_stFamily = &gs_a_stLuminousFamily[lFamily - 1];
 		p_stPlace = &HIE_fn_hGetSuperObjectGlobalMatrix(hCharacterSO)->stTranslationVector;
 		MTH3D_M_vSubVector(&stDiff, p_stPlace, _p_stCamera);
 		xDistance = MTH3D_M_xSqrVector(&stDiff);
@@ -136,9 +197,19 @@ static long SECT_fn_lFindMovingLights(SECT_tdxHandleOfSectorObject _hSectorObjec
 		p_stLight->lTypeOfLight = GLI_C_lSphericalLight;
 		p_stLight->xNear = p_stFamily->xNear;
 		p_stLight->xFar = p_stFamily->xFar;
-		p_stLight->stColor.xR = p_stFamily->xR;
-		p_stLight->stColor.xG = p_stFamily->xG;
-		p_stLight->stColor.xB = p_stFamily->xB;
+		p_stColour = &gs_a_stActorColour[M_lActorColourSlot(hCharacterSO)];
+		if (p_stColour->hActor == hCharacterSO && p_stColour->ucColour != 0)
+		{
+			p_stLight->stColor.xR = gs_a_stTextureColour[p_stColour->ucColour - 1].xR;
+			p_stLight->stColor.xG = gs_a_stTextureColour[p_stColour->ucColour - 1].xG;
+			p_stLight->stColor.xB = gs_a_stTextureColour[p_stColour->ucColour - 1].xB;
+		}
+		else
+		{
+			p_stLight->stColor.xR = p_stFamily->xR;
+			p_stLight->stColor.xG = p_stFamily->xG;
+			p_stLight->stColor.xB = p_stFamily->xB;
+		}
 		p_stLight->stColor.xA = MTH_C_ONE;
 		POS_fn_vSetIdentityMatrix(&p_stLight->stMatrix);
 		POS_fn_vSetTranslationVector(&p_stLight->stMatrix, p_stPlace);
@@ -189,6 +260,39 @@ void __cdecl SECT_fn_vActivateMovingLights(void)
 
 	for (lLight = 0; lLight < gs_lNbMovingLightsSent; lLight++)
 		GLI_vSetLightActivityForChar((int)(gs_lFirstMovingLight + lLight), 1);
+}
+
+/* the texture selected before an actor's send (SECT_fn_vMarkMovingLightTexture) */
+static GLI_tdstTexture *gs_p_stTextureBeforeSend;
+
+/* Before an actor's send: the texture selected so far */
+void __cdecl SECT_fn_vMarkMovingLightTexture(void)
+{
+	gs_p_stTextureBeforeSend = GLI_BIG_GLOBALS->p_stCurrentTexture;
+}
+
+/* After a luminous actor's send, the texture it drew last: one named in gs_a_stTextureColour
+   gives the actor's light its colour from the next frame on; nothing when the send selected no
+   texture (the actor not drawn) or the setting is off */
+void __cdecl SECT_fn_vNoteMovingLightTexture(HIE_tdstSuperObject *_hActor)
+{
+	GLI_tdstTexture			*p_stTexture = GLI_BIG_GLOBALS->p_stCurrentTexture;
+	SECT_tdstActorColour	*p_stColour;
+	long					lColour;
+
+	if (GLD_PC_lGetQuality(GLD_PC_C_lQualityMovingLights) != 1 || p_stTexture == NULL
+	    || p_stTexture == gs_p_stTextureBeforeSend || SECT_fn_lLuminousEntry(_hActor) == 0)
+		return;
+	for (lColour = 0; lColour < C_lNbTextureColours; lColour++)
+	{
+		if (strstr(p_stTexture->szFileName, gs_a_stTextureColour[lColour].szPart) != NULL)
+		{
+			p_stColour = &gs_a_stActorColour[M_lActorColourSlot(_hActor)];
+			p_stColour->hActor = _hActor;
+			p_stColour->ucColour = (unsigned char)(lColour + 1);
+			return;
+		}
+	}
 }
 
 #endif /* RAYMAN2_ADVANCED_SETTINGS */

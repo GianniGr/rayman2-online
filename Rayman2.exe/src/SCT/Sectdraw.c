@@ -280,6 +280,7 @@ void __cdecl SCT_fn_vSendSectorToViewportDynamic(void *_p_stAbsolutePositionOfCa
 			PRF_fn_vStartChrono(PRF_C_ulFctCharacters, hCharacterSO);
 #if defined(RAYMAN2_ADVANCED_SETTINGS)
 			SHW_fn_vSetShadowCaster(hCharacterSO);	/* the drawn actors' shadow (SHW/ShwLevel.h) */
+			SECT_fn_vMarkMovingLightTexture();		/* the colour of its light (SCT/Specif/SectMov.c) */
 #endif /* RAYMAN2_ADVANCED_SETTINGS */
 			HIE_fn_vSendCharacterToViewport(
 				_p_stVpt,
@@ -289,6 +290,7 @@ void __cdecl SCT_fn_vSendSectorToViewportDynamic(void *_p_stAbsolutePositionOfCa
 				);
 #if defined(RAYMAN2_ADVANCED_SETTINGS)
 			SHW_fn_vSetShadowCaster(NULL);
+			SECT_fn_vNoteMovingLightTexture(hCharacterSO);
 #endif /* RAYMAN2_ADVANCED_SETTINGS */
 			PRF_fn_vStopChrono(PRF_C_ulFctCharacters, hCharacterSO);
 
