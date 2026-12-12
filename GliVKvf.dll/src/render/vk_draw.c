@@ -285,6 +285,24 @@ static VkShaderModule   gs_hToneMapVertexShader = VK_NULL_HANDLE;
 static VkShaderModule   gs_hToneMapFragmentShader = VK_NULL_HANDLE;
 static VkPipeline       gs_hToneMapPipeline = VK_NULL_HANDLE;
 static VkDescriptorSet  gs_hToneMapSet = VK_NULL_HANDLE;
+/* the bloom (gs_lToneMap's C_lToneMapBloom): what the frame drew above white (GLI_Bloom.frag)
+   drawn into an image of half its size, the image's mips made by blits, all added back blurred
+   by the tone map (GLI_ToneMap.frag with GLI_BLOOM: set 0 the target, set 1 the image) */
+#define C_lToneMapBloom         2
+#define C_lNbBloomLevels        6       /* GLI_ToneMap.frag's */
+static long             gs_lBloomLimit = 0;
+static VkImage          gs_hBloomImage = VK_NULL_HANDLE;
+static VkDeviceMemory   gs_hBloomMemory = VK_NULL_HANDLE;
+static VkImageView      gs_hBloomView = VK_NULL_HANDLE;         /* every mip (read) */
+static VkImageView      gs_hBloomTargetView = VK_NULL_HANDLE;   /* the first (drawn into) */
+static VkExtent2D       gs_stBloomExtent;
+static long             gs_lNbBloomLevels = 0;
+static VkShaderModule   gs_hBloomFragmentShader = VK_NULL_HANDLE;
+static VkShaderModule   gs_hToneMapBloomFragmentShader = VK_NULL_HANDLE;
+static VkPipelineLayout gs_hBloomLayout = VK_NULL_HANDLE;
+static VkPipeline       gs_hBloomPipeline = VK_NULL_HANDLE;
+static VkPipeline       gs_hToneMapBloomPipeline = VK_NULL_HANDLE;
+static VkDescriptorSet  gs_hBloomSet = VK_NULL_HANDLE;
 
 /* the open frame */
 static long     gs_bFrameOpen = 0;
@@ -792,8 +810,9 @@ static VkPipeline fn_hGetPipeline(unsigned long ulKey)
 }
 
 /* the tone map pass: one triangle over the picture into the window's format, no depth, no
-   blending (set 0 the target) */
-static VkPipeline fn_hCreateToneMapPipeline(void)
+   blending (set 0 the target); the bloom's passes the same, with their fragment shader, format
+   and layout */
+static VkPipeline fn_hCreatePassPipeline(VkShaderModule hFragment, const VkFormat *p_eFormat, VkPipelineLayout hLayout)
 {
     static const VkDynamicState a_eDynamic[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
     VkPipelineShaderStageCreateInfo a_stStage[2];
@@ -816,7 +835,7 @@ static VkPipeline fn_hCreateToneMapPipeline(void)
     a_stStage[0].pName = "main";
     a_stStage[1] = a_stStage[0];
     a_stStage[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    a_stStage[1].module = gs_hToneMapFragmentShader;
+    a_stStage[1].module = hFragment;
     memset(&stVertexInput, 0, sizeof(stVertexInput));
     stVertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     memset(&stAssembly, 0, sizeof(stAssembly));
@@ -848,7 +867,7 @@ static VkPipeline fn_hCreateToneMapPipeline(void)
     memset(&stRendering, 0, sizeof(stRendering));
     stRendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     stRendering.colorAttachmentCount = 1;
-    stRendering.pColorAttachmentFormats = &gs_eColorFormat;
+    stRendering.pColorAttachmentFormats = p_eFormat;
     memset(&stInfo, 0, sizeof(stInfo));
     stInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     stInfo.pNext = &stRendering;
@@ -861,7 +880,7 @@ static VkPipeline fn_hCreateToneMapPipeline(void)
     stInfo.pMultisampleState = &stMultisample;
     stInfo.pColorBlendState = &stBlend;
     stInfo.pDynamicState = &stDynamic;
-    stInfo.layout = gs_hPipelineLayout;
+    stInfo.layout = hLayout;
     if ( M_VK(CreateGraphicsPipelines)(GLI_g_hVKDevice, VK_NULL_HANDLE, 1, &stInfo, NULL, &hPipeline) != VK_SUCCESS )
     {
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: tone map pipeline failed");
@@ -1433,9 +1452,13 @@ long __cdecl GLI_fn_bInitRenderer(void)
 
         M_VK(GetPhysicalDeviceFormatProperties)(GLI_g_hVKPhysicalDevice, C_eToneMapFormat, &stFormat);
         gs_lToneMapLimit = ((stFormat.optimalTilingFeatures & ulNeeds) == ulNeeds) ? 1 : 0;
+        /* the bloom's mips made by blits */
+        ulNeeds = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        gs_lBloomLimit = (gs_lToneMapLimit && (stFormat.optimalTilingFeatures & ulNeeds) == ulNeeds) ? 1 : 0;
         if ( GLI_g_SetQualityLimit != NULL )
         {
             GLI_g_SetQualityLimit(C_lVKQualityToneMap, gs_lToneMapLimit);
+            GLI_g_SetQualityLimit(C_lVKQualityBloom, gs_lBloomLimit);
         }
     }
     gs_eTargetFormat = gs_eColorFormat;
@@ -1488,6 +1511,12 @@ long __cdecl GLI_fn_bInitRenderer(void)
         GLI_g_SetQualityLimit(C_lVKQualityGlobalIllumination, (gs_hHwShadowFragmentShader != VK_NULL_HANDLE) ? 1 : 0);
     }
     gs_hToneMapFragmentShader = fn_hCreateShader(gs_a_ulToneMapFragmentShader, sizeof(gs_a_ulToneMapFragmentShader));
+    gs_hBloomFragmentShader = fn_hCreateShader(gs_a_ulBloomFragmentShader, sizeof(gs_a_ulBloomFragmentShader));
+    gs_hToneMapBloomFragmentShader = fn_hCreateShader(gs_a_ulToneMapBloomFragmentShader, sizeof(gs_a_ulToneMapBloomFragmentShader));
+    if ( gs_hBloomFragmentShader == VK_NULL_HANDLE || gs_hToneMapBloomFragmentShader == VK_NULL_HANDLE )
+    {
+        gs_lBloomLimit = 0;
+    }
     if ( gs_hVertexShader == VK_NULL_HANDLE || gs_hFragmentShader == VK_NULL_HANDLE || gs_hHwVertexShader == VK_NULL_HANDLE
          || gs_hToneMapVertexShader == VK_NULL_HANDLE || gs_hToneMapFragmentShader == VK_NULL_HANDLE
          || gs_hHwPixelVertexShader == VK_NULL_HANDLE || gs_hHwFragmentShader == VK_NULL_HANDLE )
@@ -1548,7 +1577,7 @@ long __cdecl GLI_fn_bInitRenderer(void)
     /* a set per texture and sampler used (0x400 texture slots of the engine, the white and
        the bitmap textures; a sampler per address mode and anisotropy), and the tone map's */
     stPoolSize.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    stPoolSize.descriptorCount = (0x400 + 2) * C_lVKNbSamplers + 1;
+    stPoolSize.descriptorCount = (0x400 + 2) * C_lVKNbSamplers + 2;   /* the tone map's, the bloom's */
     memset(&stPool, 0, sizeof(stPool));
     stPool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     stPool.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
@@ -1723,6 +1752,20 @@ void __cdecl GLI_fn_vCloseRenderer(void)
     gs_hToneMapVertexShader = VK_NULL_HANDLE;
     gs_hToneMapFragmentShader = VK_NULL_HANDLE;
     gs_hToneMapSet = VK_NULL_HANDLE;    /* freed with its pool */
+    if ( gs_hBloomPipeline != VK_NULL_HANDLE )
+        M_VK(DestroyPipeline)(GLI_g_hVKDevice, gs_hBloomPipeline, NULL);
+    if ( gs_hToneMapBloomPipeline != VK_NULL_HANDLE )
+        M_VK(DestroyPipeline)(GLI_g_hVKDevice, gs_hToneMapBloomPipeline, NULL);
+    if ( gs_hBloomLayout != VK_NULL_HANDLE )
+        M_VK(DestroyPipelineLayout)(GLI_g_hVKDevice, gs_hBloomLayout, NULL);
+    if ( gs_hBloomFragmentShader != VK_NULL_HANDLE )
+        M_VK(DestroyShaderModule)(GLI_g_hVKDevice, gs_hBloomFragmentShader, NULL);
+    if ( gs_hToneMapBloomFragmentShader != VK_NULL_HANDLE )
+        M_VK(DestroyShaderModule)(GLI_g_hVKDevice, gs_hToneMapBloomFragmentShader, NULL);
+    gs_hBloomPipeline = gs_hToneMapBloomPipeline = VK_NULL_HANDLE;
+    gs_hBloomLayout = VK_NULL_HANDLE;
+    gs_hBloomFragmentShader = gs_hToneMapBloomFragmentShader = VK_NULL_HANDLE;
+    gs_hBloomSet = VK_NULL_HANDLE;      /* freed with its pool */
     if ( gs_hHwDescriptorPool != VK_NULL_HANDLE )
         M_VK(DestroyDescriptorPool)(GLI_g_hVKDevice, gs_hHwDescriptorPool, NULL);
     M_VK(DestroyDescriptorSetLayout)(GLI_g_hVKDevice, gs_hHwSetLayout, NULL);
@@ -2439,18 +2482,30 @@ static long fn_lGetSamples(void)
     return (lSamples == 2 || lSamples == 4 || lSamples == 8) ? lSamples : 1;
 }
 
-/* The tone map the engine asks for, where the device can draw it (0, 1) */
+/* The tone map the engine asks for, where the device can draw it (0, 1), with the bloom
+   (C_lToneMapBloom) */
 static long fn_lGetToneMap(void)
 {
-    if ( GLI_g_GetQuality == NULL || gs_lToneMapLimit < 1 )
+    if ( GLI_g_GetQuality == NULL || gs_lToneMapLimit < 1 || GLI_g_GetQuality(C_lVKQualityToneMap) != 1 )
     {
         return 0;
     }
-    return (GLI_g_GetQuality(C_lVKQualityToneMap) == 1) ? 1 : 0;
+    return (gs_lBloomLimit >= 1 && GLI_g_GetQuality(C_lVKQualityBloom) == 1) ? (1 | C_lToneMapBloom) : 1;
 }
 
 static void fn_vDestroyTarget(void)
 {
+    if ( gs_hBloomTargetView != VK_NULL_HANDLE )
+        M_VK(DestroyImageView)(GLI_g_hVKDevice, gs_hBloomTargetView, NULL);
+    if ( gs_hBloomView != VK_NULL_HANDLE )
+        M_VK(DestroyImageView)(GLI_g_hVKDevice, gs_hBloomView, NULL);
+    if ( gs_hBloomImage != VK_NULL_HANDLE )
+        M_VK(DestroyImage)(GLI_g_hVKDevice, gs_hBloomImage, NULL);
+    if ( gs_hBloomMemory != VK_NULL_HANDLE )
+        M_VK(FreeMemory)(GLI_g_hVKDevice, gs_hBloomMemory, NULL);
+    gs_hBloomTargetView = gs_hBloomView = VK_NULL_HANDLE;
+    gs_hBloomImage = VK_NULL_HANDLE;
+    gs_hBloomMemory = VK_NULL_HANDLE;
     if ( gs_hOutputView != VK_NULL_HANDLE )
     {
         M_VK(DestroyImageView)(GLI_g_hVKDevice, gs_hOutputView, NULL);
@@ -2487,6 +2542,102 @@ static void fn_vDestroyTarget(void)
     gs_hTargetView = VK_NULL_HANDLE;
     gs_hTargetImage = VK_NULL_HANDLE;
     gs_hTargetMemory = VK_NULL_HANDLE;
+}
+
+/* the bloom's image of half the picture's size with its mips, a view of them all and one of the
+   first, its set (read by the tone map, clamped and filtered), its layout and pipelines (made
+   once); 0 when one fails */
+static long fn_bCreateBloom(void)
+{
+    VkFormat eFormat = C_eToneMapFormat;
+    VkImageViewCreateInfo stView;
+    VkDescriptorImageInfo stImage;
+    VkWriteDescriptorSet stWrite;
+    uint32_t ulSize;
+
+    gs_stBloomExtent.width = (gs_stRenderExtent.width + 1) / 2;
+    gs_stBloomExtent.height = (gs_stRenderExtent.height + 1) / 2;
+    for ( gs_lNbBloomLevels = 1, ulSize = gs_stBloomExtent.width > gs_stBloomExtent.height ? gs_stBloomExtent.width
+                                                                                           : gs_stBloomExtent.height ;
+          gs_lNbBloomLevels < C_lNbBloomLevels && (ulSize >> gs_lNbBloomLevels) > 0 ; )
+    {
+        gs_lNbBloomLevels++;
+    }
+    if ( !fn_bCreateImage(eFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+                          | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                          VK_IMAGE_ASPECT_COLOR_BIT, (long)gs_stBloomExtent.width, (long)gs_stBloomExtent.height,
+                          gs_lNbBloomLevels, 1, &gs_hBloomImage, &gs_hBloomMemory, &gs_hBloomView) )
+    {
+        return 0;
+    }
+    memset(&stView, 0, sizeof(stView));
+    stView.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    stView.image = gs_hBloomImage;
+    stView.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    stView.format = eFormat;
+    stView.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    stView.subresourceRange.levelCount = 1;
+    stView.subresourceRange.layerCount = 1;
+    if ( M_VK(CreateImageView)(GLI_g_hVKDevice, &stView, NULL, &gs_hBloomTargetView) != VK_SUCCESS )
+    {
+        gs_hBloomTargetView = VK_NULL_HANDLE;
+        return 0;
+    }
+    if ( gs_hBloomSet == VK_NULL_HANDLE )
+    {
+        VkDescriptorSetAllocateInfo stAlloc;
+
+        memset(&stAlloc, 0, sizeof(stAlloc));
+        stAlloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        stAlloc.descriptorPool = gs_hDescriptorPool;
+        stAlloc.descriptorSetCount = 1;
+        stAlloc.pSetLayouts = &gs_hSetLayout;
+        if ( M_VK(AllocateDescriptorSets)(GLI_g_hVKDevice, &stAlloc, &gs_hBloomSet) != VK_SUCCESS )
+        {
+            gs_hBloomSet = VK_NULL_HANDLE;
+            return 0;
+        }
+    }
+    if ( gs_hBloomLayout == VK_NULL_HANDLE )
+    {
+        VkDescriptorSetLayout a_hSetLayout[2];
+        VkPipelineLayoutCreateInfo stLayout;
+
+        a_hSetLayout[0] = gs_hSetLayout;
+        a_hSetLayout[1] = gs_hSetLayout;
+        memset(&stLayout, 0, sizeof(stLayout));
+        stLayout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        stLayout.setLayoutCount = 2;
+        stLayout.pSetLayouts = a_hSetLayout;
+        if ( M_VK(CreatePipelineLayout)(GLI_g_hVKDevice, &stLayout, NULL, &gs_hBloomLayout) != VK_SUCCESS )
+        {
+            gs_hBloomLayout = VK_NULL_HANDLE;
+            return 0;
+        }
+    }
+    if ( gs_hBloomPipeline == VK_NULL_HANDLE )
+    {
+        gs_hBloomPipeline = fn_hCreatePassPipeline(gs_hBloomFragmentShader, &eFormat, gs_hBloomLayout);
+    }
+    if ( gs_hToneMapBloomPipeline == VK_NULL_HANDLE )
+    {
+        gs_hToneMapBloomPipeline = fn_hCreatePassPipeline(gs_hToneMapBloomFragmentShader, &gs_eColorFormat, gs_hBloomLayout);
+    }
+    if ( gs_hBloomPipeline == VK_NULL_HANDLE || gs_hToneMapBloomPipeline == VK_NULL_HANDLE )
+    {
+        return 0;
+    }
+    stImage.sampler = gs_a_hSampler[C_lAddressClampClamp];
+    stImage.imageView = gs_hBloomView;
+    stImage.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    memset(&stWrite, 0, sizeof(stWrite));
+    stWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    stWrite.dstSet = gs_hBloomSet;
+    stWrite.descriptorCount = 1;
+    stWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    stWrite.pImageInfo = &stImage;
+    M_VK(UpdateDescriptorSets)(GLI_g_hVKDevice, 1, &stWrite, 0, NULL);
+    return 1;
 }
 
 /* the colour target and the depth buffer at lScale % of the swapchain's extent, with lSamples
@@ -2567,7 +2718,7 @@ static long fn_bCreateTarget(long lScale, long lSamples, long lToneMap)
         }
         if ( gs_hToneMapPipeline == VK_NULL_HANDLE )
         {
-            gs_hToneMapPipeline = fn_hCreateToneMapPipeline();
+            gs_hToneMapPipeline = fn_hCreatePassPipeline(gs_hToneMapFragmentShader, &gs_eColorFormat, gs_hPipelineLayout);
             if ( gs_hToneMapPipeline == VK_NULL_HANDLE )
             {
                 return 0;
@@ -2583,6 +2734,17 @@ static long fn_bCreateTarget(long lScale, long lSamples, long lToneMap)
         stWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
         stWrite.pImageInfo = &stImage;
         M_VK(UpdateDescriptorSets)(GLI_g_hVKDevice, 1, &stWrite, 0, NULL);
+        if ( (lToneMap & C_lToneMapBloom) && !fn_bCreateBloom() )
+        {
+            /* the tone map without it; not asked again */
+            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: the bloom failed: none");
+            gs_lBloomLimit = 0;
+            gs_lToneMap &= ~C_lToneMapBloom;
+            if ( GLI_g_SetQualityLimit != NULL )
+            {
+                GLI_g_SetQualityLimit(C_lVKQualityBloom, 0);
+            }
+        }
     }
     return 1;
 }
@@ -2887,7 +3049,119 @@ static VkPresentModeKHR fn_eWantedPresentMode(int iInterval)
                                                                  : VK_PRESENT_MODE_FIFO_KHR;
 }
 
-/* the floating-point target drawn into the tone map's image (window's format, same size) */
+/* a barrier on mips lFirst to lFirst + lCount - 1 of a colour image */
+static void fn_vMipBarrier(VkCommandBuffer hCommands, VkImage hImage, long lFirst, long lCount,
+                           VkImageLayout eOld, VkImageLayout eNew,
+                           VkPipelineStageFlags2 ulSrcStage, VkAccessFlags2 ulSrcAccess,
+                           VkPipelineStageFlags2 ulDstStage, VkAccessFlags2 ulDstAccess)
+{
+    VkImageMemoryBarrier2 stBarrier;
+    VkDependencyInfo stInfo;
+
+    memset(&stBarrier, 0, sizeof(stBarrier));
+    stBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    stBarrier.srcStageMask = ulSrcStage;
+    stBarrier.srcAccessMask = ulSrcAccess;
+    stBarrier.dstStageMask = ulDstStage;
+    stBarrier.dstAccessMask = ulDstAccess;
+    stBarrier.oldLayout = eOld;
+    stBarrier.newLayout = eNew;
+    stBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    stBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    stBarrier.image = hImage;
+    stBarrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    stBarrier.subresourceRange.baseMipLevel = (uint32_t)lFirst;
+    stBarrier.subresourceRange.levelCount = (uint32_t)lCount;
+    stBarrier.subresourceRange.layerCount = 1;
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    stInfo.imageMemoryBarrierCount = 1;
+    stInfo.pImageMemoryBarriers = &stBarrier;
+    M_VK(CmdPipelineBarrier2)(hCommands, &stInfo);
+}
+
+/* the bloom's image: what the target (shader-readable) drew above white into its first mip,
+   each further mip blitted from the one before; left shader-readable for the tone map. Its
+   last reads were the frames before's tone maps, on the same queue */
+static void fn_vBloom(VkCommandBuffer hCommands)
+{
+    VkRenderingAttachmentInfo stColor;
+    VkRenderingInfo stInfo;
+    VkViewport stViewport;
+    VkRect2D stScissor;
+    long lLevel;
+
+    fn_vMipBarrier(hCommands, gs_hBloomImage, 0, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    memset(&stColor, 0, sizeof(stColor));
+    stColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    stColor.imageView = gs_hBloomTargetView;
+    stColor.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    stColor.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    stColor.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    stInfo.renderArea.extent = gs_stBloomExtent;
+    stInfo.layerCount = 1;
+    stInfo.colorAttachmentCount = 1;
+    stInfo.pColorAttachments = &stColor;
+    M_VK(CmdBeginRendering)(hCommands, &stInfo);
+    stViewport.x = 0.0f;
+    stViewport.y = 0.0f;
+    stViewport.width = (float)gs_stBloomExtent.width;
+    stViewport.height = (float)gs_stBloomExtent.height;
+    stViewport.minDepth = 0.0f;
+    stViewport.maxDepth = 1.0f;
+    stScissor.offset.x = 0;
+    stScissor.offset.y = 0;
+    stScissor.extent = gs_stBloomExtent;
+    M_VK(CmdSetViewport)(hCommands, 0, 1, &stViewport);
+    M_VK(CmdSetScissor)(hCommands, 0, 1, &stScissor);
+    M_VK(CmdBindPipeline)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hBloomPipeline);
+    M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hBloomLayout, 0, 1, &gs_hToneMapSet,
+                                0, NULL);
+    M_VK(CmdDraw)(hCommands, 3, 1, 0, 0);
+    M_VK(CmdEndRendering)(hCommands);
+    fn_vMipBarrier(hCommands, gs_hBloomImage, 0, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    for ( lLevel = 1 ; lLevel < gs_lNbBloomLevels ; lLevel++ )
+    {
+        VkImageBlit stBlit;
+        int32_t lW = (int32_t)(gs_stBloomExtent.width >> lLevel), lH = (int32_t)(gs_stBloomExtent.height >> lLevel);
+
+        fn_vMipBarrier(hCommands, gs_hBloomImage, lLevel, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
+                       VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        memset(&stBlit, 0, sizeof(stBlit));
+        stBlit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        stBlit.srcSubresource.mipLevel = (uint32_t)(lLevel - 1);
+        stBlit.srcSubresource.layerCount = 1;
+        stBlit.dstSubresource = stBlit.srcSubresource;
+        stBlit.dstSubresource.mipLevel = (uint32_t)lLevel;
+        stBlit.srcOffsets[1].x = (int32_t)(gs_stBloomExtent.width >> (lLevel - 1));
+        stBlit.srcOffsets[1].y = (int32_t)(gs_stBloomExtent.height >> (lLevel - 1));
+        stBlit.srcOffsets[1].z = 1;
+        stBlit.dstOffsets[1].x = lW > 0 ? lW : 1;
+        stBlit.dstOffsets[1].y = lH > 0 ? lH : 1;
+        stBlit.dstOffsets[1].z = 1;
+        if ( stBlit.srcOffsets[1].x < 1 ) stBlit.srcOffsets[1].x = 1;
+        if ( stBlit.srcOffsets[1].y < 1 ) stBlit.srcOffsets[1].y = 1;
+        M_VK(CmdBlitImage)(hCommands, gs_hBloomImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           gs_hBloomImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &stBlit, VK_FILTER_LINEAR);
+        fn_vMipBarrier(hCommands, gs_hBloomImage, lLevel, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                       VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    }
+    fn_vMipBarrier(hCommands, gs_hBloomImage, 0, gs_lNbBloomLevels, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                   VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+/* the floating-point target drawn into the tone map's image (window's format, same size),
+   with the bloom added where it is on */
 static void fn_vToneMap(VkCommandBuffer hCommands)
 {
     VkRenderingAttachmentInfo stColor;
@@ -2899,6 +3173,10 @@ static void fn_vToneMap(VkCommandBuffer hCommands)
                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    if ( gs_lToneMap & C_lToneMapBloom )
+    {
+        fn_vBloom(hCommands);
+    }
     memset(&stColor, 0, sizeof(stColor));
     stColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     stColor.imageView = gs_hOutputView;
@@ -2923,9 +3201,21 @@ static void fn_vToneMap(VkCommandBuffer hCommands)
     stScissor.extent = gs_stRenderExtent;
     M_VK(CmdSetViewport)(hCommands, 0, 1, &stViewport);
     M_VK(CmdSetScissor)(hCommands, 0, 1, &stScissor);
-    M_VK(CmdBindPipeline)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hToneMapPipeline);
-    M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hPipelineLayout, 0, 1, &gs_hToneMapSet,
-                                0, NULL);
+    if ( gs_lToneMap & C_lToneMapBloom )
+    {
+        VkDescriptorSet a_hSet[2];
+
+        a_hSet[0] = gs_hToneMapSet;
+        a_hSet[1] = gs_hBloomSet;
+        M_VK(CmdBindPipeline)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hToneMapBloomPipeline);
+        M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hBloomLayout, 0, 2, a_hSet, 0, NULL);
+    }
+    else
+    {
+        M_VK(CmdBindPipeline)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hToneMapPipeline);
+        M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hPipelineLayout, 0, 1, &gs_hToneMapSet,
+                                    0, NULL);
+    }
     M_VK(CmdDraw)(hCommands, 3, 1, 0, 0);
     M_VK(CmdEndRendering)(hCommands);
     gs_stBound.bValid = 0;

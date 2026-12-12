@@ -5,6 +5,8 @@ through regular merges of [rayman2-pc-decomp](https://github.com/Torisutan/rayma
 
 ## Unreleased
 
+- **Bloom** (ubi.ini `Bloom=1`, with `HDR=1`, Vulkan; default off): what shines above white
+  (the sun, lums, magic sparkles, beams) bleeds a soft glow into its surroundings.
 - **Moving lights** (ubi.ini `MovingLights=1`, default off): lums, fireballs, flames, lava
   splashes, the fairy and shots (Rayman's own too) light the walls, floors and characters near
   them, each lum in its own colour (yellow, red, blue, green, purple); with per-pixel lighting

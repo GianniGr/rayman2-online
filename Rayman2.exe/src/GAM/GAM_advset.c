@@ -813,6 +813,9 @@ static void fn_vReadQuality(void)
     szValue[0] = '\0';
     GLI_PC_fn_vReadIniString(C_szIniSection, GAM_C_szIniMovingLights, sizeof(szValue), szValue);
     GLD_PC_vSetQuality(GLD_PC_C_lQualityMovingLights, (atol(szValue) == 1) ? 1 : 0);
+    szValue[0] = '\0';
+    GLI_PC_fn_vReadIniString(C_szIniSection, GAM_C_szIniBloom, sizeof(szValue), szValue);
+    GLD_PC_vSetQuality(GLD_PC_C_lQualityBloom, (atol(szValue) == 1) ? 1 : 0);
 }
 
 /* The render scale the bound driver draws with: the setting, at most the driver's limit */

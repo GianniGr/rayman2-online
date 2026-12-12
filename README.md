@@ -27,6 +27,7 @@ You need your own copy of the game. This repository contains no game data and no
 
 **New since v0.6.3** (in the next release):
 
+- Bloom
 - Moving lights
 - Anisotropic texture filtering
 - Render scale

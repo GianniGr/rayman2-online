@@ -170,6 +170,7 @@ extern GLI_tdstVKFunctions GLI_g_stVK;
 #define C_lVKQualityShadows     5       /* 1: their per-pixel lights shadowed by ray queries */
 #define C_lVKQualityAmbientOcclusion 7  /* 1: their per-pixel lit colour darkened by ray-traced occlusion */
 #define C_lVKQualityGlobalIllumination 8 /* 1: their per-pixel lit colour plus one ray-traced bounce */
+#define C_lVKQualityBloom       10      /* 1: with the tone map, what is drawn above white glows */
 #define C_lVKNbAnisotropies     5
 #define C_lVKNbSamplers         (C_lVKNbAddressModes * C_lVKNbAnisotropies)
 

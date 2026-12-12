@@ -82,6 +82,9 @@
 /* ubi.ini key in the same section: 1 the luminous actors (lums, fires) light what is near them,
    0 (default) not (docs/PLAN.md "Lights" L1); no menu entry yet */
 #define GAM_C_szIniMovingLights             "MovingLights"
+/* ubi.ini key in the same section: 1 what is drawn above white (lums, beams, magic) glows, with
+   the tone map; 0 (default) not (docs/PLAN.md "Lights" G1); no menu entry yet */
+#define GAM_C_szIniBloom                    "Bloom"
 
 /* The text of a fork handle in the current language (FON_fn_szGetTextPointerForHandle) */
 extern char *GAM_fn_szGetAdvancedSettingsText(long hText);

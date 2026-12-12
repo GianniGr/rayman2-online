@@ -60,7 +60,8 @@ long __cdecl GLD_PC_lGetVerticalSyncInEffect(void);
 #define GLD_PC_C_lQualityAmbientOcclusion 7 /* 0 (the original's), 1: the per-pixel lit colour darkened by ray-traced occlusion */
 #define GLD_PC_C_lQualityGlobalIllumination 8 /* 0 (the original's), 1: the per-pixel lit colour plus one bounce of light, ray traced */
 #define GLD_PC_C_lQualityMovingLights   9   /* 0 (the original's), 1: the luminous actors light what is near (SCT/Specif/SectMov.c), every driver */
-#define GLD_PC_C_lNbQualities           10
+#define GLD_PC_C_lQualityBloom          10  /* 0 (the original's), 1: what is drawn above white glows (the tone map's pass) */
+#define GLD_PC_C_lNbQualities           11
 void __cdecl GLD_PC_vSetQuality(long lQuality, long lValue);
 long __cdecl GLD_PC_lGetQuality(long lQuality);
 void __cdecl GLD_PC_vSetQualityLimit(long lQuality, long lLimit);
