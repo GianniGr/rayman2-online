@@ -61,6 +61,8 @@ long (__cdecl *GLI_DRV_g_xSendElementMorphTriangles)(GLI_tdxHandleToHwElement hS
 static long GLI_gs_lHardwareDriver = 0;
 static long GLI_gs_bHwShadowCaster = 0;   /* GLI_fn_vHwSetShadowCaster */
 static GLI_tdstHwMatrix GLI_gs_stHwShadow; /* GLI_fn_vHwSetShadowView; all 0: no map */
+static MTH_tdxReal GLI_gs_a_a4_xHwPointShadow[GLI_C_lHwNbPointShadows][4]; /* GLI_fn_vHwSetPointShadows */
+static MTH_tdxReal GLI_gs_a_xHwPointShadowNear[GLI_C_lHwNbPointShadows];
 #ifdef RAYMAN2_WIDE_LEVELS
 static void GLI_fn_vForgetTwins(void);
 #endif /* RAYMAN2_WIDE_LEVELS */
@@ -162,6 +164,19 @@ void GLI_fn_vHwSetShadowView(const struct GLI_tdstHwMatrix_ *p_stShadow)
         GLI_gs_stHwShadow = *p_stShadow;
     else
         memset(&GLI_gs_stHwShadow, 0, sizeof(GLI_gs_stHwShadow));
+}
+
+void GLI_fn_vHwSetPointShadows(long lNbLights, const MTH_tdxReal *a_xLights, const MTH_tdxReal *a_xNear)
+{
+    long lLight;
+
+    memset(GLI_gs_a_a4_xHwPointShadow, 0, sizeof(GLI_gs_a_a4_xHwPointShadow));
+    memset(GLI_gs_a_xHwPointShadowNear, 0, sizeof(GLI_gs_a_xHwPointShadowNear));
+    for ( lLight = 0 ; lLight < lNbLights && lLight < GLI_C_lHwNbPointShadows ; lLight++ )
+    {
+        memcpy(GLI_gs_a_a4_xHwPointShadow[lLight], &a_xLights[4 * lLight], sizeof(GLI_gs_a_a4_xHwPointShadow[lLight]));
+        GLI_gs_a_xHwPointShadowNear[lLight] = a_xNear[lLight];
+    }
 }
 
 long GLI_fn_lIsHardwareDriver(void)
@@ -749,6 +764,8 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
     stCamera.a4_xClipWindow[2] = (MTH_tdxReal)p_stGlobals->p_stVpt->dwClipTopInPix;
     stCamera.a4_xClipWindow[3] = (MTH_tdxReal)p_stGlobals->p_stVpt->dwClipBottomInPix;
     stCamera.stShadow = GLI_gs_stHwShadow;
+    memcpy(stCamera.a_a4_xPointShadow, GLI_gs_a_a4_xHwPointShadow, sizeof(stCamera.a_a4_xPointShadow));
+    memcpy(stCamera.a_xPointShadowNear, GLI_gs_a_xHwPointShadowNear, sizeof(stCamera.a_xPointShadowNear));
 
     memset(&stObject, 0, sizeof(stObject));
     stObject.ulObjectId = (unsigned long)(size_t)p_stObject;

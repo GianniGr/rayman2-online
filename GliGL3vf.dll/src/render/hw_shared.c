@@ -64,6 +64,82 @@ void __cdecl GLI_fn_vHwSnapShadowView(float *a16_xShadow)
     a16_xShadow[13] = floorf(a16_xShadow[13] * (GLI_C_lHwShadowMapSize / 2) + 0.5f) / (GLI_C_lHwShadowMapSize / 2);
 }
 
+void __cdecl GLI_fn_vHwPointShadowFace(const float *a4_xLight, long lFace, float *a16_xOut)
+{
+    /* GL's cube faces: the axis looked along and the up of each */
+    static const float a_a6_xFace[6][6] =
+    {
+        {  1.0f,  0.0f,  0.0f,   0.0f, -1.0f,  0.0f },
+        { -1.0f,  0.0f,  0.0f,   0.0f, -1.0f,  0.0f },
+        {  0.0f,  1.0f,  0.0f,   0.0f,  0.0f,  1.0f },
+        {  0.0f, -1.0f,  0.0f,   0.0f,  0.0f, -1.0f },
+        {  0.0f,  0.0f,  1.0f,   0.0f, -1.0f,  0.0f },
+        {  0.0f,  0.0f, -1.0f,   0.0f, -1.0f,  0.0f }
+    };
+    const float *a3_xF = a_a6_xFace[lFace], *a3_xU = a_a6_xFace[lFace] + 3;
+    float a3_xS[3], a3_xUp[3], a16_xView[16], a16_xProjection[16];
+    float xN = GLI_C_xHwPointShadowNear, xF = a4_xLight[3];
+    long lRow, lColumn, lK;
+
+    /* the side: forward x up; the up again: side x forward (a look-at view) */
+    a3_xS[0] = a3_xF[1] * a3_xU[2] - a3_xF[2] * a3_xU[1];
+    a3_xS[1] = a3_xF[2] * a3_xU[0] - a3_xF[0] * a3_xU[2];
+    a3_xS[2] = a3_xF[0] * a3_xU[1] - a3_xF[1] * a3_xU[0];
+    a3_xUp[0] = a3_xS[1] * a3_xF[2] - a3_xS[2] * a3_xF[1];
+    a3_xUp[1] = a3_xS[2] * a3_xF[0] - a3_xS[0] * a3_xF[2];
+    a3_xUp[2] = a3_xS[0] * a3_xF[1] - a3_xS[1] * a3_xF[0];
+    memset(a16_xView, 0, sizeof(a16_xView));
+    for ( lK = 0 ; lK < 3 ; lK++ )
+    {
+        a16_xView[4 * lK + 0] = a3_xS[lK];
+        a16_xView[4 * lK + 1] = a3_xUp[lK];
+        a16_xView[4 * lK + 2] = -a3_xF[lK];
+    }
+    a16_xView[12] = -(a3_xS[0] * a4_xLight[0] + a3_xS[1] * a4_xLight[1] + a3_xS[2] * a4_xLight[2]);
+    a16_xView[13] = -(a3_xUp[0] * a4_xLight[0] + a3_xUp[1] * a4_xLight[1] + a3_xUp[2] * a4_xLight[2]);
+    a16_xView[14] = a3_xF[0] * a4_xLight[0] + a3_xF[1] * a4_xLight[1] + a3_xF[2] * a4_xLight[2];
+    a16_xView[15] = 1.0f;
+    memset(a16_xProjection, 0, sizeof(a16_xProjection));
+    a16_xProjection[0] = 1.0f;
+    a16_xProjection[5] = 1.0f;
+    a16_xProjection[10] = -(xF + xN) / (xF - xN);
+    a16_xProjection[11] = -1.0f;
+    a16_xProjection[14] = -2.0f * xF * xN / (xF - xN);
+    /* column-major: out = projection * view */
+    for ( lColumn = 0 ; lColumn < 4 ; lColumn++ )
+    {
+        for ( lRow = 0 ; lRow < 4 ; lRow++ )
+        {
+            float xSum = 0.0f;
+
+            for ( lK = 0 ; lK < 4 ; lK++ )
+            {
+                xSum += a16_xProjection[4 * lK + lRow] * a16_xView[4 * lColumn + lK];
+            }
+            a16_xOut[4 * lColumn + lRow] = xSum;
+        }
+    }
+}
+
+long __cdecl GLI_fn_bHwSphereMeetsLight(const float *a16_xObject, const float *a4_xSphere, const float *a4_xLight)
+{
+    float a3_xWorld[3], xScale = 0.0f, xDistance2 = 0.0f, xReach;
+    long lAxis;
+
+    for ( lAxis = 0 ; lAxis < 3 ; lAxis++ )
+    {
+        float xColumn = a16_xObject[4 * lAxis] * a16_xObject[4 * lAxis] + a16_xObject[4 * lAxis + 1] * a16_xObject[4 * lAxis + 1]
+                        + a16_xObject[4 * lAxis + 2] * a16_xObject[4 * lAxis + 2];
+
+        if ( xColumn > xScale ) xScale = xColumn;
+        a3_xWorld[lAxis] = a16_xObject[lAxis] * a4_xSphere[0] + a16_xObject[4 + lAxis] * a4_xSphere[1]
+                           + a16_xObject[8 + lAxis] * a4_xSphere[2] + a16_xObject[12 + lAxis] - a4_xLight[lAxis];
+        xDistance2 += a3_xWorld[lAxis] * a3_xWorld[lAxis];
+    }
+    xReach = a4_xSphere[3] * sqrtf(xScale) + a4_xLight[3];
+    return xDistance2 < xReach * xReach;
+}
+
 long __cdecl GLI_fn_lHwAddShadowRect(float a_a4_xRect[GLI_C_lHwNbShadowRects][4], long lNbRects,
                                      const float *a16_xObject, const float *a4_xSphere, const float *a16_xShadow)
 {
@@ -388,7 +464,10 @@ void __cdecl GLI_fn_vHwBuildDrawData(GLI_tdstHwDrawData *p_stData, const GLI_tds
         p_stOut->a4_xFactors[2] = p_stOut->a4_xFactors[3] = 0.0f;
         p_stOut->a4_ulKind[0] = (uint32_t)p_stLight->lKind;
         p_stOut->a4_ulKind[1] = (uint32_t)p_stLight->lChannels;
-        p_stOut->a4_ulKind[2] = p_stOut->a4_ulKind[3] = 0;
+        /* a moving light: flag 2, its number above (GLI_HwLight.glsl) */
+        p_stOut->a4_ulKind[2] = GLI_M_bHwClassMoving(p_stLight->ulClassSlot)
+                                ? 2u | ((uint32_t)GLI_M_lHwClassMovingIndex(p_stLight->ulClassSlot) << 8) : 0u;
+        p_stOut->a4_ulKind[3] = 0;
     }
     p_ulPoint = (uint32_t *)(p_stData + 1);
     for ( lPoint = 0 ; lPoint < p_stDraw->lNbPoints ; lPoint++ )

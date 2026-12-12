@@ -91,8 +91,9 @@ unsigned long __cdecl SECT_fn_ulLightClassSlot(struct GLI_tdstLight_ *hLight)
 {
 	long lSlot;
 
-	if (SECT_fn_bIsMovingLight(hLight))
-		return GLI_C_ulHwClassMoving;
+	lSlot = SECT_fn_lMovingLightIndex(hLight);
+	if (lSlot >= 0)
+		return GLI_M_ulHwClassMoving(lSlot);
 	if (SECT_hFatherSector == NULL)
 		return 0;
 	if (SECT_g_hClassFather != SECT_hFatherSector || SECT_g_hClassFirstSector != (void *)SECT_hFatherSector->hFirstElementDyn)

@@ -224,7 +224,7 @@ short __cdecl SECT_fn_xSendStaticLightsToViewportForMap(void *_p_stVpt, struct H
 void __cdecl SECT_fn_vSendMovingLightsToViewport(void *_p_stVpt, MTH3D_tdstVector *_p_stCamera,
                                                  struct HIE_tdstSuperObject_ *_hSprObjSector);
 void __cdecl SECT_fn_vActivateMovingLights(void);
-long __cdecl SECT_fn_bIsMovingLight(struct GLI_tdstLight_ *hLight);
+long __cdecl SECT_fn_lMovingLightIndex(struct GLI_tdstLight_ *hLight);
 void __cdecl SECT_fn_vMarkMovingLightTexture(void);
 void __cdecl SECT_fn_vNoteMovingLightTexture(struct HIE_tdstSuperObject_ *_hActor);
 #endif /* RAYMAN2_ADVANCED_SETTINGS */

@@ -39,6 +39,8 @@
 #include "GLI/GLI_types.h"
 #include "GLI/GLI_BigGlobals.h"
 #include "GLI/GLI_globals.h"
+#include "GLI/GLI_hwdrv.h"
+#include "GLI/hwdrv_st.h"
 
 extern tdstObjectType g_stObjectTypes;
 extern int g_lActiveLightCount;
@@ -116,6 +118,7 @@ static struct GLI_tdstLight_ gs_a_stMovingLight[C_lMaxMovingLights];
 static MTH_tdxReal gs_a_xMovingDistance[C_lMaxMovingLights];
 /* where the lights sent sit in the viewport's list, for the scenery's draw */
 static long gs_lFirstMovingLight, gs_lNbMovingLightsSent;
+static void SECT_fn_vSendPointShadows(long _lNbLights);
 
 static void SECT_fn_vFindLuminousFamilies(void)
 {
@@ -232,7 +235,10 @@ void __cdecl SECT_fn_vSendMovingLightsToViewport(void *_p_stVpt, MTH3D_tdstVecto
 
 	gs_lNbMovingLightsSent = 0;
 	if (GLD_PC_lGetQuality(GLD_PC_C_lQualityMovingLights) != 1 || _p_stCamera == NULL)
+	{
+		SECT_fn_vSendPointShadows(0);
 		return;
+	}
 	if (strcmp(gs_szFamiliesLevel, g_stEngineStructure.szLevelName) != 0
 	    || gs_ulNbFamilies != (unsigned long)LST2_M_DynamicGetNumberOfElements(&g_stObjectTypes.hFamilyType))
 		SECT_fn_vFindLuminousFamilies();
@@ -249,6 +255,7 @@ void __cdecl SECT_fn_vSendMovingLightsToViewport(void *_p_stVpt, MTH3D_tdstVecto
 	for (lLight = 0; lLight < lNbLights && g_lActiveLightCount < C_lMaxLightInViewport; lLight++)
 		GLI_vAddLightToViewport((struct GLD_tdstViewportAttributes_ *)_p_stVpt, &gs_a_stMovingLight[lLight]);
 	gs_lNbMovingLightsSent = g_lActiveLightCount - gs_lFirstMovingLight;
+	SECT_fn_vSendPointShadows(gs_lNbMovingLightsSent);
 }
 
 /* The moving lights active for the scenery drawn next: its draw keeps the activity the last
@@ -265,10 +272,39 @@ void __cdecl SECT_fn_vActivateMovingLights(void)
 /* the texture selected before an actor's send (SECT_fn_vMarkMovingLightTexture) */
 static GLI_tdstTexture *gs_p_stTextureBeforeSend;
 
-/* The light is one of the moving lights (the driver shadows them as their own class) */
-long __cdecl SECT_fn_bIsMovingLight(struct GLI_tdstLight_ *hLight)
+/* The light's number among the moving lights, nearest the camera first; -1: not one (the
+   driver shadows them as their own class) */
+long __cdecl SECT_fn_lMovingLightIndex(struct GLI_tdstLight_ *hLight)
 {
-	return hLight >= &gs_a_stMovingLight[0] && hLight < &gs_a_stMovingLight[C_lMaxMovingLights];
+	if (hLight < &gs_a_stMovingLight[0] || hLight >= &gs_a_stMovingLight[C_lMaxMovingLights])
+		return -1;
+	return (long)(hLight - &gs_a_stMovingLight[0]);
+}
+
+/* The moving lights that cast shadows by a map of their own, handed to the driver with the
+   camera: the nearest the camera, with shadows on (GLI_fn_vHwSetPointShadows) */
+static void SECT_fn_vSendPointShadows(long _lNbLights)
+{
+#if defined(USE_GLI_HW)
+	MTH_tdxReal	a_a4_xLight[GLI_C_lHwNbPointShadows][4], a_xNear[GLI_C_lHwNbPointShadows];
+	long		lLight;
+
+	if (GLD_PC_lGetQuality(GLD_PC_C_lQualityShadows) != 1)
+		_lNbLights = 0;
+	if (_lNbLights > GLI_C_lHwNbPointShadows)
+		_lNbLights = GLI_C_lHwNbPointShadows;
+	for (lLight = 0; lLight < _lNbLights; lLight++)
+	{
+		a_a4_xLight[lLight][0] = gs_a_stMovingLight[lLight].stMatrix.stTranslationVector.xX;
+		a_a4_xLight[lLight][1] = gs_a_stMovingLight[lLight].stMatrix.stTranslationVector.xY;
+		a_a4_xLight[lLight][2] = gs_a_stMovingLight[lLight].stMatrix.stTranslationVector.xZ;
+		a_a4_xLight[lLight][3] = gs_a_stMovingLight[lLight].xFar;
+		a_xNear[lLight] = gs_a_stMovingLight[lLight].xNear;
+	}
+	GLI_fn_vHwSetPointShadows(_lNbLights, &a_a4_xLight[0][0], a_xNear);
+#else /* USE_GLI_HW */
+	(void)_lNbLights;
+#endif /* USE_GLI_HW */
 }
 
 /* Before an actor's send: the texture selected so far */

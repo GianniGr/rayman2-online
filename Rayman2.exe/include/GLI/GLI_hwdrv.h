@@ -54,6 +54,14 @@ struct GLI_tdstHwMatrix_;
 /**********************************************************************************************/
 void GLI_fn_vHwSetShadowView(const struct GLI_tdstHwMatrix_ *p_stShadow);
 
+/**********************************************************************************************/
+/* Name: GLI_fn_vHwSetPointShadows */
+/* Goal: The moving lights that cast shadows by a map of their own (lNbLights, at most */
+/*       GLI_C_lHwNbPointShadows: world position and far radius, four reals each; their near */
+/*       radius), handed to the driver with the camera (SCT/Specif/SectMov.c) */
+/**********************************************************************************************/
+void GLI_fn_vHwSetPointShadows(long lNbLights, const MTH_tdxReal *a_xLights, const MTH_tdxReal *a_xNear);
+
 #ifdef RAYMAN2_WIDE_LEVELS
 #include "GEO/GEO_types.h"
 #include "MMG/SNA_wide.h"

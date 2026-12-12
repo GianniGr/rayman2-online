@@ -14,7 +14,7 @@ struct GLI_tdstHwLightData
     vec4  v_Vector;         /* xyz: the parallel light's axis or the light's object space position, w: near^2 */
     vec4  v_CameraOrigin;   /* xyz: camera space position, w: far^2 */
     vec4  v_Factors;        /* x: span, y: the object matrix's largest scale */
-    uvec4 v_Kind;           /* x: GLI_C_lHwLight*, y: channels (0 RGBA, 1 alpha, 2 RGB), z: flags (1 unshadowed, 2 a moving light: its rays stop at near), w: counted pair + 1 */
+    uvec4 v_Kind;           /* x: GLI_C_lHwLight*, y: channels (0 RGBA, 1 alpha, 2 RGB), z: flags (1 unshadowed, 2 a moving light: its rays stop at near; bits 8-15 its number), w: counted pair + 1 */
 };
 #if defined(GLI_GL)
 /* GLSL 3.30: no precise (the products are left to the compiler), no bitfieldExtract (a
@@ -232,6 +232,37 @@ bool GLI_fn_bLightFactor(GLI_tdstHwLightData stData, vec3 stPosition, vec3 stNor
     return true;
 }
 
+#ifdef GLI_HW_POINT_SHADOW
+/* the moving lights' own shadow maps (the OpenGL driver's, per pixel): the distance to the
+   light over its far radius, nearest of what it lights, in a cube about it; u_PointShadow
+   world position and far radius (0: no map) */
+uniform samplerCubeShadow u_PointShadowMap0;
+uniform samplerCubeShadow u_PointShadowMap1;
+uniform vec4 u_PointShadow[2];
+const float C_xPointShadowBias = 0.04;      /* world units, and as much again per 100 of distance */
+
+/* the share of a moving light that reaches the point (object space position and normal) */
+float GLI_fn_xPointShadow(uint ulFlags, vec3 stPosition, vec3 stNormal)
+{
+    uint ulLight = (ulFlags >> 8) & 255u;
+
+    if ( (ulFlags & 2u) == 0u || ulLight >= 2u || u_PointShadow[ulLight].w <= 0.0 )
+        return 1.0;
+    vec3 stWorldNormal = mat3(d.m_Object) * stNormal;
+    float xNormal = length(stWorldNormal);
+    vec3 stWorld = (d.m_Object * vec4(stPosition, 1.0)).xyz;
+    if ( xNormal > 0.0 )
+        stWorld += stWorldNormal * (C_xPointShadowBias / xNormal);
+    vec3 stDirection = stWorld - u_PointShadow[ulLight].xyz;
+    float xDistance = length(stDirection);
+    float xRef = (xDistance - C_xPointShadowBias * (1.0 + 0.01 * xDistance)) / u_PointShadow[ulLight].w;
+    if ( xRef >= 1.0 )
+        return 1.0;
+    return ulLight == 0u ? texture(u_PointShadowMap0, vec4(stDirection, xRef))
+                         : texture(u_PointShadowMap1, vec4(stDirection, xRef));
+}
+#endif
+
 /* the light colour at a point (object space position and normal, camera space position) from
    its start colour and the object's lights in their order */
 vec4 GLI_fn_vLightColor(vec4 stStart, vec3 stPosition, vec3 stNormal, vec3 stCamera)
@@ -250,6 +281,9 @@ vec4 GLI_fn_vLightColor(vec4 stStart, vec3 stPosition, vec3 stNormal, vec3 stCam
            fill lights (flag 1) too, their rays still cast to measure the class */
         if ( stData.v_Kind.x != 4u && !GLI_fn_bLightReaches(i, stPosition) )
             continue;
+#endif
+#ifdef GLI_HW_POINT_SHADOW
+        xFactor *= GLI_fn_xPointShadow(stData.v_Kind.z, stPosition, stNormal);
 #endif
         precise vec4 stSum = stData.v_Color * xFactor + stColor;
         stColor = GLI_fn_vChannels(stColor, stSum, stData.v_Kind.y);

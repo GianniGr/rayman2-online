@@ -61,6 +61,13 @@ void __cdecl GLI_fn_vHwBuildVertices(const GLI_tdstHwElementDesc *p_stElement, f
 void __cdecl GLI_fn_vHwBoundingSphere(const GLI_tdstHwElementDesc *p_stElement, float *a4_xSphere);
 /* the shadow view's centre moved to whole texels: still casters keep their texels */
 void __cdecl GLI_fn_vHwSnapShadowView(float *a16_xShadow);
+
+/* a moving light's shadow map: its cube face's (0 to 5: +x, -x, +y, -y, +z, -z, GL's order)
+   world to clip matrix, a quarter turn wide, about the light (world position, far radius) */
+#define GLI_C_xHwPointShadowNear    0.05f
+void __cdecl GLI_fn_vHwPointShadowFace(const float *a4_xLight, long lFace, float *a16_xOut);
+/* a draw's bounding sphere (object space, through its object matrix) meets the light's */
+long __cdecl GLI_fn_bHwSphereMeetsLight(const float *a16_xObject, const float *a4_xSphere, const float *a4_xLight);
 /* a caster's square on the map (x min, y min, x max, y max in the view): its bounding sphere
    through its object matrix and the view, widened by the shaders' search and filter; joined
    with a square it meets, or with the last when all are taken. The new count */

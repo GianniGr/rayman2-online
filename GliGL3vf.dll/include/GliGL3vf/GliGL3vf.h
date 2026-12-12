@@ -115,6 +115,12 @@ typedef ptrdiff_t       GLintptr;
 #define GL_DEPTH_ATTACHMENT         0x8D00
 #define GL_DEPTH_COMPONENT          0x1902
 #define GL_DEPTH_COMPONENT24        0x81A6
+#define GL_TEXTURE_CUBE_MAP         0x8513
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
+#define GL_TEXTURE_WRAP_R           0x8072
+#define GL_TEXTURE_COMPARE_MODE     0x884C
+#define GL_TEXTURE_COMPARE_FUNC     0x884D
+#define GL_COMPARE_REF_TO_TEXTURE   0x884E
 #define GL_POLYGON_OFFSET_FILL      0x8037
 #define GL_NONE                     0
 
@@ -248,10 +254,13 @@ void __cdecl GLI_fn_vCloseHwElements(void);
    branch's draws (GLI_fn_vFlushDraws draws both); 0: not drawn */
 long __cdecl GLI_fn_bDrawHwElement(GLuint uiBuffer, GLintptr ulVertexOffset, GLintptr ulIndexOffset, long lNbIndices,
                                    GLuint uiEndBuffer, GLintptr ulEndVertexOffset, uint32_t *p_ulData, GLsizeiptr ulBytes, GLsizeiptr ulHeaderBytes, long lCull,
-                                   const float *a4_xClipWindow, const float *a4_xCasterSphere);
+                                   const float *a4_xClipWindow, const float *a4_xSphere, long bCaster);
 /* the frame's view of the drawn actors' shadow map (the engine's, with the camera: world to
    x, y in [-1, 1] and depth in [0, 1]; a16_xShadow[15] 0: no map) */
 void __cdecl GLI_fn_vSetShadowView(const float *a16_xShadow);
+/* the moving lights that cast shadows by a map of their own (the engine's, with the camera:
+   GLI_C_lHwNbPointShadows of world position and far radius, far 0: none; their near radius) */
+void __cdecl GLI_fn_vSetPointShadows(const float *a_xLights, const float *a_xNear);
 
 #if defined(RAYMAN2_PERFORMANCE)
 /* the bitmap last drawn by GLI_fn_vDrawBitmap drawn again with some of its rows replaced */

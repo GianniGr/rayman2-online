@@ -279,6 +279,7 @@ __declspec(dllexport) void __cdecl GLI_DRV_vSetCamera(const GLI_tdstHwCamera *p_
     {
         gs_stCamera = *p_stCamera;
         GLI_fn_vSetShadowView(gs_stCamera.stShadow.a16_xValue);
+        GLI_fn_vSetPointShadows(&gs_stCamera.a_a4_xPointShadow[0][0], gs_stCamera.a_xPointShadowNear);
     }
 }
 
@@ -350,7 +351,7 @@ static long fn_bSendElement(GLI_tdxHandleToHwElement hElement, GLI_tdxHandleToHw
                                  uiEndBuffer, ulEndVertexOffset, gs_a_ulDrawData,
                                  (GLsizeiptr)ulBytes, (GLsizeiptr)sizeof(GLI_tdstHwDrawData), p_stDraw->lCull,
                                  gs_stCamera.a4_xClipWindow,
-                                 (gs_stObject.ulFlags & GLI_C_ulHwObjectCastsShadow) ? hElement->a4_xSphere : NULL);
+                                 hElement->a4_xSphere, (gs_stObject.ulFlags & GLI_C_ulHwObjectCastsShadow) != 0);
 }
 
 __declspec(dllexport) long __cdecl GLI_DRV_xSendElementIndexedTriangles(GLI_tdxHandleToHwElement hElement, long lMaterial,

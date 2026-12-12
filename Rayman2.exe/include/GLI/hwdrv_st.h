@@ -53,7 +53,7 @@
 
 /* The interface version a driver answers in "Hardware" (a long); a driver answering
    another one is bound without the hardware branch */
-#define GLI_C_lHardwareVersion      6
+#define GLI_C_lHardwareVersion      7
 
 /* A resident element of the driver (GLI_DRV_xLoadElementIndexedTriangles); NULL: none */
 typedef struct GLI_tdstHwElement_ *GLI_tdxHandleToHwElement;
@@ -98,6 +98,10 @@ typedef struct GLI_tdstHwMaterial_
     long                    lHeightMap;
 } GLI_tdstHwMaterial;
 
+/* The moving lights that cast shadows by a map of their own (the moving lights nearest the
+   camera, numbered from 0 in their class slots: GLI_M_ulHwClassMoving) */
+#define GLI_C_lHwNbPointShadows     2
+
 /* The camera: view and projection explicitly, the projection's jitter offset apart */
 typedef struct GLI_tdstHwCamera_
 {
@@ -108,6 +112,10 @@ typedef struct GLI_tdstHwCamera_
     MTH_tdxReal             a4_xClipWindow[4]; /* left, right, top, bottom, in pixels */
     GLI_tdstHwMatrix        stShadow;       /* world to the drawn actors' shadow map (SHW/ShwLevel.h):
                                                x, y in [-1, 1], depth in [0, 1] downwards; all 0: none */
+    MTH_tdxReal             a_a4_xPointShadow[GLI_C_lHwNbPointShadows][4];
+                                            /* the moving lights that cast shadows (SCT/Specif/SectMov.c),
+                                               the first ones: world position, far radius; far 0: none */
+    MTH_tdxReal             a_xPointShadowNear[GLI_C_lHwNbPointShadows]; /* their near radius */
 } GLI_tdstHwCamera;
 
 /* A light of the frame's light buffer: the parameters of the PC light pipeline's
@@ -170,10 +178,13 @@ typedef struct GLI_tdstHwObjectLight_
    (placed behind what it lights) when most are stopped. */
 #define GLI_C_lHwMaxClassSlots          4096
 #define GLI_M_ulHwClassSlot(lLevel, lSlot) ((((unsigned long)(lLevel) & 0xFFFFul) << 16) | ((unsigned long)(lSlot) + 1ul))
-/* The slot of a light that a moving actor gives (SCT/Specif/SectMov.c): no class measured, it
-   always casts its shadows, and its rays stop at its near radius, the actor's own model being
-   inside (a light source does not shadow its own light) */
-#define GLI_C_ulHwClassMoving           0x0000FFFFul
+/* The slot of a light that a moving actor gives (SCT/Specif/SectMov.c), with its number among
+   the moving lights: no class measured, it always casts its shadows, and its rays stop at its
+   near radius, the actor's own model being inside (a light source does not shadow its own
+   light); the first GLI_C_lHwNbPointShadows have a shadow map of their own */
+#define GLI_M_ulHwClassMoving(lIndex)   ((((unsigned long)(lIndex) & 0xFFFFul) << 16) | 0xFFFFul)
+#define GLI_M_bHwClassMoving(ulSlot)    (((ulSlot) & 0xFFFFul) == 0xFFFFul)
+#define GLI_M_lHwClassMovingIndex(ulSlot) ((long)(((ulSlot) >> 16) & 0xFFFFul))
 
 /* The object is visible in the frame's view (an entry may be sent only for reflections
    and shadows) */
