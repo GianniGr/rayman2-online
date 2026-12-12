@@ -4279,6 +4279,19 @@ then.
   clear something other than the engine's black on one vendor's devices; to reconsider if a
   current Intel driver still shows it.
 
+## Dreamcast render effects (decided 12.12.2026)
+
+The Dreamcast version's rendering core is the PC's code; its additions sit in the driver back end (modifier-volume shadows, a bump second pass on marked materials, hardware table fog, a depth-equal overlay pass), in the engine's fog and sprites (sprite fog, fog as transparency, an infinite fog band, an underwater ramp) and in script-driven particle types the PC lacks (halo sprites, character overlays, vertex-colour light bands with underwater caustics, new particle motions and shapes).
+
+**Decided (user, 12.12.2026).**
+- Built on the original pipeline (the PC branch, the plain OpenGL driver), not on the extras of the Vulkan and Lights sections; those are folded in later.
+- The Dreamcast's script calls that start effects are carried over into the PC levels' matching behaviours, as the rumble's were; the Dreamcast levels are not loaded for this.
+- Reference pictures from the Flycast emulator with the user's disc copy.
+- OpenGL only; the Direct3D 6 driver is legacy and keeps the original picture.
+- Engine form: one fork macro for the series, the original as the `#else` branch; engine-side parts in the module the Dreamcast has them in, driver-side parts as new optional `GLI_DRV` entry points; each effect an ubi.ini key, default off.
+
+**Steps.** D0 inventory of the Dreamcast-only particle types and their script calls, the bump materials, and the Flycast reference setup; D1 the macro and the trigger form; D2 fog and sprites; D3 shadow volumes; D4 particle motions, halo sprites and overlays; D5 light bands; D6 bump pass; D7 table fog; D8 the fold-in to the hardware branch and Vulkan.
+
 ## Sound
 
 **Today.** The `SND` module (in the exe) manages events, banks, 3D positioning (`sndspace`,
