@@ -244,12 +244,14 @@ void __cdecl GLI_fn_vSwapBuffers(long bSynchro)
 #if defined(RAYMAN2_PERFORMANCE)
     GLI_fn_vFlushDraws(0);
 #endif /* RAYMAN2_PERFORMANCE */
+    GLI_fn_vToneMap();
 #if defined(USE_PROFILER)
     fn_vHashFrame();
 #endif /* USE_PROFILER */
     PRF_fn_vStartChrono(PRF_C_ulFctFlip, PRF_C_pvGetDevice);
     SDL_GL_SwapWindow((SDL_Window *)GLI_g_p_stSDLWindow);
     PRF_fn_vStopChrono(PRF_C_ulFctFlip, PRF_C_pvGetDevice);
+    GLI_fn_vBindFrameTarget();
 #if defined(USE_PROFILER)
     {
         extern void GLI_fn_vProfileFrame(void);
