@@ -170,6 +170,10 @@ typedef struct GLI_tdstHwObjectLight_
    (placed behind what it lights) when most are stopped. */
 #define GLI_C_lHwMaxClassSlots          4096
 #define GLI_M_ulHwClassSlot(lLevel, lSlot) ((((unsigned long)(lLevel) & 0xFFFFul) << 16) | ((unsigned long)(lSlot) + 1ul))
+/* The slot of a light that a moving actor gives (SCT/Specif/SectMov.c): no class measured, it
+   always casts its shadows, and its rays stop at its near radius, the actor's own model being
+   inside (a light source does not shadow its own light) */
+#define GLI_C_ulHwClassMoving           0x0000FFFFul
 
 /* The object is visible in the frame's view (an entry may be sent only for reflections
    and shadows) */

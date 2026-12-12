@@ -265,6 +265,12 @@ void __cdecl SECT_fn_vActivateMovingLights(void)
 /* the texture selected before an actor's send (SECT_fn_vMarkMovingLightTexture) */
 static GLI_tdstTexture *gs_p_stTextureBeforeSend;
 
+/* The light is one of the moving lights (the driver shadows them as their own class) */
+long __cdecl SECT_fn_bIsMovingLight(struct GLI_tdstLight_ *hLight)
+{
+	return hLight >= &gs_a_stMovingLight[0] && hLight < &gs_a_stMovingLight[C_lMaxMovingLights];
+}
+
 /* Before an actor's send: the texture selected so far */
 void __cdecl SECT_fn_vMarkMovingLightTexture(void)
 {

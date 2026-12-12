@@ -169,7 +169,8 @@ static GLI_tdstHwObject gs_stObject;
    original lit it; otherwise the light casts its shadows on it. Until its first decision the
    pair is unshadowed (no shadow that goes away), then re-measured all along (a moving object
    comes and goes under a roof), with a margin against flicker. */
-#define C_ulHwLightUnshadowed       0x00000001u     /* the record's flag */
+#define C_ulHwLightUnshadowed       0x00000001u     /* the record's flags */
+#define C_ulHwLightMoving           0x00000002u     /* a moving light (GLI_C_ulHwClassMoving) */
 #define C_lHwClassPairs             0x10000         /* pairs held, a power of two */
 #define C_ulHwClassRays             256u            /* rays counted for a decision */
 
@@ -198,6 +199,11 @@ static void fn_vClassForRecord(unsigned long ulClassSlot, uint32_t *p_ulFlags, u
 
     *p_ulFlags = 0;
     *p_ulPair = 0;
+    if ( ulClassSlot == GLI_C_ulHwClassMoving )
+    {
+        *p_ulFlags = C_ulHwLightMoving;
+        return;
+    }
     if ( (ulClassSlot & 0xFFFFul) == 0 )
     {
         return;

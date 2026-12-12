@@ -14,7 +14,7 @@ struct GLI_tdstHwLightData
     vec4  v_Vector;         /* xyz: the parallel light's axis or the light's object space position, w: near^2 */
     vec4  v_CameraOrigin;   /* xyz: camera space position, w: far^2 */
     vec4  v_Factors;        /* x: span, y: the object matrix's largest scale */
-    uvec4 v_Kind;           /* x: GLI_C_lHwLight*, y: channels (0 RGBA, 1 alpha, 2 RGB), z: flags (1 unshadowed), w: counted pair + 1 */
+    uvec4 v_Kind;           /* x: GLI_C_lHwLight*, y: channels (0 RGBA, 1 alpha, 2 RGB), z: flags (1 unshadowed, 2 a moving light: its rays stop at near), w: counted pair + 1 */
 };
 #if defined(GLI_GL)
 /* GLSL 3.30: no precise (the products are left to the compiler), no bitfieldExtract (a

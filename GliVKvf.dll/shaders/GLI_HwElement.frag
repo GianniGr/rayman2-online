@@ -191,6 +191,13 @@ bool GLI_fn_bLightReaches(uint i, vec3 stPosition)
         if ( xLength <= 2.0 * C_xShadowOffset )
             return true;
         stDirection /= xLength;
+        /* a moving light: its actor's own model lies within its near radius */
+        if ( (stLight.v_Kind.z & 2u) != 0u )
+        {
+            xLength -= max(0.0, sqrt(stLight.v_Vector.w) - 2.0 * C_xShadowOffset);
+            if ( xLength <= 2.0 * C_xShadowOffset )
+                return true;
+        }
     }
     vec3 stOffset = (dot(g_stFace, stDirection) < 0.0 ? -g_stFace : g_stFace) * C_xShadowOffset;
     rayQueryInitializeEXT(stQuery, u_Scene, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 0xFFu,
