@@ -164,6 +164,19 @@ static GLuint gs_uiTargetDepth = 0;
 static long gs_lTargetWidth = 0;
 static long gs_lTargetHeight = 0;
 static long gs_bTargetFailed = 0;       /* GL cannot draw into it: the window, not asked again */
+/* the bloom (GLD_PC_C_lQualityBloom, with the tone map): what the frame drew above white drawn
+   into an image of half the picture's size (GLI_Bloom.frag), its mips made by GL, all added
+   back blurred by the tone map (GLI_ToneMap.frag with GLI_BLOOM) */
+#define C_lGLQualityBloom   10
+#define C_lBloomUnit        7           /* the image's texture unit in the tone map pass */
+#define C_lNbBloomLevels    6           /* GLI_ToneMap.glsl's */
+static GLI_tdstGLProgram gs_stBloomProgram;
+static GLI_tdstGLProgram gs_stToneMapBloomProgram;
+static GLuint gs_uiBloomFramebuffer = 0;
+static GLuint gs_uiBloomImage = 0;
+static long gs_lBloomWidth = 0;
+static long gs_lBloomHeight = 0;
+static long gs_bBloomFailed = 0;
 
 #if defined(USE_PROFILER)
 /* draws and vertices of the frame, plotted at each flip (GLI_fn_vSwapBuffers) */
@@ -675,8 +688,22 @@ static void fn_vInitHwRenderer(void)
 }
 
 /* the tone map's picture and depth gone; the window is the target */
+static void fn_vDestroyBloom(void)
+{
+    if ( gs_uiBloomFramebuffer != 0 )
+    {
+        M_GL(DeleteFramebuffers)(1, &gs_uiBloomFramebuffer);
+    }
+    if ( gs_uiBloomImage != 0 )
+    {
+        M_GL(DeleteTextures)(1, &gs_uiBloomImage);
+    }
+    gs_uiBloomFramebuffer = gs_uiBloomImage = 0;
+}
+
 static void fn_vDestroyFrameTarget(void)
 {
+    fn_vDestroyBloom();
     if ( gs_uiTargetFramebuffer != 0 )
     {
         M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
@@ -734,6 +761,46 @@ static long fn_bMakeFrameTarget(void)
     return 1;
 }
 
+/* the bloom's image of half the picture's size with its mips and its target; 0 when GL cannot
+   (the frame's target is bound again) */
+static long fn_bMakeBloom(void)
+{
+    long lLevel, lW, lH;
+
+    gs_lBloomWidth = (gs_lTargetWidth + 1) / 2;
+    gs_lBloomHeight = (gs_lTargetHeight + 1) / 2;
+    M_GL(GenTextures)(1, &gs_uiBloomImage);
+    M_GL(ActiveTexture)(GL_TEXTURE0 + C_lBloomUnit);
+    M_GL(BindTexture)(GL_TEXTURE_2D, gs_uiBloomImage);
+    for ( lLevel = 0, lW = gs_lBloomWidth, lH = gs_lBloomHeight ; lLevel < C_lNbBloomLevels ; lLevel++ )
+    {
+        M_GL(TexImage2D)(GL_TEXTURE_2D, (GLint)lLevel, GL_RGBA16F, lW, lH, 0, GL_RGBA, GL_HALF_FLOAT, NULL);
+        lW = lW > 1 ? lW / 2 : 1;
+        lH = lH > 1 ? lH / 2 : 1;
+    }
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    M_GL(TexParameteri)(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, C_lNbBloomLevels - 1);
+    M_GL(ActiveTexture)(GL_TEXTURE0);
+    M_GL(GenFramebuffers)(1, &gs_uiBloomFramebuffer);
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiBloomFramebuffer);
+    M_GL(FramebufferTexture2D)(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gs_uiBloomImage, 0);
+    M_GL(DrawBuffer)(GL_COLOR_ATTACHMENT0);
+    M_GL(ReadBuffer)(GL_COLOR_ATTACHMENT0);
+    if ( M_GL(CheckFramebufferStatus)(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE || M_GL(GetError)() != GL_NO_ERROR )
+    {
+        SDL_Log("GliGL3: the bloom's image is not complete: no bloom");
+        fn_vDestroyBloom();
+        M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
+        return 0;
+    }
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
+    return 1;
+}
+
 /*
  ----------------------------------------------------------------------------------------
   Description : the frame's target bound: with the tone map asked (and its pass built), the
@@ -745,6 +812,7 @@ void __cdecl GLI_fn_vBindFrameTarget(void)
 {
     long bToneMap = gs_stToneMapProgram.uiProgram != 0 && !gs_bTargetFailed
                     && GLI_g_GetQuality != NULL && GLI_g_GetQuality(C_lGLQualityToneMap) == 1;
+    long bBloom;
 
     if ( gs_uiProgram == 0 )
     {
@@ -764,6 +832,21 @@ void __cdecl GLI_fn_vBindFrameTarget(void)
         }
     }
     M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiTargetFramebuffer);
+    /* the bloom: with the picture, made or dropped as asked */
+    bBloom = gs_uiTargetFramebuffer != 0 && gs_stToneMapBloomProgram.uiProgram != 0 && !gs_bBloomFailed
+             && GLI_g_GetQuality(C_lGLQualityBloom) == 1;
+    if ( !bBloom && gs_uiBloomImage != 0 )
+    {
+        fn_vDestroyBloom();
+    }
+    if ( bBloom && gs_uiBloomImage == 0 && !fn_bMakeBloom() )
+    {
+        gs_bBloomFailed = 1;
+        if ( GLI_g_SetQualityLimit != NULL )
+        {
+            GLI_g_SetQualityLimit(C_lGLQualityBloom, 0);
+        }
+    }
 }
 
 /*
@@ -779,9 +862,6 @@ void __cdecl GLI_fn_vToneMap(void)
     {
         return;
     }
-    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
-    M_GL(Viewport)(0, 0, gs_lTargetWidth, gs_lTargetHeight);
-    M_GL(UseProgram)(gs_stToneMapProgram.uiProgram);
     M_GL(BindVertexArray)(gs_uiToneMapVertexArray);
     M_GL(Disable)(GL_DEPTH_TEST);
     M_GL(Disable)(GL_BLEND);
@@ -791,7 +871,21 @@ void __cdecl GLI_fn_vToneMap(void)
     M_GL(ColorMask)(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     M_GL(ActiveTexture)(GL_TEXTURE0 + C_lToneMapUnit);
     M_GL(BindTexture)(GL_TEXTURE_2D, gs_uiTargetColor);
+    if ( gs_uiBloomImage != 0 )
+    {
+        /* what the picture drew above white into the bloom's first mip, the others made from it */
+        M_GL(BindFramebuffer)(GL_FRAMEBUFFER, gs_uiBloomFramebuffer);
+        M_GL(Viewport)(0, 0, gs_lBloomWidth, gs_lBloomHeight);
+        M_GL(UseProgram)(gs_stBloomProgram.uiProgram);
+        M_GL(DrawArrays)(GL_TRIANGLES, 0, 3);
+        M_GL(ActiveTexture)(GL_TEXTURE0 + C_lBloomUnit);
+        M_GL(BindTexture)(GL_TEXTURE_2D, gs_uiBloomImage);
+        M_GL(GenerateMipmap)(GL_TEXTURE_2D);
+    }
     M_GL(ActiveTexture)(GL_TEXTURE0);
+    M_GL(BindFramebuffer)(GL_FRAMEBUFFER, 0);
+    M_GL(Viewport)(0, 0, gs_lTargetWidth, gs_lTargetHeight);
+    M_GL(UseProgram)(gs_uiBloomImage != 0 ? gs_stToneMapBloomProgram.uiProgram : gs_stToneMapProgram.uiProgram);
     M_GL(DrawArrays)(GL_TRIANGLES, 0, 3);
     gs_p_stProgram = &gs_stToneMapProgram;  /* the next draw's program is selected anew */
     M_GL(Viewport)(0, 0, gs_lDrawableWidth, gs_lDrawableHeight);
@@ -871,11 +965,32 @@ long __cdecl GLI_fn_bInitRenderer(void)
     {
         SDL_Log("GliGL3: the tone map's shaders do not build: no tone map");
     }
+    /* the bloom's passes, with the tone map's */
+    if ( gs_stToneMapProgram.uiProgram != 0
+         && fn_bLinkProgram(&gs_stBloomProgram, fn_uiCompileShader(GL_VERTEX_SHADER, gs_szToneMapVertexShader, NULL),
+                            fn_uiCompileShader(GL_FRAGMENT_SHADER, gs_szToneMapCurve, gs_szBloomFragmentShader, NULL),
+                            NULL, 0) )
+    {
+        M_GL(Uniform1i)(gs_stBloomProgram.iUTexture, C_lToneMapUnit);
+        if ( fn_bLinkProgram(&gs_stToneMapBloomProgram, fn_uiCompileShader(GL_VERTEX_SHADER, gs_szToneMapVertexShader, NULL),
+                             fn_uiCompileShader(GL_FRAGMENT_SHADER, "#define GLI_BLOOM\n", gs_szToneMapCurve,
+                                                gs_szToneMapFragmentShader, NULL), NULL, 0) )
+        {
+            M_GL(Uniform1i)(gs_stToneMapBloomProgram.iUTexture, C_lToneMapUnit);
+            M_GL(Uniform1i)(M_GL(GetUniformLocation)(gs_stToneMapBloomProgram.uiProgram, "u_Bloom"), C_lBloomUnit);
+        }
+    }
+    if ( gs_stToneMapProgram.uiProgram != 0 && gs_stToneMapBloomProgram.uiProgram == 0 )
+    {
+        SDL_Log("GliGL3: the bloom's shaders do not build: no bloom");
+    }
     if ( GLI_g_SetQualityLimit != NULL )
     {
         GLI_g_SetQualityLimit(C_lGLQualityToneMap, gs_stToneMapProgram.uiProgram != 0 ? 1 : 0);
+        GLI_g_SetQualityLimit(C_lGLQualityBloom, gs_stToneMapBloomProgram.uiProgram != 0 ? 1 : 0);
     }
     gs_bTargetFailed = 0;
+    gs_bBloomFailed = 0;
     M_GL(UseProgram)(gs_uiProgram);
     GLI_fn_vResetRenderStates();
     return 1;
@@ -896,7 +1011,17 @@ void __cdecl GLI_fn_vCloseRenderer(void)
             M_GL(DeleteProgram)(gs_stToneMapProgram.uiProgram);
             M_GL(DeleteVertexArrays)(1, &gs_uiToneMapVertexArray);
         }
+        if ( gs_stBloomProgram.uiProgram != 0 )
+        {
+            M_GL(DeleteProgram)(gs_stBloomProgram.uiProgram);
+        }
+        if ( gs_stToneMapBloomProgram.uiProgram != 0 )
+        {
+            M_GL(DeleteProgram)(gs_stToneMapBloomProgram.uiProgram);
+        }
         memset(&gs_stToneMapProgram, 0, sizeof(gs_stToneMapProgram));
+        memset(&gs_stBloomProgram, 0, sizeof(gs_stBloomProgram));
+        memset(&gs_stToneMapBloomProgram, 0, sizeof(gs_stToneMapBloomProgram));
         gs_uiToneMapVertexArray = 0;
         M_GL(DeleteProgram)(gs_uiProgram);
         M_GL(DeleteBuffers)(1, &gs_uiVertexBuffer);

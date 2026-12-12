@@ -118,6 +118,8 @@ typedef ptrdiff_t       GLintptr;
 #define GL_RGBA16F                  0x881A
 #define GL_HALF_FLOAT               0x140B
 #define GL_COLOR_ATTACHMENT0        0x8CE0
+#define GL_TEXTURE_BASE_LEVEL       0x813C
+#define GL_LINEAR_MIPMAP_NEAREST    0x2701
 #define GL_TEXTURE_CUBE_MAP         0x8513
 #define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
 #define GL_TEXTURE_WRAP_R           0x8072
@@ -206,7 +208,8 @@ typedef ptrdiff_t       GLintptr;
     GLI_M_GLF(void,   DeleteFramebuffers,      (GLsizei n, const GLuint *ids))                  \
     GLI_M_GLF(void,   BindFramebuffer,         (GLenum target, GLuint fb))                      \
     GLI_M_GLF(void,   FramebufferTexture2D,    (GLenum target, GLenum att, GLenum textarget, GLuint tex, GLint level)) \
-    GLI_M_GLF(GLenum, CheckFramebufferStatus,  (GLenum target))
+    GLI_M_GLF(GLenum, CheckFramebufferStatus,  (GLenum target))                                \
+    GLI_M_GLF(void,   GenerateMipmap,          (GLenum target))
 
 #define GLI_M_GLF(Ret, Name, Args) Ret (GLI_GL_CALL *p_fn_##Name) Args;
 typedef struct GLI_tdstGLFunctions_

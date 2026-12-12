@@ -289,7 +289,7 @@ static VkDescriptorSet  gs_hToneMapSet = VK_NULL_HANDLE;
    drawn into an image of half its size, the image's mips made by blits, all added back blurred
    by the tone map (GLI_ToneMap.frag with GLI_BLOOM: set 0 the target, set 1 the image) */
 #define C_lToneMapBloom         2
-#define C_lNbBloomLevels        6       /* GLI_ToneMap.frag's */
+#define C_lNbBloomLevels        6       /* GLI_ToneMap.glsl's */
 static long             gs_lBloomLimit = 0;
 static VkImage          gs_hBloomImage = VK_NULL_HANDLE;
 static VkDeviceMemory   gs_hBloomMemory = VK_NULL_HANDLE;

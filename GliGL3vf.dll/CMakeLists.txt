@@ -31,11 +31,12 @@ set(R2_GL3_SHADERS
   ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/GLI_HwShadow.glsl
   ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/GLI_ToneMap.glsl
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_ToneMap.vert
-  ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_ToneMap.frag)
+  ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_ToneMap.frag
+  ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLI_Bloom.frag)
 set(R2_GL3_SHADER_H ${CMAKE_CURRENT_BINARY_DIR}/gen/GliGL3vf/GLI_Shaders.h)
 add_custom_command(OUTPUT ${R2_GL3_SHADER_H}
   COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GL3_SHADER_H}"
-          "-DNAMES=gs_szTLVertexShader$<SEMICOLON>gs_szTLFragmentShader$<SEMICOLON>gs_szHwLightShader$<SEMICOLON>gs_szHwElementShader$<SEMICOLON>gs_szHwFragmentShader$<SEMICOLON>gs_szHwShadowShader$<SEMICOLON>gs_szHwShadowFragmentShader$<SEMICOLON>gs_szHwShadowShade$<SEMICOLON>gs_szToneMapCurve$<SEMICOLON>gs_szToneMapVertexShader$<SEMICOLON>gs_szToneMapFragmentShader"
+          "-DNAMES=gs_szTLVertexShader$<SEMICOLON>gs_szTLFragmentShader$<SEMICOLON>gs_szHwLightShader$<SEMICOLON>gs_szHwElementShader$<SEMICOLON>gs_szHwFragmentShader$<SEMICOLON>gs_szHwShadowShader$<SEMICOLON>gs_szHwShadowFragmentShader$<SEMICOLON>gs_szHwShadowShade$<SEMICOLON>gs_szToneMapCurve$<SEMICOLON>gs_szToneMapVertexShader$<SEMICOLON>gs_szToneMapFragmentShader$<SEMICOLON>gs_szBloomFragmentShader"
           "-DFILES=$<JOIN:${R2_GL3_SHADERS},$<SEMICOLON>>"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed.cmake
   DEPENDS ${R2_GL3_SHADERS} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed.cmake

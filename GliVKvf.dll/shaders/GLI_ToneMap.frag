@@ -13,8 +13,6 @@ layout(set = 0, binding = 0) uniform sampler2D u_Texture;
 layout(location = 0) out vec4 o_Color;
 #ifdef GLI_BLOOM
 layout(set = 1, binding = 0) uniform sampler2D u_Bloom;
-const int C_lNbBloomLevels = 6;             /* vk_draw.c's */
-const float C_xBloomStrength = 0.35;        /* per mip */
 #endif
 #include "GLI_ToneMap.glsl"
 
@@ -22,12 +20,7 @@ void main()
 {
     vec3 c = max(texelFetch(u_Texture, ivec2(gl_FragCoord.xy), 0).rgb, vec3(0.0));
 #ifdef GLI_BLOOM
-    vec2 stUV = gl_FragCoord.xy / vec2(textureSize(u_Texture, 0));
-
-    for ( int i = 0 ; i < C_lNbBloomLevels ; i++ )
-    {
-        c += textureLod(u_Bloom, stUV, float(i)).rgb * C_xBloomStrength;
-    }
+    c += GLI_fn_vBloom(u_Bloom, gl_FragCoord.xy / vec2(textureSize(u_Texture, 0)));
 #endif
     o_Color = vec4(GLI_fn_vToneMap(c), 1.0);
 }
