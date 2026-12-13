@@ -70,11 +70,12 @@ jobs:
       - name: Version
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          # tag v0.2.0 -> 0.2.0; else from the last tag: v0.1.2-30-g32ff032 -> 0.1.2+git30.g32ff032
+          # tag v0.2.0 -> 0.2.0; else from the last release tag (v*, not a test build's tag):
+          # v0.1.2-30-g32ff032 -> 0.1.2+git30.g32ff032
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             v=${GITHUB_REF_NAME#v}
           else
-            v=$(git describe --tags --long | sed 's/^v//; s/-\([0-9]*\)-\(g[0-9a-f]*\)$/+git\1.\2/')
+            v=$(git describe --tags --long --match 'v[0-9]*' | sed 's/^v//; s/-\([0-9]*\)-\(g[0-9a-f]*\)$/+git\1.\2/')
           fi
           echo "VERSION=$v" >> "$GITHUB_ENV"
           echo "version $v"

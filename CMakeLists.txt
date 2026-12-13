@@ -98,8 +98,9 @@ endforeach()
 # ---- resources: own icon and manifest (src/app/Rayman2.rc); the icon is generated ------------
 set(R2_RC)
 set(R2_ICO)
-# the version the log, the GitHub report and the modules' version resource name (at configure time)
-execute_process(COMMAND git describe --tags --always --dirty WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+# the version the log, the GitHub report and the modules' version resource name (at configure time);
+# release tags only (v*): a test build's tag (test-issue4-...) is no version
+execute_process(COMMAND git describe --tags --match "v[0-9]*" --always --dirty WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
                 OUTPUT_VARIABLE R2_GIT_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 if(NOT R2_GIT_VERSION)
   set(R2_GIT_VERSION "unknown")
