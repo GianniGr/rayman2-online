@@ -63,6 +63,10 @@ through regular merges of [rayman2-pc-decomp](https://github.com/Torisutan/rayma
   `writing`), and for such a jump the caller (`called from Rayman2.exe+0x...`), so a report
   points at the code that crashed. The 64-bit build also writes the call stack below it,
   one `    at Module+0x...` line per frame.
+- Linux crash line (log and GitHub report): the same as on Windows. After the faulting address
+  it says `reading`, `writing` or `executing`, names the library or module and offset of the
+  faulting code (`in GliGL3vf.so+0x...`; for a jump to no code, the caller), and writes the
+  call stack below it, one `    at Module+0x...` line per frame (32- and 64-bit).
 
 ## v0.6.3 (2026-12-11)
 

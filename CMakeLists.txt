@@ -456,9 +456,11 @@ if(R2_USE_SDL)
   list(APPEND R2_SOURCES ${R2_DIR}/src/GAM/sdl_main.c)
   list(APPEND R2_SOURCES ${R2_DIR}/src/GAM/GAM_gamedir.c)
   list(APPEND R2_SOURCES ${R2_DIR}/src/GAM/GAM_errlog.c)
-  # the version the log and the GitHub report name (R2_GIT_VERSION, resources section above)
+  # the version the log and the GitHub report name (R2_GIT_VERSION, resources section above);
+  # _GNU_SOURCE for the Linux crash line (dladdr, the signal context's registers): the target
+  # prefix includes the system headers before the file's first line
   set_source_files_properties(${R2_DIR}/src/GAM/GAM_errlog.c PROPERTIES
-                              COMPILE_DEFINITIONS "RAYMAN2_VERSION=\"${R2_GIT_VERSION}\"")
+                              COMPILE_DEFINITIONS "RAYMAN2_VERSION=\"${R2_GIT_VERSION}\";$<$<PLATFORM_ID:Linux>:_GNU_SOURCE>")
   list(APPEND R2_SOURCES ${R2_DIR}/src/TMR/sdl_timer.c)
   list(APPEND R2_SOURCES ${R2_DIR}/src/INO/sdl_ino.c)
   list(APPEND R2_SOURCES ${R2_DIR}/src/IPT/Specif/sdl_ipt.c)

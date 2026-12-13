@@ -12,7 +12,8 @@
   Messages before the file opens (the game folder is not known yet) wait in memory.
   A crash (a fatal signal on Linux, an unhandled exception on Windows) writes a line
   starting with C_szCrashMarker, the fault and its address, to the log and to stderr
-  before the game ends as it would have: the launcher still sees the crash.
+  before the game ends as it would have: the launcher still sees the crash. Below it the
+  call stack, one "    at Module+0x..." line per frame (Linux, Windows x64).
   Report (ubi.ini CrashReport, on by default): after a crash the next start, and a start
   that failed right away, ask whether to open a GitHub issue with the details filled in
   (version, system, renderer, the failure, the log's last lines, the home folder as ~).
@@ -32,6 +33,9 @@
 #elif defined(LINUX)
 #include <signal.h>
 #include <unistd.h>
+#include <dlfcn.h>        /* dladdr, REG_RIP: _GNU_SOURCE from the build (CMakeLists.txt) */
+#include <execinfo.h>
+#include <ucontext.h>
 #endif /* WIN32 / LINUX */
 
 #include "GAM/GAM_errlog.h"
@@ -403,27 +407,127 @@ static const char *fn_szSignalName(int iSignal)
     }
 }
 
-/* SA_RESETHAND gave the signal its default action back: raised again, it ends the game
-   with the signal's own code */
-static void fn_vCrashHandler(int iSignal, siginfo_t *p_stInfo, void *p_vContext)
+/* "<szWhat>Module+0x...": the shared object holding the address (the game, a driver
+   module, a system library) and the offset in it, which addr2line -e Module takes. dladdr
+   is not on the async-signal-safe list; it only reads the loaded objects' list, which a
+   crash in the game itself leaves intact. */
+static size_t fn_ulAppendModule(char *szLine, size_t ulLength, const char *szWhat, unsigned long ulAddress)
 {
-    char    szLine[256];
-    size_t  ulLength = 0;
+    Dl_info     stInfo;
+    const char *szName;
+    const char *szChar;
+
+    if ( ulAddress == 0 || dladdr((void *)ulAddress, &stInfo) == 0 || stInfo.dli_fname == NULL )
+    {
+        return ulLength;
+    }
+    szName = stInfo.dli_fname;
+    for ( szChar = stInfo.dli_fname ; *szChar != 0 ; szChar++ )
+    {
+        if ( *szChar == '/' )
+            szName = szChar + 1;
+    }
+    ulLength = fn_ulAppendText(szLine, ulLength, szWhat);
+    ulLength = fn_ulAppendText(szLine, ulLength, szName);
+    ulLength = fn_ulAppendText(szLine, ulLength, "+");
+    return fn_ulAppendHex(szLine, ulLength, (unsigned long long)(ulAddress - (unsigned long)stInfo.dli_fbase), 8);
+}
+
+/* One line to the log's descriptor and stderr */
+static void fn_vWriteCrashLine(const char *szLine, size_t ulLength)
+{
     ssize_t lIgnored;
 
-    (void)p_vContext;
-    ulLength = fn_ulAppendText(szLine, ulLength, C_szCrashMarker);
-    ulLength = fn_ulAppendText(szLine, ulLength, fn_szSignalName(iSignal));
-    ulLength = fn_ulAppendText(szLine, ulLength, " at ");
-    ulLength = fn_ulAppendHex(szLine, ulLength, (unsigned long long)(unsigned long)p_stInfo->si_addr,
-                              (int)(sizeof(void *) * 2));
-    ulLength = fn_ulAppendText(szLine, ulLength, "\n");
     if ( gs_iCrashFile >= 0 )
     {
         lIgnored = write(gs_iCrashFile, szLine, ulLength);
     }
     lIgnored = write(2, szLine, ulLength);
     (void)lIgnored;
+}
+
+#define C_lNbCrashFrames    24
+
+/* "    at Module+0x...", one line per frame from the fault up (the unwind tables, through
+   the signal frame); the handler's own frames before the fault are left out. A fault with
+   no code at its address (a call through a null pointer) unwinds no further than the
+   signal frame: no lines, the crash line names the caller. */
+static void fn_vWriteCrashStack(unsigned long ulFaultPC)
+{
+    void   *a_p_vFrame[C_lNbCrashFrames + 8];
+    char    szLine[256];
+    size_t  ulLength;
+    int     iNbFrames;
+    int     iFirst = -1;
+    int     i;
+
+    iNbFrames = backtrace(a_p_vFrame, C_lNbCrashFrames + 8);
+    for ( i = 0 ; i < iNbFrames ; i++ )
+    {
+        if ( (unsigned long)a_p_vFrame[i] == ulFaultPC )
+        {
+            iFirst = i;
+            break;
+        }
+    }
+    if ( iFirst < 0 )
+        return;
+    for ( i = iFirst ; i < iNbFrames && i < iFirst + C_lNbCrashFrames ; i++ )
+    {
+        ulLength = fn_ulAppendText(szLine, 0, "    at ");
+        ulLength = fn_ulAppendModule(szLine, ulLength, "", (unsigned long)a_p_vFrame[i]);
+        if ( ulLength == 7 )
+        {
+            ulLength = fn_ulAppendHex(szLine, ulLength, (unsigned long long)(unsigned long)a_p_vFrame[i],
+                                      (int)(sizeof(void *) * 2));
+        }
+        ulLength = fn_ulAppendText(szLine, ulLength, "\n");
+        fn_vWriteCrashLine(szLine, ulLength);
+    }
+}
+
+/* SA_RESETHAND gave the signal its default action back: raised again, it ends the game
+   with the signal's own code */
+static void fn_vCrashHandler(int iSignal, siginfo_t *p_stInfo, void *p_vContext)
+{
+    char          szLine[256];
+    size_t        ulLength = 0;
+    size_t        ulModule;
+    unsigned long ulPC = 0;
+    unsigned long ulStack = 0;
+    long          lError = -1;
+
+    ulLength = fn_ulAppendText(szLine, ulLength, C_szCrashMarker);
+    ulLength = fn_ulAppendText(szLine, ulLength, fn_szSignalName(iSignal));
+    ulLength = fn_ulAppendText(szLine, ulLength, " at ");
+    ulLength = fn_ulAppendHex(szLine, ulLength, (unsigned long long)(unsigned long)p_stInfo->si_addr,
+                              (int)(sizeof(void *) * 2));
+#if defined(__x86_64__)
+    ulPC = (unsigned long)((ucontext_t *)p_vContext)->uc_mcontext.gregs[REG_RIP];
+    ulStack = (unsigned long)((ucontext_t *)p_vContext)->uc_mcontext.gregs[REG_RSP];
+    lError = (long)((ucontext_t *)p_vContext)->uc_mcontext.gregs[REG_ERR];
+#elif defined(__i386__)
+    ulPC = (unsigned long)((ucontext_t *)p_vContext)->uc_mcontext.gregs[REG_EIP];
+    ulStack = (unsigned long)((ucontext_t *)p_vContext)->uc_mcontext.gregs[REG_ESP];
+    lError = (long)((ucontext_t *)p_vContext)->uc_mcontext.gregs[REG_ERR];
+#endif /* __x86_64__ / __i386__ */
+    /* the page fault's error code: bit 4 an instruction fetch (a jump to an address holding
+       no code), bit 1 a write; a signal sent by a process (kill) has none */
+    if ( iSignal == SIGSEGV && p_stInfo->si_code > 0 && lError >= 0 )
+    {
+        ulLength = fn_ulAppendText(szLine, ulLength, (lError & 0x10) ? ", executing" : (lError & 0x2) ? ", writing" : ", reading");
+    }
+    ulModule = ulLength;
+    ulLength = fn_ulAppendModule(szLine, ulLength, ", in ", ulPC);
+    /* a call through a null or stale pointer lands outside every module: right after the
+       call the stack's top holds the return address, which names the caller */
+    if ( ulLength == ulModule && ulStack != 0 )
+    {
+        ulLength = fn_ulAppendModule(szLine, ulLength, ", called from ", *(const unsigned long *)ulStack);
+    }
+    ulLength = fn_ulAppendText(szLine, ulLength, "\n");
+    fn_vWriteCrashLine(szLine, ulLength);
+    fn_vWriteCrashStack(ulPC);
     raise(iSignal);
 }
 
@@ -433,7 +537,10 @@ static void fn_vInstallCrashHandler(void)
     struct sigaction stAction;
     stack_t          stStack;
     size_t           i;
+    void            *p_vFrame;
 
+    /* backtrace's first call loads the unwinder (malloc, dlopen): done here, not in the handler */
+    backtrace(&p_vFrame, 1);
     if ( gs_p_stLogFile != NULL )
     {
         gs_iCrashFile = (int)SDL_GetNumberProperty(SDL_GetIOProperties(gs_p_stLogFile),
