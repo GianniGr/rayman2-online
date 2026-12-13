@@ -37,7 +37,13 @@ static tdstActiveSequence stActiveSequence[NB_MAX_SEQUENCE];   /* 0x004B9620 */
 
 long get_SoundParam_member_size(SoundParam *par)
 {
+#if defined(RAYMAN2_FIX_BUGS)
+	/* FIX(BUGS.md#19) */
+	/* sizeof(SoundParam) already holds NB_LINK links: the size of par's iNbLinks links */
+	return SND_M_lGetSizeOfSoundParam(par);
+#else /* RAYMAN2_FIX_BUGS */
 	return sizeof(SoundParam)+par->iNbLinks*sizeof(MicroLink);
+#endif /* RAYMAN2_FIX_BUGS */
 }
 
 void refresh_SoundParam_member(tdstActiveSequence *seq,SoundParam *new_par)
