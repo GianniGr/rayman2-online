@@ -1,0 +1,1839 @@
+#ifndef OSO_PICKUPS_H
+#define OSO_PICKUPS_H
+#include "oso_pickup_policy.h"
+#include "oso_interaction_policy.h"
+#include "oso_credit.h"
+#include "GAM/ia_dnm.h"
+#include "MEC/MECPfm.h"
+#include "MEC/MEC.h"
+#include "MEC/MECTools.h"
+extern int oso_dead_mask(void);
+extern unsigned oso_active_roster(void);
+extern int oso_shell_staged(void *actor);
+extern int oso_ski_staged(void *actor);
+extern int oso_mine_staged(void *actor);
+extern int oso_razor_recovery_staged(void *actor);
+extern int oso_cage_shooter(void *);
+extern int oso_party_paused(void);
+extern int oso_scene_active(void);
+static HIE_tdstSuperObject *oso_running_pickup, *oso_pickup_owner;
+static unsigned oso_pickup_reads;
+static int oso_reaction_kind;
+static int oso_cage_sight;
+static HIE_tdstSuperObject *oso_gate_candidate;
+static unsigned oso_learn_speaker;
+static uint64_t oso_learn_generation;
+static unsigned oso_shaft_seat;
+static uint64_t oso_shaft_generation;
+static HIE_tdstSuperObject *oso_shaft_actor;
+static unsigned long oso_cage_granted_at[OSO_CAGE_COUNT];
+static unsigned long oso_gate_lum_at;
+
+static void oso_shaft_clear(void)
+{
+    oso_shaft_seat=0;
+    oso_shaft_generation=0;
+    oso_shaft_actor=NULL;
+}
+
+unsigned long oso_first_gate_lum_tick(void)
+{
+    return oso_gate_lum_at;
+}
+
+static unsigned oso_interaction_seat(void *so);
+
+/* A recycled slot has neither stable identity nor a safe wire address.
+ * Match it only on this engine's own live child list, never by packet ID. */
+static int oso_local_child(HIE_tdstSuperObject *so, MS_tdxHandleToStandardGame s)
+{
+    unsigned long rank;
+    if (!s || s->otObjectPersonalType < 0 || oso_interaction_seat(so) ||
+        so == g_stEngineStructure.g_hMainActor) return 0;
+    if (s->otObjectPersonalType < C_AlwaysObjectType)
+        return !(s->ucMiscFlags & GAM_C_Always);
+    rank = (unsigned long)s->otObjectPersonalType - C_AlwaysObjectType;
+    if (!g_stAlways.d_stAlwaysSuperObject || !g_stAlways.d_hAlwaysGenerator ||
+        rank >= g_stAlways.ulMaxNumberOfAlways) return 0;
+    return oso_live_pool_child(rank,g_stAlways.ulMaxNumberOfAlways,so,
+        &g_stAlways.d_stAlwaysSuperObject[rank],g_stAlways.d_hAlwaysGenerator[rank]);
+}
+
+/* Bound dialogue ownership to the player handle, never dereference an old
+ * handle. Disconnect and death callbacks run before the actor is recycled. */
+static struct {
+    void *owner;
+    long actor_id;
+    char level[sizeof g_stEngineStructure.szLevelName];
+} oso_dialogues[4];
+extern uint64_t oso_actor_generation(int seat);
+static OsoModuleHold oso_modules[4];
+#ifdef RAYMAN2_REGRESS
+static void oso_plum_key_forget(void *);
+static void oso_cask_forget(void *);
+static void oso_plum_mirror_reset(void);
+static void oso_plum_key_copy(void *,void *);
+#endif
+static OsoCarried oso_carried;
+static OsoBarrelContact oso_barrel_contact, oso_barrel_owner;
+static OsoBarrelCycle oso_barrel_cycle;
+static int oso_barrel_returned;
+static unsigned long oso_probe_tick, oso_probe_ids[3];
+#define OSO_CAGE_LUM_NATIVE
+#include "oso_cage_lums.h"
+#undef OSO_CAGE_LUM_NATIVE
+#include "oso_pool_trace.h"
+
+void oso_world_teardown(void)
+{
+#ifdef OSO_PLUM_RECOVERY_ENABLED
+    oso_plum_recovery_clear();
+#endif
+#ifdef RAYMAN2_REGRESS
+    oso_plum_key_forget(NULL);
+    oso_cask_forget(NULL);
+    oso_plum_mirror_reset();
+    oso_bast10_forget(NULL);
+    oso_island_reset();
+#endif
+    oso_pool_teardown();
+    oso_probe_tick = 0;
+    memset(oso_cage_granted_at,0,sizeof oso_cage_granted_at);
+    oso_gate_lum_at=0;
+    oso_learn_speaker=0;
+    oso_learn_generation=0;
+    oso_shaft_clear();
+    memset(oso_probe_ids,0,sizeof oso_probe_ids);
+    memset(oso_dialogues,0,sizeof oso_dialogues);
+    memset(&oso_carried,0,sizeof oso_carried);
+    memset(oso_modules,0,sizeof oso_modules);
+    oso_barrel_contact = (OsoBarrelContact){0};
+    oso_barrel_owner = (OsoBarrelContact){0};
+    oso_barrel_cycle = (OsoBarrelCycle){0};
+    oso_barrel_returned = 0;
+    oso_guest_switch = (OsoGuestSwitch){0};
+#ifdef RAYMAN2_REGRESS
+    oso_cs_reset();
+#endif
+    oso_learn_switch.tag=0;
+    memset(oso_script_actions,0,sizeof oso_script_actions);
+    memset(&oso_credit,0,sizeof oso_credit);
+    oso_credit.yellow = -1;
+    oso_credit_level[0] = 0;
+    oso_reset_awards();
+}
+
+/* Hierarchy nodes such as render transforms do not hold gameplay state. */
+int oso_has_interaction(void *actor)
+{
+    HIE_tdstSuperObject *owner = actor, *child;
+    unsigned seat = oso_interaction_seat(actor);
+    /* The handoff check precedes the next actor script by one step. */
+    if (seat && oso_module_item_at(&oso_modules[seat-1], GAM_g_ulEngineTrameNumber,
+                                   oso_actor_generation(seat),1)) return 1;
+    for (int i=0; i<4; ++i) if (oso_dialogues[i].owner == actor) return 1;
+    for (child=owner->hFirstElementDyn; child; child=child->hNextBrotherDyn)
+        if (child->hFatherDyn == owner && child->ulTypeOfLinkedObject == HIE_C_ulActor &&
+            !HIE_fn_SO_bIsSuperimposed(child) && !CAM_fn_bSuperObjectIsACamera(child)) return 1;
+    return 0;
+}
+
+void oso_forget_dialogue(void *actor)
+{
+    /* A reserved reconnect may reuse both the lease and the pool address. */
+    if (oso_shaft_seat>1 && actor==oso_shaft_actor) oso_shaft_actor=NULL;
+#ifdef RAYMAN2_REGRESS
+    if (actor) oso_plum_key_forget(actor);
+    if (actor) oso_cask_forget(actor);
+    if (actor) oso_bast10_forget(actor);
+#endif
+    unsigned seat = oso_interaction_seat(actor);
+    if (seat) oso_modules[seat-1] = (OsoModuleHold){0};
+    if (seat && seat==oso_barrel_contact.seat) oso_barrel_contact = (OsoBarrelContact){0};
+    /* A module copy does not make the barrel a child. Keep only the fixed
+     * identity until its own update or the end of the frame. */
+    if (seat && seat==oso_barrel_owner.seat) oso_barrel_owner.lease=0;
+    for (int i=0; i<4; ++i)
+        if (oso_dialogues[i].owner == actor) oso_dialogues[i].owner = NULL;
+}
+
+void oso_drop_interactions(void *actor)
+{
+    HIE_tdstSuperObject *owner = (HIE_tdstSuperObject *)actor, *child, *next;
+    if (!owner) return;
+    oso_forget_dialogue(actor);
+    if (!gp_stDynamicWorld || oso_seat() || !getenv("OSO_DIR")) return;
+    /* Mirror GameEng's child traversal. Reparenting changes the sibling
+     * chain, so capture the next sibling before either native operation. */
+    for (child=owner->hFirstElementDyn; child; child=next) {
+        MS_tdxHandleToStandardGame s;
+        MS_tdxHandleToDynam handle;
+        DNM_tdstDynamics *dyn;
+        next = child->hNextBrotherDyn;
+        s = oso_std(child);
+        if (child->hFatherDyn != owner || !oso_local_child(child,s) ||
+            HIE_fn_SO_bIsSuperimposed(child) ||
+            CAM_fn_bSuperObjectIsACamera(child)) continue;
+        handle = M_GetMSHandle(child,Dynam);
+        dyn = handle ? fn_p_stDynamGetDynamics(handle) : NULL;
+        /* FreePlatformLink writes the optional complex dynamics block.
+         * A plain hierarchy child has no platform handle to invalidate. */
+        if (dyn && DNM_M_bDynamicsIsComplexSize(dyn) && MEC_fn_bIsBaseMechanic(dyn) &&
+            DNM_M_hDynamicsGetPlatformSO(dyn) == owner) MEC_fn_vFreePlatformLink(dyn,child);
+        if (child->hFatherDyn == owner)
+            HIE_fn_vChangeFather(child,gp_stDynamicWorld,fn_ucStandardGameGetPlatFormType(s));
+    }
+}
+
+static unsigned oso_interaction_seat(void *so)
+{
+    int i;
+    if (so) for (i=1; i<=4; ++i)
+        if (oso_player_actor(i)==so) return (unsigned)i;
+    return 0;
+}
+
+static void oso_dispenser_log(const char *event,unsigned long id,unsigned long detail)
+{
+    const char *path=getenv("OSO_BARREL_RESET_LOG");
+    FILE *out=path && *path ? fopen(path,"ab") : NULL;
+    if (!out) return;
+    fprintf(out,"%s %s %lu %lu %lu\n",event,g_stEngineStructure.szLevelName,
+            (unsigned long)GAM_g_ulEngineTrameNumber,id,detail);
+    fclose(out);
+}
+
+/* The campaign host observes successful changes on the target actor.
+ * Forget only that barrel's prior use. Preserve its WORLD release history
+ * for late joiners. No changes to native AI, activation or flight. */
+static void oso_barrel_edge(void *actor,long id,int reflex,unsigned long from,unsigned long to)
+{
+    if (!oso_dispenser_id(id) || oso_local_puzzle(actor)!=OSO_PUZZLE_BARREL ||
+        oso_std(actor)->otObjectPersonalType!=id-1 ||
+        !oso_barrel_reset_edge(&oso_barrel_cycle,(unsigned long)id,GAM_g_ulEngineTrameNumber,
+                               reflex,from,to)) return;
+    if (oso_barrel_contact.id==(unsigned long)id) oso_barrel_contact=(OsoBarrelContact){0};
+    if (oso_barrel_owner.id==(unsigned long)id) oso_barrel_owner=(OsoBarrelContact){0};
+    for (unsigned i=0;i<4;i++)
+        if (oso_modules[i].id==(unsigned long)id) oso_modules[i]=(OsoModuleHold){0};
+    if (id==23) oso_barrel_returned=1;
+    oso_dispenser_log("RESET",(unsigned long)id,from);
+}
+
+/* SetPersoAtModulePosition copies the hero channel transform without
+ * changing the barrel's parent. Observe only a successful native copy. */
+void oso_module_copy(void *child, void *owner)
+{
+#ifdef RAYMAN2_REGRESS
+    oso_plum_key_copy(child,owner);
+#endif
+    HIE_tdstSuperObject *so = child;
+    MS_tdxHandleToStandardGame s;
+    char family[16], model[16];
+    unsigned seat;
+    unsigned long id;
+    int main_actor,kind,action;
+    if (oso_seat() || !getenv("OSO_DIR") || !so || so->hFatherDyn != gp_stDynamicWorld ||
+        g_stEngineStructure.eEngineMode != E_EM_ModePlaying || !owner) return;
+    seat=oso_interaction_seat(owner);
+    main_actor=owner==g_stEngineStructure.g_hMainActor;
+    if ((!seat && !main_actor) || !oso_world_actor(so,(HIE_tdstSuperObject *)oso_actor2())) return;
+    s = oso_std(so);
+    oso_type_label(family,s->otObjectFamilyType,0);
+    oso_type_label(model,s->otObjectModelType,1);
+    if (!oso_module_item(family,model)) return;
+    id = (unsigned long)s->otObjectPersonalType + 1;
+    /* Cask publishes only inside its verified native M3 turn. */
+    if (oso_cask_id(g_stEngineStructure.szLevelName,id)) return;
+    kind=oso_puzzle_kind(g_stEngineStructure.szLevelName,(long)id,family,model);
+    if (id==33 && kind==OSO_PUZZLE_BARREL && oso_local_puzzle(so)!=kind) return;
+    action=oso_module_copy_action(kind,seat,main_actor,oso_active_roster(),
+                                  (unsigned)oso_dead_mask(),seat ? oso_actor_generation(seat) : 0);
+    if (action==OSO_COPY_IGNORE) return;
+    if (action==OSO_COPY_HOLD && kind==OSO_PUZZLE_BARREL) {
+        if (!oso_barrel_copy_valid(&oso_barrel_cycle,&oso_barrel_contact,&oso_barrel_owner,
+                id,GAM_g_ulEngineTrameNumber,seat,oso_actor_generation(seat),
+                (unsigned)oso_dead_mask(),oso_barrel_returned)) {
+            action=OSO_COPY_ABANDON;
+            oso_dispenser_log("STALE",id,seat);
+        } else if (oso_barrel_cycle.waiting) {
+            oso_barrel_cycle.waiting=0;
+            oso_dispenser_log("RETAKE",id,seat);
+        }
+        oso_barrel_contact=(OsoBarrelContact){0};
+    }
+    /* A rejected copy must also clear any earlier module tag this frame. */
+    for (unsigned i=0;i<4;i++)
+        if (oso_modules[i].id == id) oso_modules[i] = (OsoModuleHold){0};
+    if (action==OSO_COPY_ABANDON) {
+        /* Do not deactivate an actor in the middle of its matrix update.
+         * A zero lease forces revalidation even if P1 joins this frame. */
+        oso_barrel_owner=(OsoBarrelContact){GAM_g_ulEngineTrameNumber,seat ? seat : 1u,0,id};
+        return;
+    }
+    oso_modules[seat-1] = (OsoModuleHold){GAM_g_ulEngineTrameNumber,id,oso_actor_generation(seat)};
+    /* A short carry can begin and end between two complete WORLD frames. */
+    oso_carry_status(&oso_carried,id,seat);
+    if (kind==OSO_PUZZLE_BARREL)
+        oso_barrel_owner = (OsoBarrelContact){GAM_g_ulEngineTrameNumber,seat,oso_modules[seat-1].lease,id};
+}
+
+/* Called after the engine has evaluated the link operands. Do not retain
+ * pointers across frames or claim an item before the engine accepts it. */
+int oso_interaction_link(void *caller, void *child, void *parent)
+{
+    HIE_tdstSuperObject *so = (HIE_tdstSuperObject *)child;
+    unsigned live = 0, old, next;
+    int i;
+    if (!so || (!oso_seat() && !getenv("OSO_DIR")) ||
+        g_stEngineStructure.eEngineMode != E_EM_ModePlaying) return 1;
+    old = oso_interaction_seat(so->hFatherDyn);
+    next = oso_interaction_seat(parent);
+    if (!old && !next) return 1;
+    if (oso_seat()) return !oso_local_child(so,oso_std(so));
+    for (i=1; i<=4; ++i) {
+        MS_tdxHandleToStandardGame s = oso_std((HIE_tdstSuperObject *)oso_player_actor(i));
+        if (s && s->ucHitPoints && !(s->ucMiscFlags & GAM_C_DesactivateAtAll) &&
+            !oso_shell_staged(oso_player_actor(i)) && !oso_ski_staged(oso_player_actor(i)) &&
+            !oso_mine_staged(oso_player_actor(i)) && !oso_razor_recovery_staged(oso_player_actor(i)))
+            live |= 1u << (i-1);
+    }
+    live &= ~(unsigned)oso_dead_mask();
+    return oso_link_allowed(live, oso_interaction_seat(caller), old, next,
+                            oso_interaction_seat(child));
+}
+
+/* Cached player references can bypass the MainActor keyword. Redirect only
+ * a Lum's own HP operation against a player. Preserve the native amount. */
+void *oso_lum_recipient(void *source, void *target)
+{
+    int i;
+    if (!target || !source || source != oso_running_pickup ||
+        oso_reaction_kind != 1 || !oso_pickup_owner) return target;
+    for (i=1; i<=4; ++i) {
+        HIE_tdstSuperObject *hero = (HIE_tdstSuperObject *)oso_player_actor(i);
+        if (hero && HIE_fn_hGetSuperObjectObject(hero) == target)
+            return HIE_fn_hGetSuperObjectObject(oso_pickup_owner);
+    }
+    if (g_stEngineStructure.g_hMainActor &&
+        HIE_fn_hGetSuperObjectObject(g_stEngineStructure.g_hMainActor) == target)
+        return HIE_fn_hGetSuperObjectObject(oso_pickup_owner);
+    return target;
+}
+
+int oso_max_heal_allowed(void *target)
+{
+    tdstEngineObject *obj = (tdstEngineObject *)target;
+    HIE_tdstSuperObject *so;
+    MS_tdxHandleToStandardGame s;
+    char family[16];
+    if (!obj) return 0;
+    if (!oso_seat() || g_stEngineStructure.eEngineMode != E_EM_ModePlaying) return 1;
+    s = obj->h_StandardGame;
+    if (!s) return 0;
+    so = (HIE_tdstSuperObject *)fn_h_StandardGameGetSuperObject(s);
+    if (oso_interaction_seat(so) || so == g_stEngineStructure.g_hMainActor) return 0;
+    oso_type_label(family,s->otObjectFamilyType,0);
+    return !oso_replicated_family(family) && !oso_replicated_enemy(so);
+}
+
+/* Level-specific script bindings use the same normalized labels and
+ * one-based ID as WORLD. Never infer a switch from a partial name. */
+static int oso_interaction_record(void *actor, char record[256])
+{
+    HIE_tdstSuperObject *so = (HIE_tdstSuperObject *)actor;
+    MS_tdxHandleToStandardGame s = oso_std(so);
+    char family[16], model[16];
+    int n;
+    if (!s || s->otObjectPersonalType < 0 ||
+        s->otObjectPersonalType >= C_AlwaysObjectType ||
+        s->otObjectFamilyType < 0 || s->otObjectModelType < 0 ||
+        (s->ucMiscFlags & GAM_C_Always) || oso_interaction_seat(so) ||
+        so == g_stEngineStructure.g_hMainActor || HIE_fn_SO_bIsSuperimposed(so) ||
+        CAM_fn_bSuperObjectIsACamera(so)) return 0;
+    oso_type_label(family, s->otObjectFamilyType, 0);
+    oso_type_label(model, s->otObjectModelType, 1);
+    if (!strcmp(family,"_") || !strcmp(model,"_") || !strcmp(family,"World")) return 0;
+    n = snprintf(record, 256, "%s:%ld:%s:%s", g_stEngineStructure.szLevelName,
+                 (long)s->otObjectPersonalType + 1, family, model);
+    return n > 0 && n < 256;
+}
+
+static int oso_barrel_candidate(long personal)
+{
+    if (personal==32) return !strcmp(g_stEngineStructure.szLevelName,"Water_10");
+    return personal==20 || personal==22;
+}
+
+static int oso_barrel_rule(AI_tdstIntelligence *ai)
+{
+    AI_tdstScriptAI *table;
+    AI_tdstComport *actions;
+    unsigned long i;
+    if (!ai || !ai->p_p_stScriptAI || !(table=*ai->p_p_stScriptAI) ||
+        table->ulNbComport>65535 || !(actions=(AI_tdstComport *)table->p_stComport)) return 0;
+    for (i=0;i<table->ulNbComport;i++) if (ai->p_stCurrentComport==actions+i) return (int)i+1;
+    return 0;
+}
+
+static int oso_barrel_phase(HIE_tdstSuperObject *so)
+{
+    char record[256];
+    tdstEngineObject *obj;
+    int rule,reflex;
+    if (oso_seat() || !so || !oso_interaction_record(so,record)) return 0;
+    if (!oso_fixed_barrel(record,oso_barrel_returned)) return 0;
+    if (oso_std(so)->otObjectPersonalType==32 && oso_local_puzzle(so)!=OSO_PUZZLE_BARREL) return 0;
+    obj = HIE_fn_hGetSuperObjectObject(so);
+    if (!obj || !obj->h_Brain || !obj->h_Brain->p_stMind) return 0;
+    rule=oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
+    reflex=oso_barrel_rule(obj->h_Brain->p_stMind->p_stReflex);
+    /* A new ground search after recycling cannot inherit an old take. */
+    if (rule==6 && reflex==5) oso_barrel_contact=(OsoBarrelContact){0};
+    return oso_barrel_pose(rule,reflex);
+}
+
+/* Handle a lost carrier at the start of this barrel's own update. Removing
+ * the clone earlier cannot detach a module copy. Falling through to the
+ * literal main hero here would silently attach the abandoned barrel to P1. */
+static int oso_barrel_return_abandoned(HIE_tdstSuperObject *so)
+{
+    unsigned seat=oso_barrel_owner.seat;
+    MS_tdxHandleToStandardGame st, player;
+    tdstEngineObject *obj;
+    AI_tdstMind *mind;
+    unsigned long id;
+    int phase, live;
+    if (!seat || seat>4 || oso_seat() || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+        !(st=oso_std(so)) || (unsigned long)st->otObjectPersonalType+1!=oso_barrel_owner.id ||
+        (so->hFatherDyn!=gp_stDynamicWorld && so->hFatherDyn!=gp_stInactiveDynamicWorld) ||
+        oso_local_puzzle(so)!=OSO_PUZZLE_BARREL) return 0;
+    obj=HIE_fn_hGetSuperObjectObject(so);
+    if (!obj || !obj->h_3dData || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind)) return 0;
+    id=oso_barrel_owner.id;
+    phase=oso_barrel_pose(oso_barrel_rule(mind->p_stIntelligence),oso_barrel_rule(mind->p_stReflex));
+    if (phase!=4 || ((st->ucMiscFlags & 7u)!=6u && (st->ucMiscFlags & 7u)!=2u) ||
+        (st->ulCustomBits & GAM_C_CustBitCollectable)) {
+        oso_barrel_owner=(OsoBarrelContact){0};
+        return 0;
+    }
+    player=oso_std(oso_player_actor(seat));
+    live=player && player->ucHitPoints && (player->ucMiscFlags & GAM_C_Active) &&
+         !(player->ucMiscFlags & GAM_C_DesactivateAtAll) && !(oso_dead_mask() & (1u<<(seat-1)));
+    if (!oso_barrel_abandoned(&oso_barrel_owner,id,phase,0,oso_actor_generation(seat),live)) return 0;
+    oso_barrel_owner=(OsoBarrelContact){0};
+    oso_barrel_contact=(OsoBarrelContact){0};
+    if (oso_modules[seat-1].id==id) oso_modules[seat-1]=(OsoModuleHold){0};
+    /* Make release observable even when the previous held snapshot was
+     * truncated. The generator alone decides when to reuse the fixed ID. */
+    oso_carry_status(&oso_carried,id,seat);
+    if (st->ucMiscFlags & GAM_C_Active) fn_vDesactiveAnObject(obj);
+    else fn_vStandardGameSetIsActivable(st,0);
+    oso_puzzle_log("ABANDON",GAM_g_ulEngineTrameNumber,(long)id,seat,st->ucMiscFlags);
+    return 1;
+}
+
+static void oso_settle_barrel(void)
+{
+    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld}, *so;
+    unsigned seat=oso_barrel_owner.seat, pending=oso_barrel_contact.seat;
+    MS_tdxHandleToStandardGame player;
+    if ((!seat && !pending) || oso_seat() || !getenv("OSO_DIR")) return;
+    /* A reserved reconnect can retain its generation. Invalidate the take
+     * on the absent frame, even when the main hero template survives. */
+    if (pending && !oso_barrel_pin(&oso_barrel_contact,GAM_g_ulEngineTrameNumber,
+            oso_actor_generation(pending),oso_dead_mask(),oso_barrel_contact.id))
+        oso_barrel_contact=(OsoBarrelContact){0};
+    if (!seat || seat>4) return;
+    /* A hit may zero HP after the module copy but before the death mask
+     * changes. Sector culling alone does not start a return. */
+    player=oso_std(oso_player_actor(seat));
+    if (player && player->ucHitPoints &&
+        !oso_barrel_needs_cleanup(&oso_barrel_owner,oso_actor_generation(seat),oso_dead_mask())) return;
+    for (int i=0;i<2;++i) {
+        if (!roots[i]) continue;
+        for (so=roots[i]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+            MS_tdxHandleToStandardGame st=oso_std(so);
+            if (st && so->hFatherDyn==roots[i] && (unsigned long)st->otObjectPersonalType+1==oso_barrel_owner.id &&
+                oso_barrel_return_abandoned(so)) return;
+        }
+    }
+}
+
+void oso_barrel_touch(void *caller,void *first,void *second)
+{
+    HIE_tdstSuperObject *hero,*so=caller;
+    unsigned seat;
+    if (!so || oso_seat() || !getenv("OSO_DIR") ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return;
+    hero=first==caller ? second : second==caller ? first : NULL;
+    if (!hero || !(seat=oso_interaction_seat(hero))) return;
+    if (!oso_barrel_returned && seat==1 && hero==g_stEngineStructure.g_hMainActor &&
+        !strcmp(g_stEngineStructure.szLevelName,"Cask_30") &&
+        oso_local_puzzle(so)==OSO_PUZZLE_BARREL) {
+        /* Opening 23 runs unscoped. Observe its real collision without
+         * redirecting the literal hero or enabling remote selection. */
+        tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+        AI_tdstMind *mind;
+        if (!obj || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
+            oso_barrel_pose(oso_barrel_rule(mind->p_stIntelligence),
+                            oso_barrel_rule(mind->p_stReflex))!=6) return;
+    } else if (caller!=oso_running_pickup || hero!=oso_pickup_owner || oso_barrel_phase(caller)!=6) return;
+    oso_barrel_contact = (OsoBarrelContact){GAM_g_ulEngineTrameNumber,seat,oso_actor_generation(seat),
+                                           (unsigned long)oso_std(caller)->otObjectPersonalType+1};
+}
+
+static int oso_last_guide(HIE_tdstSuperObject *so)
+{
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    return st && st->otObjectPersonalType==62 && st->otObjectFamilyType==23 &&
+        st->otObjectModelType==32 && so->hFatherDyn==gp_stDynamicWorld &&
+        !(st->ucMiscFlags&GAM_C_Always) &&
+        !_stricmp(g_stEngineStructure.szLevelName,"Learn_10");
+}
+
+static void oso_guest_guide_launch(HIE_tdstSuperObject *so,unsigned slot)
+{
+    tdstEngineObject *obj;
+    AI_tdstMind *mind;
+    AI_tdstDsgMem *mem;
+    AI_tdstDsgVar *model;
+    unsigned char *field[3];
+    float data[3][3];
+    int i;
+    if (slot<2 || !oso_last_guide(so) || !oso_learn_generation) return;
+    obj=HIE_fn_hGetSuperObjectObject(so);
+    if (!obj || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
+        !(mem=mind->p_stDsgMem) || !mem->p_cDsgMemBuffer ||
+        !mem->p_p_stDsgVar || !(model=*mem->p_p_stDsgVar) ||
+        !model->p_stDsgVarInfo || model->ucNbDsgVar<=26 ||
+        model->ulSize<sizeof data[0] || model->ulSize>65536) return;
+    /* Learn_10 guide 63 only. Vectors 24, 25 and 26 are flight position,
+       destination and velocity. Reject a different layout or phase. */
+    for (i=0;i<3;i++) {
+        AI_tdstDsgVarInfo *v=&model->p_stDsgVarInfo[24+i];
+        if (v->eDsgVarTypeId!=eDsgVarType_Vector ||
+            v->ulOffsetInDsgMem>model->ulSize-sizeof data[0]) return;
+        field[i]=(unsigned char *)mem->p_cDsgMemBuffer+v->ulOffsetInDsgMem;
+        if (i && field[i]<field[i-1]+sizeof data[0]) return;
+        memcpy(data[i],field[i],sizeof data[0]);
+    }
+    if (oso_guide_speed(slot,data[0],data[1],data[2]))
+        memcpy(field[2],data[2],sizeof data[2]);
+}
+
+static int oso_learn_rule(HIE_tdstSuperObject *so)
+{
+    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+    if (!obj || !obj->h_Brain || !obj->h_Brain->p_stMind) return 0;
+    return oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
+}
+
+static int oso_wall_shaft(HIE_tdstSuperObject *so)
+{
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    if (!st || st->otObjectModelType!=26 || !gp_stDynamicWorld ||
+        so->hFatherDyn!=gp_stDynamicWorld || (st->ucMiscFlags&GAM_C_Always)) return 0;
+    return (st->otObjectPersonalType==44 && st->otObjectFamilyType==19 &&
+            !_stricmp(g_stEngineStructure.szLevelName,"Learn_10")) ||
+           (st->otObjectPersonalType==32 && st->otObjectFamilyType==22 &&
+            !_stricmp(g_stEngineStructure.szLevelName,"Bast_22"));
+}
+
+/* PC EntreDeux: both behaviors keep their own activation rule. Match
+ * the complete native trees, including relocated behavior references.
+ * The controller alone assigns the hero's flag, direction and origin. */
+typedef struct { unsigned char depth,type; unsigned short value; } OsoShaftNode;
+static const OsoShaftNode oso_shaft_gate[]={
+    {1,0,1},{2,11,0},{1,0,8},{2,0,0},{3,1,75},{4,12,28},{2,0,8},
+    {3,4,325},{4,12,1},{2,0,9},{3,4,321},{4,12,1},{0,8,0}
+};
+static const OsoShaftNode oso_shaft_enter[]={
+    {1,0,0},{2,1,10},{3,0,11},{3,12,1},{3,0,12},{1,0,8},
+    {2,2,11},{3,2,12},{4,0,12},{4,11,61},{3,12,1},
+    {2,2,11},{3,2,12},{4,0,12},{4,11,62},{3,3,163},
+    {2,2,11},{3,2,15},{4,2,12},{5,0,12},{5,11,62},{3,12,0},
+    {2,2,11},{3,2,12},{4,0,12},{4,11,62},{3,3,151},{4,2,12},{5,0,12},{5,11,62},
+    {2,2,11},{3,2,12},{4,0,12},{4,11,64},{3,3,0},{2,4,69},{3,28,2},{0,8,0}
+};
+static const OsoShaftNode oso_shaft_exit[]={
+    {1,0,0},{2,1,2},{3,1,10},{4,0,11},{4,12,1},{4,0,12},{1,0,8},
+    {2,2,11},{3,2,12},{4,0,12},{4,11,61},{3,12,0},{2,4,69},{3,28,1},{0,8,0}
+};
+
+static int oso_shaft_tree(AI_tdstNodeInterpret *n,const OsoShaftNode *spec,AI_tdstComport *c)
+{
+    if (!n) return 0;
+    for (;;++spec,++n) {
+        if (n->ucDepth!=spec->depth || n->eType!=spec->type) return 0;
+        if (!spec->depth) return 1;
+        if (spec->type==28) {
+            if (n->uParam.pComport!=c+(spec->value-1)) return 0;
+        } else if (n->uParam.lValue!=spec->value) return 0;
+    }
+}
+
+static AI_tdstIntelligence *oso_shaft_script(HIE_tdstSuperObject *so)
+{
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+    AI_tdstMind *mind;
+    AI_tdstIntelligence *ai;
+    AI_tdstScriptAI *table;
+    AI_tdstComport *c;
+    if (!st || (st->ulCustomBits&GAM_C_CustBitNoAI) ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() || oso_scene_active() ||
+        !obj || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
+        !(ai=mind->p_stIntelligence) || !ai->p_p_stScriptAI ||
+        !(table=*ai->p_p_stScriptAI) || table->ulNbComport!=2 ||
+        !(c=table->p_stComport) || ai->p_stCurrentSchedule ||
+        (ai->p_stCurrentComport!=c && ai->p_stCurrentComport!=c+1)) return NULL;
+    for (int i=0;i<2;++i) {
+        if (c[i].p_stSchedule || c[i].ucNbRules!=2 || !c[i].p_stRules ||
+            !oso_shaft_tree(c[i].p_stRules[0].p_stNodeInterpret,oso_shaft_gate,c) ||
+            !oso_shaft_tree(c[i].p_stRules[1].p_stNodeInterpret,
+                            i ? oso_shaft_exit : oso_shaft_enter,c)) return NULL;
+    }
+    return ai;
+}
+
+static int oso_shaft_same(void)
+{
+    return oso_shaft_actor && oso_shaft_generation &&
+        oso_player_actor(oso_shaft_seat)==oso_shaft_actor &&
+        oso_actor_generation(oso_shaft_seat)==oso_shaft_generation;
+}
+
+extern ACP_tdxBool __cdecl fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(
+    HIE_tdstSuperObject *,unsigned char,unsigned char,HIE_tdstSuperObject *);
+
+static int oso_shaft_select(HIE_tdstSuperObject *so,HIE_tdstSuperObject *heroes[4],
+                            unsigned eligible,const double d[4],int rule)
+{
+    unsigned contacts=0;
+    int i;
+    if (!oso_shaft_script(so)) return 0;
+    if (rule==1) {
+        for (i=0;i<4;i++) if ((eligible&(1u<<i)) && d[i]>=0. &&
+            fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(so,0,1,heroes[i]))
+            contacts|=1u<<i;
+    }
+    return oso_shaft_choice(eligible,contacts,d,rule,oso_shaft_seat,oso_shaft_same());
+}
+
+void *oso_barrel_target(void *caller,void *target)
+{
+    HIE_tdstSuperObject *main = g_stEngineStructure.g_hMainActor;
+    if (!caller || caller!=oso_running_pickup || !target || !main || !oso_pickup_owner ||
+        target!=HIE_fn_hGetSuperObjectObject(main)) return target;
+    /* This guide reads a fixed PersoRef for both proximity and ground
+       contact. Resolve it only inside this actor's host reaction. */
+    if (!(oso_reaction_kind==3 && oso_last_guide(caller)) && !oso_barrel_phase(caller)) return target;
+    return HIE_fn_hGetSuperObjectObject(oso_pickup_owner);
+}
+
+static int oso_barrel_slot(HIE_tdstSuperObject *so, int fallback)
+{
+    int phase = oso_barrel_phase(so);
+    unsigned seat = oso_barrel_contact.seat;
+    unsigned long id;
+    if (!phase) return fallback;
+    id=(unsigned long)oso_std(so)->otObjectPersonalType+1;
+    if (phase==4) {
+        if (oso_barrel_owner.id==id && oso_barrel_owner.seat && oso_barrel_owner.lease &&
+            oso_barrel_owner.lease==oso_actor_generation(oso_barrel_owner.seat) &&
+            !(oso_dead_mask() & (1u<<(oso_barrel_owner.seat-1)))) return (int)oso_barrel_owner.seat;
+        for (seat=1;seat<=4;++seat) {
+            if (oso_player_actor(seat) && !(oso_dead_mask() & (1u<<(seat-1))) &&
+                oso_barrel_held(&oso_modules[seat-1],id,GAM_g_ulEngineTrameNumber,
+                                 oso_actor_generation(seat))) return (int)seat;
+        }
+        /* R6 may already have switched to I4/R2 on the first module
+         * turn. Only the actual contacting seat may bridge that gap. */
+        seat=oso_barrel_contact.seat;
+        if (id==33 && !oso_barrel_owner.id && seat && oso_player_actor(seat))
+            return (int)oso_barrel_pin(&oso_barrel_contact,GAM_g_ulEngineTrameNumber,
+                                        oso_actor_generation(seat),oso_dead_mask(),id);
+        return 0;
+    }
+    if (seat && oso_player_actor(seat) && oso_barrel_pin(&oso_barrel_contact,
+            GAM_g_ulEngineTrameNumber,oso_actor_generation(seat),oso_dead_mask(),id)) return (int)seat;
+    return fallback;
+}
+
+/* Only a locally configured native Boolean is eligible. A packet never
+ * supplies a script index or a memory offset. */
+static unsigned char *oso_flag_address(HIE_tdstSuperObject *so, const char *setting,
+                                       unsigned *matched)
+{
+    const char *list = getenv(setting);
+    tdstEngineObject *obj;
+    AI_tdstMind *mind;
+    AI_tdstDsgMem *mem;
+    AI_tdstDsgVar *model;
+    AI_tdstDsgVarInfo *v;
+    unsigned char *address;
+    char record[256];
+    int index, button=!strcmp(setting,"OSO_SWITCHES");
+    int learn=button && oso_learn_pair_id(oso_std(so))==32;
+#ifdef RAYMAN2_REGRESS
+    if (oso_cs_role(oso_std(so))>=0 || oso_carmen_id(oso_std(so))) return NULL;
+    if (oso_chase_id(oso_std(so))) return NULL;
+#endif
+    if (!list || !*list) {
+        MS_tdxHandleToStandardGame s;
+        if (!button || !(s=oso_std(so)) || (!learn && s->otObjectPersonalType!=27)) return NULL;
+    }
+    if (!oso_interaction_record(so,record)) return NULL;
+    index = button ? oso_switch_index(list,record) : oso_binding_index(list,record);
+    if (learn) {
+        if (strcmp(record,"Learn_30:32:interrupteur:OLD_interrupteu") ||
+            (list && strstr(list,record) && index!=6)) return NULL;
+        index=6;
+    }
+    if (index < 0) return NULL;
+#ifdef RAYMAN2_REGRESS
+    if (oso_bast10_id(so) || oso_island_id(so)) return NULL;
+#endif
+    obj = HIE_fn_hGetSuperObjectObject(so);
+    if (!obj || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
+        !(mem=mind->p_stDsgMem) || !mem->p_cDsgMemBuffer ||
+        !mem->p_p_stDsgVar || !(model=*mem->p_p_stDsgVar) ||
+        !model->p_stDsgVarInfo || model->ulSize > 65536 || index >= model->ucNbDsgVar)
+        return NULL;
+    v = &model->p_stDsgVarInfo[index];
+    if (learn && (model->ucNbDsgVar!=7 || model->ulSize!=22 ||
+                  v->ulOffsetInDsgMem!=20 || v->eSaveType)) return NULL;
+    if (v->eDsgVarTypeId != eDsgVarType_Boolean || v->ulOffsetInDsgMem >= model->ulSize)
+        return NULL;
+    address = (unsigned char *)mem->p_cDsgMemBuffer + v->ulOffsetInDsgMem;
+    if (*address > 1) return NULL;
+    if (matched) *matched = (unsigned)index;
+    return address;
+}
+
+static int oso_script_flag(HIE_tdstSuperObject *so,const char *setting)
+{
+    unsigned char *p = oso_flag_address(so,setting,NULL);
+    return p ? (int)*p : -1;
+}
+
+int oso_cp_switch_bound(void *actor)
+{
+    /* Learn_30 persists through World[42] alone, never a local switch tag. */
+    return oso_learn_pair_id(oso_std(actor))!=32 && oso_flag_address(actor,"OSO_SWITCHES",NULL) != NULL;
+}
+
+int oso_cp_switch_allowed(void *actor, unsigned index)
+{
+    unsigned found = 0;
+    return oso_learn_pair_id(oso_std(actor))!=32 &&
+           oso_flag_address(actor,"OSO_SWITCHES",&found) != NULL && index == found;
+}
+
+/* The native switch sets Boolean 6 and AIUser1 together. The door and
+ * the fan controller poll AIUser1 directly. Leave every other flag and
+ * the decision to change rules to their own scripts. */
+static int oso_linked_button(void *actor,unsigned index)
+{
+    char record[256];
+    return index==6 && oso_interaction_record(actor,record) && oso_switch_linked(record,index);
+}
+
+extern const char *oso_world_line(void);
+
+/* Receipt can precede this step's native script and placement follows it.
+ * A fresh, fully validated pair may confirm an already applied positive
+ * signal from this same visit. Never set a bit or run placement here. */
+static int oso_guest_signal_frame(unsigned long tick,unsigned long epoch,int seat)
+{
+    static OsoEntity pending[OSO_ENTITY_CAP];
+    long hp[2],count,partial;
+    unsigned long stamp;
+    if (!oso_guest_poll_frame(oso_guest_switch,oso_guest_switch.tick,epoch,seat,oso_level()) ||
+        tick<oso_guest_switch.tick) return 0;
+    if (tick==oso_guest_switch.tick) return 1;
+    if (!oso_decode_world(oso_world_line(),pending,hp,&stamp,&count,&partial) ||
+        stamp!=tick || partial) return 0;
+    for (int i=0;i<count;i++) {
+        const OsoEntity *e=pending+i;
+        if (e->id==28) return !(e->flags&GAM_C_Always) && e->interaction==3 &&
+            oso_dormant_switch(oso_level(),e->id,e->family,e->model,e->flags,e->interaction);
+    }
+    return 0;
+}
+
+/* Visible scripts can read a stale AIUser1 before the next WORLD
+ * application. Check the actual target and behavior just as we do for
+ * off-camera polling. A denied read leaves the engine's bit intact. */
+int oso_guest_switch_stale(void *caller,void *target,unsigned long mask)
+{
+    HIE_tdstSuperObject *so=caller;
+    MS_tdxHandleToStandardGame st;
+    unsigned long tick,epoch;
+    unsigned index=0;
+    unsigned char *button;
+    int seat,rule,poll,current,blocked;
+    char record[256];
+    static int checked;
+    static FILE *audit;
+    if (mask!=GAM_C_CustBitAIUser1 || !(seat=oso_seat()) ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+        strcmp(g_stEngineStructure.szLevelName,"Morb_20") ||
+        !(st=oso_std(so)) || (st->otObjectPersonalType!=18 && st->otObjectPersonalType!=19) ||
+        so->hFatherDyn!=gp_stDynamicWorld || (st->ucMiscFlags & 7u)!=6u ||
+        !oso_interaction_record(so,record) || !oso_linked_button(target,6)) return 0;
+    rule=oso_learn_rule(so);
+    poll=oso_puzzle_poll(record,rule,seat);
+    if (poll!=OSO_POLL_DOOR && poll!=OSO_POLL_ACTIVATOR) return 0;
+    tick=oso_snapshot_tick();
+    epoch=oso_snapshot_epoch();
+    current=oso_guest_signal_frame(tick,epoch,seat) &&
+            (oso_std(target)->ucMiscFlags & 3u)==2u;
+    button=oso_flag_address(target,"OSO_SWITCHES",&index);
+    blocked=oso_guest_switch_blocked(poll,current,button ? *button : -1,index);
+    if (!checked) {
+        const char *path=getenv("OSO_SWITCH_RULE_LOG");
+        char name[4096];
+        if (path && *path && strlen(path)<sizeof name-12) {
+            snprintf(name,sizeof name,"%s.reads.log",path);
+            audit=fopen(name,"ab");
+        }
+        checked=1;
+    }
+    if (audit) {
+        fprintf(audit,"SWITCH_READ Morb_20 %lu %lu %d %lu %ld %d 28 %u %d %d %d %lu\n",
+                tick,(unsigned long)GAM_g_ulEngineTrameNumber,seat,epoch,
+                (long)st->otObjectPersonalType+1,rule,index,button ? *button : -1,current,!blocked,
+                oso_guest_switch.tick);
+        fflush(audit);
+    }
+    return blocked;
+}
+
+static void oso_sync_aiuser1(void *actor,int value)
+{
+    MS_tdxHandleToStandardGame s=oso_std(actor);
+    unsigned long flags=fn_ulStandardGameGetCustomBits(s);
+    unsigned long next=oso_switch_signal(value,flags,GAM_C_CustBitAIUser1);
+    if (next!=flags) fn_vStandardGameSetCustomBits(s,next);
+}
+
+static void oso_sync_switch_signal(void *actor,unsigned index,int value)
+{
+    if (oso_linked_button(actor,index)) oso_sync_aiuser1(actor,value);
+}
+
+void oso_cp_switch_restored(void *actor,unsigned index)
+{
+    unsigned found=0;
+    unsigned char *button=oso_flag_address(actor,"OSO_SWITCHES",&found);
+    if (!oso_seat() && button && found==index) oso_sync_switch_signal(actor,index,*button);
+}
+
+int oso_world_interaction(void *actor, unsigned carrier)
+{
+    MS_tdxHandleToStandardGame s = oso_std(actor);
+    unsigned released, index=0;
+    unsigned char *button=oso_flag_address(actor,"OSO_SWITCHES",&index);
+    int state=button ? (int)*button : -1;
+    if (button && oso_linked_button(actor,index))
+        state=oso_switch_report(state,fn_ulStandardGameGetCustomBits(s),GAM_C_CustBitAIUser1);
+    if (!carrier && s && (s->ucMiscFlags & GAM_C_Active) && !(s->ucMiscFlags & GAM_C_DesactivateAtAll)) {
+        for (int i=0;i<4;i++) {
+            if (oso_modules[i].id != (unsigned long)s->otObjectPersonalType+1) continue;
+            if (!(oso_dead_mask() & (1u << i)) &&
+                oso_module_item_at(&oso_modules[i],GAM_g_ulEngineTrameNumber,
+                                   oso_actor_generation(i+1),0)) carrier = (unsigned)i+1;
+        }
+    }
+    released = s ? oso_carry_status(&oso_carried,s->otObjectPersonalType+1,carrier) : 0;
+    /* Standalone hosts have no campaign edge dispatcher. Preserve their
+     * existing opening guard. A campaign release alone never rearms it. */
+    if (released && oso_cask_id(g_stEngineStructure.szLevelName,s->otObjectPersonalType+1)) {
+        const char *campaign=getenv("OSO_CAMPAIGN");
+        if (s->otObjectPersonalType==22 && (!campaign || strcmp(campaign,"1"))) oso_barrel_returned=1;
+        if (oso_local_puzzle(actor)==OSO_PUZZLE_BARREL) return (int)released;
+    }
+    /* #33's platform activation must not mask a confirmed release on
+     * storage, reuse or flight. Keep pre-pickup script actions intact. */
+    if (!carrier && oso_has_script_action(s) &&
+        !(released && s->otObjectPersonalType==32 && oso_local_puzzle(actor)==OSO_PUZZLE_BARREL))
+        released = OSO_SCRIPT_ACTION;
+    return (int)released | oso_interaction_bits(state,oso_script_flag(actor,"OSO_DIALOGUES"),carrier);
+}
+
+static void oso_apply_button(void *actor,unsigned char *button,unsigned index,unsigned value,int signal)
+{
+    static FILE *audit;
+    static int checked;
+    unsigned before=*button;
+    *button=(unsigned char)value;
+    if (signal>=0) oso_sync_aiuser1(actor,signal);
+    if (!checked) {
+        const char *path=getenv("OSO_SWITCH_APPLY_LOG");
+        if (path && *path) audit=fopen(path,"ab");
+        checked=1;
+    }
+    if (audit) {
+        MS_tdxHandleToStandardGame s=oso_std(actor);
+        fprintf(audit,"SWITCH_APPLY %s %lu %d %ld %u %u %u %u\n",g_stEngineStructure.szLevelName,
+                oso_snapshot_tick(),oso_seat(),(long)s->otObjectPersonalType+1,
+                index,value,before,(unsigned)*button);
+        fflush(audit);
+    }
+}
+
+void oso_apply_interaction(void *actor, unsigned bits)
+{
+    unsigned char *button, *dialogue;
+    unsigned index=0;
+    if (!oso_seat() || !oso_interaction_valid(bits) || oso_learn_pair_id(oso_std(actor))) return;
+    button = (bits & 1u) ? oso_flag_address(actor,"OSO_SWITCHES",&index) : NULL;
+    dialogue = (bits & 4u) ? oso_flag_address(actor,"OSO_DIALOGUES",NULL) : NULL;
+    if ((bits & 1u && !button) || (bits & 4u && !dialogue) ||
+        (button && button == dialogue)) return;
+    if (button) {
+        int linked=oso_linked_button(actor,index);
+        unsigned value=(bits >> 1) & 1u;
+        oso_apply_button(actor,button,index,value,linked ? (int)value : -1);
+        if (value && linked)
+            oso_guest_switch=(OsoGuestSwitch){oso_snapshot_tick(),oso_snapshot_epoch(),oso_seat()};
+    }
+    if (dialogue) *dialogue = (unsigned char)((bits >> 3) & 1u);
+}
+
+/* Retail Learn_30: grille DSG 0 is its one-based World key, DSG 1 is
+ * the switch SO. Compare the reference with the actual fixed child; never
+ * dereference a script-supplied pointer or retain it between frames. */
+enum { OSO_LEARN_GATE_KEY=956 };
+static unsigned char *oso_learn_gate_pair(HIE_tdstSuperObject **gate,HIE_tdstSuperObject **button)
+{
+    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld},*so,*link;
+    tdstEngineObject *obj;
+    AI_tdstMind *mind;
+    AI_tdstDsgMem *mem;
+    AI_tdstDsgVar *model;
+    AI_tdstDsgVarInfo *v;
+    unsigned key;
+    char record[256];
+    *gate=*button=NULL;
+    for (int i=0;i<2;++i) {
+        if (!roots[i]) continue;
+        for (so=roots[i]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+            MS_tdxHandleToStandardGame st=oso_std(so);
+            int id=oso_learn_pair_id(st);
+            if (!id) continue;
+            if (so->hFatherDyn!=roots[i] || (st->ucMiscFlags&7u)!=(i ? 2u : 6u) ||
+                (id==31 ? *gate : *button)) return NULL;
+            if (id==31) *gate=so;
+            else *button=so;
+        }
+    }
+    if (!*gate || !*button || !oso_interaction_record(*gate,record) ||
+        strcmp(record,"Learn_30:31:Cage:SUN_Grille_Cage")) return NULL;
+    obj=HIE_fn_hGetSuperObjectObject(*gate);
+    if (!obj || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
+        !(mem=mind->p_stDsgMem) || !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar ||
+        !(model=*mem->p_p_stDsgVar) || model->ucNbDsgVar!=8 || model->ulSize!=45 ||
+        !(v=model->p_stDsgVarInfo) || v[0].eDsgVarTypeId!=eDsgVarType_Integer ||
+        v[0].ulOffsetInDsgMem || v[0].eSaveType || v[1].eDsgVarTypeId!=eDsgVarType_Perso ||
+        v[1].ulOffsetInDsgMem!=4 || v[1].eSaveType) return NULL;
+    memcpy(&key,mem->p_cDsgMemBuffer,sizeof key);
+    memcpy(&link,mem->p_cDsgMemBuffer+4,sizeof link);
+    if (key!=OSO_LEARN_GATE_KEY || link!=*button) return NULL;
+    return oso_flag_address(*button,"OSO_SWITCHES",NULL);
+}
+
+/* A native hit sets Boolean 6 and AIUser1 together. On reload the gate
+ * and level initializer restore AIUser1 from key 956 WITHOUT setting 6.
+ * Publish only an observed, coherent pair. The guest mirrors that exact
+ * Boolean plus both signals after the registered CELLS write. Neither
+ * switch state nor gate movement can set a World bit here. */
+static unsigned oso_learn_gate_frame(unsigned long tick,int seat,unsigned tag,int open)
+{
+    HIE_tdstSuperObject *gate,*button;
+    unsigned char *value;
+    unsigned word;
+    int gate_bit,switch_bit;
+    const char *path;
+    if (!tick || seat!=oso_seat() || !(value=oso_learn_gate_pair(&gate,&button))) return 0;
+    if (seat) {
+        if ((tag!=1 && tag!=3) || oso_learn_switch.frame.tick!=tick ||
+            oso_learn_switch.frame.epoch!=oso_snapshot_epoch() ||
+            oso_learn_switch.frame.seat!=seat) return 0;
+        if (oso_learn_switch.active && gate->hFatherDyn==gp_stDynamicWorld) {
+            tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(gate);
+            POS_tdstCompletePosition *m=HIE_fn_hGetSuperObjectGlobalMatrix(gate);
+            DNM_tdstDynamics *dyn;
+            if (!m || !gp_stDynamicWorld->hGlobalMatrix || !HIE_fn_hGetSuperObjectMatrix(gate) ||
+                fn_ucStandardGameGetPlatFormType(oso_std(gate))) return 0;
+            dyn=obj->h_Dynam ? fn_p_stDynamGetDynamics(obj->h_Dynam) : NULL;
+            POS_fn_vSetTranslationVector(m,&oso_learn_switch.pos);
+            if (dyn) MEC_vImposeTranslation(dyn,&oso_learn_switch.pos);
+            HIE_fn_vValidateGlobalMatrix(gate);
+            HIE_fn_vComputeNewRelativeMatrix(gate);
+        }
+        oso_apply_button(button,value,6,tag>>1,open || tag==3);
+        oso_sync_aiuser1(gate,open);
+    } else {
+        if (!oso_world_cell_value((OSO_LEARN_GATE_KEY-1)/32,&word)) return 0;
+        open=!!(word & oso_lum_mask(OSO_LEARN_GATE_KEY,1));
+    }
+    gate_bit=!!(fn_ulStandardGameGetCustomBits(oso_std(gate))&GAM_C_CustBitAIUser1);
+    switch_bit=!!(fn_ulStandardGameGetCustomBits(oso_std(button))&GAM_C_CustBitAIUser1);
+    path=getenv("OSO_PUZZLE_LOG");
+    if (path && *path && gate->hGlobalMatrix) {
+        MTH3D_tdstVector *pos=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(gate));
+        FILE *log=pos ? fopen(path,"ab") : NULL;
+        if (log) {
+            fprintf(log,"LEARN_GATE Learn_30 %lu %d %lu 31 %u %d %d %.9g %.9g %.9g 32 %u %u %d 956 %d\n",
+                tick,seat,seat ? oso_snapshot_epoch() : 0ul,(unsigned)oso_std(gate)->ucMiscFlags,
+                oso_learn_rule(gate),gate_bit,(double)pos->xX,(double)pos->xY,(double)pos->xZ,
+                (unsigned)oso_std(button)->ucMiscFlags,(unsigned)*value,switch_bit,open);
+            fclose(log);
+        }
+    }
+    if (gate_bit!=open || switch_bit!=(*value || open)) return 0;
+    return 1u | ((unsigned)*value<<1);
+}
+
+/* Return the real sector only while the matching fixed actor is still
+ * running the final panel hit response in the active hierarchy. */
+static HIE_tdstSuperObject *oso_panel_animation_sector(long id)
+{
+    HIE_tdstSuperObject *so,*sector=NULL;
+    if (!gp_stDynamicWorld || !oso_machine_panel(id)) return NULL;
+    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+        MS_tdxHandleToStandardGame st=oso_std(so);
+        tdstEngineObject *obj;
+        if (!st || st->otObjectPersonalType!=id-1) continue;
+        if (sector || so->hFatherDyn!=gp_stDynamicWorld || (st->ucMiscFlags & 7u)!=6u ||
+            oso_local_puzzle(so)!=OSO_PUZZLE_PANEL || !(obj=HIE_fn_hGetSuperObjectObject(so)) ||
+            !obj->h_SectInfo || !obj->h_Brain || !obj->h_Brain->p_stMind ||
+            oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence)!=3) return NULL;
+        sector=fn_h_SectInfoGetCurrentSector(obj->h_SectInfo);
+        if (!sector) return NULL;
+    }
+    return sector;
+}
+
+/* Handle a teammate completing a puzzle beyond the camera's active area.
+ * Read the actual fixed actors in this visit, including the inactive root.
+ * Start the controller while panels are still live, so it witnesses the
+ * valid-to-retired changes even when the teammate initiating them leaves.
+ * Neither a missing object nor sector culling counts as panel retirement.
+ * No references are kept across unloading, checkpoint restores or reuse. */
+static int oso_native_puzzle_due(HIE_tdstSuperObject *actor)
+{
+    MS_tdxHandleToStandardGame st=oso_std(actor);
+    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld}, *so;
+    tdstEngineObject *obj;
+    AI_tdstMind *mind;
+    char record[256];
+    unsigned panels=0;
+    int poll,guest=oso_seat();
+#ifdef RAYMAN2_REGRESS
+    if (oso_cs_due(actor)) return 1;
+#endif
+    if (!guest && oso_learn_pair_id(st)==31 && (st->ucMiscFlags&7u)==6u) {
+        HIE_tdstSuperObject *gate,*button;
+        int rule=oso_learn_rule(actor);
+        unsigned char *value;
+        unsigned word;
+        if (rule!=1 && rule!=2 && rule!=4) return 0;
+        value=oso_learn_gate_pair(&gate,&button);
+        if (!value || gate!=actor) return 0;
+        /* Let the native initializer, poll and travel run off camera.
+         * A restore may need the initializer before there is a signal. */
+        if (*value && (oso_std(button)->ulCustomBits&GAM_C_CustBitAIUser1)) return 1;
+        return (rule==1 || (oso_std(button)->ulCustomBits&GAM_C_CustBitAIUser1)) &&
+            oso_world_cell_value((OSO_LEARN_GATE_KEY-1)/32,&word) &&
+            (word & oso_lum_mask(OSO_LEARN_GATE_KEY,1));
+    }
+    if (!st || (st->otObjectPersonalType!=14 && st->otObjectPersonalType!=18 &&
+        st->otObjectPersonalType!=19 && st->otObjectPersonalType!=44 &&
+        st->otObjectPersonalType!=47) || (st->ucMiscFlags & 7u)!=6u ||
+        !oso_interaction_record(actor,record)) return 0;
+    obj=HIE_fn_hGetSuperObjectObject(actor);
+    if (!obj || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind)) return 0;
+    poll=oso_puzzle_poll(record,oso_barrel_rule(mind->p_stIntelligence),guest);
+    if (!poll || (guest && !oso_guest_signal_frame(oso_snapshot_tick(),oso_snapshot_epoch(),guest)))
+        return 0;
+    for (int i=0;i<2;++i) {
+        if (!roots[i]) continue;
+        for (so=roots[i]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+            st=oso_std(so);
+            if (!st || so->hFatherDyn!=roots[i]) continue;
+            if (poll==OSO_POLL_MACHINE) {
+                long id=(long)st->otObjectPersonalType+1;
+                int rule=0;
+                unsigned bit=oso_machine_panel(id);
+                if (!bit) continue;
+                if ((panels & bit) || oso_local_puzzle(so)!=OSO_PUZZLE_PANEL) return 0;
+                if (!i && (st->ucMiscFlags & 7u)==6u) {
+                    obj=HIE_fn_hGetSuperObjectObject(so);
+                    if (!obj || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind)) return 0;
+                    rule=oso_barrel_rule(mind->p_stIntelligence);
+                }
+                if (!oso_panel_observable(id,st->ucMiscFlags,!i,rule)) return 0;
+                panels |= bit;
+            } else if (poll==OSO_POLL_LY && st->otObjectPersonalType==47 &&
+                       (st->ucMiscFlags & 7u)==6u &&
+                       oso_interaction_record(so,record) &&
+                       !strcmp(record,"Bast_22:48:Gen_SDZ:SDZ_FX_Bast20")) {
+                obj=HIE_fn_hGetSuperObjectObject(so);
+                return obj && obj->h_Brain && (mind=obj->h_Brain->p_stMind) &&
+                       oso_poll_confirmed(poll,0,oso_barrel_rule(mind->p_stIntelligence),
+                                          !!(st->ulCustomBits & GAM_C_CustBitAIUser1),-1,0);
+            } else if ((poll==OSO_POLL_DOOR || poll==OSO_POLL_FAN || poll==OSO_POLL_ACTIVATOR) &&
+                       st->otObjectPersonalType==27 &&
+                       (st->ucMiscFlags & 7u)==(i ? 2u : 6u) &&
+                       oso_linked_button(so,6)) {
+                unsigned index=0;
+                unsigned char *button=oso_flag_address(so,"OSO_SWITCHES",&index);
+                return button && oso_poll_confirmed(poll,0,0,!!(st->ulCustomBits & GAM_C_CustBitAIUser1),
+                                                     *button,index);
+            }
+        }
+    }
+    return oso_poll_confirmed(poll,panels,0,0,-1,0);
+}
+
+/* Optional passive guest evidence, after remote placement and before camera
+ * preview. Record the actual local P2 transform and local rule indices.
+ * A missing sector is reported as unknown, never as proof of separation. */
+static void oso_guest_rule_trace(int seat, void *views[4])
+{
+    static int checked;
+    static FILE *audit;
+    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld}, *so;
+    HIE_tdstSuperObject *p2, *local, *a=NULL, *b=NULL;
+    POS_tdstCompletePosition *m;
+    MTH3D_tdstVector *pos;
+    tdstEngineObject *obj;
+    int rules[2]={0}, flags[2]={0}, found[2]={0};
+    unsigned long tick,epoch;
+    if (seat<3 || seat>4 || seat!=oso_seat()) return;
+    if (!checked) {
+        const char *path=getenv("OSO_SWITCH_RULE_LOG");
+        if (path && *path) audit=fopen(path,"ab");
+        checked=1;
+    }
+    if (!audit || strcmp(g_stEngineStructure.szLevelName,"Morb_20") ||
+        !(tick=oso_snapshot_tick()) || !(epoch=oso_snapshot_epoch())) return;
+    local=views[seat-1];
+    p2=views[1];
+    if (!local || !p2 || p2==local || p2!=oso_player_actor(2) || !oso_std(p2) ||
+        !oso_std(local) || !(m=HIE_fn_hGetSuperObjectGlobalMatrix(p2)) ||
+        !(pos=POS_fn_p_stGetTranslationVector(m))) return;
+    obj=HIE_fn_hGetSuperObjectObject(p2);
+    if (obj && obj->h_SectInfo) a=fn_h_SectInfoGetCurrentSector(obj->h_SectInfo);
+    obj=HIE_fn_hGetSuperObjectObject(local);
+    if (obj && obj->h_SectInfo) b=fn_h_SectInfoGetCurrentSector(obj->h_SectInfo);
+    for (int pass=0;pass<2;pass++) {
+        if (!roots[pass]) continue;
+        for (so=roots[pass]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+            MS_tdxHandleToStandardGame st=oso_std(so);
+            char record[256];
+            int index;
+            if (!st || so->hFatherDyn!=roots[pass] ||
+                (st->otObjectPersonalType!=14 && st->otObjectPersonalType!=18) ||
+                !oso_interaction_record(so,record)) continue;
+            index=st->otObjectPersonalType==14;
+            if (strcmp(record,index ? "Morb_20:15:helice:OLD_helice" : "Morb_20:19:porte:OLD_porte")) continue;
+            if (found[index]++) return;
+            flags[index]=st->ucMiscFlags;
+            obj=HIE_fn_hGetSuperObjectObject(so);
+            if (obj && obj->h_Brain && obj->h_Brain->p_stMind)
+                rules[index]=oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
+        }
+    }
+    fprintf(audit,"SWITCH_RULE Morb_20 %lu %lu %d %lu %d %d %d %d %d %d %.9g %.9g %.9g\n",
+        tick,(unsigned long)GAM_g_ulEngineTrameNumber,seat,epoch,
+        oso_guest_poll_frame(oso_guest_switch,tick,epoch,seat,oso_level()),
+        rules[0],flags[0],rules[1],flags[1],a && b ? (a!=b) : -1,
+        (double)pos->xX,(double)pos->xY,(double)pos->xZ);
+    fflush(audit);
+}
+
+int oso_bound_interaction(void *actor)
+{
+    char record[256];
+    const char *list = getenv("OSO_INTERACTIONS");
+    if (list && *list && oso_interaction_record(actor,record) &&
+        oso_binding_matches(list,record)) return 1;
+    return oso_script_flag(actor,"OSO_DIALOGUES") >= 0 ||
+           oso_script_flag(actor,"OSO_SWITCHES") >= 0;
+}
+
+static int oso_dialogue_slot(HIE_tdstSuperObject *so, int active, int fallback)
+{
+    int i;
+    const char *level = g_stEngineStructure.szLevelName;
+    long id = (long)oso_std(so)->otObjectPersonalType+1;
+    for (i=0;i<4;++i) {
+        if (!oso_dialogues[i].owner || oso_dialogues[i].actor_id != id ||
+            strncmp(level,oso_dialogues[i].level,sizeof oso_dialogues[i].level)) continue;
+        if (active == 1 && oso_dialogues[i].owner == oso_player_actor(i+1) &&
+            !(oso_dead_mask() & (1<<i))) {
+            MS_tdxHandleToStandardGame s = oso_std(oso_dialogues[i].owner);
+            if (s && s->ucHitPoints && !(s->ucMiscFlags & GAM_C_DesactivateAtAll)) return i+1;
+        }
+        oso_dialogues[i].owner = NULL;
+    }
+    return fallback;
+}
+
+static void oso_record_edge(HIE_tdstSuperObject *so,int seat,const char *label,int old,int now)
+{
+    const char *path = getenv("OSO_INTERACTION_LOG");
+    char record[256];
+    FILE *log;
+    if (old < 0 || now < 0 || old == now || !path || !*path ||
+        !oso_interaction_record(so,record)) return;
+    log = fopen(path,"ab");
+    if (!log) return;
+    fprintf(log,"%s %lu %s %d %d\n",label,(unsigned long)GAM_g_ulEngineTrameNumber,
+            record,seat,now);
+    fclose(log);
+}
+
+/* Only the script of the current interaction sees the selected hero. Do not
+ * swap the global player, camera or controls, even for an instant. */
+HIE_tdstSuperObject *oso_pickup_target(HIE_tdstSuperObject *actor)
+{
+    if (actor && actor == oso_running_pickup && oso_pickup_owner) {
+        ++oso_pickup_reads;
+        return oso_pickup_owner;
+    }
+    return g_stEngineStructure.g_hMainActor;
+}
+
+static int oso_pickup_kind(HIE_tdstSuperObject *so)
+{
+    char family[16];
+    MS_tdxHandleToStandardGame s = oso_std(so);
+    if (!oso_local_child(so,s) || (s->ucMiscFlags & GAM_C_DesactivateAtAll) ||
+        !(s->ucMiscFlags & GAM_C_Active) || s->otObjectFamilyType < 0 ||
+        !so->hGlobalMatrix || HIE_fn_SO_bIsSuperimposed(so)) return 0;
+    oso_type_label(family, s->otObjectFamilyType, 0);
+    if (!strcmp(family, "Lums")) return 1;
+    if (!strcmp(family, "Cage")) return 2;
+#ifdef RAYMAN2_REGRESS
+    if (oso_cs_hazard(so)) return 3;
+#endif
+    if (!oso_seat() && (oso_last_guide(so) || oso_wall_shaft(so))) return 3;
+    if (s->otObjectPersonalType >= C_AlwaysObjectType)
+        return oso_interaction_seat(so->hFatherDyn) ? 3 : 0;
+    if (oso_barrel_candidate(s->otObjectPersonalType) && oso_barrel_phase(so)) return 3;
+    if (!strcmp(family, "grille") || !strcmp(family, "bebe_globox") ||
+        !strcmp(family, "ptizetre") || fn_ucStandardGameGetPlatFormType(s) ||
+        oso_interaction_seat(so->hFatherDyn) ||
+        oso_bound_interaction(so)) return 3;
+    return 0;
+}
+
+/* Disposable calibration only. Use the same placement and sector checks
+ * as a checkpoint, after the simulation step. Never move a Lum, set a
+ * script variable or call an award routine from the probe. */
+static void oso_probe_lum(void)
+{
+    const char *path = getenv("OSO_LUM_PROBE");
+    const char *target = getenv("OSO_ITEM_PROBE");
+    unsigned long frame = (unsigned long)GAM_g_ulEngineTrameNumber, id;
+    HIE_tdstSuperObject *so, *hero;
+    tdstEngineObject *obj;
+    DNM_tdstDynamics *dyn;
+    MS_tdxHandleToStandardGame s;
+    MTH3D_tdstVector point;
+    unsigned total, i, remaining;
+    long world;
+    FILE *log;
+    if (!path || !*path || !getenv("R2_REGRESS_OUT") || !getenv("OSO_DIAG") ||
+        !getenv("OSO_PICKUP_LOG") || !getenv("OSO_CREDIT_LOG") || !getenv("OSO_DIR") ||
+        getenv("OSO_EXPECT_MAP") || getenv("OSO_PLAYERS") || oso_seat() ||
+        g_stEngineStructure.eEngineMode != E_EM_ModePlaying || !gp_stDynamicWorld ||
+        !SECT_hFatherSector || (oso_dead_mask() & 2) ||
+        frame < 20 || frame < oso_probe_tick + 20) return;
+    hero = (HIE_tdstSuperObject *)oso_player_actor(2);
+    if (!hero || !hero->hGlobalMatrix || !hero->hLocalMatrix || hero->hFatherDyn != gp_stDynamicWorld ||
+        !GAM_fn_hGetCurrentSector(hero) || !(s=oso_std(hero)) || !s->ucHitPoints) return;
+    obj = HIE_fn_hGetSuperObjectObject(hero);
+    if (!obj || !obj->h_Dynam || !(dyn=fn_p_stDynamGetDynamics(obj->h_Dynam))) return;
+    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+        if (target) {
+            char record[256];
+            if (oso_probe_tick || !oso_interaction_record(so,record) ||
+                strcmp(record,target) || oso_pickup_kind(so) != 3) continue;
+        } else if (oso_pickup_kind(so) != 1) continue;
+        s = oso_std(so);
+        if (!s || !oso_fixed_world_id(s->otObjectPersonalType,C_AlwaysObjectType,
+                                      s->ucMiscFlags & GAM_C_Always)) continue;
+        id = (unsigned long)s->otObjectPersonalType + 1;
+        for (i=0;i<3 && oso_probe_ids[i] && oso_probe_ids[i]!=id;++i) {}
+        if (i == 3 || oso_probe_ids[i]) continue;
+        world=0;
+        remaining=0;
+        if (!target) {
+            char model[16];
+            int basic = getenv("OSO_LUM_BASIC") != NULL;
+            if (s->otObjectModelType < 0) continue;
+            oso_type_label(model,s->otObjectModelType,1);
+            if (strcmp(model,basic ? "CHR_lums_basic" : "Alw_Lums_Model")) continue;
+            remaining = oso_native_lum_count(so,&total,&world);
+            if (!world) remaining=0;
+            if (!basic && !remaining) continue;
+        }
+        point = *POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
+        if (target && getenv("OSO_ITEM_SIDE")) {
+            point.xX += 1.35f;
+            point.xZ -= 0.35f;
+        } else if (target) point.xX += 0.6f;
+        else point.xZ -= 1.65f;
+        if (!oso_coord(point.xX) || !oso_coord(point.xY) || !oso_coord(point.xZ) ||
+            !SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&point)) continue;
+        log = fopen(path,"ab");
+        if (!log) return;
+        fprintf(log,"PROBE %s %lu %lu %ld %u\n",g_stEngineStructure.szLevelName,frame,id,world,remaining);
+        fclose(log);
+        oso_probe_ids[i] = id;
+        oso_probe_tick = frame;
+        MEC_vInitTranslation(dyn,hero,&point);
+        fn_vSectInfoInitForSingleCharacter(hero,&point);
+        return;
+    }
+}
+
+/* Only affect this self-query during the host's own cage reaction.
+ * The native visibility bit is never written, even for one frame. */
+int oso_cage_visible(void *caller,void *target,unsigned long mask)
+{
+    return oso_cage_sight && caller && caller==target && caller==oso_running_pickup &&
+           oso_reaction_kind==2 && mask==GAM_C_CustBitOutOfVisibility;
+}
+
+static int oso_pickup_select(HIE_tdstSuperObject *so, int *kind, int *cage_rule,
+                             int *sight, int *shooter)
+{
+    HIE_tdstSuperObject *heroes[4];
+    MTH3D_tdstVector delta[4];
+    MS_tdxHandleToStandardGame s;
+    unsigned live, riders = 0, holder = 0, near_remote = 0;
+    double d[4] = {-1.0, -1.0, -1.0, -1.0};
+    int i;
+    if (!so || oso_seat() || !getenv("OSO_DIR") ||
+        g_stEngineStructure.eEngineMode != E_EM_ModePlaying) return 0;
+    for (i = 0; i < 4; ++i) {
+        heroes[i] = (HIE_tdstSuperObject *)oso_player_actor(i + 1);
+        if (so == heroes[i]) return 0;
+        if (oso_shell_staged(heroes[i]) || oso_ski_staged(heroes[i]) || oso_mine_staged(heroes[i]) ||
+            oso_razor_recovery_staged(heroes[i])) heroes[i]=NULL;
+    }
+    if ((!heroes[0] && !heroes[1] && !heroes[2] && !heroes[3]) ||
+        so == g_stEngineStructure.g_hMainActor ||
+        !(*kind = oso_pickup_kind(so))) return 0;
+    s = oso_std(so);
+    if (*kind==2 && so->hFatherDyn==gp_stDynamicWorld && oso_native_cage(so)) {
+        char record[256];
+        tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+        if (obj && obj->h_Brain && obj->h_Brain->p_stMind &&
+            oso_interaction_record(so,record))
+            *cage_rule=oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
+    }
+    live = 15u & ~(unsigned)oso_dead_mask();
+#ifdef RAYMAN2_REGRESS
+    if (oso_cs_hazard(so)) live=oso_cs_live(heroes,live);
+#endif
+    for (i = 0; i < 4; ++i) {
+        MS_tdxHandleToStandardGame h;
+        if (!(live & (1u << i)) || !heroes[i]) continue;
+        h = oso_std(heroes[i]);
+        if (!h || !h->ucHitPoints || (h->ucMiscFlags & GAM_C_DesactivateAtAll) ||
+            !heroes[i]->hGlobalMatrix) continue;
+        MTH3D_M_vSubVector(&delta[i],
+            POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),
+            POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(heroes[i])));
+        d[i] = MTH3D_M_xSqrVector(&delta[i]);
+        if (i && *cage_rule && oso_actor_generation(i+1) &&
+            MTH_M_bLess(MTH3D_M_xNorm1Vector(&delta[i]),
+                        MTH_M_xLongToReal(fn_ucStandardGameGetTooFarLimit(s))))
+            near_remote |= 1u << i;
+        if (*kind == 3 && heroes[i]->hFatherDyn == so) riders |= 1u << i;
+        if (*kind == 3 && so->hFatherDyn == heroes[i]) holder = 1u << i;
+        /* Any active remote hero in range can wake the native script. */
+        if (i && (s->ucMiscFlags & GAM_C_TooFar) &&
+            (s->ulCustomBits & (GAM_C_CustBitNoAnimPlayerWhenTooFar |
+                                GAM_C_CustBitNoAIWhenTooFar | GAM_C_CustBitNoMecaWhenTooFar)) &&
+            MTH_M_bLess(MTH3D_M_xNorm1Vector(&delta[i]),
+                        MTH_M_xLongToReal(fn_ucStandardGameGetTooFarLimit(s))))
+            fn_vStandardGameSetTooFar(s, FALSE);
+    }
+    if (*kind==3 && (oso_last_guide(so) || oso_wall_shaft(so))) {
+        int rule=oso_learn_rule(so);
+        unsigned eligible=live & oso_active_roster();
+        int same=oso_learn_speaker && oso_learn_generation &&
+                 oso_actor_generation(oso_learn_speaker)==oso_learn_generation;
+        for (i=0;i<4;i++) {
+            if (!(eligible & (1u<<i))) continue;
+            MS_tdxHandleToStandardGame st=oso_std(heroes[i]);
+            if (!st || !(st->ucMiscFlags&GAM_C_Active) ||
+                (i && !oso_actor_generation(i+1))) eligible&=~(1u<<i);
+        }
+        if (oso_wall_shaft(so)) return oso_shaft_select(so,heroes,eligible,d,rule);
+        return oso_guide_choice(eligible,d,rule,oso_learn_speaker,same);
+    }
+    if (*cage_rule && !GAM_g_bEngineFrozen && !GAM_g_bInGameMenu &&
+        !oso_party_paused() && !oso_scene_active()) {
+        int source=oso_cage_shooter(so);
+        if (source>=1 && source<=4)
+            *shooter=oso_pickup_choice4(live & (1u<<(source-1)),d);
+        *sight=oso_cage_interest(*cage_rule,near_remote,*shooter);
+        if (*shooter) return *shooter;
+    }
+    return oso_pickup_choice4(holder ? holder : (riders ? riders : live), d);
+}
+
+/* Observe the same-reaction bit and registered ordinal for the checkpoint
+ * consumer. Diagnostics are optional and have no part in this decision. */
+static void oso_react_cage(HIE_tdstSuperObject *so,int rule,int shooter)
+{
+    const char *path=getenv("OSO_INTERACTION_LOG");
+    const OsoCageProfile *profile=oso_native_cage(so);
+    OsoCreditVars vars;
+    OsoLumBits before={0},after={0};
+    unsigned key,old=0;
+    int watch=0,now=0;
+    tdstEngineObject *obj;
+    FILE *log;
+    if (!profile) { fn_vMakeCharacterReact(so); return; }
+    key=profile->key;
+    if (!path || !*path) path=getenv("OSO_CREDIT_LOG");
+    /* A single native reaction can run 5 -> 3 -> 7 -> 8 -> 4. Capture
+     * the pre-hit values before entering 2 or 5's collision handler. */
+    if (rule==2 || rule==5 || rule==3 || rule==7) {
+        oso_credit_vars(oso_credit_world(),&vars);
+        old=vars.values[46];
+        watch=vars.type[46]==eDsgVarType_0To255 && vars.save[46]==128 &&
+              oso_read_lum_bits(key,1,&before);
+    } else if (!path || !*path) { fn_vMakeCharacterReact(so); return; }
+    fn_vMakeCharacterReact(so);
+    obj=oso_std(so) ? HIE_fn_hGetSuperObjectObject(so) : NULL;
+    if (obj && obj->h_Brain && obj->h_Brain->p_stMind)
+        now=oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
+    if (path && *path && (now!=rule || shooter) && (log=fopen(path,"ab"))) {
+        fprintf(log,"CAGE_RULE %s %lu %u %d %d %d %d\n",profile->level,
+                (unsigned long)GAM_g_ulEngineTrameNumber,profile->id,rule,now,shooter,oso_cage_sight);
+        fclose(log);
+    }
+    if (watch && oso_native_cage(so)==profile && oso_read_lum_bits(key,1,&after)) {
+        oso_credit_vars(oso_credit_world(),&vars);
+        if (vars.type[46]==eDsgVarType_0To255 && vars.save[46]==128 &&
+            oso_cage_repeat(profile,key,before,after,old,vars.values[46],rule,now)) {
+            extern int oso_restore_cage_ordinal(unsigned,unsigned);
+            if (oso_restore_cage_ordinal(key,old) && path && *path && (log=fopen(path,"ab"))) {
+                fprintf(log,"CAGE_REPEAT %s %lu %u %u %u\n",profile->level,
+                        (unsigned long)GAM_g_ulEngineTrameNumber,profile->id,key,old);
+                fclose(log);
+            }
+            return;
+        }
+        if (vars.type[46]==eDsgVarType_0To255 && vars.save[46]==128 &&
+            oso_profile_grant(profile,key,before,after,old,vars.values[46])) {
+            oso_cage_granted_at[profile-oso_cage_profiles]=(unsigned long)GAM_g_ulEngineTrameNumber;
+            if (!path || !*path || !(log=fopen(path,"ab"))) return;
+            fprintf(log,"CAGE_GRANT %s %lu %u %u %u %u %u %u\n",profile->level,
+                    (unsigned long)GAM_g_ulEngineTrameNumber,profile->id,key,before.word,after.word,
+                    old,vars.values[46]);
+            fclose(log);
+        }
+    }
+}
+
+/* QA only. Record typed Boolean transitions without inferring their meaning.
+ * Seat zero means the native script did not read our selected player. */
+static void oso_observe_reaction(HIE_tdstSuperObject *so,int seat)
+{
+    const char *path = getenv("OSO_INTERACTION_LOG");
+    OsoCreditVars before, after;
+    char record[256], check[256];
+    FILE *log = NULL;
+    int i;
+    if (!path || !*path || oso_seat() || !oso_interaction_record(so,record)) {
+        fn_vMakeCharacterReact(so);
+        return;
+    }
+    oso_credit_vars(so,&before);
+    fn_vMakeCharacterReact(so);
+    if (!oso_interaction_record(so,check) || strcmp(record,check)) return;
+    oso_credit_vars(so,&after);
+    if (seat && oso_binding_matches(getenv("OSO_ITEM_PROBE"),record) && (log=fopen(path,"ab")))
+        fprintf(log,"READ %lu %s %d %u\n",(unsigned long)GAM_g_ulEngineTrameNumber,
+                record,seat,oso_pickup_reads);
+    for (i=0;i<256;++i) {
+        if (!before.boolean[i] || !after.boolean[i] || before.values[i]>1 ||
+            after.values[i]>1 || before.values[i]==after.values[i]) continue;
+        if (!log && !(log=fopen(path,"ab"))) return;
+        fprintf(log,"BOOL %lu %s %d %u %u %d\n",(unsigned long)GAM_g_ulEngineTrameNumber,
+                record,i,before.values[i],after.values[i],oso_pickup_reads ? seat : 0);
+    }
+    if (log) fclose(log);
+}
+
+#include "oso_special_lum.h"
+
+/* A returning player can miss the original WORLD retirement entirely.
+ * Run only after the guest's registered World array accepted this exact
+ * snapshot. A skipped scene or a missing sector retries from later CELLS.
+ * No durable actor references, local grants or changes to the host ledger. */
+static void oso_guest_owned(const char *level,unsigned long tick,const uint32_t *cells)
+{
+    HIE_tdstSuperObject *roots[2]={gp_stInactiveDynamicWorld,gp_stDynamicWorld};
+    HIE_tdstSuperObject *so,*next,*second;
+    int seat=oso_seat();
+    unsigned long epoch=oso_snapshot_epoch();
+    if (!cells || !level || !oso_level() || _stricmp(level,oso_level()) ||
+        _stricmp(level,g_stEngineStructure.szLevelName) || !gp_stDynamicWorld ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+        !oso_ownership_frame(seat,tick,oso_snapshot_tick(),epoch,
+            GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() || oso_scene_active()))
+        return;
+#ifdef RAYMAN2_REGRESS
+    oso_cs_owned(tick,cells);
+    oso_carmen_owned(tick,cells);
+#endif
+    if (!_stricmp(level,"Rodeo_40")) {
+        extern void oso_clark_applied(unsigned long,unsigned long,int,unsigned,unsigned);
+        oso_clark_applied(tick,epoch,seat,cells[35],cells[36]);
+    }
+    if (oso_learn_switch.tag && !strcmp(g_stEngineStructure.szLevelName,"Learn_30")) {
+        oso_learn_gate_frame(tick,seat,oso_learn_switch.tag,oso_owned_key(cells,OSO_LEARN_GATE_KEY,1));
+        oso_learn_switch.tag=0;
+    }
+    second=(HIE_tdstSuperObject *)oso_actor2();
+    for (int root=0;root<2;++root) {
+        if (!roots[root]) continue;
+        for (so=roots[root]->hFirstElementDyn;so;so=next) {
+            MS_tdxHandleToStandardGame s=oso_std(so);
+            unsigned key,weight=1,before;
+            tdstEngineObject *obj;
+            const char *path;
+            FILE *log;
+            next=so->hNextBrotherDyn;
+            if (!s || so->hFatherDyn!=roots[root] || so->hFirstElementDyn ||
+                (s->ucMiscFlags & 7u)!=(root ? 6u : 2u) ||
+                !oso_world_actor(so,second) || oso_has_script_action(s)) continue;
+            key=oso_rescue_key(g_stEngineStructure.szLevelName,s->otObjectPersonalType+1,
+                               s->otObjectFamilyType,s->otObjectModelType);
+            if (key) {
+                /* The same fixed script exists with two distinct native
+                 * reset policies. Match this exact actor on host and guest. */
+                if (!oso_owned_key(cells,key,1) || !oso_native_cage(so)) continue;
+            } else if (oso_special_site(s)) {
+                if (!oso_special_display(so,cells)) continue;
+                key=OSO_SPECIAL_KEY;
+                weight=0;
+            } else {
+                OsoLumEvidence sample;
+                if (!(weight=oso_lum_weight_for(so,&sample)) ||
+                    !oso_owned_key(cells,sample.key,weight)) continue;
+                key=sample.key;
+            }
+            obj=HIE_fn_hGetSuperObjectObject(so);
+            if (!obj || !obj->h_3dData || obj->h_StandardGame!=s) continue;
+            before=s->ucMiscFlags;
+            fn_vKillEngineObjectNotAlways(obj);
+            path=getenv("OSO_GUEST_OWNED_LOG");
+            if (path && *path && (log=fopen(path,"ab"))) {
+                fprintf(log,"OWNED_GUEST %s %lu %d %lu %ld %u %u %u %u\n",
+                        g_stEngineStructure.szLevelName,tick,seat,epoch,
+                        (long)s->otObjectPersonalType+1,key,weight,before,(unsigned)s->ucMiscFlags);
+                fclose(log);
+            }
+        }
+    }
+}
+
+static int oso_creditable_removal(MS_tdxHandleToStandardGame st,int kind)
+{
+    char family[16],model[16];
+    if (!st || st->otObjectFamilyType<0 || st->otObjectModelType<0 ||
+        !oso_fixed_world_id(st->otObjectPersonalType,C_AlwaysObjectType,st->ucMiscFlags&GAM_C_Always) ||
+        (st->ucMiscFlags & (GAM_C_DesactivateAtAll|GAM_C_Active))!=GAM_C_DesactivateAtAll) return 0;
+    oso_type_label(family,st->otObjectFamilyType,0);
+    oso_type_label(model,st->otObjectModelType,1);
+    return oso_collectible_contact(kind,family,model);
+}
+
+/* Generator 80 switches to behavior 2 after the guide. Do not start
+ * polling for this off-camera Lum while its cage or dialogue is pending. */
+static int oso_gate_waiting(void)
+{
+    HIE_tdstSuperObject *so;
+    MS_tdxHandleToStandardGame lum=oso_std(oso_gate_candidate);
+    if (!gp_stDynamicWorld) return 0;
+    /* The four fixed basic Lums have no gate generator. Their own
+     * behavior 1 initializes ownership and behavior 2 tests distance. */
+    if (oso_special_site(lum)) {
+        int rule=oso_learn_rule(oso_gate_candidate);
+        return oso_special_watch && oso_special_watch->lum==oso_gate_candidate &&
+               oso_special_watch->seat>1 && oso_special_scope(oso_special_watch) &&
+               (rule==1 || rule==2);
+    }
+    if (lum && lum->otObjectModelType==19) {
+        tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(oso_gate_candidate);
+        int rule;
+        if (!obj || !obj->h_Brain || !obj->h_Brain->p_stMind) return 0;
+        rule=oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
+        return rule==1 || rule==2;
+    }
+    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+        MS_tdxHandleToStandardGame st=oso_std(so);
+        tdstEngineObject *obj;
+        if (!st || st->otObjectPersonalType!=79) continue;
+        if (st->otObjectFamilyType!=3 || st->otObjectModelType!=41 ||
+            (st->ucMiscFlags & (GAM_C_Active|GAM_C_Always|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+            !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_Brain ||
+            !obj->h_Brain->p_stMind) return 0;
+        return oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence)==2;
+    }
+    return 0;
+}
+
+#include "oso_megashoot.h"
+
+/* The original engine still validates contact and handles rewards. */
+static void oso_react_pickup(HIE_tdstSuperObject *so)
+{
+    HIE_tdstSuperObject *previous = oso_running_pickup, *owner = oso_pickup_owner;
+    unsigned reads = oso_pickup_reads, remaining, total = 0, earned=0;
+    OsoLumBits prior={0}, current={0};
+    long world_id = 0;
+    OsoLumEvidence initial = {0}, final = {0};
+    int prior_kind = oso_reaction_kind;
+    HIE_tdstSuperObject *prior_gate=oso_gate_candidate;
+    int prior_sight=oso_cage_sight, sight=0, cage_rule=0, shooter=0;
+    int dialogue = -1, button = -1;
+    int kind = 0, slot, special, contact=1;
+    if (oso_mega_react(so)!=OSO_MEGA_PASS) return;
+    if (oso_barrel_return_abandoned(so)) return;
+    if (oso_seat() && oso_snapshot_tick() && g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
+        oso_level() && !_stricmp(oso_level(),g_stEngineStructure.szLevelName) &&
+        (oso_local_puzzle(so) || oso_learn_pair_id(oso_std(so))))
+        return; /* Host owns the pickup, throw, hit and removal on these exact actors. */
+    slot = oso_pickup_select(so, &kind, &cage_rule, &sight, &shooter);
+    if (!slot && oso_shaft_seat && oso_wall_shaft(so) &&
+        !oso_seat() && getenv("OSO_DIR") && g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
+        oso_learn_rule(so)==2) {
+        /* Never fall through to an unscoped P1 reaction, even with no
+         * remaining heroes. A lost actor re-arms I1 for the NEXT call. */
+        AI_tdstIntelligence *ai;
+        if (kind==3 && !oso_shaft_same() && (ai=oso_shaft_script(so)) &&
+            fn_ucChangeComportIntell(ai,(*ai->p_p_stScriptAI)->p_stComport))
+            oso_shaft_clear();
+        return;
+    }
+    special=oso_special_site(oso_std(so)) &&
+            g_stEngineStructure.eEngineMode==E_EM_ModePlaying && (oso_seat() || getenv("OSO_DIR"));
+    if (special && (oso_seat() || kind!=1 || !slot)) return;
+    if (!kind) {
+        /* Network clients observe collectible removal and HP in WORLD.
+         * Never run a second local award while awaiting the host. */
+        if (oso_seat() && g_stEngineStructure.eEngineMode == E_EM_ModePlaying) {
+            int local_kind = oso_pickup_kind(so);
+            if (local_kind) return;
+        }
+        oso_observe_reaction(so,0);
+        return;
+    }
+    if (!slot) {
+        if (kind == 3) oso_observe_reaction(so,0);
+        return;
+    }
+    if (kind == 3 && !oso_wall_shaft(so)) {
+        if (oso_barrel_candidate(oso_std(so)->otObjectPersonalType)) {
+            slot = oso_barrel_slot(so,slot);
+            if (!slot) { oso_observe_reaction(so,0); return; }
+        }
+        dialogue = oso_script_flag(so,"OSO_DIALOGUES");
+        button = oso_script_flag(so,"OSO_SWITCHES");
+        if (dialogue >= 0) slot = oso_dialogue_slot(so,dialogue,slot);
+    }
+    remaining = kind==1 && !special ? oso_lum_observation(so,&total,&world_id,&initial) : 256;
+    if (world_id) {
+        unsigned span=initial.bundle ? 5u : 1u;
+        int state=OSO_FIXED_LUM_EMPTY;
+        if (!oso_read_lum_bits(initial.key,span,&prior)) world_id=0;
+        else state=oso_fixed_lum_state(initial.key,span,prior);
+        if (state==OSO_FIXED_LUM_BLOCKED) return;
+        if (state==OSO_FIXED_LUM_OWNED) {
+            /* The same collectible may have another fixed ID in a submap.
+             * Retire it just as checkpoint restore does, without a reward. */
+            tdstEngineObject *obj = HIE_fn_hGetSuperObjectObject(so);
+            if (obj && obj->h_3dData && so->hFatherDyn==gp_stDynamicWorld) {
+                const char *path = getenv("OSO_CREDIT_LOG");
+                FILE *log = path && *path ? fopen(path,"ab") : NULL;
+                if (log) {
+                    fprintf(log,"OWNED %s %lu %u %u %u\n",g_stEngineStructure.szLevelName,
+                            (unsigned long)GAM_g_ulEngineTrameNumber,initial.id,initial.key,prior.word);
+                    fclose(log);
+                }
+                fn_vKillEngineObjectNotAlways(obj);
+                return;
+            }
+        }
+    }
+    oso_reaction_kind = kind;
+    oso_cage_sight = sight;
+    oso_running_pickup = so;
+    oso_pickup_owner = (HIE_tdstSuperObject *)oso_player_actor(slot);
+    oso_gate_candidate=NULL;
+    if (kind==1 && slot>1 && world_id && remaining && remaining<=255 &&
+        !initial.bundle && (initial.id==81 ? !initial.basic : initial.basic) &&
+        oso_pickup_owner && oso_pickup_owner->hGlobalMatrix && oso_actor_generation(slot) &&
+        !_stricmp(g_stEngineStructure.szLevelName,"Learn_10") &&
+        oso_std(so)->otObjectFamilyType==9 &&
+        oso_std(so)->otObjectModelType==(initial.basic ? 19 : 13) &&
+        oso_std(so)->eInitFlagWhenDeadOrTaken==OI_WhenMapJustLoaded) {
+        MTH3D_tdstVector delta;
+        MTH3D_M_vSubVector(&delta,
+            POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),
+            POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(oso_pickup_owner)));
+        if (oso_gate_lum_near(slot,oso_active_roster() & ~(unsigned)oso_dead_mask(),
+            initial.id,initial.key,prior.word & oso_lum_mask(initial.key,1),
+            MTH3D_M_xSqrVector(&delta))) oso_gate_candidate=so;
+    }
+    oso_pickup_reads = 0;
+    if (kind != 3 && getenv("OSO_CREDIT_LOG")) oso_credit_trace(so,NULL);
+    if (kind==3 && oso_last_guide(so)) {
+        int before=oso_learn_rule(so);
+        oso_observe_reaction(so,slot);
+        if (before==2 && oso_learn_rule(so)==3) {
+            oso_learn_speaker=slot;
+            oso_learn_generation=oso_actor_generation(slot);
+            oso_guest_guide_launch(so,slot);
+        }
+    }
+    else if (kind==3 && oso_wall_shaft(so)) {
+        int before=oso_learn_rule(so),after;
+        uint64_t generation=oso_actor_generation(slot);
+        oso_observe_reaction(so,slot);
+        after=oso_learn_rule(so);
+        if (before==1 && after==2) {
+            oso_shaft_seat=slot;
+            oso_shaft_generation=generation;
+            oso_shaft_actor=oso_pickup_owner;
+        } else if (before==2 && after==1) {
+            oso_shaft_clear();
+        }
+        if (before!=after || (GAM_g_ulEngineTrameNumber%60)==0) {
+            const char *path=getenv("OSO_INTERACTION_LOG");
+            FILE *log=path && *path ? fopen(path,"ab") : NULL;
+            if (log) {
+                OsoCreditVars vars;
+                oso_credit_vars(oso_pickup_owner,&vars);
+                fprintf(log,"SHAFT %lu %d %llu %d %d %u %u\n",
+                        (unsigned long)GAM_g_ulEngineTrameNumber,slot,
+                        (unsigned long long)generation,before,after,
+                        oso_pickup_reads,(unsigned)vars.values[61]);
+                fclose(log);
+            }
+        }
+    }
+    else if (kind == 3) oso_observe_reaction(so,slot);
+    else if (cage_rule) oso_react_cage(so,cage_rule,shooter);
+    else if (special) contact=oso_special_react(so,slot);
+    else if (kind==1) oso_cage_lum_react(so,slot);
+    else fn_vMakeCharacterReact(so);
+    if (kind == 3 && oso_std(so)) {
+        if (dialogue >= 0) {
+            int now = oso_script_flag(so,"OSO_DIALOGUES");
+            if (!dialogue && now == 1 && oso_pickup_reads) {
+                oso_dialogues[slot-1].owner = oso_pickup_owner;
+                oso_dialogues[slot-1].actor_id = (long)oso_std(so)->otObjectPersonalType+1;
+                memcpy(oso_dialogues[slot-1].level,g_stEngineStructure.szLevelName,
+                       sizeof oso_dialogues[slot-1].level);
+            }
+            if (now != 1) oso_dialogue_slot(so,now,slot);
+            oso_record_edge(so,slot,"DIALOGUE",dialogue,now);
+        }
+        if (button >= 0)
+            oso_record_edge(so,slot,"SWITCH",button,oso_script_flag(so,"OSO_SWITCHES"));
+    }
+    if (contact && kind != 3 && oso_std(so) &&
+        oso_std(so)->otObjectPersonalType < C_AlwaysObjectType &&
+        !(oso_std(so)->ucMiscFlags & GAM_C_Always)) {
+        MS_tdxHandleToStandardGame s = oso_std(so);
+        if (oso_creditable_removal(s,kind) &&
+            (kind!=2 || oso_rescue_owned_now(oso_native_cage(so),oso_world_cell_value))) {
+            const char *path = getenv("OSO_PICKUP_LOG");
+            FILE *log = (path && *path) ? fopen(path, "ab") : NULL;
+            const char *trace = getenv("OSO_CREDIT_LOG");
+            unsigned long id = s->otObjectPersonalType + 1;
+            int added;
+            oso_credit_sync_level();
+            added = oso_credit_add(&oso_credit,id,kind);
+            if (added && world_id && remaining && remaining<=255 && oso_pickup_reads) {
+                long checked_id;
+                unsigned confirmed, after = oso_lum_observation(so,&confirmed,&checked_id,&final);
+                unsigned weight = oso_lum_delta(oso_credit.yellow,oso_yellow_total(),
+                                               remaining,after,initial,final);
+                if (checked_id == world_id && confirmed == total && (!total || remaining<=total) &&
+                    weight && initial.id == id && oso_read_lum_bits(initial.key,weight,&current) &&
+                    oso_lum_new_bits(initial.key,weight,prior,current)) {
+                    FILE *sample = trace && *trace ? fopen(trace,"ab") : NULL;
+                    if (!oso_yellow_total()) oso_set_yellow_total(remaining);
+                    earned=weight;
+                    oso_set_yellow_award(id,weight);
+                    oso_credit.yellow=(int)(oso_yellow_total()-after);
+                    /* Only a fresh, typed award can arm the lower-channel
+                     * checkpoint. Restored cells and OSL entries never pass
+                     * this reaction's counter, key and remaining-count checks. */
+                    if (!oso_gate_lum_at && !oso_seat() && world_id==3 &&
+                        id==81 && initial.key==1399 && !initial.basic && weight==1 &&
+                        s->otObjectFamilyType==9 && s->otObjectModelType==13 &&
+                        !_stricmp(g_stEngineStructure.szLevelName,"Learn_10"))
+                        oso_gate_lum_at=(unsigned long)GAM_g_ulEngineTrameNumber;
+                    if (sample) {
+                        fprintf(sample,"%s %s %lu %lu %ld %u %u",weight==5?"BUNDLE":"YELLOW",
+                                g_stEngineStructure.szLevelName,(unsigned long)GAM_g_ulEngineTrameNumber,
+                                id,world_id,remaining,after);
+                        if (weight==5) fprintf(sample," %u %u",initial.ordinal,final.ordinal);
+                        fputc('\n',sample);
+                        fclose(sample);
+                    }
+                }
+            }
+            if (trace && *trace) {
+                FILE *out=fopen(trace,"ab");
+                if (out) {
+                    fprintf(out,"CONTACT %s %lu %lu %d %d %d %u %u %d\n",
+                            g_stEngineStructure.szLevelName,(unsigned long)GAM_g_ulEngineTrameNumber,
+                            id,kind,slot,added,oso_credit.lums,oso_credit.cages,oso_credit.yellow);
+                    oso_credit_trace(so,out);
+                    if (earned) {
+                        unsigned word=(initial.key-1)/32;
+                        fprintf(out,"KEYBIT %u %u %u %u\n",initial.key,word,prior.word,current.word);
+                        if (oso_lum_next_mask(initial.key,earned))
+                            fprintf(out,"KEYBIT_NEXT %u %u %u %u\n",initial.key,word+1,prior.next,current.next);
+                    }
+                    fclose(out);
+                }
+            }
+            if (log) {
+                fprintf(log, "TAKEN_OR_DEAD %s %lu %ld %s %d %u %d\n",
+                    g_stEngineStructure.szLevelName, (unsigned long)GAM_g_ulEngineTrameNumber,
+                    s->otObjectPersonalType + 1, kind == 1 ? "Lums" : "Cage",
+                    slot, oso_pickup_reads, (int)s->eInitFlagWhenDeadOrTaken);
+                fclose(log);
+            }
+        }
+    }
+    oso_running_pickup = previous;
+    oso_pickup_owner = owner;
+    oso_pickup_reads = reads;
+    oso_reaction_kind = prior_kind;
+    oso_gate_candidate=prior_gate;
+    oso_cage_sight = prior_sight;
+}
+#endif

@@ -1,0 +1,160 @@
+"""Verify fixed PC Cask handoffs: python -B -m world.cask_profiles."""
+from actors.check_carry import FILES, ITEMS, hero, item
+from qa.grapple_script import matches, read_level, require
+from qa.mask_profiles import levels
+from world.plum_key_profiles import Script
+
+
+# Per row: StandardGame, UID, instance, dispenser StandardGame/UID/name, d1.
+MAPS = {
+    "Cask_10": (
+        ((0x7ad5, 40, "TonoFin", 0x6c3d, 36, "GeneratorFin", 30000),
+         (0x8a7d, 41, "TonoPoto", 0x63c1, 34, "GeneratorPoto", 32000),
+         (0x9059, 42, "TonoDebut", 0x68cd, 35, "ZOR_GeneratorDebut", 38000)),
+        ((0x9635, 43, "FlammePoto"), (0x9cd1, 44, "FlammeFin"), (0x9f29, 45, "ZOR_FlammeDebut")),
+        (0x7119, 37, 18, 25, "GerbeTono")),
+    "Cask_30": (
+        ((0x50d1, 23, "ZOR_TonoDebut", 0x6c35, 26, "ZOR_GenerTono_Debut", 13000),
+         (0x6081, 24, "TonoRepaire", 0x7641, 27, "ZOR_GenerTono_Repaire", 17200),
+         (0x665d, 25, "TonoFin", 0x14a35, 70, "ZOR_GenerTono_Fin", 4000)),
+        ((0x4591, 20, "Flamme1"), (0x4c29, 21, "Flamme2"), (0x4e7d, 22, "Flamme3")),
+        (0x79b5, 28, 17, 22, "GENGerbeTonneau")),
+}
+RAY = (23, 0x1a22d8)
+
+
+def fixed(data):
+    hero(data)
+    h = Script(data, (0x2e4, 1, 0, 0, "Rayman"))
+    for i, offset, kind in ((9, 519, 2), (59, 260, 9), (80, 500, 2)):
+        h.field(115, 523, i, offset, kind, 0)
+    rule = h.rule(h.table(0, 46, 0x6b2621), 20, 0x6ba021)
+    reflex = h.rule(h.table(4, 16, 0x6c1be1), 11, 0x6c29e9)
+    exit_body = h.ptr(h.ptr(h.ptr(h.ptr(h.brain+12))+61*8))
+    exit_macro = h.macro(65, 62, exit_body)
+    matches(data, rule+10*8, (1, 2), (1, 49), (11, 59), (0, 8), (39, exit_macro))
+    matches(data, rule+73*8, (2, 11), (11, 9), (12, 19))
+    matches(data, reflex+20*8, (0, 0), (1, 49), (11, 59), (0, 8), (2, 24),
+            (11, 59), (4, 174), (12, 31), (12, 1))
+    matches(data, exit_body+10*8, (0, 0), (1, 49), (11, 59), (0, 8),
+            (2, 24), (11, 59), (4, 174), (12, 8), (12, 1), (2, 11), (11, 59), (0, 13))
+    return h.word(h.ptr(h.brain)), h.word(h.ptr(h.brain+4))
+
+
+def verify(level, data, fix):
+    first = level == "Cask_10"
+    barrels, flames, spray = MAPS[level]
+    offset = 0 if first else 0xe92e7-0xbe94f
+    hi, hr = fix
+    for std, uid, name, gs, gid, gen, fuel in barrels:
+        b = Script(data, (std, uid, *((19, 28) if first else (15, 20)), name))
+        p, w = b.ptr, b.word
+        spec, = (spec for spec in ITEMS if spec[:2] == (level, uid))
+        item(data, *spec)
+        require((w(std+16), w(std+20), data[std+40]) == (5, 3 if uid == 40 else 2, int(uid != 40)),
+                f"#{uid} fixed reset")
+        for i, off, kind, value in ((0, 40, 2, 0), (1, 0, 5, fuel), (6, 28, 5, 0)):
+            b.field(9, 41, i, off, kind, value)
+        it = b.table(0, 9, 0xbe94f+offset)
+        rt = b.table(4, 6, 0xbf5c3+offset)
+        g = Script(data, (gs, gid, *((17, 24) if first else (16, 21)), gen))
+        g.field(2, 16, 0, 0, 9, w(std+12))
+        reset = g.rule(g.table(0, 2, 0xbc44f if first else 0xebc2b), 2, 0xbc597 if first else 0xebd73)
+        matches(data, reset, (0, 0), (1, 0), (1, 2), (1, 76), (11, 0), (1, 49), (11, 0), (0, 8))
+        matches(data, reset+23*8, (4, 68), (11, 0), (28, w(p(b.brain+4))+4*12),
+                (4, 67), (11, 0), (28, w(p(b.brain))+6*12))
+        matches(data, reset+29*8, (4, 84), (11, 0))
+        module = b.macro(7, 4, 0xc0407+offset)
+        contact = b.macro(7, 6, 0xc0517+offset)
+        detach = b.macro(7, 3, 0xc0263+offset)
+        end = b.macro(7, 7, 0xc063b+offset)
+        matches(data, b.rule(rt, 1, 0xbf617+offset), (39, contact), (39, b.macro(7, 5, 0xc044b+offset)))
+        matches(data, 0xc044b+offset+6*8, (1, 15), (0, 11), (12, 1), RAY, (12, 2), (0, 8),
+                (2, 11), (2, 12), RAY, (11, 80), (12, 1),
+                (2, 11), (2, 12), RAY, (11, 59), (0, 11))
+        # R5: If8 (DistanceToPerso(Ray) < 3 AND IsInComport(Me, I6)).
+        # The native rule changes to R6; proximity alone never requests a take.
+        approach = b.rule(rt, 5, 0xbfd2b+offset)
+        b.check(approach, 0, (1, 0, 4), (2, 1, 0), (3, 1, 6), (4, 3, 3),
+                (5, *RAY), (4, 13, 0x40400000), (3, 1, 68), (4, 0, 11),
+                (4, 28, w(p(b.brain))+5*12), (1, 0, 8), (2, 4, 174),
+                (3, 12, 16), (3, 12, 0), (2, 4, 157), (3, 9, 0),
+                (2, 4, 70), (3, 28, w(p(b.brain+4))+5*12), (0, 8, 0))
+        matches(data, b.rule(rt, 6, 0xbfdcb+offset)+24, (39, contact))
+        take = b.rule(rt, 6, 0xbfdf7+offset, 2)
+        require((p(take+96), p(take+104)) == (it+36, rt+12), "take I4/R2")
+        throw = b.rule(rt, 2, 0xbf783+offset)
+        matches(data, throw, (0, 0), (1, 75), (12, 8))
+        matches(data, throw+10*8, (4, 433), (2, 24), RAY, (3, 163))
+        matches(data, throw+40*8, (0, 0), (1, 0), (1, 0), (1, 5), (2, 12), RAY, (11, 9))
+        matches(data, throw+73*8, (0, 9), (2, 11), (11, 7), (0, 11))
+        matches(data, throw+90*8, (4, 176), (11, 5), (2, 11), (11, 6), (3, 60))
+        matches(data, throw+103*8, (5, 0), (12, 1), (4, 337), (12, 0), (4, 71))
+        require((p(throw+108*8),p(throw+109*8)) == (it+12, rt), "ordinary I2/R1")
+        launch = b.rule(it, 4, 0xbed13+offset)
+        matches(data, launch, (39, module), (0, 0), (1, 66), (0, 8), (0, 0), (1, 5),
+                (2, 12), RAY, (11, 9), (12, 8), (0, 8), (0, 0), (1, 4), (3, 205), (12, 3), (0, 8), (4, 115))
+        matches(data, launch+97*8, (0, 0), (1, 50), (3, 114), (11, 2), (12, 0), (0, 8),
+                (2, 24), RAY, (4, 161))
+        b.check(launch, 112, (5, 5, 0), (6, 12, 1), (5, 2, 11), (6, 11, 8), (6, 12, 1),
+                (4, 0, 9), (5, 2, 11), (6, 11, 8), (6, 12, 0), (4, 4, 68))
+        matches(data, launch+121*8, (4, 68), RAY, (28, hr+10*12), (4, 67), RAY, (28, hi+19*12),
+                (2, 24), RAY, (4, 72), (24, 0x1a7400), (2, 11), (2, 12), RAY, (11, 26),
+                (12, 0), (2, 11), (11, 6), (11, 1))
+        require((p(launch+142*8), p(launch+143*8)) == (it+24, rt+24), "I3/R3")
+        flight = p(p(it+28))
+        require(flight == 0xbeb27+offset and not data[it+32], "I3 schedule")
+        matches(data, flight, (2, 6), (11, 6), (3, 62), (0, 0), (1, 75), (12, 8), (0, 8),
+                (4, 178), (13, 0xc1a00000), (0, 9), (39, module))
+        matches(data, flight+20*8, (2, 24), RAY, (4, 72))
+        matches(data, flight+43*8, (0, 2), (1, 6), (11, 6), (13, 0), (0, 8), (0, 0),
+                (1, 75), (12, 8), (0, 8), (39, end), (0, 9), (39, detach), (39, end))
+        matches(data, 0xc0263+offset+43*8, (4, 68), RAY, (28, hr+12), (4, 67), RAY, (28, hi+9*12))
+        impact = b.rule(rt, 3, 0xbfb07+offset)
+        matches(data, impact+4*8, (1, 75), (12, 31), (0, 8), (0, 1), (1, 75), (12, 8),
+                (0, 8), (2, 24), RAY, (4, 171))
+        for j, proc in ((23, 232), (48, 233), (54, 234)):
+            matches(data, impact+j*8, (2, 24), RAY, (4, proc), (12, 10))
+        matches(data, impact+65*8, (39, end))
+        matches(data, 0xc063b+offset+61*8, (4, 85), (0, 11))
+    for std, uid, name in flames:
+        f = Script(data, (std, uid, *((20, 29) if first else (14, 19)), name))
+        # Flame lists have a current buffer only, unlike the barrel.
+        mem = p(f.mind+12)
+        schema = p(p(mem))
+        d2 = p(schema+4)+32
+        require(schema==p(f.brain+8) and not w(mem+4) and
+                (data[schema+12], w(schema+8), w(d2), w(d2+4), w(d2+8), w(p(mem+8)+8))
+                == (3, 13, 8, 9, 0, 0), "flame list recipient")
+        fire = f.rule(f.table(0, 2, 0xc12a3 if first else 0xe8a7b), 2, 0xc134b if first else 0xe8b23)
+        matches(data, fire, (0, 0), (1, 49), (2, 12), RAY, (11, 59), (0, 8), (0, 0),
+                (1, 6), (3, 3), (2, 12), RAY, (11, 59), (13, 0x3fe66666))
+        matches(data, fire+24*8, (2, 11), (11, 2), (3, 50), (11, 1), (12, 0),
+                (0, 0), (1, 49), (11, 2), (0, 8), (2, 24), (11, 2), (4, 232), (12, 20),
+                (12, 3), (2, 24), (11, 2), (4, 233), (12, 20), (12, 0), (16, 0), (13, 0),
+                (13, 0), (13, 0x41200000), (2, 24), (11, 2), (4, 234), (12, 20), (12, 0), (13, 0x40400000))
+    s = Script(data, spray)
+    s.field(5, 28, 1, 4, 7, 0x42200000 if first else 0x41a00000)
+    s.field(5, 28, 4, 24, 9, 0)
+    table = s.table(0, 3, 0xbcc97 if first else 0xec2bf)
+    follow = s.rule(table, 2, 0xbcd9b if first else 0xec3c3)
+    for j in (3, 56, 92, 117, 128, 144):
+        matches(data, follow+j*8, RAY)
+    matches(data, follow+128*8, RAY, (11, 9), (12, 19))
+    matches(data, follow+141*8, (2, 11), (11, 4), (2, 12), RAY, (11, 59))
+    matches(data, follow+151*8, (11, 4), (11, 6), (13, 0x44480000), (0, 8), (2, 6))
+    matches(data, follow+159*8, (11, 4), (11, 6), (12, 800), (0, 9), (2, 11))
+    matches(data, follow+167*8, (11, 4), (11, 6), (12, 0))
+    hit = s.rule(table, 3, 0xbd327 if first else 0xec94f)
+    matches(data, hit+1*8, (2, 24), RAY, (4, 157), (11, 3),
+            (2, 24), RAY, (4, 232), (12, 255), (12, 51),
+            (2, 24), RAY, (4, 234), (12, 255), (12, 0), (13, 0x40a00000),
+            (2, 24), RAY, (4, 233), (12, 255), (12, 1))
+
+
+if __name__ == "__main__":
+    root = levels()
+    fix = fixed(read_level(root, "Fix.sna"))
+    for name in MAPS:
+        verify(name, read_level(root, f"{name}/{name}.sna", FILES), fix)
+        print("PASS", name, "dispensers, barrels, flames, native waits, gerbe, R3 and M2/M6")

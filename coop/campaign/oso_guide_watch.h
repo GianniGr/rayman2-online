@@ -1,0 +1,368 @@
+/* Optional Learn_10 host diagnostic. Include in GameEng.c after the director.
+ * Bind for just one dynamic hierarchy pass. Never force a matrix refresh,
+ * run an AI operand, ask for a collision, or retain an actor across steps. */
+#ifndef OSO_GUIDE_WATCH_H
+#define OSO_GUIDE_WATCH_H
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "AI/DsgMem.h"
+#include "AI/StrIntel.h"
+#define _WP_D_WAYPOINT_FRIEND_
+#include "AI/WPWayPt.h"
+#undef _WP_D_WAYPOINT_FRIEND_
+#include "MEC/mbase.h"
+
+typedef struct {
+    HIE_tdstSuperObject *so;
+    tdstEngineObject *obj;
+    AI_tdstIntelligence *ai;
+    AI_tdstComport *table;
+    AI_tdstDsgMem *mem;
+    unsigned count;
+} OsoGwActor;
+
+static struct {
+    OsoGwActor controller,walker;
+    AI_tdstNodeInterpret *handoff,*wp,*timer,*retry;
+    tdxHandleToState walk,fall,back;
+    WP_tdhWayPoint points[3];
+    unsigned long frame;
+    HIE_tdstSuperObject *world;
+} oso_gw;
+static FILE *oso_gw_output;
+
+static unsigned oso_gw_state(const OsoGwActor *a)
+{
+    unsigned i;
+    for (i=0;i<a->count;i++)
+        if (a->ai->p_stCurrentComport==a->table+i) return i+1;
+    return 0;
+}
+
+static int oso_gw_actor(OsoGwActor *a,HIE_tdstSuperObject *so,long family,long model,
+                        unsigned count,unsigned fields,unsigned bytes)
+{
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    AI_tdstMind *mind;
+    AI_tdstScriptAI *s;
+    AI_tdstDsgVar *vars;
+    if (!st || st->h_SuperObject!=so || so->hFatherDyn!=gp_stDynamicWorld || st->otObjectFamilyType!=family ||
+        st->otObjectModelType!=model || !so->hGlobalMatrix ||
+        (st->ucMiscFlags&(GAM_C_Active|GAM_C_Always|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+        !(a->obj=HIE_fn_hGetSuperObjectObject(so)) || !a->obj->h_Brain ||
+        !(mind=a->obj->h_Brain->p_stMind) || !(a->ai=mind->p_stIntelligence) ||
+        !a->ai->p_p_stScriptAI || !(s=*a->ai->p_p_stScriptAI) || s->ulNbComport!=count ||
+        !(a->table=s->p_stComport) || !(a->mem=mind->p_stDsgMem) ||
+        !a->mem->p_cDsgMemBuffer || !a->mem->p_p_stDsgVar || !(vars=*a->mem->p_p_stDsgVar) ||
+        !vars->p_stDsgVarInfo || vars->ucNbDsgVar!=fields || vars->ulSize!=bytes) return 0;
+    a->so=so;
+    a->count=count;
+    return oso_gw_state(a)!=0;
+}
+
+static int oso_gw_field(const OsoGwActor *a,unsigned i,unsigned type,unsigned offset)
+{
+    AI_tdstDsgVarInfo *v=(*a->mem->p_p_stDsgVar)->p_stDsgVarInfo+i;
+    return v->eDsgVarTypeId==type && v->ulOffsetInDsgMem==offset;
+}
+
+static int oso_gw_int(const OsoGwActor *a,unsigned offset)
+{
+    int value;
+    memcpy(&value,a->mem->p_cDsgMemBuffer+offset,sizeof value);
+    return value;
+}
+
+static int oso_gw_link(const AI_tdstNodeInterpret *n,const void *object)
+{
+    return n->eType==E_ti_PersoRef && n->uParam.p_stEngObjValue==object;
+}
+
+static int oso_gw_tree(const AI_tdstNodeInterpret *n,unsigned end)
+{
+    unsigned i;
+    for (i=0;i<end;i++) if (n[i].eType==E_ti_EndTree) return 0;
+    return n[end].eType==E_ti_EndTree;
+}
+
+static int oso_gw_script(const void *hero,const void *guide,const void *lum)
+{
+    AI_tdstComport *c=oso_gw.controller.table,*w=oso_gw.walker.table;
+    AI_tdstNodeInterpret *start,*h,*leg,*p,*t,*r;
+    if (c[3].ucNbRules!=1 || !c[3].p_stRules || !(start=c[3].p_stRules[0].p_stNodeInterpret) ||
+        c[5].ucNbRules!=2 || !c[5].p_stRules || !(h=c[5].p_stRules[1].p_stNodeInterpret) ||
+        w[1].ucNbRules!=8 || !w[1].p_stRules || !(leg=w[1].p_stRules[0].p_stNodeInterpret) ||
+        w[3].ucNbRules!=3 || !w[3].p_stRules || !(p=w[3].p_stRules[1].p_stNodeInterpret) ||
+        !(t=w[3].p_stRules[2].p_stNodeInterpret) || w[6].ucNbRules!=1 || !w[6].p_stRules ||
+        !(r=w[6].p_stRules[0].p_stNodeInterpret)) return 0;
+    if (!oso_gw_tree(start,54) || !oso_gw_tree(h,69) || !oso_gw_tree(leg,15) ||
+        !oso_gw_tree(p,15) || !oso_gw_tree(t,19) || !oso_gw_tree(r,22)) return 0;
+    if (start[5].eType!=E_ti_Constant || start[5].uParam.lValue!=840 ||
+        !oso_gw_link(start+9,hero) || !oso_gw_link(start+15,oso_gw.walker.obj) ||
+        !oso_gw_link(start+48,lum) || start[53].eType!=E_ti_ComportRef ||
+        start[53].uParam.pComport!=c+5 || !oso_gw_link(h+6,hero) ||
+        !oso_gw_link(h+8,oso_gw.walker.obj) || h[16].eType!=E_ti_Condition ||
+        h[16].uId.eCondId!=eCond_IsInComport || !oso_gw_link(h+17,oso_gw.walker.obj) ||
+        h[18].eType!=E_ti_ComportRef || h[18].uParam.pComport!=w+8 ||
+        !oso_gw_link(h+45,guide) || !oso_gw_link(h+54,lum)) return 0;
+    if (p[1].eType!=E_ti_Condition || p[1].uId.eCondId!=eCond_CollisionWP ||
+        p[2].eType!=E_ti_KeyWord || p[2].uId.eKeyWordId!=eKeyWord_Me ||
+        p[3].eType!=E_ti_DsgVarRef || p[3].uParam.lValue!=3 ||
+        t[1].eType!=E_ti_Condition || t[1].uId.eCondId!=eCond_CollideWithGround ||
+        t[4].eType!=E_ti_DsgVarRef || t[4].uParam.lValue!=8 ||
+        t[5].eType!=E_ti_Function || t[5].uId.eFuncId!=eFunc_GetTime ||
+        t[8].eType!=E_ti_Condition || t[8].uId.eCondId!=eCond_IsTimeElapsed ||
+        t[9].eType!=E_ti_DsgVarRef || t[9].uParam.lValue!=8 ||
+        t[10].eType!=E_ti_Constant || t[10].uParam.lValue!=250 ||
+        t[18].eType!=E_ti_ComportRef || t[18].uParam.pComport!=w+6 ||
+        r[1].eType!=E_ti_Condition || r[1].uId.eCondId!=eCond_CollideWithNothing ||
+        r[6].eType!=E_ti_Condition || r[6].uId.eCondId!=eCond_CollisionWP ||
+        r[7].eType!=E_ti_KeyWord || r[7].uId.eKeyWordId!=eKeyWord_Me ||
+        r[8].eType!=E_ti_DsgVarRef || r[8].uParam.lValue!=3 ||
+        leg[12].eType!=E_ti_ActionRef || !(oso_gw.walk=M_ActionInterpret(leg+12)) ||
+        t[16].eType!=E_ti_ActionRef || !(oso_gw.fall=M_ActionInterpret(t+16)) ||
+        r[4].eType!=E_ti_ActionRef || !(oso_gw.back=M_ActionInterpret(r+4))) return 0;
+    oso_gw.handoff=h;
+    oso_gw.wp=p;
+    oso_gw.timer=t;
+    oso_gw.retry=r;
+    return 1;
+}
+
+/* d3 is runtime data. Never follow it as an arbitrary pointer. */
+static int oso_gw_graph(AI_tdstDsgMem *mem)
+{
+    WP_tdHandleOfGraph graph,init;
+    WP_tdhGraphNode node,nodes[3];
+    WP_tdHandleOfArc arc;
+    unsigned i;
+    if (sizeof graph!=4 || !mem->p_cDsgMemBufferInit) return 0;
+    memcpy(&graph,mem->p_cDsgMemBuffer,sizeof graph);
+    memcpy(&init,mem->p_cDsgMemBufferInit,sizeof init);
+    if (!graph || graph!=init || LST2_M_DynamicGetNumberOfElements(&graph->m_hListOfNode)!=3)
+        return 0;
+    node=LST2_M_DynamicGetFirstElement(&graph->m_hListOfNode);
+    for (i=0;i<3;i++) {
+        if (!node || !node->m_hListOfArc || !node->m_hWayPoint ||
+            node->m_hWayPoint->m_hSuperObject ||
+            LST2_M_DynamicGetNumberOfElements(&node->m_hListOfArc->m_hArc)!=(i==1 ? 0 : 1)) return 0;
+        nodes[i]=node;
+        oso_gw.points[i]=node->m_hWayPoint;
+        node=LST2_M_DynamicGetNextElement(node);
+    }
+    for (i=0;i<3;i+=2) {
+        arc=LST2_M_DynamicGetFirstElement(&nodes[i]->m_hListOfArc->m_hArc);
+        if (!arc || arc->m_hNode!=nodes[1] || arc->m_ulCapabilityInit!=2 || arc->m_lWeightInit!=7)
+            return 0;
+    }
+    return !node && oso_gw.points[1]->m_xRadius==5.0f &&
+           oso_gw.points[1]->m_stVertex.xX==-12.113674f &&
+           oso_gw.points[1]->m_stVertex.xY==290.924103f &&
+           oso_gw.points[1]->m_stVertex.xZ==-13.867881f;
+}
+
+static int oso_gw_bind(void)
+{
+    HIE_tdstSuperObject *so,*actors[4]={0},*hero=g_stEngineStructure.g_hMainActor;
+    MS_tdxHandleToStandardGame st;
+    OsoGwActor guide,lum,*c=&oso_gw.controller,*w=&oso_gw.walker;
+    unsigned cage,key,seen=0;
+    long id;
+    if (!oso_visit_started || !oso_director_host() ||
+        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Learn_10") ||
+        !gp_stDynamicWorld || !hero || g_stEngineStructure.g_hNextMainActor ||
+        hero!=oso_player_actor(1) || !(st=oso_std(hero)) || st->h_SuperObject!=hero ||
+        st->otObjectPersonalType || st->otObjectFamilyType || st->otObjectModelType ||
+        (st->ucMiscFlags&(GAM_C_Active|GAM_C_Always|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+        !st->ucHitPoints || oso_party_paused() || oso_reconnecting() || oso_life_wiped()) return 0;
+    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+        if (++seen>4096) return 0;
+        if (!(st=oso_std(so))) continue;
+        id=st->otObjectPersonalType;
+        if (id<78 || id>81) continue;
+        if (actors[id-78]) return 0;
+        actors[id-78]=so;
+    }
+    if (!oso_gw_actor(c,actors[1],3,41,6,6,48) ||
+        (oso_gw_state(c)!=4 && oso_gw_state(c)!=6) ||
+        !oso_gw_actor(w,actors[3],0,42,14,17,86) ||
+        !oso_gw_actor(&guide,actors[0],23,32,11,42,675) || oso_gw_state(&guide)!=2 ||
+        !oso_gw_field(&guide,3,eDsgVarType_Integer,96) || oso_gw_int(&guide,96) ||
+        !oso_gw_actor(&lum,actors[2],9,13,6,11,51) || oso_gw_state(&lum)!=3 ||
+        !oso_gw_field(&lum,3,eDsgVarType_Integer,8) || oso_gw_int(&lum,8)!=1399 ||
+        !oso_world_cell_value(26,&cage) || !(cage&128u) ||
+        !oso_world_cell_value(43,&key) || (key&4194304u)) return 0;
+    return oso_gw_field(w,0,eDsgVarType_Graph,0) && oso_gw_field(w,3,eDsgVarType_WayPoint,8) &&
+           oso_gw_field(w,4,eDsgVarType_Boolean,84) && oso_gw_field(w,6,eDsgVarType_Integer,16) &&
+           oso_gw_field(w,8,eDsgVarType_Integer,24) && oso_gw_field(w,16,eDsgVarType_Integer,80) &&
+           oso_gw_script(HIE_fn_hGetSuperObjectObject(hero),guide.obj,lum.obj) && oso_gw_graph(w->mem);
+}
+
+static OsoGwActor *oso_gw_match(void *actor)
+{
+    OsoGwActor *a;
+    if (!oso_gw.world || !actor || (actor!=oso_gw.walker.so && actor!=oso_gw.controller.so) ||
+        oso_gw.world!=gp_stDynamicWorld || oso_gw.frame!=GAM_g_ulEngineTrameNumber) return NULL;
+    a=actor==oso_gw.walker.so ? &oso_gw.walker : &oso_gw.controller;
+    if (HIE_fn_hGetSuperObjectObject(a->so)!=a->obj || !oso_std(a->so) ||
+        a->obj->h_StandardGame->h_SuperObject!=a->so ||
+        !a->obj->h_Brain || !a->obj->h_Brain->p_stMind ||
+        a->obj->h_Brain->p_stMind->p_stIntelligence!=a->ai ||
+        a->obj->h_Brain->p_stMind->p_stDsgMem!=a->mem || !a->mem->p_cDsgMemBuffer) return NULL;
+    return a;
+}
+
+static void oso_gw_vec(const char *name,const MTH3D_tdstVector *v)
+{
+    if (v) fprintf(oso_gw_output," %s=%.9g,%.9g,%.9g",name,v->xX,v->xY,v->xZ);
+}
+
+static void oso_gw_row(const OsoGwActor *a,const char *event)
+{
+    fprintf(oso_gw_output,"GW %lu %d %s i=%u clock=%lu",oso_gw.frame,
+            a==&oso_gw.walker ? 82 : 80,event,oso_gw_state(a),(unsigned long)GAM_g_ulAccumulatedTime);
+}
+
+static void oso_gw_report(const OsoGwActor *a)
+{
+    DNM_tdstDynamics *d=a->obj->h_Dynam ? a->obj->h_Dynam->p_stDynamics : NULL;
+    DNM_tdstReport *r=d ? DNM_M_p_stDynamicsGetReport(d) : NULL;
+    fprintf(oso_gw_output," dyn=%d report=%d",d!=NULL,r!=NULL);
+    if (r) fprintf(oso_gw_output," surf=%lu prev=%lu",DNM_M_ulReportGetSurfaceState(r),
+                   DNM_M_ulReportGetPrevSurfaceState(r));
+}
+
+void oso_guide_watch_stage(void *actor,const char *event)
+{
+    OsoGwActor *a=oso_gw_match(actor);
+    MS_tdxHandleToStandardGame st;
+    MS_tdxHandleTo3dData anim;
+    tdxHandleToState state;
+    DNM_tdstDynamics *d;
+    DNM_tdstMecBaseIdCard *card;
+    WP_tdhWayPoint wp;
+    unsigned i;
+    if (!a) return;
+    st=a->obj->h_StandardGame;
+    anim=a->obj->h_3dData;
+    oso_gw_row(a,event);
+    fprintf(oso_gw_output," misc=%u bits=%lu last=%lu",(unsigned)st->ucMiscFlags,
+            st->ulCustomBits,st->ulLastTrame);
+    if (anim) fprintf(oso_gw_output," brain=%d,%u,%u",(int)anim->cBrainCounter,
+                      (unsigned)anim->ucBrainComputationFrequency,(unsigned)anim->uwBrainMainCounter);
+    if (a->so->hGlobalMatrix)
+        oso_gw_vec("pos",POS_fn_vGetTranslationVectorReadOnly(a->so->hGlobalMatrix));
+    if (a==&oso_gw.walker) {
+        memcpy(&wp,a->mem->p_cDsgMemBuffer+8,sizeof wp);
+        for (i=0;i<3 && wp!=oso_gw.points[i];i++) {}
+        fprintf(oso_gw_output," d3=%d d4=%u d6=%d d8=%u d16=%d",!wp ? 0 : i<3 ? (int)i+1 : -1,
+                (unsigned char)a->mem->p_cDsgMemBuffer[84],oso_gw_int(a,16),
+                (unsigned)oso_gw_int(a,24),oso_gw_int(a,80));
+        if (i<3) {
+            oso_gw_vec("target",&wp->m_stVertex);
+            fprintf(oso_gw_output," radius=%.9g",wp->m_xRadius);
+        }
+        state=anim ? fn_h3dDataGetCurrentState(anim) : NULL;
+        fprintf(oso_gw_output," action=%s state=%p frame=%d linked=%p",
+                state==oso_gw.walk ? "walk" : state==oso_gw.fall ? "fall" :
+                state==oso_gw.back ? "return" : state ? "other" : "none",(void *)state,
+                anim ? (int)fn_uw3dDataGetCurrentFrame(anim) : -1,
+                state ? state->h_LinkedMechanicsIdCard : NULL);
+        oso_gw_report(a);
+        if (a->obj->h_Dynam && (d=a->obj->h_Dynam->p_stDynamics)!=NULL) {
+            card=DNM_M_pDynamicsGetCurrentIdCard(d);
+            fprintf(oso_gw_output," card=%p flags=%lu end=%lu counter=%d",(void *)card,
+                    DNM_M_pstGetBaseBlock(d)->ulFlags,DNM_M_pstGetBaseBlock(d)->ulEndFlags,
+                    DNM_M_bDynamicsIsAdvancedSize(d) ? (int)DNM_M_cDynamicsGetCollideCounter(d) : -1);
+            if (card && card->m_eIdentity==DNM_eBase)
+                fprintf(oso_gw_output," cardflags=%lu",card->ulFlags);
+            oso_gw_vec("anim",DNM_M_p_stDynamicsGetSpeedAnim(d));
+            oso_gw_vec("speed",DNM_M_pDynamicsGetPreviousSpeed(d));
+        }
+    }
+    fputc('\n',oso_gw_output);
+}
+
+/* The condition cursor is AFTER native evaluation. GetTime is a call marker.
+ * r3's actual d8 write is visible in the subsequent thought sample. */
+void oso_guide_watch_ai(void *actor,void *cursor,int id,int result)
+{
+    OsoGwActor *a=oso_gw_match(actor);
+    unsigned state,rule=g_ucNRule;
+    const char *event=NULL;
+    if (!a || a->ai!=g_p_stIntelligence || g_ucIsInMacro || ucIsInSchedule) return;
+    state=oso_gw_state(a);
+    if (id==-1) {
+        if (!state || !cursor) return;
+        oso_gw_row(a,"rule");
+        fprintf(oso_gw_output," rule=%u resumed=%d\n",rule,result);
+        return;
+    }
+    if (a==&oso_gw.controller) {
+        if (state==6 && rule==2 && cursor==oso_gw.handoff+19 && id==eCond_IsInComport)
+            event="handoff";
+    } else if (state==4 && rule==2 && cursor==oso_gw.wp+4 && id==eCond_CollisionWP)
+        event="wp";
+    else if (state==4 && rule==3) {
+        if (cursor==oso_gw.timer+2 && id==eCond_CollideWithGround) event="ground";
+        if (cursor==oso_gw.timer+6 && id==eFunc_GetTime && result==-1) event="time";
+        if (cursor==oso_gw.timer+11 && id==eCond_IsTimeElapsed) event="elapsed";
+    } else if (state==7 && rule==1) {
+        if (cursor==oso_gw.retry+2 && id==eCond_CollideWithNothing) event="nothing";
+        if (cursor==oso_gw.retry+9 && id==eCond_CollisionWP) event="wp";
+    }
+    if (!event) return;
+    oso_gw_row(a,event);
+    fprintf(oso_gw_output," rule=%u result=%d d8=%u",rule,result,(unsigned)oso_gw_int(&oso_gw.walker,24));
+    oso_gw_report(&oso_gw.walker);
+    fputc('\n',oso_gw_output);
+}
+
+/* Called inside the native manager. The working matrix can differ from the
+ * actor matrix, especially before a safe-position restore or recursive call. */
+void oso_guide_watch_path(void *actor,void *dynamics,const char *event,long depth,long detail,
+                          const void *move,const void *safe,const void *ground,const void *wall)
+{
+    OsoGwActor *a=oso_gw_match(actor);
+    DNM_tdstDynamics *d=dynamics;
+    const DNM_tdstMecObstacle *g=ground,*w=wall;
+    if (a!=&oso_gw.walker || !d || !a->obj->h_Dynam || d!=a->obj->h_Dynam->p_stDynamics) return;
+    oso_gw_row(a,event);
+    fprintf(oso_gw_output," depth=%ld detail=%ld",depth,detail);
+    oso_gw_vec("work",POS_fn_vGetTranslationVectorReadOnly(DNM_M_p_stDynamicsGetCurrentMatrix(d)));
+    oso_gw_vec("move",move);
+    oso_gw_vec("safe",safe);
+    if (g) {
+        oso_gw_vec("gn",&g->m_stNorm);
+        oso_gw_vec("gc",&g->m_stContact);
+    }
+    if (w) {
+        fprintf(oso_gw_output," walltype=%d",(int)w->m_eType);
+        oso_gw_vec("wn",&w->m_stNorm);
+        oso_gw_vec("wc",&w->m_stContact);
+        oso_gw_vec("push",&w->m_stTranslation);
+    }
+    fputc('\n',oso_gw_output);
+}
+
+static void oso_guide_watch_begin(void)
+{
+    const char *path=getenv("OSO_GUIDE_WATCH");
+    if (!path || !*path || !oso_gw_bind()) return;
+    if (!oso_gw_output && !(oso_gw_output=fopen(path,"a"))) return;
+    oso_gw.frame=GAM_g_ulEngineTrameNumber;
+    oso_gw.world=gp_stDynamicWorld;
+    oso_guide_watch_stage(oso_gw.controller.so,"begin");
+    oso_guide_watch_stage(oso_gw.walker.so,"begin");
+}
+
+static void oso_guide_watch_end(void)
+{
+    if (oso_gw.world) {
+        fprintf(oso_gw_output,"GW %lu 0 end\n",oso_gw.frame);
+        fflush(oso_gw_output);
+    }
+    memset(&oso_gw,0,sizeof oso_gw);
+}
+#endif

@@ -1,0 +1,75 @@
+#include <assert.h>
+#include "oso_retry.h"
+int main(void)
+{
+    OsoRetry r={0};
+    uint32_t start=UINT32_MAX-150;
+    char out[10];
+    uint32_t ids[4]={0};
+    unsigned reused=0;
+    assert(oso_guest_generations(ids,"GENERATIONS 1 2 0 0",2,&reused) && !reused);
+    assert(!oso_guest_generations(ids,"GENERATIONS 3 2 0",2,&reused));
+    assert(!oso_guest_generations(ids,"GENERATIONS 3 2 0 0x",2,&reused));
+    assert(!oso_guest_generations(ids,"GENERATIONS 3 2 2 0",2,&reused));
+    assert(!oso_guest_generations(ids,"GENERATIONS 3 0 0 0",2,&reused));
+    assert(!oso_guest_generations(ids,"GENERATIONS 3 4 0 0",2,&reused));
+    assert(!oso_guest_generations(ids,"GENERATIONS 4294967296 2 0 0",2,&reused));
+    assert(ids[0]==1 && ids[1]==2 && !ids[2] && !ids[3]);
+    assert(oso_guest_generations(ids,"GENERATIONS 4294967295 2 3 0",2,&reused) && reused==1);
+    assert(oso_guest_generations(ids,"GENERATIONS 4 2 5 0",2,&reused) && reused==5);
+    assert(oso_leave_packet(out,6,NULL,0)==6 && !memcmp(out,"LEAVE\n",6));
+    assert(oso_leave_packet(out,10,"2 3\n",4)==10 && !memcmp(out,"2 3\nLEAVE\n",10));
+    assert(!oso_leave_packet(out,9,"2 3\n",4));
+    assert(!oso_leave_packet(out,10,NULL,-1));
+    assert(oso_leave_remaining(start,start+249)==1);
+    assert(!oso_leave_remaining(start,start+250));
+    assert(!oso_retry_due(&r,start));
+    assert(!oso_admission_stalled(&r,0,4999) && oso_admission_stalled(&r,0,5000));
+    assert(!oso_admission_stalled(&r,3,5100));
+    oso_retry_begin(&r,3,start);
+    assert(oso_retry_seconds(&r,start)==8 && oso_retry_seconds(&r,start+7999)==1);
+    assert(oso_retry_seconds(&r,start+8000)==0);
+    assert(!oso_admission_stalled(&r,0,2249) && oso_admission_stalled(&r,0,2250));
+    assert(oso_admission_stalled(&r,3,2250));
+    assert(!oso_retry_due(&r,start+249));
+    assert(oso_retry_due(&r,start+250));
+    assert(!oso_retry_due(&r,start+251));
+    oso_retry_begin(&r,1,start+550);
+    assert(!oso_retry_accept(&r,1) && oso_retry_accept(&r,3));
+    assert(oso_retry_due(&r,start+751));
+    assert(!oso_retry_expired(&r,start+7999));
+    assert(oso_retry_expired(&r,start+8000));
+    assert(oso_retry_timed_out(&r,start+8000,0,0));
+    assert(oso_retry_timed_out(&r,start+8000,3,1));
+    assert(oso_retry_timed_out(&r,start+8000,3,0));
+    assert(oso_retry_timed_out(&r,start+9000,0,0));
+    assert(!oso_retry_due(&r,start+8000));
+    oso_retry_confirm(&r,2);
+    oso_retry_begin(&r,3,start+9500);
+    assert(oso_retry_expired(&r,start+9500));
+    oso_retry_confirm(&r,3);
+    assert(!oso_retry_seconds(&r,start+2000));
+    assert(!oso_retry_timed_out(&r,start+8000,3,0) && !oso_admission_stalled(&r,3,3000));
+    oso_retry_begin(&r,2,start+9800);
+    assert(oso_retry_expired(&r,start+9800));
+    oso_retry_begin(&r,3,start+10000);
+    assert(!oso_retry_due(&r,start+10249));
+    assert(oso_retry_due(&r,start+10250));
+    oso_retry_begin(&r,3,start+11000);
+    assert(oso_retry_expired(&r,start+18000));
+    OsoInputReceipts a={0};
+    oso_track_receipts(&a,start,0,45,46);
+    assert(!a.resume_after); /* No receipts on an older host. */
+    oso_track_receipts(&a,start,45,45,46);
+    oso_track_receipts(&a,start+1199,45,65,66);
+    assert(!a.resume_after);
+    oso_track_receipts(&a,start+1200,0,65,66);
+    assert(a.resume_after==66);
+    oso_track_receipts(&a,start+1250,66,67,68);
+    assert(a.resume_after==66);
+    oso_track_receipts(&a,start+1260,69,67,68);
+    assert(a.resume_after==66);
+    oso_track_receipts(&a,start+1300,67,68,69);
+    assert(!a.resume_after && a.accepted==67);
+    return 0;
+}

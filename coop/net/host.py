@@ -1,0 +1,1075 @@
+"""Run a paced campaign session using the patched Windows host and a private sandbox."""
+import argparse
+import asyncio
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import secrets
+import time
+from functools import partial
+from pathlib import Path
+import signal
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import NamedTuple, Optional
+
+if __package__:
+    from . import wipe as recovery
+    from .server import PORT, serve, drain_world, SessionStatus
+    from .campaign import Campaign, campaign_writer, installed_levels, validated_entry
+    from .campaign import _digest, _optional, _unique_keys
+    from .checkpoints import Checkpoints, bounded as read_bounded, replace_bytes, valid_entry
+    from .progress import Progress
+else:
+    import wipe as recovery
+    from server import PORT, serve, drain_world, SessionStatus
+    from campaign import Campaign, campaign_writer, installed_levels, validated_entry
+    from campaign import _digest, _optional, _unique_keys
+    from checkpoints import Checkpoints, bounded as read_bounded, replace_bytes, valid_entry
+    from progress import Progress
+
+ROOT = Path(__file__).resolve().parents[1]
+DEMO_FRAMES = 18000
+STORY_OPENING = "Jail_10"
+STORY_SAVE = ROOT / "coop-saves" / "story.json"
+STORY_CREDITS = ("end_10", "staff_10", 1)
+STORY_ORIGIN = "rhop_10"
+# The Windows regression engine has a signed frame budget and a DWORD
+# millisecond wait. Renew this budget at each real map or wipe boundary.
+LONG_LEVEL_FRAMES = 24 * 60 * 60 * 60
+
+
+def frame_budget(args, base=0):
+    continuous = bool(getattr(args,"persistent",False) and getattr(args,"frames",None) is None)
+    remaining = LONG_LEVEL_FRAMES if continuous else getattr(args,"frames",None)
+    if remaining is None:
+        remaining = DEMO_FRAMES
+    if not 0 <= base < 0xffffffff or remaining <= 0:
+        raise ValueError("Invalid host frame range")
+    if continuous:
+        remaining = min(remaining, 0xffffffff-base)
+    if base + remaining > 0xffffffff:
+        raise ValueError("Checkpoint exceeds the session tick range")
+    return continuous, remaining
+
+
+def active(folder, capacity=2):
+    """Only count seats with recent validated controls, including idle heartbeats."""
+    try:
+        return sum(int((folder / f"input{i}.txt").read_bytes().split()[0]) > 0
+                   for i in range(1, capacity + 1))
+    except (FileNotFoundError, PermissionError):
+        return 0
+
+
+async def stop_engine(proc, stop):
+    """Ask the game loop to quit and let runtime.py clean its temporary box."""
+    if proc.poll() is not None:
+        return
+    stop.touch()
+    for _ in range(160):
+        if proc.poll() is not None:
+            return
+        await asyncio.sleep(.05)
+    if proc.poll() is None:
+        # Only the process created here and its children, never by executable name.
+        print("No game exit after 8 s. Stopping this host process tree.", file=sys.stderr)
+        subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
+                       timeout=10, check=False)
+        proc.wait(timeout=5)
+
+
+class CreditsEntry(NamedTuple):
+    tick: int
+    source: str
+    target: str
+    group: int
+    earned: int
+
+
+def credits_permission(rules):
+    """Only an explicitly reviewed scene-to-exit edge may start final credits."""
+    if not rules:
+        return None
+    permission = None
+    exits = []
+    for row in rules.read_bytes().splitlines():
+        fields = row.split()
+        if fields[:2] == [b"#", b"CREDITS"]:
+            match = re.fullmatch(rb"# CREDITS ([A-Za-z0-9_]{1,15}) ([1-9][0-9]{0,8}) ([A-Za-z0-9_]{1,15})", row)
+            if not match or permission:
+                raise ValueError("Invalid or ambiguous credits permission")
+            permission = (match[1].decode().lower(), match[3].decode().lower(), int(match[2]))
+        elif len(fields) == 10 and fields[7] == b"SCENE_TO_EXIT" and not row.startswith(b"#"):
+            exits.append((fields[0].decode("ascii").lower(), fields[9].decode("ascii").lower(), int(fields[8])))
+    if permission and (permission[0] == permission[1] or exits.count(permission) != 1):
+        raise ValueError("Credits permission requires exactly one matching SCENE_TO_EXIT")
+    return permission
+
+
+class RazorVisit(NamedTuple):
+    """One engine launch, including a same-level restart after a wipe."""
+    nonce: str
+    first: int
+    trace: Optional[Path]
+
+    def matches(self, raw, tick):
+        # campaign/oso_razor_victory.h writes binary-mode ASCII, exactly one LF.
+        match = re.fullmatch(rb"OSRV1 ([0-9a-f]{32}) Rhop_10 End_10"
+                             rb"((?: (?:0|[1-9][0-9]{0,9})){19})\n", raw)
+        if not match or match[1].decode("ascii") != self.nonce:
+            return False
+        fields = tuple(map(int, match[2].split()))
+        if max(fields) > 0xffffffff:
+            return False
+        (first, exit_tick, start, third, arena, cap, life, falls, contacts, branch, before,
+         terminal, activate, controller, play, token, flash, wait, request) = fields
+        # Intro publication and handoff precede start. Three separate hits
+        # follow it; arena two permits at most one loss per frame. Controller
+        # transitions can share a frame.
+        if not (0 < first == self.first <= exit_tick == tick < 0xffffffff
+                and request == tick - first + 1 and start >= 3 and start + 3 <= third < arena
+                and arena + falls + contacts <= terminal <= activate <= controller
+                and controller <= play <= flash <= wait < request
+                and cap in (24, 36, 48, 60) and life and token and falls):
+            return False
+        # Only the last fall can saturate at one HP. Contacts (15/reflex 4)
+        # cost exactly one and can only follow entry via a nonlethal fall.
+        pool = 3 * cap // 4
+        if branch == 9:
+            return (falls >= 2 and before in (1, 2)
+                    and 2 * (falls - 1) + contacts + before == pool)
+        return branch == 15 and before == 1 and contacts > 0 and 2 * falls + contacts == pool
+
+
+def prepare_razor(folder, env, route, trace):
+    """Arm only this engine; a stale or inaccessible sidecar disables evidence."""
+    env.pop("OSO_RAZOR_NONCE", None)
+    if route:
+        route.razor = None
+    try:
+        for name in ("razor-victory.txt", "razor-victory.tmp"):
+            (folder / name).unlink(missing_ok=True)
+    except OSError:
+        return
+    if not route or route.level.lower() != STORY_ORIGIN or "OSO_TEST_LEVEL_NEXT" in env:
+        return
+    # A wipe retains Route.first, but the next process uses the wipe tick as base.
+    first = max(route.first, route.last_world + 1)
+    if env.get("OSO_TICK_BASE", "0") != str(first - 1):
+        return
+    nonce = secrets.token_hex(16)
+    env["OSO_RAZOR_NONCE"] = nonce
+    route.razor = RazorVisit(nonce, first, trace)
+
+
+def record_razor(folder, route, tick):
+    visit, route.razor = route.razor, None
+    if not visit or not route.confirmed or tick != route.last_world or tick != route.last_state:
+        return
+    try:
+        if (folder / "wipe.txt").exists() or (folder / "razor-victory.tmp").exists():
+            return
+        path = folder / "razor-victory.txt"
+        raw = _optional(path, 272)
+        if raw is None or not visit.matches(raw, tick):
+            return
+        path.unlink()
+        if visit.trace is not None:
+            # Archive the exact checked bytes, never a reread or the latest glob.
+            replace_bytes(visit.trace.with_suffix(".victory.log"), raw)
+    except (OSError, ValueError):
+        return
+    print("Verified OSRV1 combat Rhop_10 -> End_10", tick, flush=True)
+
+
+def story_departure(folder, route, tick, target, group):
+    """Only for a paired natural exit. OSRV1 is observational, not a save credential."""
+    if route.level.lower() == STORY_ORIGIN and target.lower() == STORY_CREDITS[0] and group == 0:
+        record_razor(folder, route, tick)
+        return StoryEnding(tick)
+    return None
+
+
+class StoryEnding(NamedTuple):
+    """Original handoff ticks survive later checkpoints and engine restarts."""
+    departure: Optional[int]
+    credits: Optional[int] = None
+
+    def valid(self, progress):
+        current = progress.level.lower()
+        previous = (progress.previous or "").lower()
+        if current == STORY_CREDITS[0]:
+            return (previous == STORY_ORIGIN and self.credits is None
+                    and type(self.departure) is int and 0 < self.departure < 0xffffffff)
+        if (current != STORY_CREDITS[1] or previous != STORY_CREDITS[0] or progress.revision < 3
+                or type(self.credits) is not int or not 0 < self.credits < 0xffffffff):
+            return False
+        history = tuple(name.lower() for name in progress.visited)
+        if len(history) == progress.revision:
+            if history[-3:] != (STORY_ORIGIN, *STORY_CREDITS[:2]):
+                return False
+            # A verified OSE1 credits stamp retained only the second tick.
+            # Its predecessor is certain only when no visit has been repeated.
+            if self.departure is None:
+                return True
+        return (STORY_ORIGIN in history and type(self.departure) is int
+                and 0 < self.departure < self.credits)
+
+    def pending(self, progress):
+        """Bind to the exact committed visit, including entry and transfer digest."""
+        if not self.valid(progress) or self.departure is None:
+            raise ValueError("Invalid Story ending route")
+        snapshot = hashlib.sha256(progress.snapshot).hexdigest()
+        digest = _digest((snapshot, STORY_CREDITS, STORY_ORIGIN, self))
+        return f"OSE2 {self.departure} {self.credits or 0} {digest}\n".encode("ascii")
+
+    @classmethod
+    def restore(cls, progress, raw, legacy_tick):
+        # legacy_tick is supplied only after validating the old OSE1 checksum.
+        if legacy_tick:
+            ending = (cls(legacy_tick) if progress.level.lower() == STORY_CREDITS[0]
+                      else cls(None, legacy_tick))
+            return ending if ending.valid(progress) else None
+        match = re.fullmatch(rb"OSE2 ([1-9][0-9]{0,9}) ([0-9]{1,10}) [0-9a-f]{64}\n", raw)
+        if match:
+            ending = cls(int(match[1]), int(match[2]) or None)
+            if ending.valid(progress) and raw == ending.pending(progress):
+                return ending
+        return None
+
+    def receipt(self, progress, tick, entry):
+        """Reconstruct the only acceptable Story receipt for this final visit."""
+        if (not self.valid(progress) or not self.credits
+                or type(tick) is not int or not self.credits < tick <= 0xffffffff
+                or (entry is not None and not valid_entry(entry, progress.level, self.credits))):
+            raise ValueError("Invalid Story completion boundary")
+        meta = json.loads(progress.snapshot)
+        entry_sha256 = hashlib.sha256(entry).hexdigest() if entry is not None else None
+        if (meta.get("campaign_id") != progress.campaign_id
+                or meta.get("entry_sha256", entry_sha256) != entry_sha256):
+            raise ValueError("Mismatched Story completion visit")
+        proof = dict(version=2, campaign_id=progress.campaign_id, revision=progress.revision,
+                     level=progress.level, previous=progress.previous, entry_sha256=entry_sha256,
+                     snapshot_sha256=hashlib.sha256(progress.snapshot).hexdigest(),
+                     origin=STORY_ORIGIN, departure=self.departure, credits=self.credits,
+                     tick=tick, group=STORY_CREDITS[2])
+        proof["sha256"] = _digest(proof)
+        return proof
+
+
+class Route:
+    """Commit a candidate level only after a paired snapshot from its engine."""
+    def __init__(self, progress, *, story=False):
+        self.progress = progress
+        self.story = story
+        self.record = None
+        self.ending_path = self.permission = None
+        self.stage(1, progress.level, progress.entry)
+
+    def ending_stamp(self, tick):
+        # Revoking evidence must not change the campaign JSON. Its exact bytes
+        # identify the current gameplay checkpoint slot.
+        p = self.progress
+        context = (p.campaign_id, p.revision, p.level, p.previous, p.entry, self.permission, tick)
+        digest = hashlib.sha256(json.dumps(context, separators=(",", ":")).encode("ascii"))
+        return f"OSE1 {tick} {digest.hexdigest()}\n".encode("ascii")
+
+    def forget_ending(self):
+        self.razor = None
+        self.natural_from = self.credits = self.ending = None
+        if self.ending_path:
+            self.ending_path.unlink(missing_ok=True)
+
+    def resume_ending(self, path, permission, checkpoint, *, inspect=False):
+        """Bind to the current campaign. Never infer eligibility from visited maps."""
+        self.ending_path = Path(str(path) + ".ending")
+        self.permission = permission
+        self.stage(checkpoint + 1, self.progress.level, self.progress.entry)
+        try:
+            raw = _optional(self.ending_path, 96)
+        except ValueError:
+            raw = b""
+        if raw is None:
+            return checkpoint
+        if not raw.startswith((b"OSE1 ", b"OSE2 ")):
+            # A pre-existing unrelated file or redirected path is never ours
+            # to replace. This session can still use live evidence.
+            self.ending_path = None
+            return checkpoint
+        match = re.fullmatch(rb"OSE1 ([1-9][0-9]{0,9}) [0-9a-f]{64}\n", raw)
+        tick = int(match[1]) if match else 0
+        if tick and raw != self.ending_stamp(tick):
+            tick = 0
+        ending = None
+        if permission == STORY_CREDITS:
+            ending = StoryEnding.restore(self.progress, raw, tick)
+            if ending:
+                tick = ending.credits or ending.departure
+            elif self.level.lower() != permission[1]:
+                tick = 0
+        previous = self.progress.previous
+        if (not permission or not previous or not 0 < tick < 0xffffffff
+                or (checkpoint and checkpoint <= tick)
+                or self.level.lower() not in permission[:2]
+                or (self.level.lower() == permission[1] and
+                    (previous.lower() != permission[0] or self.progress.revision < 3))):
+            if not inspect:
+                self.forget_ending()
+            return checkpoint
+        # A later gameplay checkpoint takes precedence. The credits process
+        # requires the same base tick in its entry and native clock.
+        base = checkpoint or tick
+        self.stage(base + 1, self.progress.level, self.progress.entry)
+        self.natural_from = previous
+        self.ending = ending
+        if self.level.lower() == permission[1]:
+            # An ambiguous legacy credits handoff can still be dismissed.
+            earned = ending is not None if permission == STORY_CREDITS else not self.story
+            self.credits = CreditsEntry(base, previous, self.level, permission[2], int(earned))
+        return base
+
+    def commit_ending(self):
+        if not self.ending_path:
+            return
+        if self.permission == STORY_CREDITS:
+            if self.ending:
+                replace_bytes(self.ending_path, self.ending.pending(self.progress))
+            else:
+                self.ending_path.unlink(missing_ok=True)
+            return
+        if (self.permission and self.natural_from and self.natural_from == self.progress.previous
+                and (self.level.lower() == self.permission[0] or
+                     (self.credits and self.credits.earned and self.level.lower() == self.permission[1]))):
+            replace_bytes(self.ending_path, self.ending_stamp(self.first - 1))
+        else:
+            self.ending_path.unlink(missing_ok=True)
+
+    def stage(self, first, level, entry):
+        self.first = first
+        self.level = self.progress.resolve(level)
+        self.entry = entry
+        self.prepare_entry = None
+        self.pair = None
+        self.confirmed = False
+        self.last_state = self.last_world = 0
+        self.razor = None
+        self.last_flags = self.last_cells = 0
+        self.registered_world = False
+        self.completion = None
+        self.saved_tick = 0
+        self.natural_from = self.credits = self.ending = None
+
+    def observe(self, kind, tick, line):
+        if tick < self.first:
+            return
+        if self.razor and kind in (b"STATE", b"WORLD"):
+            # The relay can discard torn rows. Never certify a gap, even if
+            # the final pair and the native receipt agree on the exit tick.
+            if (tick != max(self.razor.first, self.last_world + 1)
+                    or (kind == b"WORLD" and tick != self.last_state)
+                    or (kind == b"STATE" and self.last_state != self.last_world)):
+                self.razor = None
+        if kind == b"STATE":
+            self.last_state = tick
+        elif kind == b"WORLD" and tick == self.last_state:
+            self.last_world = tick
+        # Observe schema coverage only. A map script can update the live
+        # values after the last published FLAGS/CELLS pair on its exit tick.
+        if not self.registered_world and kind in (b"FLAGS", b"CELLS"):
+            if kind == b"FLAGS":
+                self.last_flags = tick
+            else:
+                self.last_cells = tick
+            self.registered_world = self.last_flags == self.last_cells
+        if not self.confirmed:
+            suffix = "" if self.entry is None else " " + " ".join(map(str,self.entry))
+            self.record = f"LEVEL {self.first} {self.level}{suffix}\n".encode("ascii")
+            if kind == b"STATE":
+                self.pair = tick if line.split()[5] == b"1" else None
+            if kind == b"WORLD" and tick == self.pair:
+                if self.progress.advance(self.level, entry=self.entry, prepare=self.prepare_entry):
+                    self.commit_ending()
+                self.confirmed = True
+                print("CAMPAIGN", self.progress.revision, self.level, tick, flush=True)
+
+
+def terminal_frame(marker, route):
+    data = read_bounded(marker, 48)
+    result = re.fullmatch(rb"([1-9][0-9]{0,9}) ([A-Za-z0-9_]{1,15}) ([1-9][0-9]{0,8})\r?\n", data)
+    if not result or not route or not route.confirmed:
+        raise ValueError("Invalid campaign completion marker")
+    tick, level, group = int(result[1]), result[2].decode("ascii"), int(result[3])
+    if (level != route.level or tick != route.last_state or tick != route.last_world
+            or tick < route.first or tick > 0xffffffff):
+        raise ValueError("Completion does not match the final host frame")
+    return tick, level, group
+
+
+def complete_campaign(marker, route, campaign_path=None, *, dismissal=None):
+    """Validate terminal host evidence before notifying subscribed clients."""
+    tick, level, group = terminal_frame(marker, route)
+    if dismissal is not None and dismissal != (tick, level, group):
+        raise ValueError("Credits completion and dismissal disagree")
+    story = getattr(route, "story", False) or level.lower() in STORY_CREDITS[:2]
+    if story:
+        entry = getattr(route, "credits", None)
+        if (not dismissal or not entry or not entry.earned
+                or not route.ending or not route.ending.credits
+                or not route.ending.credits <= entry.tick < tick
+                or (entry.source.lower(), level.lower(), group) != STORY_CREDITS):
+            raise ValueError("Missing earned Story credits dismissal")
+    if campaign_path:
+        path = Path(str(campaign_path) + ".complete.json")
+        if story:
+            p = route.progress
+            slot = Progress._snapshot(Path(campaign_path), p.revision, p.snapshot)
+            proof = route.ending.receipt(p, tick, slot.entry_data(level))
+        else:
+            proof = dict(revision=route.progress.revision, tick=tick, level=level, group=group)
+        replace_bytes(path, json.dumps(proof, sort_keys=True).encode("ascii"))
+    route.completion = f"COMPLETE {tick} {level} {group}\n".encode("ascii")
+    print("COMPLETE", tick, level, group, flush=True)
+
+
+def prepare_credits(folder, env, route):
+    """Only a live, supervisor-validated transfer can arm its next process."""
+    env.pop("OSO_CREDITS_ENTRY", None)
+    for name in ("exit-proof.txt", "credits-dismissed.txt", "campaign-complete.txt"):
+        (folder / name).unlink(missing_ok=True)
+    if route and route.credits and not route.confirmed:
+        env["OSO_CREDITS_ENTRY"] = " ".join(map(str, route.credits))
+
+
+def finish_credits(folder, route, permission, campaign_path=None):
+    """Return true for a terminal boundary, including an unearned dismissal."""
+    if (folder / "wipe.txt").exists():
+        if route:
+            route.forget_ending()
+        return False
+    dismissal = folder / "credits-dismissed.txt"
+    finale = folder / "campaign-complete.txt"
+    if not dismissal.exists() and not finale.exists():
+        return False
+    entry = route.credits if route else None
+    frame = None
+    if dismissal.exists() or entry or (permission and route and route.level.lower() == permission[1]):
+        if (not entry or not dismissal.exists() or (folder / "transition.txt").exists()
+                or route.first != entry.tick + 1 or route.progress.previous != entry.source
+                or permission != (entry.source.lower(), entry.target.lower(), entry.group)):
+            raise ValueError("Unverified credits dismissal")
+        frame = terminal_frame(dismissal, route)
+        if frame[1:] != (entry.target, entry.group) or bool(entry.earned) != finale.exists():
+            raise ValueError("Credits dismissal does not match the accepted entry")
+        if not entry.earned:
+            print("DISMISS", *frame, flush=True)
+            return True
+    # Other reviewed FINALE events do not pass through a credits process.
+    complete_campaign(finale, route, campaign_path, dismissal=frame)
+    route.forget_ending()
+    return True
+
+
+def next_map(folder, route, permission=None):
+    tick, name = (folder/"transition.txt").read_text().split()
+    tick = int(tick)
+    level = route.progress.resolve(name)
+    if (level == route.level or not route.confirmed or tick != route.last_state
+            or tick != route.last_world or not route.first <= tick < 0xffffffff):
+        raise ValueError("Unexpected map boundary")
+    source = route.level
+    natural = credits = ending = None
+    proof = folder / "exit-proof.txt"
+    if proof.exists():
+        match = re.fullmatch(rb"([1-9][0-9]{0,9}) ([A-Za-z0-9_]{1,15}) ([A-Za-z0-9_]{1,15}) (0|[1-9][0-9]{0,8})\r?\n",
+                             read_bounded(proof, 64))
+        if (not match or int(match[1]) != tick or match[2].decode().lower() != source.lower()
+                or match[3].decode().lower() != level.lower()):
+            raise ValueError("Natural exit proof does not match the host transition")
+        natural = source
+        group = int(match[4])
+        if permission == (source.lower(), level.lower(), group):
+            earned = route.natural_from is not None and route.natural_from == route.progress.previous
+            if permission == STORY_CREDITS:
+                earned = earned and route.ending is not None
+                if earned:
+                    ending = route.ending._replace(credits=tick)
+            elif route.story or level.lower() in STORY_CREDITS[:2]:
+                earned = False
+            credits = CreditsEntry(tick, source, level, group, int(earned))
+    entry = None
+    data = folder/"transition-entry.txt"
+    if data.exists():
+        boundary, *values = map(int, data.read_text().split())
+        if boundary != tick:
+            raise ValueError("Invalid map entry")
+        entry = validated_entry(values)
+        data.unlink()
+    if not natural:
+        route.forget_ending()
+    elif permission == STORY_CREDITS and level.lower() == permission[0]:
+        ending = story_departure(folder, route, tick, level, group)
+    route.stage(tick+1,level,entry)
+    route.natural_from, route.credits, route.ending = natural, credits, ending
+    return tick
+
+
+def campaign_options(args):
+    """Resolve paths in the launching directory, before work in private game boxes."""
+    rules = getattr(args, "rules", None)
+    if rules is not None:
+        rules = Path(rules).resolve(strict=True)
+        if not rules.is_file() or not rules.stat().st_size:
+            raise ValueError("Expected a non-empty campaign rule file")
+    trace_dir = getattr(args, "trace_dir", None)
+    if getattr(args, "record_world", False) and trace_dir is None:
+        raise ValueError("--record-world needs --trace-dir")
+    if trace_dir is not None:
+        trace_dir = Path(trace_dir).resolve()
+        trace_dir.mkdir(parents=True, exist_ok=True)
+    return rules, trace_dir
+
+
+def engine_trace(env, folder, level, rules, trace_dir):
+    """Rotate files on every launch, including a wipe on the same map."""
+    if rules is not None:
+        env["OSO_CAMPAIGN_RULES"] = str(rules)
+    if trace_dir is None:
+        env.setdefault("OSO_KILL_LOG", str(folder / ("kills-%d.log" % time.time_ns())))
+        return None
+    with tempfile.NamedTemporaryFile(dir=trace_dir, prefix="%020d-" % time.time_ns(),
+                                     suffix=".trace", delete=False) as handle:
+        trace = Path(handle.name)
+    env["OSO_EVENT_TRACE"] = str(trace)
+    for channel in ("KILL", "INTERACTION", "CREDIT", "PICKUP", "LIFE", "MOVEMENT", "POOL", "IMPACT", "HEADING"):
+        env["OSO_" + channel + "_LOG"] = str(trace.with_suffix("." + channel.lower() + ".log"))
+    print("Recording", level, "in", trace, flush=True)
+    return trace
+
+
+def check_campaign_rules(marker):
+    if marker.is_file():
+        raise RuntimeError("The engine rejected the campaign rules. Check the reviewed event list.")
+
+
+def save_world_trace(folder, trace_dir):
+    source = folder / "world.txt"
+    if not source.is_file():
+        return None
+    with source.open("rb") as stream, tempfile.NamedTemporaryFile(
+            dir=trace_dir, prefix="session-", suffix=".world.log", delete=False) as target:
+        shutil.copyfileobj(stream, target)
+    return Path(target.name)
+
+
+def configured_world(path):
+    if path is None:
+        return {}
+    if not __package__ and str(ROOT) not in sys.path:
+        sys.path.insert(0,str(ROOT))
+    from world.profiles import profile_env
+    return profile_env(path)
+
+
+def inspect_completion(path, progress, entry, checkpoint):
+    raw = _optional(Path(str(path) + ".complete.json"), 2048)
+    if raw is None:
+        return None
+    try:
+        proof = json.loads(raw.decode("ascii"), object_pairs_hook=_unique_keys)
+        if not isinstance(proof, dict):
+            raise ValueError
+        if set(proof) == {"revision", "tick", "level", "group"}:
+            # Old FINALE records have no visit identity. Never grant them
+            # completion, or let one strand a party in ineligible credits.
+            if progress.level.lower() == STORY_CREDITS[1]:
+                route = Route(progress, story=True)
+                route.resume_ending(path, STORY_CREDITS, checkpoint or 0, inspect=True)
+                if not route.credits:
+                    raise ValueError
+            return None
+        ending = StoryEnding(proof["departure"], proof["credits"])
+        expected = ending.receipt(progress, proof["tick"], entry)
+        # Compare canonical encodings, including numeric types and field set.
+        if _digest(proof) != _digest(expected) or (checkpoint and checkpoint > proof["tick"]):
+            raise ValueError
+        return expected
+    except (ValueError, KeyError, TypeError, RecursionError, OverflowError) as exc:
+        raise ValueError("Invalid or mismatched Story completion record") from exc
+
+
+def recovery_report(path, progress=None):
+    """Read the chosen visit without launching, locking, staging or repairing it."""
+    path = Path(path)
+    if progress is None:
+        progress = Campaign(path, None, inspect=True)
+    slot = Progress._snapshot(path, progress.revision, progress.snapshot)
+    entry = slot.entry_data(progress.level)
+    source, record = slot.choice(progress.level, 0xffffffff)
+    inspection = Checkpoints(path.parent, progress.level, campaign_path=path,
+                             campaign_id=progress.campaign_id, inspect_snapshot=progress.snapshot)
+    count = inspection.inspect_ledgers(progress.visited, record[2] if record else entry)
+    report = dict(campaign=progress.source, level=progress.level, revision=progress.revision,
+                  selected=source, tick=record[0] if record else None, ledgers=count,
+                  pending_ledger=bool(inspection.pending_ledger))
+    if entry:
+        try:
+            primary = read_bounded(slot.entry, len(entry))
+        except (FileNotFoundError, ValueError):
+            primary = None
+        report["entry"] = "primary" if primary == entry else "reserve"
+    if record is None and any(p.exists() for p in (slot.path, slot.backup, slot.earned)):
+        raise ValueError(f"No valid saved checkpoint for {progress.level}. Keep the save directory and restore a matching backup.")
+    proof = inspect_completion(path, progress, entry, report["tick"])
+    report["completed"] = proof is not None
+    if proof:
+        # A terminal visit has no checkpoint selected for resumption.
+        report.update(selected="complete", tick=None, completion=proof)
+    return report
+
+
+async def session(folder, args, closed):
+    rules, trace_dir = campaign_options(args)
+    continuous, remaining = frame_budget(args)
+    bounded = continuous and not getattr(args, "record_world",False)
+    world_config = configured_world(getattr(args, "world_profile", None))
+    capacity = getattr(args, "capacity", 2)
+    if capacity not in (2, 3, 4) or not 1 <= args.players <= capacity:
+        raise ValueError("Minimum players must fit the configured capacity")
+    checkout = (ROOT / "patched").resolve(strict=True)
+    exe = (checkout / "build/Release/Rayman2.exe").resolve(strict=True)
+    launcher = (ROOT / "runtime.py").resolve(strict=True)
+    empty = folder / "empty.txt"
+    stop = folder / "stop"
+    empty.touch()
+    proc = None
+    route = None
+    level = "Morb_00"
+    if (continuous or getattr(args, "campaign", None) or getattr(args, "level", None)
+            or rules is not None or trace_dir is not None or world_config):
+        config = json.loads((checkout/"local.json").read_text(encoding="utf-8-sig"))
+        maps = Path(config["gog"]).parent/"Data/World/Levels"
+        progress = Campaign(getattr(args, "campaign", None), installed_levels(maps),
+                            getattr(args, "level", None) or level, dedicated=True)
+        if getattr(args, "campaign", None):
+            report = recovery_report(args.campaign, progress)
+            print("Campaign recovery", json.dumps(report, sort_keys=True), flush=True)
+            if report["completed"]:
+                return "complete"
+            progress.confirm_recovery()
+        if getattr(args, "story", False):
+            print("Online campaign", progress.level, "visit", progress.revision,
+                  "save", args.campaign, flush=True)
+        route = Route(progress, story=getattr(args, "story", False))
+        level = route.level
+        if rules is None:
+            rules = ROOT / "campaign" / "reviewed.rules"
+            if not rules.is_file() or not rules.stat().st_size:
+                raise ValueError("Missing bundled campaign rules")
+    permission = credits_permission(rules)
+    campaign_path = getattr(args, "campaign", None)
+    checkpoints = Checkpoints(folder, level, campaign_path=campaign_path,
+                              campaign_id=route.progress.campaign_id if route else None)
+    slot = None
+    slot_revision = None
+    initial_tick = 0
+    transfer = None
+    if campaign_path:
+        slot_revision = progress.revision
+        slot = Progress.for_campaign(campaign_path, slot_revision)
+        checkpoint_tick = checkpoints.request_resume(slot) or 0
+        transfer = slot.entry_data(level)
+        initial_tick = route.resume_ending(campaign_path, permission, checkpoint_tick)
+        if initial_tick:
+            continuous, remaining = frame_budget(args, initial_tick)
+            print("Resuming host checkpoint" if checkpoint_tick else "Resuming ending",
+                  level, initial_tick, flush=True)
+
+    supervisor = None
+
+    def checkpoint_ready(*, final=False):
+        """A ticket blocks both normal restore handling and all disk commits."""
+        strict = supervisor and supervisor.pending is not None
+        if supervisor and not supervisor.confirmed():
+            if final:
+                raise ValueError("Wipe: missing application acknowledgement")
+            return False
+        if final or strict:
+            requested = checkpoints.requested
+            accepted = checkpoints.finish()
+            if strict and requested and not accepted:
+                raise ValueError("Wipe: checkpoint restore failed")
+        elif checkpoints.requested and checkpoints.result.exists():
+            # Ordinary restores keep their previous-generation/rejection semantics.
+            try:
+                if checkpoints.result.read_bytes() in (b"OK\n", b"FAIL\n", b"PREVIOUS\n"):
+                    checkpoints.finish()
+            except PermissionError:
+                pass
+        return True
+
+    def persist_checkpoint():
+        nonlocal slot, slot_revision
+        if route and route.confirmed:
+            checkpoints.commit_departure()
+        if not campaign_path or not route.confirmed or checkpoints.requested:
+            return
+        if slot_revision != progress.revision:
+            slot_revision = progress.revision
+            slot = Progress.for_campaign(campaign_path, slot_revision)
+        try:
+            committed = slot.save(folder, route.level)
+            # A restored checkpoint predates this engine. Never announce a
+            # restore, a partial native publication or a failed disk write.
+            if committed and route.first <= committed <= route.last_world:
+                route.saved_tick = max(route.saved_tick, committed)
+        except PermissionError:
+            # A Windows file share conflict while the engine publishes its
+            # two files is transient. Do not mask failures of the final flush.
+            if proc is None or proc.poll() is not None:
+                raise
+
+    options = {"route": route} if route else {}
+    if getattr(args, "session_status", False):
+        options["status"] = SessionStatus(args.players, capacity, partial(print, flush=True))
+    if continuous:
+        options["pause_empty"] = True
+    if bounded:
+        options.update(bounded_world=True,world_base=initial_tick)
+    if capacity != 2:
+        options["capacity"] = capacity
+    if getattr(args, "compatibility", None) is not None:
+        options["compatibility"] = args.compatibility
+    if getattr(args, "local_first", False):
+        options["local_first"] = True
+    notify = getattr(args, "on_ready", None)
+    retain_port = getattr(args, "persistent", False) and args.port == 0
+    if notify is not None or retain_port:
+        def ready(port):
+            # Advertise one endpoint even when the OS chooses the first port.
+            if retain_port:
+                args.port = port
+            if notify is not None:
+                notify(port)
+        options["ready"] = ready
+    relay = asyncio.create_task(serve(folder, args.port, args.bind, **options))
+    try:
+        print(f"Waiting for {args.players} active player(s) on {args.bind}", flush=True)
+        while not closed.is_set():
+            if relay.done():
+                return relay.result()
+            if active(folder, capacity) >= args.players:
+                break
+            await asyncio.sleep(.05)
+        if closed.is_set():
+            return
+        print("Starting", level, flush=True)
+        env = engine_environment(args, folder, stop, capacity)
+        env.update(world_config)
+        env = recovery.clean(env)
+        env.pop("OSO_BOUNDED_WORLD",None)
+        env.pop("OSO_LONG_SESSION",None)
+        if continuous:
+            env["OSO_LONG_SESSION"]="1"
+        if bounded:
+            env["OSO_BOUNDED_WORLD"]="1"
+        for key in ("OSO_METRICS", "OSO_TICK_BASE", "OSO_CAMPAIGN", "OSO_ENTRY"):
+            env.pop(key, None)
+        # Keep the listener, seats and tick sequence across fresh engine processes.
+        if initial_tick:
+            env["OSO_TICK_BASE"] = str(initial_tick)
+        wipe = folder / "wipe.txt"
+        env["OSO_RESTART"] = "1"
+        transition = folder / "transition.txt"
+        finale = folder / "campaign-complete.txt"
+        child = None
+        while remaining > 0:
+            if route:
+                env["OSO_CAMPAIGN"]="1"
+                env["OSO_HEALTH_TRANSFER"] = "1"
+                level = route.level
+                env.pop("OSO_ENTRY",None)
+                if route.entry is not None:
+                    env["OSO_ENTRY"]=" ".join(map(str,route.entry))
+            env["OSO_EXPECT_MAP"] = level
+            if child is None:
+                # First process of this visit, including cold restore.txt resumes.
+                supervisor = (recovery.Supervisor(checkpoints, route, env)
+                              if route and recovery.supported(level, env) else None)
+                child = supervisor.start(env) if supervisor else env.copy()
+            # Prepare process-only inputs *after* selecting this launch's pair.
+            prepare_credits(folder, child, route)
+            if route:
+                checkpoints.prepare_health_entry(child, transfer)
+            invalid_rules = folder / "campaign-rules-error.txt"
+            invalid_rules.unlink(missing_ok=True)
+            if trace_dir is None and not os.getenv("OSO_KILL_LOG"):
+                child.pop("OSO_KILL_LOG", None)
+            trace = engine_trace(child, folder, level, rules, trace_dir)
+            prepare_razor(folder, child, route, trace)
+            ticketed = "OSO_WIPE_DELTA" in child
+            active_timeout = 60 + remaining // 20
+            pause_budget = getattr(args, "pause_budget", 3600)
+            proc = subprocess.Popen(
+                [sys.executable, "-B", str(launcher), str(checkout), str(exe), str(folder / "game.log"),
+                 "--dx6", "--level", level, "--frames", str(remaining), "--input", str(empty),
+                 "--timeout", str(active_timeout + pause_budget)],
+                env=child, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+            child = None
+            saved_at = 0
+            last_seen, last_progress = None, 0.0
+            previous = asyncio.get_running_loop().time()
+            running = 0.0
+            pause_file = folder / "paused.txt"
+            while proc.poll() is None and not closed.is_set():
+                check_campaign_rules(invalid_rules)
+                if relay.done():
+                    if ticketed:
+                        relay.result()
+                        raise RuntimeError("Snapshot relay stopped during wipe recovery")
+                    return relay.result()
+                ready_to_save = checkpoint_ready()
+                now = asyncio.get_running_loop().time()
+                try:
+                    frozen = pause_file.read_bytes().strip() == b"1"
+                except (FileNotFoundError, PermissionError):
+                    frozen = False
+                if not frozen:
+                    running += now - previous
+                if continuous:
+                    if route.last_world != last_seen:
+                        last_seen, last_progress = route.last_world, running
+                    elif running - last_progress > 120:
+                        raise RuntimeError("No world progress for 120 unpaused seconds")
+                previous = now
+                if running > active_timeout:
+                    raise RuntimeError("Engine exceeded the active session timeout")
+                if ready_to_save and campaign_path and now >= saved_at:
+                    persist_checkpoint()
+                    saved_at = now + .5
+                await asyncio.sleep(.05)
+            if closed.is_set():
+                await stop_engine(proc, stop)
+                code, proc = proc.returncode, None
+                if ticketed and code:
+                    raise RuntimeError(f"Game launcher exited with code {code}")
+                if (campaign_path or ticketed) and not invalid_rules.exists():
+                    checkpoint_ready(final=True)
+                    persist_checkpoint()
+                return
+            check_campaign_rules(invalid_rules)
+            if proc.returncode:
+                raise RuntimeError(f"Game launcher exited with code {proc.returncode}")
+            if not (folder / "world.txt").is_file() or not (folder / "world.txt").stat().st_size:
+                raise RuntimeError("The engine did not emit snapshots. Check the patched build.")
+            # Finish the outgoing map's last pair before next_map changes the
+            # route. Even a one-frame visit must be committed in trace mode.
+            await drain_world(folder, relay)
+            checkpoint_ready(final=True)
+            persist_checkpoint()
+            if closed.is_set():
+                return
+            armed = recovery.has_proof(folder)
+            if armed and (not supervisor or not wipe.exists()):
+                raise ValueError("Wipe: evidence outside a supervised wipe")
+            try:
+                if finish_credits(folder, route, permission, campaign_path):
+                    break
+                switching = route and transition.exists() and not wipe.exists()
+                if switching:
+                    require_world = route.registered_world
+                    tick = next_map(folder, route, permission)
+            except ValueError:
+                if route:
+                    route.forget_ending()
+                raise
+            if switching:
+                transfer = checkpoints.change_map(route.level, tick, fallback=slot,
+                                                  require_world=require_world,
+                                                  health_epoch=int(env["OSO_HEALTH_EPOCH"]))
+                route.prepare_entry = Progress.prepare_transfer(transfer, checkpoints=checkpoints)
+                transition.unlink()
+                env.pop("OSO_TEST_LEVEL_NEXT", None)
+                print("Changing level", level, "->", route.level, flush=True)
+            elif wipe.exists():
+                tick = int(read_bounded(wipe, 12).strip())
+                if route and (tick != route.last_state or tick != route.last_world):
+                    raise ValueError("Wipe does not match the final host frame")
+                if not armed:
+                    wipe.unlink()
+                    finale.unlink(missing_ok=True)
+                    # A wipe wins a simultaneous map change. Do not replay an exit
+                    # from the previous engine after the next process finishes.
+                    transition.unlink(missing_ok=True)
+                    (folder / "transition-entry.txt").unlink(missing_ok=True)
+            else:
+                break
+            elapsed = tick - int(env.get("OSO_TICK_BASE", "0"))
+            if elapsed <= 0 or tick > 0xffffffff:
+                raise RuntimeError("Invalid engine boundary")
+            if continuous:
+                continuous, remaining = frame_budget(args, tick)
+            else:
+                remaining -= elapsed
+            env["OSO_TICK_BASE"] = str(tick)
+            env.pop("OSO_TEST_CHECKPOINT", None)
+            env.pop("OSO_TEST_DEATH", None)
+            env.pop("OSO_TEST_WIPE", None)
+            if not switching and remaining > 0:
+                fallback = (slot if campaign_path and slot_revision == progress.revision
+                            and route.confirmed else None)
+                if armed:
+                    # The verified source owns cleanup and selection. Never retry
+                    # a failed ticket as an ordinary checkpoint or map start.
+                    child = supervisor.restart(env, route, fallback)
+                else:
+                    checkpoints.prepare(tick, fallback=fallback)
+                    child = supervisor.rollback(env) if supervisor else env.copy()
+                if checkpoints.requested:
+                    print("Team wipe. Requesting checkpoint restore on", level, flush=True)
+                else:
+                    print("Team wipe. Restarting", level, "from the level start.", flush=True)
+
+        # Let all peers receive the final paced snapshots before disconnecting.
+        # A completed campaign displays a 5.5 second banner on the native
+        # HUD. Keep the final state readable through the presentation.
+        await asyncio.sleep(6 if route and route.completion else .25)
+        if relay.done(): return relay.result()
+        print("Session complete", flush=True)
+        if route and route.completion:
+            return "complete"
+    finally:
+        try:
+            if proc is not None:
+                await stop_engine(proc, stop)
+        finally:
+            relay.cancel()
+            await asyncio.gather(relay, return_exceptions=True)
+            if getattr(args, "record_world", False):
+                capture = save_world_trace(folder, trace_dir)
+                if capture:
+                    print("Recorded host world", capture, flush=True)
+
+
+def engine_environment(args, folder, stop, capacity):
+    # A player session must not inherit forced exits, fake deaths, unlocks
+    # or other diagnostics from an earlier run in the same shell.
+    env = recovery.clean(os.environ)
+    if getattr(args, "story", False):
+        env = {k:v for k,v in env.items() if not k.startswith(("OSO_", "R2_REGRESS_"))}
+    env.update(OSO_DIR=str(folder), OSO_PACE="1", OSO_STOP=str(stop), OSO_PLAYERS=str(capacity))
+    # One environment per listener, reused across engine changes and wipes.
+    env["OSO_HEALTH_EPOCH"] = str(1 + secrets.randbelow((1 << 64) - 1))
+    env.pop("OSO_HEALTH_ENTRY", None)
+    env.pop("OSO_HEALTH_TRANSFER", None)
+    if getattr(args, "local_first", False):
+        env["OSO_LOCAL_FIRST"] = "1"
+    else:
+        env.pop("OSO_LOCAL_FIRST", None)
+    return env
+
+
+async def watch_stop(path, closed):
+    while not closed.is_set():
+        if path.is_file():
+            closed.set()
+            return
+        await asyncio.sleep(.2)
+
+
+async def sessions(args, closed):
+    """Reopen only after a clean completion. Campaign saves live outside scratch."""
+    while not closed.is_set():
+        with tempfile.TemporaryDirectory(prefix="oso-") as folder:
+            result = await session(Path(folder), args, closed)
+        if result == "complete" and (getattr(args, "story", False) or getattr(args, "campaign", None)):
+            print("Campaign complete. Shared progress saved.", flush=True)
+            return
+        if not getattr(args, "persistent", False) or closed.is_set():
+            return
+        print("Session ended. Reconnect after the next READY.", flush=True)
+        # Allow shutdown to interrupt rollover. A failed launch propagates
+        # instead of repeatedly starting an unhealthy game process.
+        try:
+            await asyncio.wait_for(closed.wait(), 1)
+        except asyncio.TimeoutError:
+            pass
+
+
+async def run(args):
+    if getattr(args, "recovery_check", False):
+        print(json.dumps(recovery_report(args.campaign), indent=2))
+        return
+    closed = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    monitor = asyncio.create_task(watch_stop(args.stop_file, closed)) if getattr(args, "stop_file", None) else None
+    previous = signal.signal(signal.SIGINT, lambda *_: loop.call_soon_threadsafe(closed.set))
+    try:
+        with campaign_writer(getattr(args, "campaign", None)):
+            await sessions(args, closed)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+        if monitor:
+            monitor.cancel()
+            await asyncio.gather(monitor, return_exceptions=True)
+
+
+def parse_args(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--bind", type=ipaddress.IPv4Address, default="127.0.0.1",
+                     help="Default loopback. Use a private LAN or VPN interface for remote players.")
+    cli.add_argument("--port", type=int, default=PORT)
+    cli.add_argument("--capacity", type=int, choices=(2, 3, 4),
+                     help="Native slots. Three and four are experimental and require EXTRA support.")
+    cli.add_argument("--players", type=int, choices=(1, 2, 3, 4), default=2,
+                     help="Minimum active players before launch, up to --capacity.")
+    cli.add_argument("--persistent", action="store_true",
+                     help="Reopen after each clean session. Clients must reconnect after READY. "
+                          "Use --campaign to resume saved checkpoints across sessions.")
+    cli.add_argument("--frames", type=int, help="Explicit total test budget. By default run 18000 frames, or renew on level changes with --persistent.")
+    cli.add_argument("--pause-budget", type=int, default=3600,
+                     help="Extra wall-clock seconds per engine run for unanimous pauses (0..86400).")
+    cli.add_argument("--campaign",type=Path,help="Host progress JSON to create or resume")
+    cli.add_argument("--recovery-check", action="store_true",
+                     help="Inspect --story or --campaign save choices without changing files or starting a server.")
+    cli.add_argument("--story", action="store_true",
+                     help="Start at the New Game opening or resume shared progress. Defaults to four slots, "
+                          "two required players and coop-saves/story.json. Runs continuously unless --frames is set.")
+    cli.add_argument("--level",help="Initial installed map for a new or temporary campaign")
+    cli.add_argument("--trace-dir", type=Path, help="Record per-map campaign and gameplay evidence outside the temporary game folder")
+    cli.add_argument("--rules", type=Path, help="Use a reviewed campaign event file for this host")
+    cli.add_argument("--world-profile", type=Path, help="Reviewed object and collectible mappings shared with clients")
+    cli.add_argument("--record-world", action="store_true", help="Keep a copy of the session snapshot stream in --trace-dir")
+    cli.add_argument("--stop-file", type=Path, help="Shut down this session when this file appears")
+    args = cli.parse_args(argv)
+    if args.capacity is None:
+        args.capacity = 4 if args.story else 2
+    if args.story:
+        args.level = args.level or STORY_OPENING
+        args.campaign = args.campaign or STORY_SAVE
+        if args.frames is None:
+            args.persistent = True
+    if args.recovery_check and not args.campaign:
+        cli.error("--recovery-check requires --story or --campaign PATH")
+    if not 0 <= args.pause_budget <= 86400:
+        cli.error("--pause-budget must be 0..86400")
+    if args.players > args.capacity:
+        cli.error("--players cannot exceed --capacity")
+    if not 0 <= args.port <= 65535 or (args.frames is not None and not 1 <= args.frames <= 216000):
+        cli.error("Use port 0..65535 and 1..216000 frames")
+    return args
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    if os.name != "nt" and not args.recovery_check:
+        sys.exit("This engine launcher requires Windows")
+    try:
+        asyncio.run(run(args))
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc))
+

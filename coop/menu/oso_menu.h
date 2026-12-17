@@ -1,0 +1,593 @@
+/* Included once in GAM_advset.c, immediately after the stock Port Options page.
+ * The menu actor invokes the refresh action for the selected row on logic steps.
+ * All menu and socket state stays on that thread, including keyboard edges. */
+#include "../oso_net.h"
+#include "oso_destination.h"
+#include "INO/INO.h"
+#include "GAM/Basic.h"
+#include "oso_host_menu.h"
+extern INO_tdhDevice INO_PC_g_a_hDevices[INO_C_wNbMaxDevice];
+
+#define OSO_TITLE 19027
+#define OSO_IP    19028
+#define OSO_PORT  19029
+#define OSO_JOIN  19030
+#define OSO_INFO  19031
+#define OSO_NAME  19032
+#define OSO_LABEL 19033
+#define OSO_HOST_GAME 19034
+#define OSO_JOIN_GAME 19035
+#define OSO_ADDRESS 19036
+#define OSO_SLOT1 19037
+#define OSO_SLOT2 19038
+#define OSO_SLOT3 19039
+#define OSO_BACK 19040
+#define OSO_HOST_TITLE 19041
+#define OSO_JOIN_TITLE 19042
+#define OSO_CAPACITY 19043
+#if OSO_CAPACITY >= 19000 + GAM_C_lNbAdvancedSettingsTexts
+#error Multiplayer menu text outside native settings range
+#endif
+
+extern int oso_online_save_lock;
+extern void oso_text_select(int row);
+extern int oso_text_take(void);
+static int oso_field;
+static int oso_returning, oso_editing_name;
+static char oso_draft[16];
+
+static char oso_ip[16] = "127.0.0.1", oso_port[6] = "28772";
+static char oso_note[48] = "/C:CHOOSE HOST OR JOIN";
+enum { OSO_HOME, OSO_HOSTING, OSO_JOINING };
+static int oso_panel, oso_starting, oso_slot_selected;
+static int oso_disconnect_note, oso_preview;
+static int oso_waiting, oso_replace[3] = {1, 1, 1};
+static char oso_refresh[][18] = {
+    "OSO:Refresh1", "OSO:Refresh2", "OSO:Refresh3", "OSO:Refresh4", "OSO:Refresh5",
+    "OSO:Refresh6", "OSO:Refresh7"
+};
+static ACP_tdxBool oso_disabled(void) { return FALSE; }
+static tdstPage oso_page;
+static const tdstPageEntry oso_host_entries[] = {
+    { OSO_SLOT1, "OSO:Slot1", NULL, NULL },
+    { OSO_SLOT2, "OSO:Slot2", NULL, NULL },
+    { OSO_SLOT3, "OSO:Slot3", NULL, NULL },
+    { OSO_BACK, "OSO:Back", NULL, &oso_page },
+    { OSO_NAME, "OSO:Name", NULL, NULL },
+    { OSO_CAPACITY, "OSO:Capacity", NULL, NULL },
+    { OSO_INFO, "OSO:Info", oso_disabled, NULL }
+};
+static tdstPage oso_host_page = { oso_host_entries, 7, OSO_HOST_TITLE, TRUE };
+static const tdstPageEntry oso_join_entries[] = {
+    { OSO_IP, "OSO:IP", NULL, NULL },
+    { OSO_PORT, "OSO:Port", NULL, NULL },
+    { OSO_JOIN, "OSO:Join", NULL, NULL },
+    { OSO_BACK, "OSO:Back", NULL, &oso_page },
+    { OSO_NAME, "OSO:Name", NULL, NULL },
+    { OSO_LABEL, "OSO:Labels", NULL, NULL },
+    { OSO_INFO, "OSO:Info", oso_disabled, NULL }
+};
+static tdstPage oso_join_page = { oso_join_entries, 7, OSO_JOIN_TITLE, TRUE };
+static const tdstPageEntry oso_entries[] = {
+    { OSO_HOST_GAME, "OSO:HostGame", NULL, &oso_host_page },
+    { OSO_JOIN_GAME, "OSO:JoinGame", NULL, &oso_join_page },
+    { OSO_ADDRESS, "OSO:HostAddress", NULL, NULL },
+    { GAM_C_hAdvancedSettingsTitle, "OSO:Options", NULL, &gs_stPortOptions },
+    { OSO_NAME, "OSO:Name", NULL, NULL },
+    { OSO_LABEL, "OSO:Labels", NULL, NULL },
+    { OSO_INFO, "OSO:Info", oso_disabled, NULL }
+};
+static tdstPage oso_page = { oso_entries, 7, OSO_TITLE, TRUE };
+
+static int oso_multiplayer_page(const tdstPage *page)
+{
+    return page == &oso_page || page == &oso_host_page || page == &oso_join_page;
+}
+
+static const char *oso_hint(void)
+{
+    return oso_panel == OSO_JOINING ? "TYPE IP OR PORT" :
+           oso_panel == OSO_HOSTING ? "CHOOSE A CO-OP SAVE" : "CHOOSE HOST OR JOIN";
+}
+
+static void oso_menu_debug(const char *event)
+{
+#ifdef RAYMAN2_REGRESS
+    const char *path = getenv("OSO_MENU_TRACE");
+    if (path && REGRESS_fn_bActive()) {
+        FILE *out = fopen(path, "a");
+        if (out) {
+            fprintf(out, "%lu %s %s %s %s\n", GAM_g_ulEngineTrameNumber, event,
+                    oso_ip, oso_port, oso_note + 3);
+            fclose(out);
+        }
+    }
+#endif
+}
+
+/* Only pass known glyphs to the native text parser, never markup from a peer. */
+static void oso_display_name(char out[16], const char *name)
+{
+    int n = 0;
+    while (name && *name && n < 15) {
+        unsigned char c = (unsigned char)*name++;
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        out[n++] = ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                    || c == '-' || c == ' ' || c == '_') ? (char)c : '-';
+    }
+    out[n] = 0;
+}
+
+static char *oso_text(long handle)
+{
+    static char ip[40], port[32], name[48], players[2][64], slots[3][64], address[64];
+    char clean[16];
+    if (handle == OSO_HOST_GAME || handle == OSO_JOIN_GAME) {
+        if (!oso_online_save_lock || oso_returning)
+            return handle == OSO_HOST_GAME ? "/C:HOST GAME" : "/C:JOIN GAME";
+        handle = handle == OSO_HOST_GAME ? OSO_IP : OSO_PORT;
+    }
+    if (handle == OSO_ADDRESS && oso_online_save_lock && !oso_returning)
+        return "/C:DISCONNECT";
+    if (handle == OSO_ADDRESS || (handle == OSO_INFO && oso_online_save_lock &&
+            !oso_returning && !oso_editing_name && !oso_reconnecting() && oso_host_active())) {
+        snprintf(address, sizeof address, "%s", oso_host_address());
+        oso_menu_debug(address + 3);
+        return address;
+    }
+    if (handle >= OSO_SLOT1 && handle <= OSO_SLOT3) {
+        int i = (int)(handle - OSO_SLOT1);
+        if (oso_waiting && oso_slot_selected == i + 1) return "/C:CANCEL";
+        snprintf(slots[i], sizeof slots[i], "%s", oso_host_slot(i + 1, 0));
+        oso_menu_debug(slots[i] + 3);
+        return slots[i];
+    }
+    if (oso_online_save_lock && !oso_returning && (handle == OSO_IP || handle == OSO_PORT)) {
+        int slot = handle == OSO_IP ? 1 : 2;
+        char *line = players[slot - 1];
+        if (oso_roster() & 12u) {
+            int col;
+            size_t used=0;
+            for (col=0;col<2;++col) {
+                int id=(slot-1)*2+col+1;
+                int mine=oso_seat()==id;
+                const char *label=(oso_roster() & (1u<<(id-1))) ? oso_name(id) : "EMPTY";
+                oso_display_name(clean,label);
+                used+=(size_t)snprintf(line+used,64-used,"%sP%d %.15s%s",
+                    col ? "   " : "/C:",id,clean,mine ? " YOU" : "");
+            }
+            oso_menu_debug(line+3);
+            return line;
+        }
+        oso_display_name(clean, oso_name(slot));
+        if (oso_roster() & (1u << (slot - 1)))
+            sprintf(line, "/C:P%d - %s%s", slot, clean, oso_seat() == slot ? " - YOU" : "");
+        else sprintf(line, "/C:P%d - EMPTY", slot);
+        oso_menu_debug(line + 3);
+        return line;
+    }
+    switch (handle) {
+    case OSO_TITLE: oso_menu_debug("title"); return "/C:MULTIPLAYER";
+    case OSO_HOST_TITLE: oso_menu_debug("host-title"); return "/C:HOST GAME";
+    case OSO_JOIN_TITLE: oso_menu_debug("join-title"); return "/C:JOIN GAME";
+    case OSO_CAPACITY: {
+        static char limit[32];
+        snprintf(limit, sizeof limit, "/C:MAX PLAYERS - %u", oso_host_capacity);
+        oso_menu_debug(limit + 3);
+        return limit;
+    }
+    case OSO_BACK: return "/C:BACK";
+    case OSO_IP: sprintf(ip, "/C:%sIP - %s", oso_field==1 ? "EDIT " : "", *oso_ip ? oso_ip : "..."); return ip;
+    case OSO_PORT: sprintf(port, "/C:%sPORT - %s", oso_field==2 ? "EDIT " : "", *oso_port ? oso_port : "..."); return port;
+    case OSO_JOIN: return oso_waiting ? "/C:CANCEL" : oso_online_save_lock ? "/C:DISCONNECT" : "/C:CONNECT";
+    case OSO_NAME:
+        oso_display_name(clean, oso_editing_name ? oso_draft : oso_name(0));
+        sprintf(name, "/C:DISPLAY NAME - %s", clean[0] ? clean : "...");
+        oso_menu_debug(name + 3);
+        return name;
+    case OSO_LABEL:
+        oso_menu_debug(oso_labels() ? "labels-on" : "labels-off");
+        return oso_labels() ? "/C:NAMEPLATES - ON" : "/C:NAMEPLATES - OFF";
+    case OSO_INFO:
+        if (oso_online_save_lock && !oso_returning && !oso_editing_name && oso_reconnecting()) {
+            static char recovery[40];
+            snprintf(recovery,sizeof recovery,"/C:%s",oso_recovery_notice());
+            return recovery;
+        }
+        if (oso_online_save_lock && !oso_returning && !oso_editing_name)
+            return "/C:ONLINE - SAVING OFF";
+        return oso_note;
+    default: return oso_note;
+    }
+}
+
+/* Restrict engine text to a short alphabet. Slashes introduce font commands. */
+static void oso_note_set(const char *text)
+{
+    oso_disconnect_note=0;
+    int n = 3;
+    if (!text || !text[0]) text = "CONNECTION FAILED";
+    while (*text && n < 32) {
+        int c = (unsigned char)*text++;
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        oso_note[n++] = ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                         || c == '-' || c == '.') ? (char)c : ' ';
+    }
+    oso_note[n] = 0;
+}
+
+int oso_valid_ip(const char *s)
+{
+    int i, nonzero = 0;
+    for (i = 0; i < 4; ++i) {
+        const char *part = s;
+        int n = 0;
+        while (*s >= '0' && *s <= '9') {
+            n = n * 10 + *s++ - '0';
+            if (n > 255 || s - part > 3) return 0;
+        }
+        if (s == part || (s - part > 1 && part[0] == '0')) return 0;
+        if (i < 3 && *s++ != '.') return 0;
+        nonzero |= n;
+    }
+    return !*s && nonzero;
+}
+
+static void oso_commit_name(void)
+{
+    if (oso_editing_name) {
+        size_t n = strlen(oso_draft);
+        while (n && oso_draft[n-1] == ' ') oso_draft[--n] = 0;
+        oso_set_name(oso_draft);
+        oso_editing_name = 0;
+        oso_replace[2] = 1;
+        oso_note_set(oso_hint());
+    }
+}
+
+static int oso_edit(int row, char ch)
+{
+    int isname = row == 5;
+    int field = isname ? 2 : row - 1;
+    char *value = isname ? oso_draft : row == 1 ? oso_ip : oso_port;
+    size_t n, cap = row == 2 ? sizeof(oso_port) : sizeof(oso_ip);
+    if (oso_waiting || (!isname && (oso_panel != OSO_JOINING || row < 1 || row > 2 || oso_online_save_lock))) return 0;
+    if (isname && !oso_editing_name) snprintf(oso_draft, sizeof(oso_draft), "%.15s", oso_name(0));
+    n = strlen(value);
+    if (ch == '\b') {
+        if (n) value[n - 1] = 0;
+    } else if (ch == 127) {
+        value[0] = 0;
+    } else if ((ch >= '0' && ch <= '9') || (row == 1 && ch == '.') ||
+               (isname && ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                ch == ' ' || ch == '-' || ch == '_'))) {
+        if (oso_replace[field]) n = 0;
+        if (!n && ch == ' ') return 0;
+        if (n + 1 >= cap) return 0;
+        value[n] = ch;
+        value[n + 1] = 0;
+    } else return 0;
+    oso_replace[field] = 0;
+    if (isname) oso_editing_name = 1;
+    oso_note_set(isname ? "ENTER TO APPLY" : "DOWN TO CONNECT");
+    oso_menu_debug("edit");
+    return 1;
+}
+
+static int oso_read_keys(int row)
+{
+    static const unsigned char keys[] = {
+        2,3,4,5,6,7,8,9,10,11,0x34,0x0e,0xd3,
+        0x4f,0x50,0x51,0x4b,0x4c,0x4d,0x47,0x48,0x49,0x52,0x53
+    };
+    static const char chars[] = "1234567890.\b\1771234567890.";
+    int d, changed = 0;
+    if (row > 2 && row != 5) return 0;
+    if (row != 5 && (oso_panel != OSO_JOINING || oso_online_save_lock)) return 0;
+    if (row==1 || row==2) {
+        int ch;
+        while ((ch=oso_text_take())!=0) changed |= oso_edit(row,(char)ch);
+        /* Scripted tests can provide DirectInput without window messages.
+         * Real typing uses only the window queue to avoid double digits. */
+#ifdef RAYMAN2_REGRESS
+        if (!REGRESS_fn_bActive() || changed) return changed;
+#else
+        return changed;
+#endif
+    }
+    for (d = 0; d < INO_C_wNbMaxDevice; ++d) {
+        INO_tdhDevice dev = INO_PC_g_a_hDevices[d];
+        INO_tdstKeyboardState *state;
+        unsigned int i, cur;
+        if (!dev || !dev->p_stState || INO_M_uwType(dev) != INO_C_uwKeyboard) continue;
+        state = (INO_tdstKeyboardState *)dev->p_stState;
+        cur = state->wCurrentTab;
+        if (cur > 1 || !(state->ucStatus & INO_C_ucConnected)) continue;
+        for (i = 0; i < sizeof(keys); ++i) {
+            if ((state->a_ucTabKey[cur][keys[i]] & INO_C_ucKeyDown)
+                && !(state->a_ucTabKey[1 - cur][keys[i]] & INO_C_ucKeyDown))
+                changed |= oso_edit(row, chars[i]);
+        }
+        if (row == 5) {
+            static const unsigned char codes[] = {
+                16,17,18,19,20,21,22,23,24,25,30,31,32,33,34,35,36,37,38,
+                44,45,46,47,48,49,50,57,12
+            };
+            const unsigned char *now = state->a_ucTabKey[cur];
+            const unsigned char *before = state->a_ucTabKey[1 - cur];
+            int shift = (now[42] | now[54]) & INO_C_ucKeyDown;
+            const char *input = shift ? "QWERTYUIOPASDFGHJKLZXCVBNM _" : "qwertyuiopasdfghjklzxcvbnm -";
+            for (i = 0; i < sizeof(codes); ++i)
+                if ((now[codes[i]] & INO_C_ucKeyDown) && !(before[codes[i]] & INO_C_ucKeyDown))
+                    changed |= oso_edit(5, input[i]);
+        }
+        break;
+    }
+    return changed;
+}
+
+static void oso_menu_cancel(void)
+{
+    oso_text_select(0);
+    oso_field = 0;
+    oso_commit_name();
+    if (oso_waiting) {
+        oso_leave();
+        if (oso_slot_selected) oso_host_stop();
+        oso_starting = oso_slot_selected = 0;
+        oso_waiting = 0;
+    }
+    oso_replace[0] = oso_replace[1] = oso_replace[2] = 1;
+    oso_note_set(oso_hint());
+}
+
+static void oso_host_failed(const char *reason)
+{
+    char note[48];
+    snprintf(note, sizeof note, "HOST - %.22s", reason && *reason ? reason : "START FAILED");
+    oso_menu_cancel();
+    oso_note_set(note);
+    oso_menu_debug("host-failed");
+}
+
+static void oso_exit_online(void)
+{
+    if (!oso_online_save_lock || oso_returning) return;
+    oso_returning = 1;
+    oso_menu_debug("disconnect");
+    oso_leave();
+    if (oso_host_active()) oso_host_stop();
+    oso_panel = OSO_HOME;
+    oso_starting = oso_slot_selected = oso_waiting = 0;
+    oso_menu_cancel();
+    GAM_fn_vAskToChangeLevel("Menu", FALSE);
+}
+
+/* The transport validates campaign names. Use a mutable local copy for the
+ * engine API, which immediately copies it into szNextLevelName. */
+static void oso_load_host_level(const char *event)
+{
+    const char *level = oso_level();
+    const char *request = oso_level_request();
+    char name[GAM_C_MAX_NAME_LEVEL];
+    if (!oso_destination_valid(level, request, sizeof name) || !_stricmp(level, "Menu")) {
+        oso_menu_debug("invalid-level");
+        oso_exit_online();
+        return;
+    }
+    strcpy(name, request);
+    oso_menu_debug(event);
+    oso_menu_debug(name);
+    oso_entry(&g_stEngineStructure.ucPreviousLevel, &g_stEngineStructure.ucExitIdToQuitPrevLevel,
+              &g_stEngineStructure.ucLevelGlobalCounter);
+    if (!_stricmp(fn_p_szGetLevelName(),level) && strchr(name,'$')) {
+        /* A suffixed request on the current map takes the in-place shortcut
+         * or silently returns. Host reloads need a fresh client world even
+         * on reconnect, so ask for the load before restoring the link. */
+        char bare[GAM_C_MAX_NAME_LEVEL];
+        strcpy(bare,level);
+        GAM_fn_vAskToChangeLevel(bare,FALSE);
+        fn_vSetNextLevelName(name);
+    } else GAM_fn_vAskToChangeLevel(name, FALSE);
+}
+
+/* Preserve the save guard through the last online frame and level teardown. */
+void oso_menu_frame(void)
+{
+    static int retries;
+    if (!oso_online_save_lock || g_stEngineStructure.eEngineMode != E_EM_ModePlaying) return;
+    if (!_stricmp(fn_p_szGetLevelName(), "Menu")) {
+        retries = 0;
+        oso_leave();
+        if (oso_host_active()) oso_host_stop();
+        oso_panel = OSO_HOME;
+        oso_starting = oso_slot_selected = oso_waiting = 0;
+        oso_returning = oso_online_save_lock = 0;
+        oso_menu_debug("offline");
+    } else if (oso_returning) return;
+    else if (oso_reconnecting()) return;
+    else if (!oso_seat()) {
+        /* Leaving clears the transport status. Keep the final reason for
+         * the next Multiplayer visit, until an edit or explicit action. */
+        char reason[48];
+        snprintf(reason,sizeof reason,"%s",oso_status());
+        oso_exit_online();
+        oso_note_set(reason);
+        oso_disconnect_note=1;
+    }
+    else {
+        /* Allow the newly loaded map to finish its first gameplay update.
+         * Leave both pending edges queued until the next frame. */
+        if (GAM_g_ulEngineTrameNumber <= 1) return;
+        /* Consume both edges even when restart and transition arrive in one
+         * snapshot. A repeated level announcement alone never restarts it. */
+        int changed = oso_level_changed();
+        int restart = oso_restarted();
+        int different = _stricmp(fn_p_szGetLevelName(), oso_level()) != 0;
+        if (changed && (different || strchr(oso_level_request(),'$') || fn_lGetSubMapNumber())) {
+            retries = different ? 3 : 0;
+            oso_load_host_level("campaign-level");
+        } else if (restart)
+            oso_load_host_level("team-restart");
+        else if (oso_retry_destination(oso_snapshot_tick()!=0, different, &retries))
+            oso_load_host_level("campaign-retry");
+    }
+}
+
+static int oso_menu_tick(int row)
+{
+    static int last;
+    static char prev[80];
+    int changed = 0;
+    int field = oso_panel == OSO_JOINING && !oso_online_save_lock && !oso_waiting &&
+                (row==1 || row==2) ? row : 0;
+    /* Read the launcher preview only on selection changes. Preserve any
+     * launch failure until the host deliberately changes rows. */
+    if (oso_panel == OSO_HOSTING && !oso_online_save_lock && !oso_waiting) {
+        int selected = row>=1 && row<=3 ? row : 0;
+        if (selected != oso_preview) {
+            oso_preview = selected;
+            oso_note_set(selected ? oso_host_slot(selected, 1) + 3 : oso_hint());
+            if (selected) oso_menu_debug(oso_note + 3);
+            changed = 1;
+        }
+    }
+    if (oso_field != field) {
+        oso_field = field;
+        oso_text_select(field);
+        if (field) {
+            oso_replace[field-1] = 1;
+            if (!oso_disconnect_note)
+                oso_note_set(field==1 ? "TYPE IP - DOWN FOR PORT" : "TYPE PORT - DOWN TO CONNECT");
+        }
+        changed = 1;
+    }
+    if (last != row && row >= 1 && row <= 7) { last = row; oso_menu_debug(oso_refresh[row - 1]); }
+    if (row != 5 && oso_editing_name) { oso_commit_name(); changed = 1; }
+    if (!oso_waiting) {
+        if (oso_online_save_lock && !oso_returning) {
+            char current[80];
+            snprintf(current, sizeof(current), "%u:%.15s:%.15s:%.15s:%.15s",
+                     oso_roster(), oso_name(1), oso_name(2), oso_name(3), oso_name(4));
+            if (oso_reconnecting()) snprintf(current,sizeof current,"%s",oso_recovery_notice());
+            if (strcmp(prev, current)) { strcpy(prev, current); changed = 1; }
+        }
+        return changed | oso_read_keys(row);
+    }
+    if (oso_starting) {
+        char ip[16] = {0}, port[6] = {0}, error[48] = {0};
+        int ready = oso_host_poll(ip, port, error);
+        if (!ready) return changed;
+        if (ready < 0) {
+            oso_host_failed(error);
+            return 1;
+        }
+        oso_starting = 0;
+        if (!oso_valid_ip(ip) || atoi(port) < 1 || atoi(port) > 65535) {
+            oso_host_failed("BAD ADDRESS OR PORT");
+            return 1;
+        }
+        if (!oso_join(ip, (unsigned short)atoi(port))) {
+            oso_host_failed(oso_status());
+            return 1;
+        }
+        oso_note_set("HOST - CONNECTING");
+        oso_menu_debug("host-join");
+        return 1;
+    }
+    oso_poll();
+    if (oso_reconnecting()) {
+        const char *notice=oso_recovery_notice();
+        if (!strcmp(oso_note+3,notice)) return changed;
+        oso_note_set(notice);
+        return 1;
+    }
+    if (oso_seat() > 0) {
+        float positions[2][3];
+        if (!oso_client_snapshot(positions)) {
+            const char *waiting = oso_slot_selected ? "HOST - LOADING GAME" : "WAITING FOR HOST";
+            if (strcmp(oso_note + 3, waiting) == 0) return 0;
+            oso_note_set(waiting);
+            return 1;
+        }
+        oso_waiting = 0;
+        oso_panel = OSO_HOME;
+        oso_slot_selected = 0;
+        oso_online_save_lock = 1;
+        oso_note_set("CONNECTED");
+        /* Multiple host frames may arrive during the handshake. The initial
+         * load uses the latest complete frame, superseding all older edges. */
+        (void)oso_level_changed();
+        (void)oso_restarted();
+        oso_load_host_level("start-session");
+        return 0;
+    }
+    if (oso_pending()) return 0;
+    if (oso_slot_selected) {
+        oso_host_failed(oso_status());
+        return 1;
+    }
+    oso_waiting = 0;
+    oso_note_set(oso_status());
+    return 1;
+}
+
+static void oso_action(const char *action)
+{
+    if (strcmp(action,"OSO:IP") && strcmp(action,"OSO:Port")) {
+        oso_text_select(0);
+        oso_field = 0;
+    }
+    oso_menu_debug(action);
+    if (!strcmp(action, "OSO:Back")) {
+        oso_panel = OSO_HOME;
+        oso_menu_cancel();
+    } else if (oso_waiting) {
+        if (!strcmp(action,"OSO:Join") || (!strncmp(action,"OSO:Slot",8) &&
+            action[8] == '0' + oso_slot_selected)) oso_menu_cancel();
+    } else if (!strcmp(action,"OSO:HostGame") || !strcmp(action,"OSO:JoinGame")) {
+        if (oso_online_save_lock) return;
+        oso_preview = 0;
+        oso_panel = !strcmp(action,"OSO:HostGame") ? OSO_HOSTING : OSO_JOINING;
+        oso_menu_cancel();
+    } else if (!strcmp(action,"OSO:HostAddress")) {
+        if (oso_online_save_lock) oso_exit_online();
+        else {
+            oso_host_next_address();
+            oso_note_set("HOST - SHARE THIS IP");
+        }
+    } else if (!strcmp(action,"OSO:Capacity")) {
+        if (oso_panel==OSO_HOSTING && !oso_online_save_lock) {
+            oso_host_capacity=oso_host_capacity==4 ? 2 : oso_host_capacity+1;
+            oso_note_set("SELECT A SAVE TO HOST");
+        }
+    } else if (!strncmp(action,"OSO:Slot",8)) {
+        int slot = action[8] - '0';
+        if (oso_panel != OSO_HOSTING || oso_online_save_lock || slot < 1 || slot > 3) return;
+        oso_waiting = oso_starting = 1;
+        oso_slot_selected = slot;
+        oso_note_set("HOST - STARTING GAME");
+        oso_menu_debug("host-start");
+        if (!oso_host_begin(slot)) oso_host_failed("UNAVAILABLE");
+    } else if (strcmp(action, "OSO:Join") == 0) {
+        long port = atol(oso_port);
+        if (oso_online_save_lock) oso_exit_online();
+        else if (!oso_valid_ip(oso_ip)) oso_note_set("INVALID IP ADDRESS");
+        else if (port < 1 || port > 65535) oso_note_set("PORT 1 TO 65535");
+        else if (oso_join(oso_ip, (unsigned short)port)) {
+            oso_waiting = 1;
+            oso_note_set("CONNECTING");
+        } else oso_note_set(oso_status());
+    } else if (!strcmp(action, "OSO:Name")) {
+        if (oso_editing_name) oso_commit_name();
+        else { oso_replace[2] = 1; oso_note_set("TYPE TO REPLACE"); }
+    } else if (!strcmp(action, "OSO:Labels")) {
+        oso_commit_name();
+        oso_set_labels(!oso_labels());
+    } else if (!strcmp(action, "OSO:IP") || !strcmp(action, "OSO:Port")) {
+        if (!oso_waiting && !oso_online_save_lock) {
+            oso_replace[action[4] == 'P'] = 1;
+            oso_note_set(!strcmp(action,"OSO:IP") ? "TYPE IP - DOWN FOR PORT" : "TYPE PORT - DOWN TO CONNECT");
+        }
+    } else oso_menu_cancel();
+}
