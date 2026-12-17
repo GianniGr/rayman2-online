@@ -1,0 +1,187 @@
+OPENSPACE   /   2-4 PLAYER ONLINE CO-OP
+Private Windows playtest r23 for the GOG PC edition of Rayman 2
+
+1   ALL PLAYERS
+Extract the same original ZIP on every PC in a short, writable folder
+outside the game. Keep the subfolders together. Each player needs their
+own game installation, OpenGL 3.3, the Microsoft Visual C++ Redistributable
+x86 (2015 or newer) and Python 3.8 or later on PATH. No pip packages.
+The launcher tries python first, then py -3. Leave space for temporary
+copies of the game, two copies on the server PC.
+
+Run Setup.cmd and paste the installed game folder or Rayman2.exe path.
+Play.cmd and Server.cmd check the ZIP and installed levels automatically
+when you connect. To compare in advance, ask your friend for the code
+shown by Setup.cmd. Open a command prompt in the extracted folder and run
+Setup.cmd --compare CODE
+Replace CODE with their full code. A build mismatch means you need the
+same ZIP. A game data mismatch means the installed levels differ.
+The comparison works offline and leaves your settings alone.
+Run Setup.cmd again if you move the installed game.
+Only send the original ZIP to your friend. Configured folders are private.
+
+CONTROLLERS
+Connect by USB or pair in Windows Bluetooth settings before playing. For a
+DualSense, hold Create and PS until the light flashes, then add the controller
+in Windows. Turn off any controller-to-keyboard mapper to avoid double input.
+Release the controls after switching windows, reconnecting or entering menus.
+Keep the game window active. Use the keyboard to type names and addresses.
+
+Left stick or D-pad moves. The bottom button (Cross on PlayStation, A on
+Xbox, B on Switch) jumps or confirms a menu choice. Left face button shoots
+or answers prompts. Right face button goes back in menus; in play it acts
+like the right trigger. Use the shoulders or right stick for camera rotation.
+Start/Options pauses during play or votes to skip a movie. Each player votes.
+Press the right stick to cycle spectators after death.
+
+For unusual layouts, close the game and run Controllers.cmd. Select the pad,
+calibrate, then follow the prompts. S skips optional buttons, Backspace goes
+back, Q cancels and Y saves. Restart Play.cmd. Your local controllers.txt
+applies to all pads with the same device ID. Previous files are backed up
+as controllers.txt.bak, .bak.1 and so on. Move controllers.txt aside to use
+the default mappings again.
+
+2   HOST GAME OR JOIN GAME
+Open Play.cmd on every PC. After the launch checks the console closes.
+Select Multiplayer on the main menu or in Settings while offline.
+
+Host PC
+Check HOST IP. Press Enter on that row to cycle through local adapters.
+Use the address on your shared LAN or VPN. Use 127.0.0.1 only when
+all games run on one PC. Share the displayed address with your friend.
+Choose Host Game. Press Enter on MAX PLAYERS to cycle through 2, 3 or 4.
+This includes the host. The default is 2. Choose a co-op slot to start.
+NEW GAME creates a separate campaign. Highlight a CONTINUE slot to see
+where you will resume. CHECKPOINT uses the saved party positions. MAP
+ENTRY uses progress carried into the map. MAP START begins at its start.
+MAPS VISITED counts distinct internal maps, including parts of a level.
+Slot 1 uses the existing coop-saves/story.json. Slots 2 and 3 use
+story2.json and story3.json. CHECK SAVE means the slot needs attention.
+The host can start playing alone. A hidden server runs on TCP 28772.
+Keep the game open. Disconnect or exit the host game to end the session.
+Use the latest confirmed checkpoint when resuming.
+
+Guest PC
+Choose Join Game, enter the host's address, leave port 28772 and press
+Connect. Your game follows the host's campaign. Only the host chooses
+a save. A normal join starts with the host. A join during a boss fight
+can put you in spectator mode until the encounter releases the party.
+
+The original New Game and Load Game use the isolated single-player
+profile. Its changes disappear when you close this copy of the game.
+Starting Host Game in Settings leaves solo play and opens the selected
+co-op campaign. It does not convert your current solo progress.
+
+3   OPTIONAL STANDALONE SERVER
+Skip this section if you use Host Game. Do not start both at once.
+Open Server.cmd on one PC. It starts only the dedicated server.
+The standalone server waits for two players before starting. To let
+more players join, run Server.cmd --capacity 3 or Server.cmd --capacity 4.
+For Story, use Server.cmd --story --capacity 4. The default limit is 2.
+The first time, choose the number of the host's LAN or VPN address
+or type its private IPv4. Press Enter for 127.0.0.1 only when both
+games are running on the same PC. A friend on a different PC cannot
+join a server using 127.0.0.1.
+For Radmin VPN, join the same private network on every PC before starting.
+The host enters the address shown on the Radmin VPN line in Server.cmd.
+Wait for READY 28772 and leave the server window open. The server
+remembers your first choice in server-ip.txt after it starts listening.
+To change networks for one session, stop the server with Ctrl+C and run
+Server.cmd --choose-ip
+You can also run Server.cmd --ip ADDRESS with a specific host IPv4.
+Both options leave the saved address alone. Add --story to either
+command for Story. For a permanent change, edit server-ip.txt while
+stopped. The file contains just the IPv4, without the port.
+If the port is busy, check for another server window or run
+Server.cmd --port 29000 and use that port on both clients.
+The server window lists each seat as players connect. A reserved seat
+gives its previous player time to reconnect after a lost connection.
+
+    JOINING A STANDALONE SERVER
+Open Play.cmd on every PC, including the host. Confirm language if asked.
+Choose Multiplayer then Join Game. Highlight the IP or Port row.
+The selected row says EDIT IP or EDIT PORT. Type the same private server
+address on all clients. Ctrl+V replaces only the selected row. Paste
+the IPv4 address by itself into IP and the number by itself into Port.
+Invalid pastes leave the previous value in place. When typing manually,
+the first digit replaces the existing value.
+Use Backspace to correct a digit or Delete to clear the field. The
+number pad decimal and comma keys also enter a dot. Keep port 28772
+unless you changed it on the server. Select Connect and press Enter.
+Connect the first two clients promptly. The first client waits up to 90 seconds
+for a playable state. If it times out, select Connect again.
+Disconnect before changing the address. Connected rows show the roster.
+The online session keeps running in the background. Release held keys
+when returning to the game. The resolution menu changes the game's
+logical canvas inside the borderless window.
+
+Quick Play starts on Water_10 with no persistent story save. Ctrl+C
+once in the server window stops the server. Close the clients normally.
+
+4   STORY AND SAVES
+For a standalone campaign, run Server.cmd --story. This mode needs
+two players. The window shows the saved map and visit before startup.
+A checkpoint includes a saved position. A map entrance uses shared
+progress without a saved position. The game checks the selected
+checkpoint when both players join. CHECKPOINT SAVED appears when the
+server confirms a new checkpoint on disk during gameplay.
+Opening movies can take about 90 seconds. Both players can press Enter
+to request a skip. The shared save route has reached the Fairy Glade.
+Full story completion, boss releases and separate-PC play are unverified.
+For a bug report, note the map, player number, last action and whether
+the other player could still move. Keep the host's whole coop-saves folder.
+
+To check slot 1, stop the server. Open a command prompt in the extracted
+folder and run
+Server.cmd --recovery-check
+This works before Setup. It does not open a port, create a Story, repair
+files or start the game. It reports the selected checkpoint, backup or
+reserve when available. A map-only result may indicate an older save or
+an incomplete copy. Check the original folder before continuing.
+
+When changing builds, keep the old folder untouched. Extract the new ZIP
+in a fresh location. From the new folder, check the old save by supplying
+its actual local folder path. For example, run
+Server.cmd --recovery-check "C:\OldBuild\coop-saves"
+Keep the private Story copy code for comparison. Copy the complete
+coop-saves folder only into an empty destination with no Story files.
+Keep filenames and companion files together. Never merge saves. Run
+Server.cmd --recovery-check
+in the new folder before playing. The two private copy codes and file
+counts should match. The check skips the host lock. It cannot verify
+game compatibility or detect data already missing from the original.
+If the codes differ or the check stops, keep both folders intact and
+check a complete backup. New saves can require a newer host. Keep saves
+and copy codes private. The launcher never imports another build's save.
+
+5   CONNECTION HELP
+BUILD DIFFERS or PROTOCOL means both players should extract the same
+ZIP in fresh folders and run Setup.cmd. For GAME DATA DIFFERS, check
+that you selected the same PC game edition and compare the codes.
+For REFUSED, WRONG SERVER or NO REPLY, confirm the host reached READY.
+Check the IP and port printed in that window. For SERVER FULL, wait
+until the server shows a free seat. If the join drops or times out,
+select Connect again. These checks happen before the game starts.
+
+WAITING FOR HOST means new positions have stopped arriving.
+INPUT DELAY - WAIT means the game is still receiving updates but the
+host has stopped confirming your controls. Release Jump and wait for
+control to return.
+
+RECONNECTING P2 - 7S shows your player number and how many seconds your
+game will keep trying. Keep the game open. The server reserves your seat
+for about eight seconds after it detects a lost connection.
+SEAT RESTORED - WAITING means your seat is back and the game is waiting
+for the host.
+Closing the game ends automatic recovery. If you see LINK LOST, check
+that the server still shows READY and select Connect once a seat is open.
+An intentional Disconnect releases the seat.
+
+Use only a trusted private network. The relay uses TCP without
+authentication. Never expose it publicly or forward router ports.
+Keep the firewall enabled. Confirm the same IP, port and network on
+both PCs. Keep profiles and diagnostic files private.
+
+Unofficial mod based on OpenSpace-Parallel and the rayman2-pc-sdl
+engine based on rayman2-pc-decomp. No retail game data is included.
+Base revision 0379c83877bb864177912c00306d3f8db1423332.

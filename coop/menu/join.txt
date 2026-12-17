@@ -1,0 +1,28 @@
+# Start with --level - and a fresh test profile. Use R2_REGRESS_ADVSET=1.
+# Confirm language. LOAD and DELETE are inactive with no save slots.
+120 125 ENTER
+300 305 DOWN
+340 345 DOWN
+460 465 ENTER
+# Select Join Game below Host Game.
+500 505 DOWN
+535 540 ENTER
+# Type 127.0.0.1. The first digit replaces the existing field.
+570 572 0x02
+580 582 0x03
+590 592 0x08
+600 602 0x34
+610 612 0x0B
+620 622 0x34
+630 632 0x0B
+640 642 0x34
+650 652 0x02
+680 685 DOWN
+# Type 28772 on the port row.
+720 722 0x03
+730 732 0x09
+740 742 0x08
+750 752 0x08
+760 762 0x03
+800 805 DOWN
+850 855 ENTER

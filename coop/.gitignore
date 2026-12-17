@@ -1,0 +1,17 @@
+/base.tar
+/patched/
+/client/
+/testclient/
+/buildlogs/
+/coop-saves/
+/controllers.txt*
+/profile-*.txt
+/server-ip.txt
+/r2run-*/
+*.zip
+*.log
+*.pyc
+*.pdb
+*.obj
+*.osc*
+*.osl*
