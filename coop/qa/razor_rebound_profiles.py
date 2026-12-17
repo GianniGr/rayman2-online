@@ -56,12 +56,26 @@ def bomb(data):
         matches(data, at-16, (2, 24), (11, 9), (4, 232), (12, 100), (12, kind))
     matches(data, 0xEA183, (4, 139), (0, 11))
     matches(data, 0xEA293, (0, 9))
+    # Incoming arm only: check distance to linked Ray before polling for
+    # a counter. These three MainActor writes and the later steering read
+    # must address the same hero. The return arm uses the shell link.
+    ray = (23, 0x1A22D8)
+    matches(data, 0xEA29B, (2, 11), (11, 13), (2, 17), (2, 16), (2, 12), ray,
+            (9, 0), (16, 0), (13, 0), (13, 0), (13, 0xBF000000), (9, 0))
+    matches(data, 0xEA333, (1, 6), (3, 184), (11, 13), (13, 0x40000000), (0, 8),
+            (2, 24), (0, 12), (4, 233), (12, 100), (12, 0), (9, 2),
+            (2, 24), (0, 12), (4, 232), (12, 100), (12, 0),
+            (2, 24), (0, 12), (4, 234), (12, 100), (12, 0), (13, 0x40400000))
+    matches(data, 0xEA943, (2, 11), (11, 17), (3, 2), ray, (4, 165), (3, 32), (11, 17),
+            (13, 0xC0000000), (13, 0x40000000))
     matches(data, 0xEA5C3, (0, 0), (1, 66), (0, 8), (4, 115), (30, 0x77C8EE0),
             (2, 11), (11, 21), (12, 1), (4, 72), (24, 0x7E533F8),
             (2, 11), (11, 22), (2, 18), (3, 151), (3, 206), (12, 0), (12, 60),
             (2, 23), (11, 22), (12, 0), (4, 182), (11, 22))
     nodes = range(0xE9C63, 0xEA9BB, 8)
-    for kind, value, sites in ((1, 66, [0xEA5CB]), (3, 206, [0xEA633]),
+    for kind, value, sites in ((23, ray[1], [0xEA2C3, 0xEA95B]),
+                               (0, 12, [0xEA363, 0xEA393, 0xEA3BB]),
+                               (1, 66, [0xEA5CB]), (3, 206, [0xEA633]),
                                (11, 21, [0xE9C6B, 0xEA5F3])):
         require([i for i in nodes if data[i+7] == kind and
                  struct.unpack_from("<I", data, i)[0] == value] == sites,

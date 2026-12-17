@@ -203,9 +203,14 @@ static int oso_local_puzzle(HIE_tdstSuperObject *so)
     if (!s) return OSO_PUZZLE_NONE;
     if (s->otObjectPersonalType>22) {
         int kind;
-        if (s->otObjectPersonalType<29 || s->otObjectPersonalType>35 ||
-            strcmp(g_stEngineStructure.szLevelName,"Water_10")) return OSO_PUZZLE_NONE;
-        kind=oso_water_piece(s->otObjectPersonalType+1,s->otObjectFamilyType,s->otObjectModelType);
+        if (s->otObjectPersonalType<29 || s->otObjectPersonalType>35) return OSO_PUZZLE_NONE;
+        if (!strcmp(g_stEngineStructure.szLevelName,"Water_10"))
+            kind=oso_water_piece(s->otObjectPersonalType+1,s->otObjectFamilyType,s->otObjectModelType);
+        else if (!strcmp(g_stEngineStructure.szLevelName,"Cask_10") &&
+                 ((s->otObjectPersonalType==29 && s->otObjectFamilyType==14 && s->otObjectModelType==20) ||
+                  (s->otObjectPersonalType==30 && s->otObjectFamilyType==15 && s->otObjectModelType==21)))
+            kind=OSO_PUZZLE_PANEL;
+        else return OSO_PUZZLE_NONE;
         if (!kind || fn_h_StandardGameGetSuperObject(s)!=so ||
             s->eInitFlagWhenOutOfZone!=OI_NeverBackWhenTaken ||
             s->eInitFlagWhenDeadOrTaken!=(kind==OSO_PUZZLE_BARREL ?
@@ -564,6 +569,12 @@ int oso_world_guard_action(void *object)
 {
     tdstEngineObject *obj=object;
 #ifdef RAYMAN2_REGRESS
+    /* Astro_00 #22 I1 disables #14 and I8 releases it on defeat. A
+     * guest can run I1 before the first packet, then skip I8 while
+     * following host poses. Keep the shell activable for VEHICLE. */
+    if (oso_seat() && obj && obj->h_StandardGame &&
+        !strcmp(g_stEngineStructure.szLevelName,"Astro_00") &&
+        oso_shell_proxy_guard(fn_h_StandardGameGetSuperObject(obj->h_StandardGame))) return 1;
     if (oso_seat() && obj && oso_carmen_id(obj->h_StandardGame) &&
         g_stEngineStructure.eEngineMode==E_EM_ModePlaying) return 1;
 #endif
@@ -650,6 +661,9 @@ static void oso_sync_puzzle(const OsoEntity *e, unsigned long tick, int partial)
                     oso_apply_interaction(so,(unsigned)e->interaction);
                 return;
             }
+            if (kind==OSO_PUZZLE_PANEL && !strcmp(g_stEngineStructure.szLevelName,"Cask_10") &&
+                ((e->flags&GAM_C_Always) || !oso_snapshot_epoch() ||
+                 (s->ucMiscFlags&7u)!=(pass ? 2u : 6u))) return;
             if (!strcmp(g_stEngineStructure.szLevelName,"Water_10")) {
                 if ((e->flags&GAM_C_Always) || !oso_snapshot_epoch()) return;
                 action=oso_water_action(kind,e->flags,e->interaction,s->ucMiscFlags);
@@ -747,12 +761,12 @@ extern int oso_dormant_enemy_pool(long,const char *,const char *,unsigned,int,in
 extern int oso_boss_pool(long,const char *,const char *,int,int);
 extern int oso_boss_can_wake(void *);
 extern int oso_boss_identity(void *);
+extern int oso_guardian_rebased_pool(int hp,int maximum);
 
-static int oso_sync_dormant_enemy(const OsoEntity *e,HIE_tdstSuperObject *second)
+static int oso_retire_dormant_enemy(const OsoEntity *e,HIE_tdstSuperObject *second,int paired)
 {
     HIE_tdstSuperObject *root=gp_stInactiveDynamicWorld,*so;
-    if (!root || e->interaction ||
-        !oso_dormant_enemy_pool(e->id,e->family,e->model,e->flags,e->hp,e->maximum)) return 0;
+    if (!root || e->interaction) return 0;
     for (so=root->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
         MS_tdxHandleToStandardGame s=oso_std(so);
         char family[16],model[16];
@@ -762,6 +776,13 @@ static int oso_sync_dormant_enemy(const OsoEntity *e,HIE_tdstSuperObject *second
             (s->ucMiscFlags&7u)!=GAM_C_Activable || !oso_world_actor(so,second) ||
             !oso_replicated_enemy(so) || s->eInitFlagWhenDeadOrTaken==OI_Always ||
             !!(e->flags&GAM_C_Activable)!=(s->eInitFlagWhenDeadOrTaken!=OI_NeverBackWhenTaken)) return 0;
+        if (paired) {
+            if (s->eInitFlagWhenDeadOrTaken!=OI_WhenMapJustLoaded) return 0;
+            if (e->id==23) {
+                if (s->otObjectFamilyType!=13 || s->otObjectModelType!=16) return 0;
+            } else if (e->id!=14 || s->otObjectFamilyType!=11 || s->otObjectModelType!=13 ||
+                       !oso_guardian_rebased_pool(e->hp,e->maximum)) return 0;
+        }
         oso_type_label(family,s->otObjectFamilyType,0);
         oso_type_label(model,s->otObjectModelType,1);
         if (strcmp(family,e->family) || strcmp(model,e->model)) return 0;
@@ -771,6 +792,48 @@ static int oso_sync_dormant_enemy(const OsoEntity *e,HIE_tdstSuperObject *second
         return 1;
     }
     return 0;
+}
+
+static int oso_sync_dormant_enemy(const OsoEntity *e,HIE_tdstSuperObject *second)
+{
+    return oso_dormant_enemy_pool(e->id,e->family,e->model,e->flags,e->hp,e->maximum) &&
+           oso_retire_dormant_enemy(e,second,0);
+}
+
+/* A change of party size between hits can leave #14 with positive HP
+ * outside the fixed tiers. Water #23 instead self-retires in B5 at full
+ * HP. Neither a full pool nor the bit alone establishes a removal. */
+static struct {
+    OsoGuestSwitch frame;
+    OsoEntity entry;
+} oso_guardian_pending;
+
+static int oso_stage_guardian(const OsoEntity *e,unsigned long tick,int seat)
+{
+    if (e->interaction || e->hp<=0 ||
+        (e->flags&(7|GAM_C_Always))!=(GAM_C_DesactivateAtAll|GAM_C_Activable)) return 0;
+    if (e->id==23) {
+        if (strcmp(g_stEngineStructure.szLevelName,"Water_20") ||
+            strcmp(e->family,"garde_tfeu") || strcmp(e->model,"STN_ouodeugwod") ||
+            e->hp!=e->maximum || (e->hp!=3 && e->hp!=5 && e->hp!=6 && e->hp!=8)) return 0;
+    } else if (e->id!=14 || e->hp==e->maximum-3*13 ||
+               strcmp(g_stEngineStructure.szLevelName,"Helic_30") ||
+               !oso_boss_pool(e->id,e->family,e->model,e->hp,e->maximum)) return 0;
+    oso_guardian_pending.frame=(OsoGuestSwitch){tick,oso_snapshot_epoch(),seat};
+    oso_guardian_pending.entry=*e;
+    return 1;
+}
+
+static void oso_guardian_owned(unsigned long tick,const uint32_t *cells,HIE_tdstSuperObject *second)
+{
+    OsoGuestSwitch frame=oso_guardian_pending.frame;
+    const OsoEntity *e=&oso_guardian_pending.entry;
+    oso_guardian_pending.frame.tick=0;
+    if (!frame.tick || frame.tick!=tick || frame.epoch!=oso_snapshot_epoch() ||
+        frame.seat!=oso_seat() || !cells || !(cells[36]&(e->id==23 ? 32u : 64u)) ||
+        strcmp(g_stEngineStructure.szLevelName,e->id==23 ? "Water_20" : "Helic_30") ||
+        !oso_enemy_frame(tick)) return;
+    oso_retire_dormant_enemy(e,second,1);
 }
 
 static void oso_sync_active_boss(const OsoEntity *e,HIE_tdstSuperObject *second,unsigned long tick)
@@ -901,6 +964,7 @@ void oso_apply_world(const char *line)
     oso_cs_reset();
 #endif
     oso_ly_applied=(OsoGuestSwitch){0};
+    oso_guardian_pending.frame.tick=0;
     oso_learn_switch.tag=0;
     oso_passengers=(OsoPassengerFrame){0};
     if (!gp_stDynamicWorld) return;
@@ -946,6 +1010,8 @@ void oso_apply_world(const char *line)
         if (enemy_frame) {
             oso_sync_active_boss(&entries[i],second,tick);
             if (!partial && oso_sync_dormant_enemy(&entries[i],second)) { ++mapped; ++removed; }
+            else if (!partial && (entries[i].id==14 || entries[i].id==23))
+                oso_stage_guardian(&entries[i],tick,seat);
         }
         oso_sync_puzzle(&entries[i],tick,(int)partial);
     }

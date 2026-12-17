@@ -46,6 +46,16 @@ static int oso_same_axis_owner(OsoAxisOwner a,OsoAxisOwner b)
 static void oso_camera_submit(unsigned mask,int acquired)
 {
     OsoAxisOwner owner=oso_axis_owner();
+#ifdef OSO_RAZOR_VIEW_H
+    if (!owner.seat && oso_razor_view_map()) {
+        /* Losing the camera is not a physical key-up. During a blackout
+           oso_send already suppresses gameplay and needs the real Jump
+           state for its release latch. Otherwise there is no usable axis. */
+        if (acquired && oso_link_stalled()) oso_send(mask,1);
+        else oso_send(0,0);
+        return;
+    }
+#endif
     if (!acquired || !owner.seat || oso_same_axis_owner(owner,oso_rendered_owner)) {
         oso_send(owner.seat && acquired ? mask : 0,acquired);
         return;
@@ -298,8 +308,8 @@ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *su
     MS_tdxHandleToInternalCineinfo binding[3]={0};
     HIE_tdstSuperObject *original[3]={0}, *old_target=CAM_g_hOldTargetedPerso;
     MS_tdxHandleToCineinfo info=NULL;
-#ifdef OSO_SKI_VIEW_H
-    int ski_save=0;
+#ifdef C_PerIAFlags_VisibilityCopied
+    int empty_visibility;
 #endif
     int i;
     if (view && view->bValid && view->hCamera && HIE_fn_hGetSuperObjectObject(view->hCamera)) {
@@ -314,13 +324,13 @@ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *su
        before changing any fields since the engine can alias these slots. */
     for (i=0;i<3;i++)
         if (binding[i]) original[i]=binding[i]->hSuperObjectTargeted;
-#ifdef OSO_SKI_VIEW_H
-    /* A fresh visibility save copies Current by value. Its old empty slot
-       is no longer the native target to restore when we give back #36. */
-    ski_save=info && hero && subject && original[0]==hero && binding[2] && !original[2] &&
-        binding[2]!=binding[0] && binding[2]!=binding[1] &&
-        !(info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied) &&
-        oso_ski_view.pair==oso_ski_view_60 && subject==oso_ski_view_subject(oso_watch.target);
+#ifdef C_PerIAFlags_VisibilityCopied
+    /* A borrowed target can be saved by CAM_fn_vMakeAsNewIdealPosition
+       on any map. The next RestoreNormalState copies that slot back into
+       both Current and Work. Never put its old NULL into a fresh copy. */
+    empty_visibility=info && hero && subject && original[0]==hero && binding[2] &&
+        !original[2] && binding[2]!=binding[0] && binding[2]!=binding[1] &&
+        !(info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied);
 #endif
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
     oso_ski_lens=info ? oso_ski_lens_begin(view->hCamera,info,hero,subject) : NULL;
@@ -335,8 +345,8 @@ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *su
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
     oso_ski_lens=NULL;
 #endif
-#ifdef OSO_SKI_VIEW_H
-    if (ski_save && info->hCurrent==binding[0] && info->hVisibility==binding[2] &&
+#ifdef C_PerIAFlags_VisibilityCopied
+    if (empty_visibility && info->hCurrent==binding[0] && info->hVisibility==binding[2] &&
         (info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied) &&
         binding[0]->hSuperObjectTargeted==subject && binding[2]->hSuperObjectTargeted==subject)
         original[2]=hero;
@@ -457,12 +467,27 @@ static void oso_camera_pass(void)
             }
         }
     }
-    oso_camera_step(&oso_watch,local,oso_roster(),(unsigned)oso_dead(),placed,
+    unsigned candidates=placed;
+#ifdef OSO_RAZOR_VIEW_H
+    /* Rhop_10: a lethal hit can precede LIFE by the whole death action.
+       While spectating, prefer another placed fighter over a confirmed
+       zero-HP target. Keep LIFE authoritative for control, timers and wipes. */
+    if (placed && (oso_dead() & (1u<<(local-1))) && oso_razor_view_map()) {
+        unsigned live=placed & oso_roster() & ~(unsigned)oso_dead(), zero=0, healthy=0;
+        for (i=0;i<4;i++) if (live & (1u<<i)) {
+            int maximum, hp=oso_health(i+1,&maximum);
+            if (hp==0) zero|=1u<<i;
+            if (hp>0) healthy|=1u<<i;
+        }
+        if (healthy) candidates&=~zero;
+    }
+#endif
+    oso_camera_step(&oso_watch,local,oso_roster(),(unsigned)oso_dead(),candidates,
                     oso_scene_active(),oso_team_wipe());
     if (oso_team_wipe() || !(oso_roster() & (1u<<(local-1)))) return_pending=0;
     if (oso_cycle_requested && !GAM_g_bInGameMenu && oso_watch.mode==OSO_CAM_FOLLOW &&
         prior==oso_watch.target) {
-        unsigned eligible=placed & oso_roster() & ~(unsigned)oso_dead();
+        unsigned eligible=candidates & oso_roster() & ~(unsigned)oso_dead();
         for (i=0;i<4;++i) {
             unsigned next=(oso_watch.target+i)%4u;
             if (eligible & (1u<<next)) {

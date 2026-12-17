@@ -112,6 +112,7 @@ static struct {
 static const char *oso_scene_destination;
 unsigned long oso_campaign_final_group(void) { return oso_final_group; }
 int oso_scripted_entry(void) { return oso_entry_actor != 0; }
+long oso_entry_controller(void) { return oso_entry_actor; }
 /* The director already pairs accepted starts and ends by token. Adjacent
    or nested sequences keep control until both locks have cleared. */
 int oso_control_sequence(void)
@@ -133,6 +134,8 @@ unsigned oso_campaign_deaths(void)
 
 #ifndef OSO_DIRECTOR_TEST
 static void oso_mine_loss_reset(void);
+static int oso_morb_air_arrival(const float xyz[3]);
+static int oso_morb_air_rider(unsigned seat,HIE_tdstSuperObject *hero,const float xyz[3]);
 static void oso_mine_movie_flush(void);
 static unsigned long oso_mine_movie_prompt(void);
 static unsigned long oso_ski_movie_prompt(void);
@@ -427,6 +430,7 @@ static int oso_hub_identity(HIE_tdstSuperObject *so, MS_tdxHandleToStandardGame 
 #include "oso_hub_delegate.h"
 #else
 #define oso_hub_delegate_request() 1
+#define oso_hub_retry(actor) 0
 #endif
 
 /* YAM_Lums is a 0/0 navigation cursor, never a gameplay survivor. Only
@@ -478,7 +482,7 @@ int oso_allow_map_request(void *actor)
     if (oso_seat() || !campaign || strcmp(campaign,"1") || !dir || !*dir) return 1;
     if (oso_director_map_equal(g_stEngineStructure.szLevelName,"Mapmonde"))
         return expected && oso_director_map_equal(expected,"Mapmonde") &&
-               oso_hub_delegate_request() && oso_hub_map_request(actor);
+               oso_hub_map_request(actor) && (oso_hub_delegate_request() || oso_hub_retry(actor));
     if (!expected || !*expected || !oso_director_map_equal(expected,g_stEngineStructure.szLevelName)) return 1;
     if (g_stEngineStructure.eEngineMode==E_EM_ModeChangeLevel) return 0;
     alive=oso_campaign_survivors();
@@ -712,10 +716,20 @@ static int oso_queue_gather(void *source)
     return 1;
 }
 
+#ifndef OSO_DIRECTOR_TEST
+static void oso_pr_link(void *source);
+static void oso_pr_placed(unsigned placed);
+static int oso_pr_air_arrival(const float xyz[3]);
+static int oso_pr_air_rider(unsigned seat,HIE_tdstSuperObject *hero,const float xyz[3]);
+#endif
 void oso_submap_arrived(void *source)
 {
-    if (oso_queue_gather(source) && source == g_stEngineStructure.g_hMainActor)
+    if (oso_queue_gather(source) && source == g_stEngineStructure.g_hMainActor) {
         oso_collect = 2; /* Accepted native link, not a scripted GATHER marker. */
+#ifndef OSO_DIRECTOR_TEST
+        oso_pr_link(source);
+#endif
+    }
 }
 
 /* Process the terminal only after the current AI traversal and life update.
@@ -752,7 +766,10 @@ static void oso_director_flush(void)
 {
     unsigned alive, placed = 0;
     OsoStand landing;
-    int i, safe;
+    int i, safe, native;
+#ifndef OSO_DIRECTOR_TEST
+    int air,plum;
+#endif
     oso_director_visit();
 #ifndef OSO_DIRECTOR_TEST
     oso_mine_movie_flush();
@@ -766,19 +783,23 @@ static void oso_director_flush(void)
     oso_release_encounter();
     if (oso_ai_log) fflush(oso_ai_log); /* Win32 regression exit bypasses stdio cleanup. */
     if (!oso_collect) return;
-    safe = oso_collect == 2;
+    native = oso_collect == 2;
     oso_collect = 0;
 #ifndef OSO_DIRECTOR_TEST
     if (oso_razor_recovery_active()) return;
 #endif
     if (!oso_director_host() || oso_life_wiped()) return;
-    /* Sample before moving anyone. A rider may detach only at the exact
-       supported native destination with an independently matching sector. */
-    safe = safe && g_stEngineStructure.g_hMainActor &&
+    /* Sample before moving anyone. Ordinary riders require the supported
+       native destination. Authenticate airborne links before replacing P1. */
+    safe = native && g_stEngineStructure.g_hMainActor &&
            oso_life_floor(g_stEngineStructure.g_hMainActor,&landing) &&
            landing.pos.xX == oso_arrival[0] && landing.pos.xY == oso_arrival[1] &&
            landing.pos.xZ == oso_arrival[2] &&
            SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&landing.pos) == landing.sector;
+#ifndef OSO_DIRECTOR_TEST
+    air = native && !safe && oso_morb_air_arrival(oso_arrival);
+    plum = native && !safe && !air && oso_pr_air_arrival(oso_arrival);
+#endif
     alive = oso_campaign_survivors();
     for (i = 1; i <= 4; ++i) {
         HIE_tdstSuperObject *p;
@@ -791,9 +812,17 @@ static void oso_director_flush(void)
         if (dyn && DNM_M_bDynamicsIsComplexSize(dyn) &&
             (DNM_M_hDynamicsGetPlatformSO(dyn) || DNM_M_bDynamicsIsLockPlatform(dyn))) {
             if (safe && oso_return_to_support(p,&landing)) placed |= 1u << (i-1);
+#ifndef OSO_DIRECTOR_TEST
+            else if (air && oso_morb_air_rider(i,p,oso_arrival)) placed |= 1u << (i-1);
+            else if (plum && (placed&1) && oso_pr_air_rider(i,p,oso_arrival))
+                placed |= 1u << (i-1);
+#endif
         } else if (p->hFatherDyn == gp_stDynamicWorld && oso_view_place(p, oso_arrival))
             placed |= 1u << (i-1);
     }
+#ifndef OSO_DIRECTOR_TEST
+    if (native) oso_pr_placed(placed);
+#endif
     if (oso_trace) {
         fprintf(oso_trace,"PLACED %lu %u %u\n",
                 (unsigned long)g_stEngineStructure.stEngineTimer.ulTrameNumber,alive,placed);
@@ -1021,6 +1050,7 @@ static void oso_tutorial_edge(void *actor, const OsoRule *edge, unsigned long co
 #include "oso_shell_ride.h"
 #undef OSO_SHELL_IMPLEMENTATION
 #include "oso_shell_exit.h"
+#include "oso_shell_interrupt.h"
 #include "oso_morb_change.h"
 #include "oso_direct_teleport.h"
 #include "oso_mounted_finish.h"
@@ -1559,6 +1589,9 @@ void oso_director_change(void *actor, int reflex, void *intel, void *old)
     oso_ri_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport);
 #endif
     oso_hub_marker_edge(actor,&edge);
+#ifdef OSO_HUB_DELEGATE_H
+    oso_hub_entry_edge(actor,&edge);
+#endif
     oso_portal_edge(actor,&edge);
 #ifdef OSO_PICKUPS_H
     oso_barrel_edge(actor,edge.actor,reflex,edge.from,edge.to);

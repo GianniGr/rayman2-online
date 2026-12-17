@@ -105,6 +105,17 @@ static unsigned oso_view_keys(int *acquired)
     return mask;
 }
 
+/* A grounded reflex can survive wall contact or a mobile support without
+   a rider link. Do not retain or present a walking path through either. */
+static int oso_view_clear_ground(DNM_tdstDynamics *dyn)
+{
+    if (!dyn || DNM_M_bDynamicsIsSlidingGround(dyn) ||
+        DNM_M_bDynamicsIsPlatformCrash(dyn) || oso_support_hazard(dyn)) return 0;
+    DNM_tdstReport *report=DNM_M_bDynamicsIsCollisionReport(dyn) ?
+                            DNM_M_p_stDynamicsGetReport(dyn) : NULL;
+    return !report || !(DNM_M_ulReportGetSurfaceState(report)&C_WOT_ulWall);
+}
+
 #ifndef OSO_VIEW_TEST
 extern int oso_has_interaction(void *actor);
 extern int oso_control_sequence(void);
@@ -124,7 +135,8 @@ static int oso_view_predictable(HIE_tdstSuperObject *actor)
     dyn=oso_life_dyn(actor);
     if (!dyn || DNM_M_bDynamicsIsSwim(dyn) || DNM_M_bDynamicsIsHanging(dyn) ||
         oso_rider_linked(dyn)) return 0;
-    if (!oso_preview_airborne()) return DNM_M_bDynamicsIsOnGround(dyn) && oso_reflex(actor,4);
+    if (!oso_preview_airborne())
+        return DNM_M_bDynamicsIsOnGround(dyn) && oso_reflex(actor,4) && oso_view_clear_ground(dyn);
 #if defined(OSO_LANDING_H) && defined(OSO_JOIN_PLACEMENT_H)
     /* Reuse the late joiner's read-only action/reflex pair check. */
     OsoRecovery jump;
@@ -737,6 +749,10 @@ static void oso_camera_submit(unsigned mask,int acquired);
 #define oso_camera_submit oso_send
 #endif
 
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
+static int oso_ski_passenger_view(int,const float [3]);
+#endif
+
 static void oso_view_apply(void)
 {
     float players[4][3] = {{0}};
@@ -755,6 +771,9 @@ static void oso_view_apply(void)
     seat = oso_seat();
     if (seat < 1 || seat > 4 || g_stEngineStructure.eEngineMode != E_EM_ModePlaying ||
         _stricmp(g_stEngineStructure.szLevelName, oso_level()) != 0) {
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
+        oso_ski_passage_offline();
+#endif
 #ifdef OSO_RAZOR_VIEW_H
         oso_razor_view_invalidate();
 #endif
@@ -767,6 +786,9 @@ static void oso_view_apply(void)
     /* Polling continues during a unanimous pause. Do not advance input,
        correction history or prediction until the host resumes. */
     if (oso_party_paused() || oso_reconnecting()) {
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
+        oso_ski_passage_offline();
+#endif
 #ifdef OSO_RAZOR_VIEW_H
         oso_razor_view_invalidate();
 #endif
@@ -779,6 +801,9 @@ static void oso_view_apply(void)
     mask = oso_view_keys(&acquired);
     if (oso_dead() & (1u << (seat - 1))) mask = 0;
     if (!oso_position(seat, players[seat - 1])) {
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
+        oso_ski_passage_reset();
+#endif
 #ifdef OSO_RAZOR_VIEW_H
         oso_razor_view_invalidate();
 #endif
@@ -801,7 +826,13 @@ static void oso_view_apply(void)
         return;
     }
 #endif
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
+    int ski_tail=oso_ski_passage.ride.valid && oso_ski_passenger_view(seat,players[seat-1]);
+    if (ski_tail) mask=0;
+    if (ski_tail || oso_scene_active()) {
+#else
     if (oso_scene_active()) {
+#endif
 #ifdef OSO_RAZOR_VIEW_H
         oso_razor_view_invalidate();
 #endif
@@ -837,6 +868,9 @@ static void oso_view_apply(void)
     local_ok = oso_view_place(GAM_g_hMainCharacterSO, players[seat - 1]);
     if (local_ok) {
         oso_view_actors[seat - 1] = GAM_g_hMainCharacterSO;
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
+        oso_ski_passage_arm(seat,players[seat-1]);
+#endif
         oso_view_passenger(seat,GAM_g_hMainCharacterSO);
     }
     else oso_preview_cancel();

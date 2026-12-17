@@ -54,8 +54,15 @@ static struct {
 } g_stAlways={2,a+85,generators};
 #include "eligible.h"
 static int oso_campaign_page_vote(unsigned long token) { ++calls; return token==published && approvals==roster; }
+static struct { struct Actor *actor,*target; unsigned pirate,spatial_only; } oso_enemy;
+static int attack_reads;
 static void oso_ai_observe(void *actor_,unsigned rule,const char *label,int seat)
 {
+    if (!strncmp(label,"SBIRE_D78_",10)) {
+        assert(actor_==oso_enemy.actor && rule==g_ucNRule && a+seat==oso_enemy.target);
+        assert(label[10]=='0'+a[1].data.bytes[502] && label[11]=='0'+a[seat].data.bytes[502]);
+        ++attack_reads;
+    }
     if (!strcmp(label,"GLOB_SWITCH_HIT")) { assert(actor_==a+23 && rule==1 && seat==28); route|=1; }
     if (!strcmp(label,"GLOB_CAGE_OPEN")) { assert(actor_==a+36 && rule==1 && seat==28); route|=2; }
     if (!strcmp(label,"GLOB_GUARD_RETIRED")) { assert(actor_==a+32 && rule==3 && seat==32); route|=4; }
@@ -69,8 +76,8 @@ static void oso_dispatch(const OsoRule *r)
 static void fn_p_stIntelligenceEvalTreeEngine(struct Actor *,AI_tdstNodeInterpret *,int *);
 #include "oso_glob_rescue.h"
 
-static AI_tdstNodeInterpret trees[26][1094],speaker[53];
-static Rule rules[26][6],talk[2]={{speaker},{NULL}};
+static AI_tdstNodeInterpret trees[28][1094],speaker[53];
+static Rule rules[28][6],talk[2]={{speaker},{NULL}};
 static int expected,mode;
 static void configure(void)
 {
@@ -98,8 +105,9 @@ static void configure(void)
         reflex[j].p_p_stScriptAI=&rp;
         reflex[j].p_stCurrentComport=rc+3;
     }
-    for (j=0;j<26;j++) {
-        const OsoGlobSite *s=j<24 ? oso_glob_sites+j : oso_glob_flowers+(j-24);
+    for (j=0;j<28;j++) {
+        const OsoGlobSite *s=j<24 ? oso_glob_sites+j :
+                             j<26 ? oso_glob_flowers+(j-24) : oso_glob_attacks+(j-26);
         for (k=0;k<=s->length;k++) {
             AI_tdstNodeInterpret *n=trees[j]+k;
             n->ucDepth=(unsigned)getchar();
@@ -404,10 +412,106 @@ static void flower_test(void)
     puts("PASS isolated GLob_10 F66, serial, I3 n25, support, native d8 baseline and lease changes");
 }
 
+static void attack_test(void)
+{
+    unsigned id,j,seat,flags;
+    roster=15;
+    a[1].fields[78]=(AI_tdstDsgVarInfo){502,eDsgVarType_Boolean};
+    oso_enemy.pirate=1;
+    for (id=31;id<=32;id++) for (j=0;j<2;j++) {
+        const OsoGlobSite *s=oso_glob_attacks+j;
+        AI_tdstNodeInterpret *n=trees[26+j],*field=n+8+j;
+        struct Actor *guard=oso_enemy.actor=a+id;
+        guard->st.ucHitPoints=guard->st.ucHitPointsMax=15;
+        guard->c[s->phase-1]=(AI_tdstComport){rules[26+j],3};
+        state(id,1,s->phase,s->rule);
+        for (seat=1;seat<=4;seat++) for (flags=0;flags<4;flags++) {
+            struct Actor *source;
+            oso_enemy.target=a+seat;
+            a[1].data.bytes[502]=(char)(flags>>1);
+            a[seat].data.bytes[502]=(char)(flags&1);
+            source=oso_glob_attack_target(guard,a+1,field);
+            assert(source==a+seat && source->mem.p_cDsgMemBuffer[502]==(int)(flags&1));
+            assert(seat==1 || a[1].data.bytes[502]==(int)(flags>>1));
+            assert(guard->st.ucHitPoints==15 && !guard->st.ulCustomBits);
+            a[seat].data.bytes[502]=0;
+        }
+        oso_enemy.target=a+2;
+#define NATIVE() assert(oso_glob_attack_target(guard,a+1,field)==a+1)
+        assert(oso_glob_attack_target(guard,a+3,field)==a+3);
+        assert(oso_glob_attack_target(guard,a+1,field-1)==a+1);
+        ++field->uParam.lValue; NATIVE(); --field->uParam.lValue;
+        field[-1].uParam.p_stEngObjValue=&a[3].obj; NATIVE(); field[-1].uParam.p_stEngObjValue=&a[1].obj;
+        ++field[1].uParam.lValue; NATIVE(); --field[1].uParam.lValue;
+        ++a[1].fields[78].ulOffsetInDsgMem; NATIVE(); --a[1].fields[78].ulOffsetInDsgMem;
+        oso_enemy.spatial_only=1; NATIVE(); oso_enemy.spatial_only=0;
+        oso_enemy.actor=a+30; NATIVE(); oso_enemy.actor=guard;
+        g_ucIsInMacro=1; NATIVE(); g_ucIsInMacro=0;
+        ++g_ucNRule; NATIVE(); --g_ucNRule;
+        guard->ai.p_stCurrentComport=guard->c+3; NATIVE(); state(id,1,s->phase,s->rule);
+        guard->st.ucHitPoints=0; NATIVE();
+        a[2].st.ucHitPoints=0; guard->st.ucHitPoints=15; NATIVE(); a[2].st.ucHitPoints=12;
+        generations[2]=13; NATIVE(); generations[2]=12;
+        deaths=2; NATIVE(); deaths=0;
+        fresh=2; NATIVE(); fresh=0;
+        guest=1; NATIVE(); guest=0;
+        paused=1; NATIVE(); paused=0;
+        g_stEngineStructure.szLevelName="GLob_20"; NATIVE(); g_stEngineStructure.szLevelName="GLob_10";
+#undef NATIVE
+        guard->st.ucHitPoints=guard->st.ucHitPointsMax=0;
+    }
+    memset(&oso_enemy,0,sizeof oso_enemy);
+    a[1].data.bytes[502]=0;
+    assert(attack_reads==48);
+    puts("PASS GLob_10 #31/#32 beam and melee d78: reaction target, contradictory flags, native fallbacks");
+}
+
+static void mast_test(void)
+{
+    struct Actor *mast=a+25;
+    unsigned long frozen=GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility;
+    int value=0;
+    roster=15;
+    a[1].x=a[3].x=a[4].x=145;
+    a[2].x=12.4f; a[2].z=-4.4f;
+    mast->st.ulCustomBits=frozen;
+    mast->fields[6]=(AI_tdstDsgVarInfo){34,eDsgVarType_Boolean};
+    mast->fields[10]=(AI_tdstDsgVarInfo){32,eDsgVarType_Boolean};
+    state(25,1,4,1);
+    assert(oso_glob_due(mast) && oso_glob_due(mast));
+    /* A scheduled poll isn't a hit. No operand dispatch or state changes. */
+    assert(!oso_glob_rule(mast,&mast->ai,speaker,&value,1));
+    assert(mast->ai.p_stCurrentComport==mast->c+3 && mast->st.ulCustomBits==frozen &&
+           !mast->data.bytes[32] && !mast->data.bytes[34] && !oso_glob_running && !route);
+    guest=1; assert(!oso_glob_due(mast)); guest=0;
+    paused=1; assert(!oso_glob_due(mast)); paused=0;
+    oso_cut=1; assert(!oso_glob_due(mast)); oso_cut=0;
+    deaths=2; assert(!oso_glob_due(mast)); deaths=0;
+    fresh=2; assert(!oso_glob_due(mast)); fresh=0;
+    generations[2]=0; assert(!oso_glob_due(mast)); generations[2]=12;
+    a[2].z=-16; assert(!oso_glob_due(mast)); a[2].z=0;
+    a[2].x=20; assert(!oso_glob_due(mast)); a[2].x=12;
+    a[1].x=5; assert(!oso_glob_due(mast)); a[1].x=145;
+    mast->st.ulCustomBits=GAM_C_CustBitUnseenFrozen; assert(!oso_glob_due(mast));
+    mast->st.ulCustomBits=frozen|GAM_C_CustBitNoAI; assert(!oso_glob_due(mast));
+    mast->st.ulCustomBits=frozen;
+    mast->st.ucMiscFlags|=GAM_C_TooFar; assert(!oso_glob_due(mast)); mast->st.ucMiscFlags=14;
+    mast->name="OLP_Pied_Mat"; assert(!oso_glob_due(mast)); mast->name="ZOR_Mat";
+    mast->data.bytes[34]=1; assert(!oso_glob_due(mast)); mast->data.bytes[34]=0;
+    state(25,4,2,1); assert(!oso_glob_due(mast)); /* ordinary fall */
+    state(25,1,3,1); assert(!oso_glob_due(mast)); /* already down at load */
+    state(25,2,3,1); assert(oso_glob_due(mast));
+    assert(!oso_glob_rule(mast,&mast->ai,speaker,&value,1));
+    mast->data.bytes[32]=1; assert(!oso_glob_due(mast));
+    puts("PASS GLob_10 unseen mast: guest I4 poll and post-fall I3, native dispatch only");
+}
+
 int main(void)
 {
     configure();
+    attack_test();
     flower_test();
+    mast_test();
     roster=15; a[1].x=100; a[2].x=2; a[3].x=1; a[4].x=2; expected=3;
     a[27].st.ulCustomBits=GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility;
     assert(oso_glob_due(a+27) && !oso_glob_due(a+32));

@@ -1,9 +1,22 @@
 """python runtime.py CHECKOUT EXE OUT [regress run flags] [--prepare-only]"""
+import configparser
 import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
+
+
+def silent_sandbox(box, game):
+    """Verify the private master switch before a regression can start."""
+    relative = Path("DLL") / "Snd_Cpa.ini"
+    ini = Path(box) / relative
+    if ini.resolve().parent != Path(box).resolve() / "DLL" or ini.samefile(Path(game) / relative):
+        raise RuntimeError("The playtest must have a private sound configuration")
+    settings = configparser.ConfigParser(interpolation=None)
+    settings.read_string(ini.read_bytes().decode("latin-1"))
+    if settings.get("Options", "Sound_ON_OFF", fallback="") != "OFF":
+        raise RuntimeError("Playtest sound is not disabled; cancelling launch")
 
 
 def quiet_test_errors():
@@ -89,10 +102,22 @@ def main(checkout, exe, out, *flags):
 
         verify_output(out)
         original_run = regress.do_run
+        original_sound_off = regress.sound_off
+
+        def mute():
+            original_sound_off()
+            silent_sandbox(box, game)
+
+        regress.sound_off = mute
 
         def checked_run(args):
             if args.record:
                 verify_output(Path(args.record).resolve())
+            # Hidden graphical replays used to request --sound explicitly.
+            # Apply this after parsing so even old replay scripts stay silent.
+            if not args.window or not args.record:
+                args.sound = False
+                os.environ.update(SDL_AUDIO_DRIVER="dummy", SDL_AUDIODRIVER="dummy")
             return original_run(args)
 
         regress.do_run = checked_run

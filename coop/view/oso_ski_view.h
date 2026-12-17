@@ -32,9 +32,61 @@ typedef struct {
 } OsoSkiView;
 static OsoSkiView oso_ski_view;
 
+/* Guest presentation only. In a P1 ride STATE[1] changes from #36 to
+ * fixed Rayman at handback. The other seats are still staged until the
+ * host has observed a stable landing. Never use a clone as #1. */
+typedef struct {
+    OsoSkiView ride;
+    HIE_tdstSuperObject *inactive,*controller,*proxy,*speaker;
+    unsigned long last,token,batch,closing,visit;
+    float staged[3];
+    int playing,tail;
+} OsoSkiPassage;
+static OsoSkiPassage oso_ski_passage;
+
+static void oso_ski_passage_reset(void)
+{
+    oso_ski_passage=(OsoSkiPassage){0};
+}
+
+/* Preserve only a live local shot during the bounded reservation retry.
+ * The transport drops the scene, all input and the snapshot while away. */
+static void oso_ski_passage_offline(void)
+{
+    OsoSkiPassage *p=&oso_ski_passage;
+    if (!oso_reconnecting() || !p->token || !p->playing || p->tail)
+        oso_ski_passage_reset();
+}
+
+/* Arm only after actual placement. P1's STATE is the skier, so remember
+ * a riding passenger's reservation instead, never the moving pilot pose. */
+static void oso_ski_passage_arm(int seat,const float local[3])
+{
+    OsoSkiView *s=&oso_ski_view;
+    if (!s->valid || s->pair!=oso_ski_view_60 || s->frame.phase!=2 ||
+        seat<1 || seat>4 || s->local!=(unsigned)seat || s->frame.pilot!=1 ||
+        !s->frame.passengers || !(s->members&(1u<<(seat-1))) || !s->frame.owner || !(s->members&1u) ||
+        s->frame.tick!=oso_snapshot_tick() || GAM_g_bInGameMenu || GAM_g_bEngineFrozen ||
+        oso_link_stalled() || oso_encounter_held() || oso_control_sequence())
+        return;
+    oso_ski_passage_reset();
+    if (seat==1) {
+#ifdef OSO_ACTORS_H
+        int i=2;
+        while (i<=4 && !(s->frame.passengers&(1u<<(i-1)))) ++i;
+        if (i>4 || !oso_position(i,oso_ski_passage.staged)) return;
+#else
+        return;
+#endif
+    } else memcpy(oso_ski_passage.staged,local,sizeof oso_ski_passage.staged);
+    oso_ski_passage.ride=*s;
+    oso_ski_passage.inactive=gp_stInactiveDynamicWorld;
+}
+
 static void oso_ski_view_reset(void)
 {
     oso_ski_view=(OsoSkiView){0};
+    oso_ski_passage_reset();
 }
 
 /* The native map can outlive the network level during a transfer. Guard
@@ -316,12 +368,42 @@ static HIE_tdstSuperObject *oso_ski_view_subject(unsigned target)
         oso_ski_view.body[0].actor : NULL;
 }
 
+#ifdef OSO_ACTORS_H
+static int oso_ski_pilot_locked(OsoSkiPassage *p,HIE_tdstSuperObject *hero);
+#endif
+
+/* The pilot's native I4 may start a few steps BEFORE the server drops
+ * VEHICLE. Do not lend the cinematic camera axis to gameplay then. */
+static int oso_ski_local_hold(void)
+{
+    OsoSkiPassage *p=&oso_ski_passage;
+    OsoSkiView *s=&p->ride;
+    if (s->valid && s->local>=1 && s->local<=4 && (p->tail || (s->local==1 && p->playing)) &&
+        p->last==oso_snapshot_tick() && s->epoch==oso_snapshot_epoch() &&
+        s->world==gp_stDynamicWorld && s->local==(unsigned)oso_seat() &&
+        s->adult[s->local-1]==GAM_g_hMainCharacterSO &&
+        s->lease[s->local-1]==oso_actor_generation(s->local) && !oso_scene_active()) return 1;
+#ifdef OSO_ACTORS_H
+    s=&oso_ski_view;
+    if (s->pair==oso_ski_view_60 && s->local==1 && s->frame.pilot==1 &&
+        GAM_g_hMainCharacterSO && oso_std(GAM_g_hMainCharacterSO) &&
+        (oso_std(GAM_g_hMainCharacterSO)->ulCustomBits&0x1a000ul)==0x12000ul &&
+        s->frame.phase==2 && s->frame.passengers && oso_ski_view_context(s) &&
+        oso_ski_view_ready(s) && !GAM_g_bInGameMenu && !GAM_g_bEngineFrozen &&
+        !oso_link_stalled() && !oso_party_paused() && !oso_encounter_held() && !oso_control_sequence()) {
+        OsoSkiPassage current={0};
+        return oso_ski_pilot_locked(&current,GAM_g_hMainCharacterSO);
+    }
+#endif
+    return 0;
+}
+
 static int oso_ski_view_axis(uint32_t *vehicle)
 {
     OsoSkiView *s=&oso_ski_view;
     if (!oso_ski_view_map()) return 1; /* preserve shell axis ownership */
     *vehicle=0;
-    if (!oso_ski_view_context(s) || oso_link_stalled()) return 0;
+    if (!oso_ski_view_context(s) || oso_link_stalled() || oso_ski_local_hold()) return 0;
     if (!s->frame.phase) return 1;
     if (s->frame.pilot!=s->local || !oso_ski_view_subject(s->local)) return 0;
     *vehicle=s->frame.owner;
@@ -354,6 +436,14 @@ int oso_ski_view_hide(void *actor)
 {
     OsoSkiView *s=&oso_ski_view;
     if (!actor) return 0;
+    /* END_SCENE can precede both local cleanup and party placement. */
+    if ((oso_ski_passage.tail || (oso_ski_passage.ride.local==1 && oso_ski_passage.playing)) &&
+        oso_ski_passage.last==oso_snapshot_tick() &&
+        oso_ski_passage.ride.epoch==oso_snapshot_epoch() &&
+        oso_ski_passage.ride.local==(unsigned)oso_seat() && !oso_scene_active())
+        for (int i=1;i<=4;i++) if (i!=oso_seat() && actor==oso_ski_passage.ride.adult[i-1] &&
+            actor==oso_player_actor(i) && oso_ski_passage.ride.lease[i-1]==oso_actor_generation(i))
+            return 1;
     if (oso_ski_view_guard(actor)) {
         /* The waiting serpent is part of the unmounted map. */
         if (!s->frame.phase && oso_ski_view_context(s))

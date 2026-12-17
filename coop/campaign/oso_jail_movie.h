@@ -91,6 +91,9 @@ static int oso_jail_edge(void *actor,const OsoRule *r,unsigned long count)
         s->ray=oso_clark_ray();
         s->owner=oso_owner_id(0);
         s->lease=oso_actor_generation(1);
+        /* I1 runs only once and can fall inside P1's reconnect hold.
+         * I3/I9 still require this exact lease back in live play. */
+        if (!s->lease) s->lease=oso_reserved_main_generation(s->ray);
         memcpy(&s->waypoint,field,sizeof s->waypoint);
         return 1;
     }

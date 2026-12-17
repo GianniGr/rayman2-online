@@ -191,6 +191,7 @@ static void delegation(void)
 {
     for (unsigned mask=3;mask<=15;mask=2*mask+1) {
         start(mask);
+        primary.generation=primary.sampled=0; /* legacy keyboard from boarding */
         tick();
         assert(oso_razor_vehicle()==fixed+24 && oso_razor_pilot()==1 && enter(24)==1);
         assert(oso_razor_publish_vehicle(stdout,981) && published==1 && passengers==mask-1);
@@ -322,6 +323,51 @@ static void freshness(void)
     assert(!oso_razor_pilot() && enter(24)==1);
 }
 
+static void timed_keyboard(void)
+{
+    start(15);
+    tick();
+    sample(1,2,5);
+    primary.age=14;
+    tick();
+    assert(enter(24)==0);
+    primary.age=15;
+    tick();
+    assert(enter(24)==1 && oso_razor_pilot()==1);
+    for (unsigned seq=3;seq<=7;seq+=4) {
+        /* Rejected TIMED input after expiry, then again while armed. */
+        sample(1,seq,0);
+        primary.generation=primary.sampled=0;
+        tick();
+        assert(enter(24)==1 && enter(25)==1 && enter(28)==1);
+        sample(1,seq+1,37);
+        tick();
+        entries[11].lState=1;
+        assert(enter(24)==1 && enter(25)==1 && enter(28)==1);
+        source(25,0);
+        assert(oso_razor_pilot()==1 && oso_razor_passengers()==14 && !lost);
+        sample(1,seq+2,0);
+        tick();
+        assert(enter(24)==1 && enter(25)==1);
+        sample(1,seq+3,37);
+        tick();
+        entries[11].lState=1;
+        assert(enter(24)==0 && enter(25)==0);
+        source(25,1);
+    }
+    start(3);
+    primary.generation=primary.sampled=0;
+    tick();
+    sample(1,2,37); /* first measured command after untagged startup */
+    tick();
+    assert(enter(24)==1 && enter(25)==1);
+    sample(1,3,0);
+    tick();
+    sample(1,4,8);
+    tick();
+    assert(enter(24)==0);
+}
+
 static void reserved_keyboard(void)
 {
     start(3);
@@ -416,6 +462,7 @@ int main(void)
     delegation();
     sparse();
     freshness();
+    timed_keyboard();
     reserved_keyboard();
     invalidation();
     puts("PASS Rhop_10 driver fixture");

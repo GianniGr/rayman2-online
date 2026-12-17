@@ -46,6 +46,28 @@ static const OsoMegaProfile *oso_mega_profile(MS_tdxHandleToStandardGame st)
     return NULL;
 }
 
+/* Morb #163 has one animation channel. GameEng runs PlayAnim before
+ * reaction: on first display the channel becomes a hierarchy child and
+ * NoAnimPlayer keeps it attached. It is not a rider or a held object.
+ * Accept only that exact channel and its optional native zoom node. */
+static int oso_mega_visual(HIE_tdstSuperObject *so,const OsoMegaProfile *p,tdstEngineObject *obj)
+{
+    HIE_tdstSuperObject *child=so->hFirstElementDyn,*zoom;
+    CHN_tdxHandleToChannel channel;
+    if (!child) return 1;
+    if (p->id!=163 || fn_ul3dDataGetNumberOfChannels(obj->h_3dData)!=1 ||
+        !(channel=fn_h3dDataGetChannelSOList(obj->h_3dData)) ||
+        channel!=fn_h3dDataGetFirstActiveChannel(obj->h_3dData) ||
+        channel->p_stNextActiveChannel || channel->hSupObject!=child ||
+        child->hFatherDyn!=so || child->hNextBrotherDyn ||
+        (child->ulTypeOfLinkedObject!=HIE_C_ulSuperObject &&
+         child->ulTypeOfLinkedObject!=HIE_C_ulPO)) return 0;
+    zoom=channel->hZoomSupObject;
+    return child->hFirstElementDyn==zoom && (!zoom ||
+        (child->ulTypeOfLinkedObject==HIE_C_ulSuperObject && zoom->hFatherDyn==child &&
+         zoom->ulTypeOfLinkedObject==HIE_C_ulPO && !zoom->hNextBrotherDyn && !zoom->hFirstElementDyn));
+}
+
 /* PC DSG memory +8 is present on all eight actors. The optional +4
  * initialization override is absent on five and is not the live radius. */
 static int oso_mega_local(HIE_tdstSuperObject *so,const OsoMegaProfile *p,int dormant)
@@ -57,13 +79,14 @@ static int oso_mega_local(HIE_tdstSuperObject *so,const OsoMegaProfile *p,int do
     AI_tdstDsgVar *vars;
     float radius;
     HIE_tdstSuperObject *root=dormant ? gp_stInactiveDynamicWorld : gp_stDynamicWorld;
-    if (!root || !st || so->hFatherDyn!=root || so->hFirstElementDyn ||
+    if (!root || !st || so->hFatherDyn!=root ||
         (st->ucMiscFlags&7u)!=(dormant ? 2u : 6u) ||
         st->eInitFlagWhenOutOfZone!=OI_NeverBackWhenTaken ||
         st->eInitFlagWhenDeadOrTaken!=OI_WhenMapJustLoaded ||
         !oso_world_actor(so,(HIE_tdstSuperObject *)oso_actor2()) || oso_has_script_action(st) ||
         fn_h_StandardGameGetSuperObject(st)!=so ||
         !(obj=HIE_fn_hGetSuperObjectObject(so)) || obj->h_StandardGame!=st || !obj->h_3dData ||
+        !oso_mega_visual(so,p,obj) ||
         !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) || !(mem=mind->p_stDsgMem) ||
         !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar || !(vars=*mem->p_p_stDsgVar) ||
         !vars->p_stDsgVarInfo || vars->ulSize!=20 || vars->ucNbDsgVar!=5) return 0;

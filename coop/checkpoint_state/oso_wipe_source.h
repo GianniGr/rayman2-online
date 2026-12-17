@@ -12,7 +12,7 @@ static int oso_wipe_sample(uint8_t out[OSO_WIPE_BYTES],const OsoWipeTrace *trace
     unsigned zero,word;
     uint64_t listener;
     if (!trace || !trace->valid || !(listener=oso_health_context(1)) ||
-        strcmp(g_stEngineStructure.szLevelName,(const char *)trace->base.level) ||
+        _stricmp(g_stEngineStructure.szLevelName,(const char *)trace->base.level) ||
         !oso_death_wipe(rows,&zero) || !oso_world_cell_value(30,&word)) return 0;
     return oso_wipe_export(out,trace,run,listener,tick,oso_active_roster(),word,rows,zero);
 }

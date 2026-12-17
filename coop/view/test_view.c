@@ -43,7 +43,15 @@ typedef struct { void *object; } Obstacle;
 typedef struct { unsigned surface; Obstacle ground,character; } DNM_tdstReport;
 typedef struct { int enabled; DNM_tdstReport *report; } DNM_tdstDynamics;
 static DNM_tdstDynamics dynamics[4];
-enum { C_WOT_ulGround=1, C_WOT_ulMobile=2, C_WOT_ulForceMobile=4 };
+enum { C_WOT_ulGround=1, C_WOT_ulMobile=2, C_WOT_ulForceMobile=4, C_WOT_ulWall=8 };
+static int slide,crash;
+#define DNM_M_bDynamicsIsSlidingGround(d) slide
+#define DNM_M_bDynamicsIsPlatformCrash(d) crash
+static int oso_support_hazard(DNM_tdstDynamics *dyn)
+{
+    return dyn->report && (dyn->report->surface&(C_WOT_ulMobile|C_WOT_ulForceMobile));
+}
+static int oso_view_clear_ground(DNM_tdstDynamics *dyn);
 #define DNM_M_bDynamicsIsCollisionReport(d) ((d)->enabled)
 #define DNM_M_p_stDynamicsGetReport(d) ((d)->report)
 #define DNM_M_ulReportGetSurfaceState(r) ((r)->surface)
@@ -216,7 +224,8 @@ static void oso_preview_report(int pass,float x,float y,float z,int restored)
 }
 static int oso_view_predictable(HIE_tdstSuperObject *actor)
 {
-    return !mounted && !sequence && actor==GAM_g_hMainCharacterSO;
+    return !mounted && !sequence && actor==GAM_g_hMainCharacterSO &&
+           (air || oso_view_clear_ground(oso_life_dyn(actor)));
 }
 static void oso_view_refresh(HIE_tdstSuperObject *actor)
 {
@@ -312,6 +321,16 @@ static void check_preview(void)
     oso_view_actors[0]=&actors[1]; oso_preview_begin(2); oso_preview_end();
     assert(refreshes==4);
     oso_view_actors[0]=actor;
+    DNM_tdstReport contact={C_WOT_ulGround|C_WOT_ulWall};
+    dynamics[0]=(DNM_tdstDynamics){1,&contact};
+    oso_preview_begin(1); oso_preview_end();
+    contact.surface=C_WOT_ulGround|C_WOT_ulMobile;
+    oso_preview_begin(2); oso_preview_end();
+    contact.surface=C_WOT_ulGround;
+    slide=1; oso_preview_begin(1); oso_preview_end(); slide=0;
+    crash=1; oso_preview_begin(2); oso_preview_end(); crash=0;
+    assert(refreshes==4 && oso_view_clear_ground(&dynamics[0]));
+    dynamics[0]=(DNM_tdstDynamics){0};
     air=1;
     applied=0;
     for (int pass=1;pass<=2;pass++) {

@@ -68,7 +68,9 @@ if "--check" in sys.argv:
     if health_test:
         (demo/"empty.txt").write_text("990 1012 UP\n1100 1122 UP\n1210 1232 UP\n1320 1342 UP\n")
         env["OSO_APPLY_LOG"]=str(demo/"apply.txt")
-    from runtime import quiet_test_errors
+    from runtime import quiet_test_errors, silent_sandbox
+    silent_sandbox(demo,run.game_dir())
+    env.update(SDL_AUDIO_DRIVER="dummy",SDL_AUDIODRIVER="dummy")
     quiet_test_errors()
     code=regress.launch_on_desktop(exe,str(demo),env,60)
     print("Check exit",code,flush=True)

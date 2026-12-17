@@ -151,7 +151,15 @@ static int oso_recover_hero(int slot,HIE_tdstSuperObject *so,MS_tdxHandleToStand
         !mind->p_stDsgMem || !mind->p_stDsgMem->p_p_stDsgVar ||
         !*mind->p_stDsgMem->p_p_stDsgVar || !mind->p_stDsgMem->p_cDsgMemBuffer) return 0;
     if (!commit) return 1;
+#ifndef OSO_SUPPORT_TEST
+    /* A survivor placement doesn't replay World I1. Keep its existing
+       bank grant on #1, but reset depth, damage and all other DSG as usual. */
+    char *bank=slot==0 ? oso_bank_swim_grant(so) : NULL;
+#endif
     fn_vReinitDesignerVariablesWithFlags(mind,OTI_PlayerDead);
+#ifndef OSO_SUPPORT_TEST
+    if (bank && !*bank) *bank=1;
+#endif
     return fn_ucChangeComportIntell(intel,recovery.actions+1) &&
            fn_ucChangeComportIntell(reflex,recovery.responses+3);
 }
@@ -306,8 +314,10 @@ static void oso_life_sync_roster(void)
         oso_drop_interactions(g_stEngineStructure.g_hMainActor);
     oso_new_deaths &= ~changed;
 #ifdef OSO_DEATH_HEALTH
-    oso_death_sync();
+    /* A hold may begin on the first poll after life zeroed fixed #1.
+       Observe that template before retiring the disconnected death row. */
     oso_survivor_sync(changed);
+    oso_death_sync();
 #endif
     for (i=0;i<4;i++) {
         unsigned b=1u<<i;
@@ -445,11 +455,13 @@ void oso_life_notify(void *actor)
 #ifndef OSO_ENCOUNTER_FIXTURE
 int oso_life_mine_loss(void *actor,void *next,int placement,void *a,void *b,int both_perso)
 {
+    extern int oso_ski_bank_loss(void *,void *,int);
     extern int oso_mine_native_loss(void *,void *,int,void *,void *);
     extern int oso_razor_recovery_native_loss(void *,void *,void *,void *,int);
     extern int oso_departure_native_loss(void *,void *,int,void *,void *);
     if (!oso_life_enabled() || oso_seat()) return 0;
-    if (!oso_departure_native_loss(actor,next,placement,a,b) &&
+    if (!oso_ski_bank_loss(actor,next,placement) &&
+        !oso_departure_native_loss(actor,next,placement,a,b) &&
         !oso_mine_native_loss(actor,next,placement,a,b) &&
         !(placement && oso_razor_recovery_native_loss(actor,next,a,b,both_perso))) return 0;
     oso_life_ride_loss();

@@ -116,6 +116,40 @@ static int oso_earth_owned(OsoEarthTrip *t)
         t->rider.connection==oso_direct_connection(t->rider.seat);
 }
 
+/* #94 clears NoAI, but #48 can still be frozen outside the host camera.
+ * Only the live #22 passenger may supply relevance for its d14 target.
+ * I1 sets bits 7 and 16 before I2..4 poll the native collider. */
+static int oso_earth_wall_due(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st,unsigned live)
+{
+    OsoEarthTrip *t=&oso_earth_trips[0];
+    unsigned seat=t->rider.seat;
+    AI_tdstMind *m;
+    AI_tdstComport *c,*current;
+    tdstEngineObject *obj;
+    if (st->otObjectPersonalType!=47 || st->otObjectFamilyType!=15 || st->otObjectModelType!=25 ||
+        oso_seat() || seat<2 || seat>4 || !(live&(1u<<(seat-1))) ||
+        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Earth_20") ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || oso_world_preview.active ||
+        oso_control_sequence() || st->h_SuperObject!=so || st->ulLastTrame!=GAM_g_ulEngineTrameNumber ||
+        (st->ucMiscFlags&(GAM_C_Active|GAM_C_Activable|GAM_C_DesactivateAtAll|GAM_C_Always|
+                          GAM_C_AlwaysActive|GAM_C_TooFar))!=(GAM_C_Active|GAM_C_Activable) ||
+        fn_ucStandardGameGetPlatFormType(st)!=1 || st->ucTransparencyZoneMin!=70 ||
+        st->ucTransparencyZoneMax!=80 || !(obj=HIE_fn_hGetSuperObjectObject(so)) ||
+        !obj->h_CollSet || obj->h_Dynam || !obj->h_3dData || !(m=oso_fade_mind(obj)) ||
+        m->p_stReflex || !(c=oso_col_table(m->p_stIntelligence,5)) ||
+        m->p_stIntelligence->p_stCurrentSchedule) return 0;
+    current=m->p_stIntelligence->p_stCurrentComport;
+    if (current==c) {
+        if (st->ulCustomBits!=0x1802) return 0;
+    } else if ((current!=c+1 && current!=c+2 && current!=c+3) || st->ulCustomBits!=0x9842) return 0;
+    if (!t->actor || oso_live_support(seat)!=t->actor || !oso_earth_owned(t) ||
+        !(m=oso_fade_mind(HIE_fn_hGetSuperObjectObject(t->actor))) || m->p_stIntelligence!=t->ai ||
+        !(c=oso_col_table(t->ai,9)) || c!=t->table || !oso_ly_link(m,14,60,so) ||
+        m->p_stDsgMem->p_cDsgMemBuffer!=t->vars) return 0;
+    current=t->ai->p_stCurrentComport;
+    return (current==c+1 || current==c+8) && oso_morb_square(so,t->rider.hero)<70.f*70.f;
+}
+
 /* Hold the identity, not the physical support, across I8. A death or
  * reconnect between two AI turns must retire a reservation as well. */
 static void oso_earth_tick(void)

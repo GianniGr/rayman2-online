@@ -17,7 +17,7 @@ typedef struct {
     char *storage;
     uint64_t session;
     unsigned long next_owner;
-    int death;
+    enum { OSO_PLUM_DEPARTED, OSO_PLUM_DIED, OSO_PLUM_RETURNED } edge;
 } OsoPlumLoss;
 static OsoPlumLoss oso_plum_losses[OSO_KEY_COUNT];
 
@@ -215,6 +215,8 @@ static tdstEngineObject *oso_plum_recovery_ball(unsigned index,const OsoPlumKey 
     return obj;
 }
 
+static int oso_plum_recovery_confirmed(const OsoPlumLoss *p);
+
 /* ids: validated atomic host presence, BEFORE oso_host_presence removes
  * any slot. dying: first authoritative life mark BEFORE drop_interactions.
  * A generic forget, expired module, low HP or invalid binding isn't loss. */
@@ -224,10 +226,24 @@ static void oso_plum_recovery_capture(unsigned ready,const unsigned long *ids,vo
     if (!oso_key_host() || (!!ids==!!dying)) return;
     for (i=0;i<OSO_KEY_COUNT;++i) {
         OsoPlumKey *k=oso_plum_keys+i;
+        OsoPlumLoss *p=oso_plum_losses+i;
         unsigned s=k->seat,j=s-1;
         OsoPlumPresence slot;
         tdstEngineObject *obj;
         AI_tdstMind *hero,*m;
+        /* A death already dropped the binding. If this presence update
+         * also removes that guest, confirm the death before life sync
+         * clears its bit. The safe tick must then prove the departure. */
+        if (ids && p->edge==OSO_PLUM_DIED && !s && !k->phase && p->old.world==gp_stDynamicWorld &&
+            k->world==p->old.world && k->ball==p->old.ball &&
+            !_stricmp(g_stEngineStructure.szLevelName,"Plum_10") &&
+            oso_plum_recovery_confirmed(p)) {
+            unsigned old=p->old.seat-1;
+            if (!(ready&(1u<<old)) || ids[old]!=p->old.owner) {
+                p->next_owner=ids[old];
+                p->edge=OSO_PLUM_DEPARTED;
+            }
+        }
         if (s<2 || s>4 || !k->hero || !k->object || !k->owner || !k->lease ||
             (ids ? ((ready&(1u<<j)) && ids[j]==k->owner) : dying!=k->hero) ||
             !oso_plum_presence_read(s,&slot) || k->hero!=slot.actor || k->lease!=slot.lease ||
@@ -241,15 +257,8 @@ static void oso_plum_recovery_capture(unsigned ready,const unsigned long *ids,vo
             !(obj=oso_plum_recovery_ball(i,k)) || (ids && !oso_key_bound(k))) continue;
         m=oso_key_mind(k->ball);
         oso_plum_losses[i]=(OsoPlumLoss){*k,obj,m,m->p_stDsgMem->p_cDsgMemBuffer,
-            slot.session,ids ? ids[j] : k->owner,!!dying};
+            slot.session,ids ? ids[j] : k->owner,dying ? OSO_PLUM_DIED : OSO_PLUM_DEPARTED};
     }
-}
-
-/* External entry from the validated Always.c presence edge. The death
- * callback remains private to GameEng.c; neither path retains the ids. */
-void oso_plum_recovery_presence(unsigned ready,const unsigned long ids[4])
-{
-    oso_plum_recovery_capture(ready,ids,NULL);
 }
 
 static int oso_plum_recovery_confirmed(const OsoPlumLoss *p)
@@ -258,14 +267,50 @@ static int oso_plum_recovery_confirmed(const OsoPlumLoss *p)
     OsoPlumPresence slot;
     if (!oso_plum_presence_read(s,&slot) || p->session!=slot.session ||
         oso_owner_id(j)!=p->next_owner) return 0;
-    if (p->death)
+    if (p->edge==OSO_PLUM_DIED)
         return ((oso_dead_mask()|oso_new_deaths)&bit) && !(oso_fresh_clones()&bit) &&
             oso_actor_generation(s)==p->old.lease && oso_player_actor(s)==p->old.hero;
+    if (p->edge==OSO_PLUM_RETURNED) {
+        /* Only a witnessed empty reservation can reach this branch. A
+         * failed allocation keeps the reservation for the next frame. */
+        if (!(oso_active_roster()&bit) || p->next_owner!=p->old.owner ||
+            (slot.reserved && slot.reserved!=p->old.lease)) return 0;
+        if (!slot.actor) return slot.reserved==p->old.lease &&
+            (!slot.lease || slot.lease==p->old.lease);
+        return slot.lease==p->old.lease && oso_actor_generation(s)==slot.lease;
+    }
     if (p->next_owner==p->old.owner)
         return !(oso_active_roster()&bit) && !slot.actor && slot.reserved==p->old.lease;
     if (slot.reserved || slot.lease==p->old.lease) return 0;
     if (oso_active_roster()&bit) return p->next_owner && oso_actor_generation(s);
     return !slot.actor;
+}
+
+/* Always.c calls before *any* owner, slot or life changes. Water's
+ * canceled binding cannot be captured twice. If a second roster edge
+ * would erase its proof, verify the old edge now and require the new
+ * postcondition at reset. Never transfer a carry to a returning actor. */
+void oso_plum_recovery_presence(unsigned ready,const unsigned long ids[4])
+{
+    unsigned i;
+    if (!ids || !oso_key_host()) return;
+    if (!_stricmp(g_stEngineStructure.szLevelName,"Water_10")) {
+        for (i=0;i<OSO_KEY_COUNT;++i) {
+            OsoPlumLoss *p=oso_plum_losses+i;
+            OsoPlumKey *k=oso_plum_keys+i;
+            unsigned j=p->old.seat-1;
+            int present;
+            if (!p->session || j<1 || j>3 || k->seat || k->phase ||
+                k->world!=gp_stDynamicWorld || k->world!=p->old.world || k->ball!=p->old.ball ||
+                !oso_plum_recovery_confirmed(p)) continue;
+            present=!!(ready&(1u<<j));
+            if (ids[j]==p->old.owner && (p->next_owner!=p->old.owner ||
+                (p->edge==OSO_PLUM_DIED && present))) continue;
+            p->edge=present && ids[j]==p->old.owner ? OSO_PLUM_RETURNED : OSO_PLUM_DEPARTED;
+            p->next_owner=ids[j];
+        }
+    }
+    oso_plum_recovery_capture(ready,ids,NULL);
 }
 
 /* Once per full step after the roster AND P40 cancellation, outside any

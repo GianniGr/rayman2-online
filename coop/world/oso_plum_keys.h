@@ -419,8 +419,12 @@ void *oso_plum_key_ref(void *actor,void *node,void *original)
     root=oso_key_root(m->p_stIntelligence);
     if (t->approach) return rule==3 && root && n==root+3 ? t->approach : original;
     if (t->socket) {
+        /* #73/#35 still sample d9 during the ball's R2 FrozenWait(1).
+         * Keep the same thrower for those two operands until R2 exits. */
         if (rule==2 && root && (n==root+13 || n==root+18) && OSO_KEY_NODE(n+1,6,11,9) &&
-            k->phase==OSO_KEY_HELD && oso_key_bound(k)) return k->object;
+            (k->phase==OSO_KEY_HELD || (k->phase==OSO_KEY_RELEASE &&
+             !_stricmp(g_stEngineStructure.szLevelName,"Plum_10"))) &&
+            oso_key_bound(k)) return k->object;
         return original;
     }
     /* The outer IfNot(d9==8) gates both search macros. Every actual

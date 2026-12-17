@@ -316,7 +316,7 @@ class MovieRelay(unittest.IsolatedAsyncioTestCase):
         for peer in (host, resumed):
             peer.writer.write(b"SKIP 3 3\n")
         await self.expect(lambda: marker.read_bytes() == b"3 3 Learn_10 3 1 2 0 0\n")
-        self.assertEqual(proof.read_bytes(), empty)
+        self.assertEqual(proof.read_bytes(), b"3 3 Learn_10 3 1 2 0 0 1 3 0 0\n")
 
     async def test_disconnect_resume_baseline_and_split_audience_changes(self):
         viewer = await self.join()

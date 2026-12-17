@@ -85,8 +85,12 @@ static unsigned edge_previous;
 static OsoJumpPace jump_pace;
 unsigned long oso_sampled_input(void) { return oso_snapshot_tick() ? sampled_seq : 0; }
 static unsigned long motion_epoch=1;
+static int audience_epoch;
+/* A motion reset alone is not evidence that the audience changed. */
+int oso_ski_audience_epoch(void) { return audience_epoch; }
 static void oso_motion_reset(void)
 {
+    audience_epoch=0;
     memset(remote_trails,0,sizeof remote_trails);
     edge_previous=0;
     receipts=(OsoInputReceipts){0};
@@ -106,7 +110,10 @@ static const char *status = "Disconnected";
 static int started, connecting, seat, paired, first_pair;
 static DWORD since, last_packet, last_world, sent, last_control;
 static DWORD last_good, blocked_at;
-static int awaiting_control, blocked_write;
+static int awaiting_control, blocked_write, device_neutral;
+static int input_bytes;
+static enum { OSO_UNSENT, OSO_PARTIAL, OSO_RETIRED } input_write;
+static DWORD input_captured;
 static unsigned control, roster;
 OsoLobbyStatus oso_lobby_status;
 static const char *lobby_command;
@@ -227,6 +234,8 @@ static OsoCreditFrame credit, upcoming;
 static OsoFlagFrame current_flags, pending_flags;
 static OsoCellFrame current_cells, pending_cells;
 static int dead,seconds,next_dead,next_seconds,restarting;
+enum { OSO_RECHECK_SKI=2 };
+static unsigned long ski_retry_visit, ski_retry_token;
 extern void oso_apply_flags(const char *, const OsoFlagFrame *);
 extern void oso_apply_cells(const char *, const OsoCellFrame *);
 extern void oso_apply_credit(unsigned lums,unsigned cages,int yellow);
@@ -253,6 +262,17 @@ void oso_sync_credit(void)
 int oso_dead(void) { return dead & (int)oso_roster(); }
 int oso_restarted(void) {
     if (!restarting || !paired) return 0;
+#ifdef RAYMAN2_ADVANCED_SETTINGS
+    /* Only a confirmed reservation resume can keep an already running
+     * local Ski_60 shot. A wipe or LEVEL restart always takes the load. */
+    if (restarting==OSO_RECHECK_SKI && !level_change && !roster_pending && level_start &&
+        world_tick==scene_tick && next_scene && next_scene==oso_scene_id() &&
+        audience_epoch && !has_entry && !_stricmp(level_request,"Ski_60")) {
+        extern int oso_ski_view_resume(unsigned long);
+        restarting=0;
+        return !oso_ski_view_resume(level_start);
+    }
+#endif
     restarting=0; return 1;
 }
 int oso_timer(void) { return seconds; }
@@ -544,8 +564,11 @@ static void discard_stale_controls(DWORD now)
 {
     if (!seat || !first_pair || awaiting_control || party_paused ||
         (paired && oso_control_source(world_tick,now,last_world))) return;
+    /* A queued WORLD can restore the link before the next device sample.
+       A neutral heartbeat in between is not a physical Jump release. */
+    input_focus.blocked|=control&16u;
     awaiting_control=1;
-    control=0;
+    control=control_heading=0;
     oso_jump_invalidate(&jump_pace);
     oso_history_reset(&history);
     oso_preview_cancel();
@@ -658,7 +681,9 @@ static void reset_connection(const char *msg)
     status = msg;
     seat = connecting = used = pending = paired = 0;
     last_good=last_world=blocked_at=0;
-    awaiting_control=blocked_write=0;
+    awaiting_control=blocked_write=device_neutral=0;
+    input_bytes=0;
+    input_write=OSO_UNSENT;
     memset(guest_leases,0,sizeof guest_leases);
     roster_seen=0;
     air_requested=air_owner=0;
@@ -701,6 +726,13 @@ static void close_session(const char *msg)
 }
 static void lost_connection(const char *msg)
 {
+    /* Only the direct, live visit is eligible. A new failure, load,
+     * suffixed entry, wipe or missing scene falls back to normal reload. */
+    ski_retry_visit=paired && !retry.slot && !restarting && !level_change &&
+        !has_entry && !_stricmp(level_request,"Ski_60") && world_tick==scene_tick &&
+        next_scene && next_scene==oso_scene_id() && !oso_team_wipe() &&
+        !oso_link_stalled() && !gate_held && !party_paused ? level_start : 0;
+    ski_retry_token=next_scene;
     if (completed_tick) {
         close_session("Campaign complete");
         return;
@@ -717,7 +749,10 @@ static void lost_connection(const char *msg)
 static void drain_leave(void)
 {
     char packet[sizeof tx+6], discard[8192];
-    int total=oso_leave_packet(packet,sizeof packet,tx,pending), offset=0;
+    /* A complete unsent gameplay line need not precede LEAVE. */
+    int skip=input_write==OSO_UNSENT ? input_bytes : 0;
+    if (input_write==OSO_RETIRED) return;
+    int total=oso_leave_packet(packet,sizeof packet,tx+skip,pending-skip), offset=0;
     DWORD start=GetTickCount(), left;
     while (total && (left=oso_leave_remaining(start,GetTickCount()))!=0) {
         fd_set rd,wr;
@@ -727,6 +762,7 @@ static void drain_leave(void)
         if (offset<total) FD_SET(sock,&wr);
         if (select(0,&rd,offset<total ? &wr : NULL,NULL,&tv)<=0) break;
         if (offset<total && FD_ISSET(sock,&wr)) {
+            if (input_write==OSO_PARTIAL && offset<input_bytes && GetTickCount()-input_captured>150u) break;
             int n=send(sock,packet+offset,total-offset,0);
             if (n>0) offset+=n;
             else if (!n || WSAGetLastError()!=WSAEWOULDBLOCK) break;
@@ -909,17 +945,150 @@ static int limit_delayed_walk(OsoPreview *p, const OsoInputHistory *h,
     return 1;
 }
 
+/* A heartbeat captures input AFTER its native step. Replay only whole
+   intervals of still-pending writes inside this uninterrupted path. Give
+   each command one measured step, not extra influence for socket delay. */
+static int replay_delayed_walk(OsoPreview *p, const OsoInputHistory *h,
+                               const OsoInputTrace *t, unsigned anim, unsigned heading,
+                               float hx, float hy)
+{
+    unsigned clip=anim>>16;
+    if (p->airborne || !p->continuous || p->braking || !(anim&65535u) ||
+        (clip>3 && clip!=12 && clip!=159) || !heading || heading>65536u ||
+        t->step!=p->step || p->step-p->ack.step!=OSO_PREVIEW_STEPS ||
+        p->x*hx+p->y*hy>0 ||
+        h->count<2 || h->inputs[0].mask!=p->mask || !oso_preview_pending(p,h,t,p->mask))
+        return 0;
+    const OsoLocalDelta *last=&p->deltas[p->count-1];
+    float speed2=last->x*last->x+last->y*last->y;
+    float x=0,y=0;
+    unsigned long first=p->deltas[0].step;
+    if (speed2<=0.000004f || first+p->count-1!=p->step || first<=p->ack.step) return 0;
+    for (unsigned i=0;i<h->count;++i) {
+        unsigned axis=h->inputs[i].heading;
+        /* One-based, wrapping 16-bit turns. Reject a missing camera or a
+           swing over 30 degrees even when inertia hides it in the deltas. */
+        if (!axis || axis>65536u || ((axis-heading+5461u)&65535u)>10922u) return 0;
+        unsigned long start=h->inputs[i].step;
+        unsigned long end=i+1<h->count ? h->inputs[i+1].step : p->step;
+        if (start<first) continue; /* receipt or a path reset cut this command */
+        if (start>=end) return 0;
+        float u=0,v=0;
+        for (unsigned long j=start;j<end;++j) {
+            const OsoLocalDelta *d=&p->deltas[j+1-first];
+            float along=d->x*last->x+d->y*last->y;
+            float length=d->x*d->x+d->y*d->y;
+            /* Equal keys are not equal travel after a camera turn or contact. */
+            if (d->step!=j+1 || length<=0.000004f || along<=0 ||
+                along*along<0.75f*speed2*length) return 0;
+            u+=d->x;
+            v+=d->y;
+        }
+        /* Each newer command halves the older contribution. */
+        x=x*0.5f+u/(end-start);
+        y=y*0.5f+v/(end-start);
+    }
+    /* Blend the replay with the world-space correction only if shorter. */
+    float dot=x*p->x+y*p->y, old=p->x*p->x+p->y*p->y, sum=x*x+y*y;
+    if (!(dot>0 && dot*dot>=0.75f*sum*old && sum<old)) return 0;
+    p->x=(p->x+x)*0.5f;
+    p->y=(p->y+y)*0.5f;
+    oso_preview_limit(&p->x,&p->y);
+    return 1;
+}
+
+/* A burst can overtake the last visible point plus this native step.
+   The ordinary carry then drops out, leaving half the entire pending
+   path on top of the burst. Spend the host's forward progress first,
+   even when the path bends. Never extend an accepted lead. */
+static int pace_walk(OsoPreview *p, unsigned anim, unsigned long previous_tick,
+                     float px, float py, float hx, float hy)
+{
+    unsigned clip=anim>>16;
+    if (!previous_tick || p->tick-previous_tick>4 || p->airborne || p->braking || p->count<2 ||
+        !(anim&65535u) || (clip>3 && clip!=12 && clip!=159) || !p->ack.mask ||
+        !oso_walk_mask(p->ack.mask|p->mask) || px*px+py*py<=0.000001f) return 0;
+    const OsoLocalDelta *d=&p->deltas[p->count-1];
+    float x=p->x,y=p->y;
+    float speed2=d->x*d->x+d->y*d->y;
+    if (speed2<=0.000016f || d->x*x+d->y*y<=0 || px*x+py*y<=0) return 0;
+    /* With no new WORLD, only pace a continuous confirmed run. Spend
+       half a native step so a short gap doesn't saturate the lead. */
+    int repeated=previous_tick==p->tick;
+    if (repeated ? (clip!=2 || !p->continuous) : hx*x+hy*y<=0) return 0;
+    float length=sqrtf(x*x+y*y);
+    float prior=((px-hx)*x+(py-hy)*y)/length;
+    float cap=prior+(repeated ? 0.5f : 1.0f)*(d->x*x+d->y*y)/length;
+    /* Preserve half a step of response. Reserve half a step of a
+       three-step heartbeat for catch-up; ease continuous corrections. */
+    float speed=sqrtf(speed2);
+    if (cap<0.5f*speed) cap=0.5f*speed;
+    if (cap>2.5f*speed) cap=2.5f*speed;
+    if (cap<prior) cap=prior;
+    if (length<=cap+0.001f) return 0;
+    if (p->continuous) cap+=(length-cap)*0.25f;
+    float u=x/length,v=y/length;
+    x=u*cap;
+    y=v*cap;
+    /* A radial correction alone can erase steering across the old path.
+       Keep half the lateral part of the world-space carry if it turns
+       toward the native step, within the release cone and original lead. */
+    float side=((py+d->y-hy)*u-(px+d->x-hx)*v)*0.5f;
+    float across=(d->y*u-d->x*v)*0.5f;
+    if (side*across>0) {
+        float bound=fminf(0.5f*cap,length-cap);
+        side=copysignf(fminf(bound,fminf(fabsf(side),fabsf(across))),side);
+        x-=v*side;
+        y+=u*side;
+    }
+    /* A bend can make the displayed and native directions differ.
+       Keep enough lead to avoid stepping backwards along native travel. */
+    float along=x*d->x+y*d->y, needed=(px-hx)*d->x+(py-hy)*d->y;
+    if (along<=0.000001f) return 0;
+    if (needed>along) {
+        x*=needed/along;
+        y*=needed/along;
+    }
+    if (x*x+y*y>=(length-0.0005f)*(length-0.0005f)) return 0;
+    oso_preview_limit(&x,&y);
+    if (x*d->x+y*d->y<needed-0.000001f) return 0;
+    p->x=x;
+    p->y=y;
+    return 1;
+}
+
+/* A rising burst can cover more than either measured step. Adding a
+   fresh half-step on top makes its removal visible as a dip on the next
+   poll. Debit the excess at the same half weight as the ordinary lead.
+   Keep at least a quarter of that lead and never cross visibility. */
+static int pace_ascent(OsoPreview *p, float base_z, float native_z)
+{
+    if (!p->airborne || p->rise<=0 || p->z<=0.008f) return 0;
+    float host=p->host[2]-base_z;
+    float excess=host-fmaxf(p->rise,native_z-base_z);
+    if (excess<=0.002f) return 0;
+    p->z=fmaxf(p->z*0.25f,p->z-excess*0.5f);
+    return 1;
+}
+
 void oso_preview_local(const void *actor, uint64_t generation, const float before[3])
 {
+    unsigned long previous_tick=preview_tick;
     preview_tick=0;
     if (!oso_preview_ready()) { oso_preview_cancel(); return; }
     /* Retain the measured path but skip speculative carry during a delayed start. */
     if (oso_preview_waiting(&preview,&history,&prediction,control,motion.anim[seat-1],before))
         preview.x=preview.y=0;
     float px=preview.x,py=preview.y;
+    float base_z=preview.base[2];
     float hx=preview.host[0]-preview.base[0],hy=preview.host[1]-preview.base[1];
     if (!oso_preview_step(&preview,actor,generation,prediction.step,control,before)) return;
+    int ascent=pace_ascent(&preview,base_z,before[2]);
     int limited=limit_delayed_walk(&preview,&history,&prediction,px,py,hx,hy);
+    int replayed=replay_delayed_walk(&preview,&history,&prediction,motion.anim[seat-1],
+                                     control_heading,hx,hy);
+    int paced=!prediction.remaining &&
+              pace_walk(&preview,motion.anim[seat-1],previous_tick,px,py,hx,hy);
     preview_tick=world_tick;
     if (preview_log && preview.braking) {
         fprintf(preview_log,"BRAKE %lu %lu %lu %d %lu %lu %.9g %.9g\n",
@@ -934,6 +1103,9 @@ void oso_preview_local(const void *actor, uint64_t generation, const float befor
                 motion_epoch,world_tick,prediction.step,seat,sampled_seq,preview.ack.step,
                 control,preview.count,preview.deltas[0].step,preview.x,preview.y,preview.continuous);
         if (limited) fputs(" LIMIT",preview_log);
+        if (replayed) fputs(" REPLAY",preview_log);
+        if (paced) fputs(" PACE",preview_log);
+        if (ascent) fputs(" ASCENT",preview_log);
         if (preview.airborne) fprintf(preview_log," %.9g %.9g",preview.z,
                                      preview.drop>0 ? -preview.drop : preview.rise);
         fputc('\n',preview_log);
@@ -1214,7 +1386,13 @@ static int read_line(char *s)
         oso_retry_confirm(&retry,(unsigned)seat);
         roster_seen=1;
         for (i=0;i<4;i++) if (!(mask & (1u<<i))) names[i][0]=0;
-        if (mask != roster) { oso_motion_reset(); clear_movies(); vote_tick=vote_token=poll_token=0; }
+        if (mask != roster) {
+            oso_motion_reset();
+            audience_epoch=paired && !retry.slot && !restarting && !level_change &&
+                level_start && !_stricmp(level,"Ski_60") && oso_scene_active();
+            clear_movies();
+            vote_tick=vote_token=poll_token=0;
+        }
         /* A survivor can drop before the host's next gated LIFE record. */
         if (mask!=roster) hud_air=next_air=(OsoHudAir){0};
         if (roster & ~mask) roster_pending=1;
@@ -1443,8 +1621,13 @@ static int read_line(char *s)
                 if (retry.slot) {
                     /* The host may have changed levels or reset the map
                      * while offline. Re-enter through the guarded load. */
+                    audience_epoch=retry.confirmed && !level_change && !restarting &&
+                        GetTickCount()-retry.started<=500u && ski_retry_visit &&
+                        ski_retry_visit==level_start && !has_entry && !_stricmp(level_request,"Ski_60") &&
+                        scene_tick==n && next_scene==ski_retry_token;
+                    restarting=audience_epoch ? OSO_RECHECK_SKI : 1;
+                    ski_retry_visit=0;
                     retry=(OsoRetry){0};
-                    restarting=1;
                     level_change=0;
                 }
             }
@@ -1461,6 +1644,8 @@ static int read_line(char *s)
                 !level_change && !restarting && !gate_held && !(dead & (1u<<(seat-1))) &&
                 !oso_scene_active() && !oso_local_menu_open() && !input_focus.background &&
                 next_sample.tick==n && prediction.epoch==motion_epoch) {
+                /* Unmeasured safety heartbeats cannot generate receipts. */
+                if (!prediction.tick && !receipts.resume_after) receipts.progress_at=last_world;
                 oso_track_receipts(&receipts,last_world,sampled_seq,prediction.latest,seq);
                 if (receipts.resume_after && !awaiting_control) {
                     input_focus.blocked|=control&16u;
@@ -1603,6 +1788,23 @@ void oso_poll(void)
     if (guest_timeout(now) || !seat || waiting_token) return;
     discard_stale_controls(now);
     refresh_input_focus();
+    if (input_write==OSO_RETIRED) return;
+    if (input_bytes && (now-input_captured>150u || awaiting_control || !jump_pace.source ||
+                        input_focus.background || party_paused || gate_held)) {
+        /* A blocked send can outlive the device sample before the socket
+           timeout. Never splice a replacement into a partial TCP line. */
+        if (input_write==OSO_PARTIAL) {
+            /* Keep receiving until the existing 350 ms blocked-write
+               deadline. A later fresh poll cannot revive this prefix. */
+            input_write=OSO_RETIRED;
+            return;
+        }
+        pending-=input_bytes;
+        memmove(tx,tx+input_bytes,pending);
+        input_bytes=0;
+        prediction.remaining=0;
+        sent=now-50u;
+    }
     if (!pending) {
         now=GetTickCount();
         /* One batch fits in tx, including the menu row. A slow frame rate must not let a
@@ -1610,23 +1812,37 @@ void oso_poll(void)
         int menu=paired && oso_local_menu_open();
         int valid=paired && !awaiting_control && !input_focus.background && !party_paused && !oso_scene_active() &&
                   !(dead & (1u<<(seat-1))) && now-last_control<=150u;
-        if (timed_input && (!oso_control_source(world_tick,now,last_world) ||
-                            !oso_jump_fresh(&jump_pace,world_tick,now-last_control) ||
-                            gate_held || retry.slot || level_change || restarting)) valid=0;
+        int fresh=oso_control_source(world_tick,now,last_world) &&
+                  oso_jump_fresh(&jump_pace,world_tick,now-last_control);
+        if (timed_input && (!fresh || gate_held || retry.slot || level_change || restarting)) valid=0;
+        if (timed_input && !fresh) input_focus.blocked|=control&16u;
         if (!valid || menu) oso_jump_invalidate(&jump_pace);
         if (menu) { oso_history_reset(&history); oso_preview_cancel(); }
         unsigned value=menu ? 32768u : valid ? control : 0u;
         if (oso_input_due(&jump_pace,now,sent,value,timed_input && valid && !menu)) {
+            unsigned long source=timed_input ? oso_snapshot_tick() : 0;
+            /* A fail-safe zero must release the mailbox, not impersonate a
+               sampled neutral that arms a vehicle. The one-way link probe
+               needs a receipt; a pilot must actually release to supply it. */
+            int probe=receipts.resume_after && fresh && !input_focus.background &&
+                      (current_vehicle.pilot!=(unsigned)seat || device_neutral);
+            if (!value && (!valid || !device_neutral) && !probe) source=0;
             sent=now;
-            if (timed_input && heading_supported && valid && !menu && control_heading)
-                pending=snprintf(tx,sizeof tx,"INPUTT %lu %u %lu %u\n",++seq,value,oso_snapshot_tick(),control_heading);
+            if (source && heading_supported && valid && !menu && control_heading)
+                pending=snprintf(tx,sizeof tx,"INPUTT %lu %u %lu %u\n",++seq,value,source,control_heading);
             else if (timed_input)
-                pending=snprintf(tx,sizeof tx,"INPUTT %lu %u %lu\n",++seq,value,oso_snapshot_tick());
+                pending=snprintf(tx,sizeof tx,"INPUTT %lu %u %lu\n",++seq,value,source);
             else
                 pending=snprintf(tx,sizeof tx,value>63u ? "INPUTX %lu %u\n" : "INPUT %lu %u\n",++seq,value);
-            if (track_inputs)
-                oso_trace_queue(&prediction,(unsigned)pending,seq,value,
-                                timed_input ? oso_snapshot_tick() : 0,motion_epoch,jump_pace.source);
+            if (source && !menu) {
+                input_bytes=pending;
+                input_captured=last_control;
+            }
+            if (track_inputs) {
+                oso_trace_queue(&prediction,(unsigned)pending,seq,value,source,motion_epoch,jump_pace.source);
+                if (source && heading_supported && valid && !menu)
+                    prediction.heading=control_heading;
+            }
         }
         queue_jano(now,menu);
         if (lobby_command) {
@@ -1655,6 +1871,8 @@ void oso_poll(void)
         count=send(sock,tx,pending,0);
         if (count<0 && WSAGetLastError()==WSAEWOULDBLOCK) return;
         if (count<=0) { lost_connection("Send failed"); return; }
+        input_bytes=count<input_bytes ? input_bytes-count : 0;
+        input_write=input_bytes ? OSO_PARTIAL : OSO_UNSENT;
         if (track_inputs && oso_trace_written(&prediction,(unsigned)count)) {
             oso_history_written(&history,&prediction);
             if (prediction_log) {
@@ -1673,6 +1891,8 @@ void oso_send(unsigned mask, int acquired)
     /* Called once after a local playing step. Network and draw-only polls
        do not advance this counter, including coalesced host snapshots. */
     refresh_input_focus();
+    if (!acquired) input_focus.blocked|=control&16u;
+    device_neutral=acquired && !input_focus.background && !mask;
     last_control=GetTickCount();
     if (!acquired || party_paused || gate_held || input_focus.background ||
         oso_local_menu_open() || !paired || !oso_scene_active()) {

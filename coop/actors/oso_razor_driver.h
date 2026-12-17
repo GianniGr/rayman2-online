@@ -45,6 +45,7 @@ typedef struct {
     uint64_t session,revision,ticket,lease[4];
     unsigned long frame,owner[4],connection[4],seq[4];
     unsigned keys[4],vacant,pilot,passengers,committed,armed,authorized,reset_pad;
+    unsigned primary_timed;
 } OsoRazorDriver;
 static OsoRazorDriver oso_rd;
 
@@ -159,6 +160,21 @@ void oso_razor_driver_prepare(OsoSeats *n,OsoSeatFrame *f,unsigned ready,
             s->lease[i]=oso_actor_generation(i+1);
             s->actor[i]=oso_player_actor(i+1);
         }
+#ifdef OSO_RAZOR_RECOVERY_H
+        /* Installation can fall inside P1's reservation. Its player API
+         * then returns NULL/0, but the committed local slot still exists.
+         * Seed only a vacant identity; normal election requires a newer
+         * socket, the live actor and the same lease, then fresh neutral. */
+        const OsoRazorReserve *r=oso_rr.saved;
+        if ((r->vacant || !(oso_active_roster()&1u)) && r->generation &&
+            r->owner==s->owner[0] && r->lease==n->localLease &&
+            n->slot[0].lease==r->lease && n->slot[0].actor==n->hero) {
+            s->actor[0]=n->hero;
+            s->lease[0]=r->lease;
+            s->connection[0]=r->generation;
+            s->vacant|=1u;
+        }
+#endif
     }
     if (!s->committed || s->frame+1!=now || s->ticket!=n->tick) oso_rd_disarm();
     s->committed=s->authorized=0;
@@ -213,12 +229,18 @@ void oso_razor_driver_applied(const OsoSeatFrame *f,const OsoInputAge *primary,
     if (!oso_razor_pilot() || f->lease[i]!=s->lease[i] ||
         !(f->ready&f->occupied&~f->dead&(1u<<i))) goto invalid;
     a=i ? (applied ? applied+i : NULL) : primary;
-    /* Only the original P1 keyboard can have a two-field record. */
+    /* A rejected TIMED command is published as "seq 0", indistinguishable
+     * from keyboard neutral. Once P1 has supplied a measured sample on this
+     * mount, losing its tag must disarm, never release or rearm the pad. */
     if (!a || !a->seen || !a->valid || !a->seq || a->age>=15 || a->raw>OSO_BUTTONS ||
-        ((i || a->generation || s->connection[i]!=s->owner[i]) &&
+        ((i || s->primary_timed || a->generation || s->connection[i]!=s->owner[i]) &&
          (!a->sampled || a->generation!=s->connection[i])) ||
         a->seq<s->seq[i] || (a->seq==s->seq[i] && a->raw!=s->keys[i]) ||
         (i && (a->raw!=f->keys[i] || a->raw!=s->seats->slot[i].current))) goto invalid;
+    if (!i && a->generation && !s->primary_timed) {
+        s->primary_timed=1;
+        oso_rd_disarm(); /* A legacy neutral cannot arm the measured stream. */
+    }
     if (!s->armed && a->seq==s->seq[i]) return;
     s->seq[i]=a->seq;
     s->keys[i]=a->raw;

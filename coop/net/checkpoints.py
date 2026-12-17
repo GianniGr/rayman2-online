@@ -391,7 +391,7 @@ def require_cage_flags(level, ledger, state, *, departure=False):
         weighted = weighted_items(ledger)
         owned = registered_awards(state, gl.WORLD_KEYS)
         gl.require_transfer(level, ledger, weighted, owned, departure=departure)
-        fl.require_owned(level, weighted, owned)
+        fl.require_owned(level, weighted, owned, counter=ledger[-6:-4], historical=not departure)
 
 
 def retains_generation(prior, row, state, entry, level):
@@ -485,7 +485,7 @@ def validate(record, state, level, boundary):
         return False
     if owned is not None and weighted:
         try:
-            fl.require_owned(level, weighted_items(state), owned)
+            fl.require_owned(level, weighted_items(state), owned, counter=awards[-2:])
         except ValueError:
             return False
     required = cage_receipts(level, state)
@@ -715,7 +715,7 @@ class Checkpoints:
         env["OSO_HEALTH_ENTRY"] = f"{tick}:{committed[-4:][::-1].hex()}"
 
     def change_map(self, level, transition=None, *, fallback=None, require_world=False,
-                   health_epoch=None):
+                   health_epoch=None, last_yellow=None):
         outgoing = None
         staged = None
         if transition is not None:
@@ -762,11 +762,18 @@ class Checkpoints:
             except ValueError:
                 if self.campaign:
                     raise
+            awards = weighted_items(staged[1] if staged else None)
+            # A pickup after the checkpoint can already be visible to guests.
+            # Only the final paired host tick supplies a floor: scripts may
+            # grant more before departure, and a wipe can roll back older ticks.
+            if (last_yellow and last_yellow[0] == transition
+                    and sum(weight for _, weight in awards) < last_yellow[1]):
+                raise ValueError("Departure would lose published yellow awards")
             if self.campaign:
                 if not staged and self._ledger(self.level):
                     raise ValueError("Departure would lose committed collectibles")
                 required = weighted_items(state) | weighted_items(prior[2] if prior else None)
-                if not required <= weighted_items(staged[1] if staged else None):
+                if not required <= awards:
                     raise ValueError("Departure would lose checkpoint yellow awards")
             # Validate the outgoing transfer before discarding scratch data.
             if staged:

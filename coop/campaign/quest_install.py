@@ -2,6 +2,25 @@
 from pathlib import Path
 
 
+def travel(sub):
+    """After Clark targeting. Keep the native F17 fallback for the movie observers."""
+    fn = "AI/Function.c"
+    decl = "extern int oso_clark_movie_waypoint(void *,void *,void *,void *,float *);"
+    sub(fn, decl, decl + """
+extern int oso_jano_travel_wp(void *,void *,void *,void *,float *);
+extern void *oso_jano_travel_xy(void *,void *,void *,void *);""")
+    wp = "                    p_stValue->uParam.p_stEngObjValue,p_stTree,&xReal))"
+    sub(fn, wp, wp[:-1] + """ &&
+                !oso_jano_travel_wp(p_SuperObjPerso,hNewSuperObjPerso,
+                    p_stValue->uParam.p_stEngObjValue,p_stTree,&xReal))""")
+    xy = "            xReal = fn_xExtendedDistanceBetweenPerso(hNewSuperObjPerso, p_SuperObjTarget, ucFlags);"
+    sub(fn, xy, """            if (eFuncId==eFunc_DistanceXYToPerso)
+                p_SuperObjTarget=oso_jano_travel_xy(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,p_stTree);
+""" + xy)
+    director = '#include "../oso_director.h"'
+    sub("GAM/GameEng.c", director, director + '\n#include "../oso_jano_travel.h"')
+
+
 def install(root):
     src = root / "Rayman2.exe/src"
     edits = {}
@@ -130,7 +149,8 @@ extern int oso_keep_bast_guide(void *);''')
             oso_jano_request(p_SuperObjPerso,p_stTree,stValue.uParam.szString);
         }
 ''' + anchor)
-    for name in ("oso_clark_movie.h", "oso_jano_choice.h"):
+    travel(sub)
+    for name in ("oso_clark_movie.h", "oso_jano_choice.h", "oso_jano_travel.h"):
         edits[src / name] = Path(__file__).with_name(name).read_bytes()
     for path, data in edits.items():
         path.write_bytes(data)

@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../actors/oso_seats.h"
+#include "../actors/oso_actor_io.h"
 
 #define OSO_DIRECTOR_TEST
 #define OSO_HUB_DELEGATE_FIXTURE
@@ -72,10 +72,28 @@ static void *oso_player_actor(int seat)
 static uint64_t oso_actor_generation(int seat) { return native.slot[seat-1].lease; }
 static unsigned oso_actor_keys(int seat) { return native.slot[seat-1].current; }
 static unsigned oso_bound_key(void *p) { return *(unsigned *)p; }
-int oso_actor_key_state(int seat,unsigned key)
-{
-    return (missing & oso_seat_bit(seat)) ? 0 : oso_seat_key(&native,seat,key);
-}
+/* Exercise the same applied-sample and socket checks as Always.c. */
+typedef int OSO_Pad;
+static OsoInputAge samples[4];
+static const OsoInputAge *oso_axis_sample(unsigned seat) { return samples+seat-1; }
+static void oso_reset_pad(OSO_Pad *pad) { *pad=0; }
+static FILE *oso_actor_file(const char *name,const char *mode) { (void)name; (void)mode; return NULL; }
+static int oso_shell_active(void) { return 0; }
+static void oso_shell_connection(unsigned i,unsigned long o,unsigned long g)
+{ (void)i; (void)o; (void)g; assert(0); }
+#ifndef _WIN32
+#define _stricmp strcmp
+#endif
+#define OSO_SHELL_RIDE_H
+#define oso_connected roster
+#define oso_owners owners
+#define oso_native native
+#define oso_applied samples
+#include "../actors/oso_driver_pad.h"
+#undef oso_applied
+#undef oso_native
+#undef oso_owners
+#undef oso_connected
 int oso_world_cell_value(unsigned index,unsigned *value)
 {
     assert(index==30); /* 961: marker 14 */
@@ -135,6 +153,7 @@ static void start(unsigned active)
         /* Deliberately allocate in reverse order. */
         players[i]=(HIE_tdstSuperObject){&pos,{i ? 65539L-i : 34,9,14,0,0,i ? 126 : 110}};
         owners[i]=(active & (1u<<i)) ? i+1 : 0;
+        oso_socket_generation[i]=i+1;
     }
 }
 static void step(unsigned p2,unsigned p3,unsigned p4)
@@ -144,6 +163,10 @@ static void step(unsigned p2,unsigned p3,unsigned p4)
     frame.keys[2]=p3;
     frame.keys[3]=p4;
     assert(oso_seats_apply(&native,&frame)==1);
+    for (unsigned i=0;i<4;i++) {
+        samples[i]=(OsoInputAge){.seq=(unsigned long)frame.tick,.generation=oso_socket_generation[i],
+            .age=(missing&(1u<<i)) ? 15 : 0,.seen=1,.sampled=1,.valid=1,.raw=frame.keys[i]};
+    }
     ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
     oso_hub_delegate_tick();
 }
@@ -256,6 +279,170 @@ static void stale(void)
         assert(!oso_hub_delegate_request());
     }
 }
+static void edge(HIE_tdstSuperObject *actor,int from,int to)
+{
+    AI_tdstComport states[6]={{0}};
+    AI_tdstScriptAI table={states,6}, *ptr=&table;
+    AI_tdstIntelligence ai={&ptr,states+to-1};
+    oso_director_change(actor,0,&ai,states+from-1);
+}
+static void input(unsigned seat,unsigned key)
+{
+    frame.keys[0]=seat==1 ? key : 0;
+    step(seat==2 ? key : 0,seat==3 ? key : 0,seat==4 ? key : 0);
+}
+/* hub-resume-5dik2q6y: #34 Jump and 2->4, #14 2->3, #34 4->5.
+ * After that #34 dies. Only #14 retries ChangeMap; never call the button
+ * hook again to simulate a controller that no longer exists. */
+static void enter(unsigned active,unsigned driver,int early_drop)
+{
+    start(active);
+    unlocked=1;
+    input(driver,0);
+    input(driver,16);
+    assert(oso_hub_button(&control,&jump,driver==1));
+    edge(&control,2,4);
+    if (early_drop) {
+        roster&=~oso_seat_bit(driver);
+        input(driver,0);
+    }
+    edge(&marker,2,3);
+    edge(&control,4,5);
+}
+static void retry_entry(void)
+{
+    /* Two, three and four players, including holes and a lone successor. */
+    const unsigned cases[][3]={{9,1,4},{13,1,3},{15,1,2},{10,2,4},{14,2,3},{12,3,4}};
+    for (unsigned i=0;i<sizeof cases/sizeof *cases;++i) {
+        unsigned driver=cases[i][1],next=cases[i][2];
+        enter(cases[i][0],driver,i%2);
+        roster&=~oso_seat_bit(driver);
+        owners[driver-1]=0;
+        input(next,16);
+        assert(oso_hub_map_request(&marker) && !oso_allow_map_request(&marker));
+        input(next,16);
+        assert(!oso_allow_map_request(&marker)); /* held across handoff */
+        missing=oso_seat_bit(next);
+        input(next,0);
+        missing=0;
+        input(next,16);
+        assert(!oso_allow_map_request(&marker)); /* expiry is not a release */
+        input(next,0);
+        input(next,32);
+        assert(!oso_allow_map_request(&marker)); /* Murfy is not Jump */
+        input(next,0);
+        input(next,16);
+        for (int k=0;k<24;k++) input(next,0);
+        assert(oso_allow_map_request(&marker)); /* short pulse between retries */
+        g_stEngineStructure.eEngineMode=E_EM_ModeChangeLevel;
+        assert(!oso_allow_map_request(&marker));
+        g_stEngineStructure.eEngineMode=E_EM_ModePlaying;
+    }
+}
+static void returns(void)
+{
+    enter(9,1,0);
+    roster=8; /* P1 reservation blocks P4 input, even on a retry. */
+    input(4,0);
+    assert(!oso_allow_map_request(&marker));
+    input(4,0);
+    input(4,16);
+    assert(!oso_allow_map_request(&marker));
+    roster=9;
+    oso_socket_generation[0]=5;
+    input(1,16);
+    assert(!oso_allow_map_request(&marker));
+    input(1,0);
+    input(1,16);
+    assert(oso_allow_map_request(&marker));
+
+    /* A quick RESUME may keep both the lease and the active mask. */
+    enter(10,2,0);
+    oso_socket_generation[1]=5;
+    ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+    oso_hub_delegate_tick(); /* still reading the previous socket's sample */
+    assert(!oso_allow_map_request(&marker));
+    input(2,16);
+    assert(!oso_allow_map_request(&marker));
+    input(2,0);
+    input(2,16);
+    oso_socket_generation[1]=6;
+    input(2,16);
+    assert(!oso_allow_map_request(&marker)); /* lost confirmation between retries */
+    input(2,0);
+    input(2,16);
+    owners[1]=oso_socket_generation[1]=7;
+    frame.lease[1]+=UINT64_C(1)<<32;
+    input(2,16);
+    assert(!oso_allow_map_request(&marker)); /* recycled clone address */
+    input(2,0);
+    input(2,16);
+    roster=2;
+    assert(!oso_allow_map_request(&marker)); /* nobody from the marker edge */
+    roster=10;
+    assert(oso_allow_map_request(&marker)); /* original P4 still represents the party */
+
+    /* A transient loss of the mailbox is not a change of owner. */
+    enter(5,1,0);
+    missing=1;
+    input(1,0);
+    assert(!oso_allow_map_request(&marker));
+    missing=0;
+    input(1,0);
+    assert(oso_allow_map_request(&marker));
+}
+static void wrong_entry(void)
+{
+    HIE_tdstSuperObject other=marker;
+    other.data.otObjectPersonalType=14; /* marker 15, key 964 */
+    for (int bad=0;bad<6;bad++) {
+        start(10);
+        unlocked=9;
+        input(2,0);
+        input(2,16);
+        assert(oso_hub_button(&control,&jump,0));
+        if (bad==0) input(2,0); /* old poll */
+        if (bad==1) edge(&marker,2,3);
+        edge(&control,2,4);
+        if (bad!=1) edge(&marker,2,3);
+        edge(&other,2,3);
+        if (bad!=2) edge(&control,4,5);
+        roster=8;
+        input(4,0);
+        assert(!oso_allow_map_request(&marker));
+        input(4,0);
+        input(4,16);
+        assert(!oso_allow_map_request(&other)); /* concurrent Pastille */
+        if (bad==3) unlocked=8;
+        if (bad==4) {
+            edge(&marker,3,2);
+            edge(&marker,2,3);
+        }
+        if (bad==5) dead=8;
+        assert(!oso_allow_map_request(&marker));
+    }
+}
+static void cursor_return(void)
+{
+    start(12);
+    input(3,0);
+    input(3,1);
+    assert(oso_hub_cursor_seat(players)==3);
+    oso_socket_generation[2]=5;
+    input(3,33);
+    assert(!oso_hub_cursor_seat(players) && !oso_hub_button(&murfy,&space,0));
+    input(3,0);
+    input(3,32);
+    assert(oso_hub_cursor_seat(players)==3 && oso_hub_button(&murfy,&space,0));
+    roster=8;
+    input(4,1);
+    assert(!oso_hub_cursor_seat(players));
+    input(4,0);
+    roster=12;
+    oso_socket_generation[2]=6;
+    input(4,1);
+    assert(oso_hub_cursor_seat(players)==4); /* returning P3 cannot preempt */
+}
 static void exclusions(void)
 {
     for (int bad=0;bad<10;++bad) {
@@ -307,10 +494,15 @@ static void exclusions(void)
 }
 int main(void)
 {
+    (void)oso_borrowed_pad;
     authority();
     conditions();
     stale();
+    retry_entry();
+    returns();
+    wrong_entry();
+    cursor_return();
     exclusions();
-    puts("Hub delegate: lease, handoff, IPT edges and stale requests passed");
+    puts("Hub delegate: lease, handoff, IPT edges, stale requests and native retries passed");
     return 0;
 }

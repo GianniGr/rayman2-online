@@ -5,6 +5,7 @@
 typedef struct {
     HIE_tdstSuperObject *actor, *target;
     unsigned reads, pirate, spatial_only, main_reads, guardian_vector, guardian_pair, clark_step, whale;
+    unsigned rhop_bomb;
 } OsoEnemyScope;
 static OsoEnemyScope oso_enemy;
 
@@ -54,6 +55,8 @@ void *oso_whale_origin(void *actor,void *origin)
  * variables, hit attribution, collisions and all other script operations. */
 HIE_tdstSuperObject *oso_aim_at(HIE_tdstSuperObject *actor, HIE_tdstSuperObject *query)
 {
+    if (oso_enemy.rhop_bomb && actor==oso_enemy.actor && query &&
+        query==g_stEngineStructure.g_hMainActor) return oso_enemy.target;
     if (oso_enemy.whale) return oso_whale_origin(actor,query);
 #if defined(OSO_COMBAT_TARGETING) && defined(RAYMAN2_REGRESS)
     if (actor && actor==oso_enemy.actor && oso_enemy.spatial_only &&
@@ -233,7 +236,7 @@ static int oso_guardian_recipient(HIE_tdstSuperObject *so)
 #endif
 
 static double oso_enemy_dist(HIE_tdstSuperObject *so, HIE_tdstSuperObject *hero, unsigned bit,
-                             int guardian_capture)
+                             int guardian_capture, int wake)
 {
     MS_tdxHandleToStandardGame s = oso_std(so);
     MTH3D_tdstVector delta;
@@ -250,7 +253,7 @@ static double oso_enemy_dist(HIE_tdstSuperObject *so, HIE_tdstSuperObject *hero,
     if (!(d >= 0.0 && d <= 1.0e14)) return -1.0;
     /* Native culling follows the main actor. Any nearby live clone can
      * wake the enemy, using the same native norm and limit. */
-    if (hero != g_stEngineStructure.g_hMainActor && (s->ucMiscFlags & GAM_C_TooFar) &&
+    if (wake && hero != g_stEngineStructure.g_hMainActor && (s->ucMiscFlags & GAM_C_TooFar) &&
         (s->ulCustomBits & (GAM_C_CustBitNoAnimPlayerWhenTooFar |
                             GAM_C_CustBitNoAIWhenTooFar | GAM_C_CustBitNoMecaWhenTooFar)) &&
         MTH_M_bLess(MTH3D_M_xNorm1Vector(&delta),
@@ -298,7 +301,7 @@ static void oso_react_enemy(HIE_tdstSuperObject *so)
             HIE_tdstSuperObject *hero = (HIE_tdstSuperObject *)oso_player_actor(i + 1);
             if (!hero) continue;
             ++present;
-            d[i] = oso_enemy_dist(so, hero, 1u << i, i+1==captured);
+            d[i] = oso_enemy_dist(so, hero, 1u << i, i+1==captured, 1);
             if (d[i] >= 0.0 && (!slot || d[i] < d[slot - 1])) {
                 slot = i + 1;
                 chosen = hero;
@@ -321,6 +324,7 @@ static void oso_react_enemy(HIE_tdstSuperObject *so)
 #endif
             oso_enemy.actor = so;
             oso_enemy.target = chosen;
+            oso_enemy.rhop_bomb = 0;
             oso_enemy.reads = oso_enemy.main_reads = oso_enemy.clark_step = 0;
             oso_enemy.guardian_vector = oso_enemy.guardian_pair = 0;
             scope_mode = 1;

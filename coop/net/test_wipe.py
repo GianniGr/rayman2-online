@@ -131,6 +131,37 @@ class Session(unittest.TestCase):
     def durable(self):
         return {p.name: p.read_bytes() for p in self.root.iterdir() if p.is_file()}
 
+    def submap(self, proof_level):
+        row, state = snapshot(200)
+        name = LEVEL.encode()
+        # A same-map link changes only the native spelling at publication.
+        pair = (row.replace(name, name.lower()),
+                wipe.seal(state[:4]+name.lower()+state[4+len(name):-4]))
+        self.capture(pair)
+        self.assertEqual(self.slot.save(self.work, LEVEL), 200)
+        raw = self.sup.proof.read_bytes()
+        self.sup.proof.write_bytes(wipe.seal(raw[:28]+proof_level.ljust(16,b"\0")+raw[44:-4]))
+        return pair
+
+    def test_submap_case_keeps_exact_pair_and_ticket(self):
+        pair = self.submap(LEVEL.lower().encode())
+        before = self.durable()
+        raw = bytes.fromhex(self.restart()["OSO_WIPE_DELTA"])
+        self.assertEqual(raw[28:44], pair[1][4:20])
+        self.assertEqual(raw[56:88], hashlib.sha256(b"".join(pair)).digest())
+        self.assertEqual((self.checks.restore.read_bytes(), self.checks.state.read_bytes()), pair)
+        self.assertEqual(self.durable(), before)
+
+    def test_submap_ticket_must_use_exact_saved_spelling(self):
+        self.submap(LEVEL.encode())
+        with self.assertRaisesRegex(ValueError, "wrong launch"):
+            self.restart()
+
+    def test_submap_does_not_authorize_another_map(self):
+        self.submap(b"learn_30")
+        with self.assertRaisesRegex(ValueError, "wrong launch"):
+            self.restart()
+
     def test_entry_only_and_second_wipe(self):
         before = self.durable()
         for name in ("transition.txt", "transition-entry.txt", "checkpoint-state.exit",

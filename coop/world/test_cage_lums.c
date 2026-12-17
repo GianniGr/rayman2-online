@@ -268,6 +268,33 @@ int main(void)
         }
     }
     CHECK(contacts==128 && keys==236);
+    /* P2 alone takes the outstanding five, then leaves at the boundary.
+     * The next visit inherits the receipt, not the departed input lease. */
+    {
+        OsoCageLumAward saved;
+        visit("Learn_30",1,2);
+        roster=2;
+        prepare(1); cage.rule=1; spawn(); react(OK);
+        roster=0; lease=0;
+        CHECK(oso_cage_lum_count()==1 && oso_credit.yellow==5 && world.data[756]==45);
+        saved=oso_cage_lum_awards()[0];
+        CHECK(saved.key==1 && saved.weight==5);
+        visit("Learn_30",12,2);
+        roster=2; lease=43;
+        own(842);
+        for (i=1;i<=5;i++) own(i);
+        CHECK(oso_cage_lum_restore("Learn_30",&saved,1));
+        oso_credit.lums=1; oso_credit.yellow=5; base=50;
+        world.data[756]=45;
+        prepare(12); cage.rule=1; spawn(); react(OK);
+        CHECK(oso_cage_lum_count()==2 && oso_credit.lums==2 && oso_credit.yellow==6);
+        CHECK(oso_cage_lum_awards()[1].key==12 && world.data[756]==44);
+        prepare(12); spawn(); react(OK);
+        CHECK(oso_cage_lum_count()==2 && oso_credit.lums==2 && oso_credit.yellow==6);
+        visit("Learn_30",1,2);
+        roster=2;
+        prepare(1); spawn(); react(CHANGED_LEASE); reject();
+    }
     /* I1 can regenerate an outstanding drop on a revisit. It cannot grant
      * the rescue and must see registered ownership at allocation time. */
     visit("Bast_20",13,2); prepare(13); cage.rule=1; spawn(); react(OK);

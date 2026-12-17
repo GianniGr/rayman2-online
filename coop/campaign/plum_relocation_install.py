@@ -19,6 +19,11 @@ def install(root):
         edits[path] = data.replace(marker, extra+nl+marker if before else marker+nl+extra)
 
     insert("GAM/GameEng.c", '#include "../oso_eco_exit.h"', '#include "../oso_plum_relocation.h"')
+    insert("GAM/GameEng.c", "static void oso_native_step(HIE_tdstSuperObject *hCharacter);",
+           "static int oso_pr_held(HIE_tdstSuperObject *actor);")
+    insert("GAM/GameEng.c", "    M_GetMSHandle(hCharacter, StandardGame)->ulLastTrame = ulTrameNow;",
+           "    if (oso_pr_held(hCharacter)) return;")
+    insert("GAM/GameEng.c", "        oso_eco_sync();", "        oso_pr_descent_tick();")
     insert("GAM/GameEng.c", "        if (!oso_encounter_waiting() && !oso_life_wiped()) oso_director_flush();",
            "        oso_pr_flush();", before=True)
     insert("GAM/Engine.c", "        { extern void oso_eco_reset(void); oso_eco_reset(); }",

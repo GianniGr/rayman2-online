@@ -82,8 +82,70 @@ int main(void)
 #include "../world/test_cage_lums.c"
 #undef main
 #define GAM_C_Activable 2
+enum { eDsgVarType_Perso=9 };
 static HIE_tdstSuperObject inactive,*gp_stInactiveDynamicWorld=&inactive;
 #include "oso_rescue_replay.h"
+
+static void dock_setup(void)
+{
+    g_stEngineStructure.eEngineMode=E_EM_ModePlaying;
+    g_stEngineStructure.szLevelName="Ski_10";
+    oso_replay_pending=1;
+    guest=0;
+    init(&cage,(Standard){55,24,32,0,GAM_C_Active|GAM_C_Activable},28,7);
+    cage.rule=1;
+    cage.fields[2]=(AI_tdstDsgVarInfo){8,9,0};
+    cage.fields[3]=(AI_tdstDsgVarInfo){12,9,0};
+    cage.fields[5]=(AI_tdstDsgVarInfo){20,5,0};
+    integer(&cage,8,21);
+    integer(&cage,20,852);
+}
+
+/* PC I1 tests !GetBooleanInArray(d42,d5) once before hiding d2.
+ * Exercise the callback before and after the authoritative World read. */
+static int dock_turn(int resolved,int owned)
+{
+    if (cage.rule!=1 || oso_replay_wait(&cage,resolved)) return 0;
+    if (owned) return 1;
+    cage.rule=2;
+    return -1;
+}
+
+static int dock_test(void)
+{
+    for (int owned=0;owned<2;owned++) {
+        dock_setup();
+        for (int tick=0;tick<4;tick++) if (dock_turn(0,0)) return 72;
+        CHECK(dock_turn(1,owned)==(owned ? 1 : -1));
+    }
+    for (int bad=0;bad<19;bad++) {
+        dock_setup();
+        switch (bad) {
+        case 0: guest=1; break;
+        case 1: oso_replay_pending=0; break;
+        case 2: g_stEngineStructure.szLevelName="Ski_60"; break;
+        case 3: g_stEngineStructure.eEngineMode=0; break;
+        case 4: cage.rule=2; break;
+        case 5: cage.st.otObjectPersonalType--; break;
+        case 6: cage.st.otObjectFamilyType--; break;
+        case 7: cage.st.otObjectModelType--; break;
+        case 8: cage.hFatherDyn=&inactive; break;
+        case 9: cage.st.ucMiscFlags|=GAM_C_Always; break;
+        case 10: cage.st.ucMiscFlags|=GAM_C_DesactivateAtAll; break;
+        case 11: cage.st.ucMiscFlags&=~GAM_C_Active; break;
+        case 12: cage.model.ulSize--; break;
+        case 13: cage.model.ucNbDsgVar--; break;
+        case 14: integer(&cage,20,851); break;
+        case 15: integer(&cage,8,0); break;
+        case 16: integer(&cage,12,22); break;
+        case 17: cage.fields[2].eDsgVarTypeId=5; break;
+        case 18: cage.fields[5].eSaveType=128; break;
+        }
+        CHECK(!oso_replay_wait(&cage,0));
+    }
+    oso_replay_pending=0;
+    return 0;
+}
 
 static void arrive(const OsoCageLumProfile *p)
 {
@@ -102,6 +164,7 @@ static void mark(uint32_t *words,unsigned k)
 int main(void)
 {
     unsigned i,j,profiles=0,contacts=0;
+    if (dock_test()) return 72;
     const OsoCageLumProfile *cross=oso_cage_lum_source("Morb_10",671);
     uint32_t words[45]={0};
     CHECK(cross && !oso_replay_profile("Morb_10",84)); /* non-generator */

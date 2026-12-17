@@ -3,9 +3,9 @@
 python -B -m qa.ending_handoff FOLDER
 python -B -m qa.ending_handoff FOLDER --earned-from END_ENTRY_FOLDER
 
-A direct diagnostic start cannot establish an earned ending. The second mode
-checks the supplied prior visit and both supervisor ending stamps. Neither
-certifies credits dismissal, campaign completion or the preceding gameplay.
+Version 2 requires the committed Story entry and native Rhop_10 departure
+receipts. Version 1 is the original archive verdict only. Neither certifies
+credits dismissal, campaign completion or the preceding combat.
 """
 import argparse
 from contextlib import ExitStack
@@ -19,17 +19,19 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from campaign.compile_events import parse_trace
 from net import host
-from net.campaign import Campaign, validated_entry
-from net.checkpoints import registered_world, valid_entry
+from net.campaign import Campaign, _redirected, validated_entry
+from net.checkpoints import registered_world, retains_progress, valid_entry
 from net.progress import Progress
 from net.protocol import frame_key
 from qa.opening_holds import OPENINGS, one_file, trace_token, unique_fields
+from qa import health_handoff
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = ROOT/"campaign"/"reviewed.rules"
 PERMISSION = ("end_10", "staff_10", 1)
 FRAMES = 5400
+DEPARTURE = ("exit-proof.txt", "transition.txt", "transition-entry.txt", "checkpoint-state.exit")
 DIAGNOSTIC = "DIAGNOSTIC-START.txt"
 FORBIDDEN = ("skip-applied.txt", "wipe.txt", "campaign-rules-error.txt",
              "campaign-complete.txt", "credits-dismissed.txt", "campaign.json.complete.json",
@@ -87,8 +89,8 @@ def transfer(folder, game, tick):
     return data
 
 
-def earned_entry(source):
-    """Inspect only. Route.resume_ending would delete an invalid stamp."""
+def legacy_entry(source):
+    """Only for rechecking v1 archives. Never used to start a new capture."""
     require(not source.name.lower().startswith("diagnostic-") and not (source/DIAGNOSTIC).exists(),
             "diagnostic source cannot establish earned entry")
     game = committed(source)
@@ -105,7 +107,69 @@ def earned_entry(source):
     return game, base
 
 
-def verify_save(folder, source):
+def companions(folder):
+    """Hash all slot generations. Never follow redirected source companions."""
+    require(not _redirected(folder.lstat()), "redirected campaign folder")
+    files = {}
+    for path in folder.glob("campaign.json*"):
+        if path.name == "campaign.json.host.lock":
+            continue
+        require(not _redirected(path.lstat()) and path.is_file(), "invalid campaign companion")
+        files[path.name] = digest(path)
+    return files
+
+
+def current_entry(folder, game):
+    """Use the host's read-only journal selection, including its revocation checks."""
+    path = folder/"campaign.json"
+    recovery = host.recovery_report(path, game)
+    require(recovery["campaign"] == "campaign" and recovery["selected"] == "entry" and
+            recovery.get("entry") == "primary" and recovery["tick"] is None and
+            not recovery["pending_ledger"] and not recovery["completed"], "expected clean primary entry")
+    route = host.Route(game, story=True)
+    tick = route.resume_ending(path, PERMISSION, 0, inspect=True)
+    require(tick and route.ending and route.ending.departure and route.natural_from == game.previous and
+            (folder/"campaign.json.ending").read_bytes().startswith((b"OSE2 ", b"OSET1 ")),
+            "missing current Story ending stamp")
+    raw = transfer(folder, game, tick)
+    _, block = health_handoff.decode(raw, game.level, tick)
+    return route, raw, block
+
+
+def native_proof(folder, tick, edge):
+    """Use the host's single-line proof grammar even when split() would agree."""
+    source, target, group = edge
+    expected = f"{tick} {source} {target} {group}".encode("ascii")
+    require(re.fullmatch(expected+rb"\r?\n", (folder/"exit-proof.txt").read_bytes().lower()),
+            f"invalid native {source} exit proof")
+
+
+def earned_entry(source):
+    """Require the actual Story handoff, not a visited map or an OSRV1 summary."""
+    source = Path(source)
+    require(not source.name.lower().startswith("diagnostic-") and not (source/DIAGNOSTIC).exists(),
+            "diagnostic source cannot establish earned entry")
+    require(host.credits_permission(RULES) == PERMISSION, "missing reviewed Story credits edge")
+    files = companions(source)
+    game = committed(source)
+    history = tuple(name.lower() for name in game.visited)
+    require(game.level == "End_10" and game.previous == "Rhop_10" and game.entry is not None and
+            history[0] == "jail_10" and history[-1] == "end_10" and "staff_10" not in history and
+            (len(history) < game.revision or history[-2] == host.STORY_ORIGIN), "wrong Story predecessor")
+    route, raw, _ = current_entry(source, game)
+    base = route.ending.departure
+    require(route.ending == host.StoryEnding(base) and route.credits is None and
+            0 < base <= 0xffffffff-FRAMES, "wrong ending clock or premature credits")
+    for name in DEPARTURE:
+        path = source/name
+        require(path.is_file() and not _redirected(path.lstat()), f"missing or redirected {name}")
+    native_proof(source, base, (host.STORY_ORIGIN, PERMISSION[0], 0))
+    require(health_handoff.departure(source, json.loads(game.snapshot), raw) == base and
+            files == companions(source), "changed source or wrong Rhop_10 departure")
+    return game, base
+
+
+def verify_save(folder, source, *, current=False):
     before = committed(folder/"before")
     after = committed(folder)
     require(before.level.lower() == "end_10" and after.level.lower() == "staff_10" and
@@ -117,8 +181,19 @@ def verify_save(folder, source):
                 before.entry is None and not (folder/"before"/"campaign.json.ending").exists()
                 and not (folder/"campaign.json.ending").exists(), "invalid direct diagnostic start")
         base = 0
-    else:
+    elif current:
         origin, base = earned_entry(source)
+        initial = folder/"before"
+        files = companions(source)
+        require(not folder.name.lower().startswith("diagnostic-") and not (folder/DIAGNOSTIC).exists()
+                and origin.snapshot == before.snapshot and files == companions(initial) and
+                all((source/name).read_bytes() == (initial/name).read_bytes() for name in DEPARTURE)
+                and earned_entry(initial)[1] == base, "source differs from staged Story entry")
+        for name, value in files.items():
+            if name not in ("campaign.json", "campaign.json.recovery", "campaign.json.ending"):
+                require(digest(folder/name) == value, f"changed prior companion {name}")
+    else:
+        origin, base = legacy_entry(source)
         require(not folder.name.lower().startswith("diagnostic-") and not (folder/DIAGNOSTIC).exists()
                 and origin.snapshot == before.snapshot and
                 (folder/"before"/"campaign.json.ending").read_bytes() == stamp(origin, base),
@@ -134,13 +209,64 @@ def verify_save(folder, source):
     require(boundary == end and after.entry == validated_entry(entry), "wrong committed native entry")
     require((folder/"checkpoint-state.exit").read_bytes() == transfer(folder, after, end),
             "committed World differs from departure")
-    recovery = host.recovery_report(folder/"campaign.json", after)
-    require(recovery.get("entry") == "primary" and not recovery["pending_ledger"],
-            "unconfirmed campaign recovery")
-    if source is not None:
-        require((folder/"campaign.json.ending").read_bytes() == stamp(after, end),
-                "supervisor did not accept earned credits")
+    if current:
+        native_proof(folder, end, PERMISSION)
+        route, raw, block = current_entry(folder, after)
+        require(route.ending == host.StoryEnding(base, end) and
+                route.credits == host.CreditsEntry(end, "End_10", "Staff_10", 1, 1),
+                "credits not earned by this departure")
+        # Both generations are known on this side of the swap. A valid
+        # Staff member alone must not hide an unrelated pre-swap visit.
+        journal = (folder/"campaign.json.ending").read_bytes()
+        if journal.startswith(b"OSET1 "):
+            require(journal == host.StoryEnding.journal(host.StoryEnding(base).pending(before),
+                                                        route.ending.pending(after)),
+                    "wrong credits journal predecessor")
+        incoming = transfer(folder/"before", before, base)
+        require(retains_progress(before.level, raw, incoming), "lost Story progress")
+        verify_launches(folder, before, after, base, end, incoming, raw, block)
+    else:
+        recovery = host.recovery_report(folder/"campaign.json", after)
+        require(recovery.get("entry") == "primary" and not recovery["pending_ledger"],
+                "unconfirmed campaign recovery")
+        if source is not None:
+            require((folder/"campaign.json.ending").read_bytes() == stamp(after, end),
+                    "supervisor did not accept earned credits")
     return before, after, base, end
+
+
+def verify_launches(folder, before, after, base, end, incoming, outgoing, block):
+    """Bind the two actual child environments and native pre-actor readbacks."""
+    from qa.bonus_finish import applied
+    _, cold = health_handoff.decode(incoming, before.level, base)
+    require(cold.epoch != block.epoch and block.presence == block.continuation == 15 and
+            tuple(r[0] for r in block.rows) == (1, 2, 3, 4) and block.fixed[:2] == cold.fixed[:2],
+            "wrong cold epoch, party or fixed health")
+    expected = []
+    for game, tick, raw, credits in ((before, base, incoming, None),
+                                     (after, end, outgoing, f"{end} End_10 Staff_10 1 1")):
+        expected.append([game.level, str(tick), " ".join(map(str, game.entry)),
+                         f"{tick}:{raw[-4:][::-1].hex()}", str(block.epoch), credits])
+    launches = [json.loads(row) for row in (folder/"launch.log").read_text(encoding="ascii").splitlines()]
+    require(launches == expected, "wrong listener, entry, tick base or earned credits launch")
+    history = (folder/"host.log").read_text(encoding="utf-8").splitlines()
+    startup = [s for s in history if s.startswith(("Online campaign ", "Starting ", "Campaign recovery ",
+                                                  "Resuming ", "CAMPAIGN "))]
+    recovery = host.recovery_report(folder/"before/campaign.json", before)
+    require(len(startup) == 6 and startup[0] == "Campaign recovery "+json.dumps(recovery, sort_keys=True)
+            and startup[1].startswith(f"Online campaign End_10 visit {before.revision} save ")
+            and startup[1].endswith("campaign.json")
+            and startup[2:4] == [f"Resuming ending End_10 {base}", "Starting End_10"],
+            "wrong Story recovery or start")
+    require((folder/"checkpoint-state.entry").read_bytes() == incoming and
+            (folder/"final/checkpoint-state.entry").read_bytes() == outgoing, "wrong staged entry")
+    lines = (folder/"final/entry-update.log").read_text(encoding="ascii").splitlines()
+    applied(lines[:6], "end_10", incoming)
+    applied(lines[6:], "staff_10", outgoing)
+    # Native szLevelName can be lower case even when LEVEL uses the installed spelling.
+    events = (folder/"final/checkpoint.log").read_text(encoding="ascii").splitlines()
+    require(len(events) == 2 and all(re.fullmatch(r"ENTRY (?i:"+level+r") PLAYER", row)
+            for row, level in zip(events, PERMISSION[:2])), "wrong native entry history")
 
 
 def verify_traces(folder, before, after, base, end, world):
@@ -207,7 +333,10 @@ def read_line(stream):
     return row.rstrip(b"\r\n")
 
 
-def verify_streams(folder, world, before, after, base, end):
+def verify_streams(folder, world, before, after, base, end, *, current=False):
+    if current:
+        _, block = health_handoff.decode(transfer(folder, after, end), after.level, end)
+        applied = (folder/"final/entry-update.log").read_bytes().splitlines()
     with ExitStack() as stack:
         peers = []
         for seat in range(1, 5):
@@ -252,6 +381,26 @@ def verify_streams(folder, world, before, after, base, end):
             # relay's subscribed projection. LIFE has one timer per recipient.
             rows = [b"LIFE %d 0 0" % tick, parts[b"MAXHP"], parts[b"SCENE"], parts[b"EGATE"],
                     parts[b"EXTRA"], parts[b"KEYS"], b"ACTIVE %d 15" % tick, parts[b"STATE"], parts[b"WORLD"]]
+            if current:
+                actors = [row for row in entities[4:] if row.partition(b",")[0] == controller.partition(b",")[0]]
+                require(len(actors) == 1 and int(actors[0].split(b",")[3]) & 5 == 4,
+                        f"inactive or ambiguous controller at {tick}")
+                require(tuple(zip(hp, caps)) == tuple(row[1:3] for row in block.rows),
+                        f"unbound credits health at {tick}")
+                inventory_rows = [parts[k] for k in (b"FLAGS", b"CELLS") if k in parts]
+                require(len(inventory_rows) == 2 or (tick == end and not inventory_rows),
+                        f"missing registered World at {tick}")
+                if tick in (base+1, end+1):
+                    i = 4 if tick == base+1 else 10
+                    require(all(row.split()[2:] == applied[i+j].split()[2:]
+                                for j, row in enumerate(inventory_rows)), f"wrong initial World at {tick}")
+                rows[1:1] = inventory_rows
+                # Staff #17 begins on the second tick. Its scene token is
+                # allocated from the prior boundary, not the playback tick.
+                movie = b"MOVIE %d %d 17 %d" % (tick, end+1, end+2) if tick >= end+2 else None
+                require(parts.get(b"MOVIE") == movie, f"wrong credits movie at {tick}")
+                if movie:
+                    rows.insert(-2, movie)
             for seat, stream in enumerate(peers, 1):
                 for row in rows:
                     require(read_line(stream) == row, f"P{seat} disagrees at {tick} on {row.split()[0].decode()}")
@@ -265,18 +414,26 @@ def audit(folder, earned_from=None):
     source = None if earned_from is None else Path(earned_from)
     mode = "diagnostic-start" if source is None else "ending-resume"
     meta = json.loads((folder/"handoff.json").read_bytes(), object_pairs_hook=unique_fields)
-    require(isinstance(meta, dict) and meta.get("mode") == mode and meta.get("version") == 1 and
+    require(isinstance(meta, dict) and meta.get("mode") == mode and type(meta.get("version")) is int and
+            (meta["version"] == 1 or (source is not None and meta["version"] == 2)) and
             re.fullmatch("[0-9a-f]{64}", str(meta.get("host_sha256"))) and
             meta.get("rules_sha256") == digest(RULES) and host.credits_permission(RULES) == PERMISSION,
             "wrong evidence branch, host or reviewed rules")
     require(meta.get("files") == inventory(folder), "recording inventory mismatch")
-    before, after, base, end = verify_save(folder, source)
+    current = meta["version"] == 2
+    if current:
+        require(not folder.samefile(source) and not (folder/"before").samefile(source)
+                and not any((folder/"final"/name).exists() for name in (*FORBIDDEN, DIAGNOSTIC)),
+                "invalid source or interrupted terminal visit")
+    before, after, base, end = verify_save(folder, source, current=current)
     world = one_file(folder, "*.world.log")
     verify_traces(folder, before, after, base, end, world)
-    hp = verify_streams(folder, world, before, after, base, end)
+    hp = verify_streams(folder, world, before, after, base, end, current=current)
     return dict(mode=mode, players=4, agreed_ticks=FRAMES, exit=end, credits=end+1,
                 credits_ticks=base+FRAMES-end, hp=hp, owners=[1, 2, 3, 4], revision=after.revision,
-                earned_entry=bool(source), campaign_completion=False, host_sha256=meta["host_sha256"])
+                earned_entry=bool(source), campaign_completion=False, host_sha256=meta["host_sha256"],
+                **(dict(verified_earned_handoff=True, departure=base, campaign_id=after.campaign_id,
+                        movie_ticks=base+FRAMES-end-1) if current else {}))
 
 
 def main():
@@ -286,7 +443,7 @@ def main():
     args = parser.parse_args()
     try:
         print(json.dumps(audit(args.folder, args.earned_from), indent=2))
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, IndexError) as exc:
         print(f"NOT CERTIFIED: {exc}", file=sys.stderr)
         return 1
     return 0

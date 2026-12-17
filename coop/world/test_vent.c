@@ -18,6 +18,10 @@
 #include "AI/DsgMem.h"
 #include "AI/EnumFild.h"
 #include "MEC/dnmdynam.h"
+#include "MEC/DNMSurSt.h"
+#include "MEC/DNMRepor.h"
+#include "oso_actor_io.h"
+#include "oso_driver_binding.h"
 #pragma warning(pop)
 #undef assert
 #define assert(x) do { if (!(x)) { fprintf(stderr,"vent:%d: %s\n",__LINE__,#x); exit(1); } } while (0)
@@ -67,7 +71,7 @@ static AI_tdstDsgVar vars[]={{NULL,fields,523,115},{NULL,cf,105,2},{NULL,vf,99,1
 static AI_tdstComport intel[46],responses[16],control[2],wind[8];
 static AI_tdstScriptAI scripts[]={{intel,46},{control,2},{wind,8},{responses,16}};
 static AI_tdstAIModel models[3];
-static AI_tdstTreeInterpret rules[7];
+static AI_tdstTreeInterpret rules[8];
 static const char *names[50];
 static Std *oso_std(Actor *a) { return a ? st+(a-actors) : NULL; }
 static Actor *oso_player_actor(unsigned s) { return (active&(1u<<(s-1))) ? actors+s-1 : NULL; }
@@ -84,28 +88,36 @@ static Actor *oso_player_actor(unsigned s) { return (active&(1u<<(s-1))) ? actor
 #define oso_life_wiped() 0
 #define oso_reconnecting() 0
 #define oso_encounter_waiting() 0
-#define oso_campaign_live(x) (active&~dead)
+#define oso_combat_roster() active
+#define oso_campaign_deaths() (dead|oso_new_deaths)
+#define oso_hero_terminal(a) 0
 #define oso_dead_mask() dead
 #define oso_active_roster() active
 #define oso_fresh_clones() fresh
-#define oso_owner_id(i) owners[i]
+static unsigned long oso_owner_id(unsigned i) { return owners[i]; }
 #define oso_actor_generation(i) leases[(i)-1]
-#define oso_direct_connection(i) connections[(i)-1]
 #define GAM_g_bEngineFrozen 0
 #define GAM_g_bInGameMenu 0
 unsigned long oso_vent_tick(void) { return GAM_g_ulEngineTrameNumber+7; }
-#define oso_actor_keys(seat) ((seat)==2 ? 20u : 0u)
+static unsigned keys[]={0,20,0,0};
+static OsoInputAge oso_applied[4];
+static DNM_tdstReport reports[4];
+static int crossing;
+#define oso_actor_keys(seat) keys[(seat)-1]
 static const char *test_env(const char *key)
 { return strcmp(key,"OSO_DIR")==0 ? "fixture" : getenv(key); }
 #define getenv(key) test_env(key)
 #include "vent_nodes.inc"
 #include "vent_helpers.inc"
+#define oso_direct_connection(i) (crossing ? oso_direct_connection(i) : connections[(i)-1])
+#define fn_pstGetDNMReport(a) (&reports[(Actor *)(a)-actors])
+static const float *volume(Actor *a) { return crossing ? cross_boxes[a-fans] : boxes[a-fans]; }
 
 /* PC boxes have identity basis; isolate the engine-facing hit primitive. */
 static int fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(Actor *a,unsigned mod,unsigned no,Actor *b)
 {
     unsigned i;
-    const float *box=boxes[a-fans];
+    const float *box=volume(a);
     assert(a>=fans && a<fans+8 && !mod && no==1 && b>=actors && b<ctrl);
     for (i=0;i<3;i++) {
         float delta=(&pos[b-actors].xX)[i]-box[i];
@@ -186,7 +198,14 @@ void *oso_guardian_player_ref(void *a,void *b,void *c) { (void)a; (void)b; retur
    No reunion controller is installed in this Learn_60 actor graph. */
 long oso_g20_compare(void *a,void *b,void *c,long native) { return native; }
 void oso_ski_water_read(void *a,void *b,void *c,MTH3D_tdstVector *value) { }
-unsigned char fn_ucGetFunctionUltraOperator(enum tdeFuncId_ id) { assert(id==51);return 1; }
+unsigned char fn_ucGetFunctionUltraOperator(enum tdeFuncId_ id) { assert(id==51 || id==54);return 1; }
+unsigned char fn_ucGetConditionUltraOperator(enum tdeCondId_ id) { assert(id==27);return 1; }
+int oso_g20_ground(void *a,void *b,void *c,long *d) { return 0; }
+void oso_lm_ground(void *a,void *b,void *c,long d) {}
+int oso_finish_ground(void *a,void *b,void *c,int d) { assert(0);return d; }
+void *oso_axel_origin(void *a,void *b,void *c) { return c; }
+void *oso_axel_ref(void *a,void *b,void *c) { return c; }
+void *oso_glob_attack_target(void *a,void *b,Node *n) { return b; }
 void *oso_air_icon;
 Node *oso_air_step(Node *n) { assert(0);return n; }
 #define oso_ball_step(a,b) 1
@@ -293,15 +312,21 @@ Node *fn_p_stEvalTree(Actor *a,Node *n,Param *v)
         if (id==9) return fn_p_stElseKeyWord(a,n+1,v);
         assert(id<=1); return fn_p_stIfKeyWord(a,n+1,v);
     case 1:
-        if (id==4 || id==6) n=fn_p_stComparisonCondition(a,n+1,&yes);
+        if (id<=1) n=fn_p_stBooleanCondition(a,n+1,&yes);
+        else if (id>=4 && id<=9) n=fn_p_stComparisonCondition(a,n+1,&yes);
+        else if (id==27) n=fn_p_stReportOnSurfaceCondition(a,n+1,&yes);
         else if (id==10) n=fn_p_stZDDCondition(a,n+1,&yes);
-        else if (id==75) { yes=!!(oso_std(a)->ulCustomBits&GAM_C_CustBitAIUser1); n+=2; }
+        else if (id==75) {
+            Actor *target;
+            fn_vGetUltraOperatorPerso(1,a,&target);
+            yes=!!(oso_std(target)->ulCustomBits&GAM_C_CustBitAIUser1); n+=2;
+        }
         else { assert(id==49); n=fn_p_stEvalTree(a,n+1,&x); yes=!!x.uParam.p_stEngObjValue; }
         M_Full_GetSetParam_Integer(v,yes);return n;
     case 2:
         if (id==24) return fn_p_stUltraOperator(a,n+1,v);
         if (id==12) return fn_p_stDotOperator(a,n+1,(long *)v);
-        if (id==13 || id==15) return fn_p_stVectorDotOperator(a,n+1,v);
+        if (id>=13 && id<=15) return fn_p_stVectorDotOperator(a,n+1,v);
         if (id==17 || id==18) return fn_p_stVectorOperator(a,n+1,v);
         if (id==26) return fn_p_stArrayOperator(a,n+1,v);
         if (id<=3) return fn_p_stScalarOperator(a,n+1,v);
@@ -309,7 +334,7 @@ Node *fn_p_stEvalTree(Actor *a,Node *n,Param *v)
         return fn_p_stAffectOperator(a,n+1,v);
     case 3:
         if (id==177) {
-            const float *b=boxes[a-fans];
+            const float *b=volume(a);
             MTH3D_tdstVector size={b[6]-b[3],b[7]-b[4],b[8]-b[5]};
             assert(n[1].uParam.lValue==1);
             M_Full_GetSetParam_p_stVertex(v,&size);
@@ -317,6 +342,8 @@ Node *fn_p_stEvalTree(Actor *a,Node *n,Param *v)
         }
         if (id==36) return fn_p_stMathTernarReal(a,n+1,v);
         if (id==51) return fn_p_stLocalToGlobal(a,n+1,v);
+        if (id==54) return fn_p_stGlobalToLocal(a,n+1,v);
+        if (id==31) return fn_p_stMathAbsoluteValue(a,n+1,v);
         assert(id==7);
         n=fn_p_stEvalTree(a,n+1,&x);
         {
@@ -338,10 +365,10 @@ Node *fn_p_stEvalTree(Actor *a,Node *n,Param *v)
 static void setup(void)
 {
     unsigned i,j;
-    Node *trees[]={boot,gate,init,next,enter,leave,apply};
+    Node *trees[]={boot,gate,init,next,enter,leave,apply,horizontal};
     unsigned offsets[]={98,97,0,4,16,20,24,96,28,40,52,64,68,72,76,80,84,88,92};
     unsigned kinds[]={2,2,7,11,7,9,9,2,11,11,11,7,7,7,7,7,7,7,7};
-    for (i=0;i<7;i++) {
+    for (i=0;i<8;i++) {
         rules[i].p_stNodeInterpret=trees[i];
         for (j=0;trees[i][j].ucDepth;j++) {
             Node *n=trees[i]+j;
@@ -353,6 +380,7 @@ static void setup(void)
     control[1]=(AI_tdstComport){rules+1,NULL,1};
     wind[0]=(AI_tdstComport){rules+2,NULL,2};
     wind[1]=(AI_tdstComport){rules+4,NULL,1};
+    wind[4]=(AI_tdstComport){rules+7,NULL,1};
     wind[5]=(AI_tdstComport){rules+5,NULL,2};
     fields[9]=(AI_tdstDsgVarInfo){519,2};
     fields[14]=(AI_tdstDsgVarInfo){516,0};
@@ -498,6 +526,232 @@ static void column(int powered)
     pos[1]=saved;
     *d=prior;
 }
+static void drivers(const char *text)
+{
+    FILE *f=fopen("fixture/drivers.txt","wb");
+    assert(f && fputs(text,f)>=0 && !fclose(f));
+}
+
+static void sample(unsigned i,const char *text)
+{
+    FILE *f=fopen("fixture/input.txt","w+b");
+    assert(f && fputs(text,f)>=0);
+    rewind(f);
+    keys[i]=oso_mailbox_keys(&oso_applied[i],f);
+    assert(!fclose(f));
+}
+
+/* Original PC I1 size and cut; independent per-actor DSG buffers. */
+static void cross_setup(void)
+{
+    unsigned i;
+    const unsigned ids[]={23,33,38,17};
+    const char *labels[]={"JEZ_GenWind_Mod_01","JEZ_GenWind_Mod_03",
+                          "JEZ_GenWind_transition","JEZ_GenWind_Mod_01"};
+    crossing=1;
+    oso_vent_reset();
+    gp_stDynamicWorld->hFirstElementDyn=fans;
+    fans[3].hNextBrotherDyn=NULL;
+    for (i=0;i<4;i++) {
+        Param result;
+        OsoClone *c=oso_clones+5+i;
+        const float *b=cross_boxes[i];
+        char *data=c->initial.data;
+        st[5+i]=(Std){fans+i,ids[i]-1,i<3 ? 16 : 14,i<3 ? 21 : 16,0,0,GAM_C_Active};
+        names[ids[i]-1]=labels[i];
+        memcpy(pos+5+i,b,12);
+        memcpy(data,b+9,20);
+        data[97]=(char)b[14];data[98]=2;
+        memcpy(c->vars.data,data,99);
+        assert(fn_p_stEvalTree(fans+i,init+2,&result)==init+6);
+        assert(fn_p_stIntelligenceEvalTreeEngine(fans+i,init+8,&result)==init+73);
+        c->intel->p_stCurrentComport=wind+1;
+        DNM_M_vDynamicsSetOnGround(dyn+i,0);
+        st[i].ulCustomBits=0;
+        oso_clones[i].vars.data[519]=15;
+    }
+    active=2; /* only P2; the native P1 template still exists */
+    drivers("2 1 2 3 4 0 8 0 0");
+    sample(1,"31 0 8");
+    assert(oso_vent_sample(2)==8 && oso_direct_connection(2)==8);
+}
+
+static void cross_dispatch(unsigned i,float x,float y)
+{
+    DNM_tdstDynamics *d=dyn+i,prior=*d;
+    MTH3D_tdstVector *now=POS_fn_p_stGetTranslationVector(DNM_M_p_stDynamicsGetCurrentMatrix(d));
+    char *vars=oso_clones[i].vars.data;
+    char before=vars[516];
+    oso_vent_stage(actors+i,1);
+    assert(vars[516]==before);
+    oso_vent_stage(actors+i,2);
+    oso_vent_stage(actors+i,3);
+    assert(vars[516]==before);
+    if (x || y) {
+        assert(DNM_M_bDynamicsIsStream(d) && DNM_M_xDynamicsGetStreamPriority(d)==1);
+        *now=(MTH3D_tdstVector){0};
+        MEC_fn_vAddStream(d,1.f/60,0);
+        assert(fabsf(now->xX-x/60)<.00001f && fabsf(now->xY-y/60)<.00001f && !now->xZ);
+        *now=(MTH3D_tdstVector){0};
+        MTH3D_M_vNullVector(DNM_M_pDynamicsGetStreamSpeed(d));
+    } else assert(!DNM_M_bDynamicsIsStream(d));
+    oso_vent_stage(actors+i,4);
+    assert(!memcmp(&prior,d,sizeof prior));
+}
+
+static void crosswind(void)
+{
+    unsigned i;
+    Param result;
+#ifndef OSO_CROSSWIND_BEFORE
+    Actor *fan=fans+3;
+    char *v=oso_clones[1].vars.data;
+#endif
+    cross_setup();
+    for (i=0;i<4;i++) {
+        const float *b=cross_boxes[i];
+        DNM_tdstDynamics primary=*dyn;
+        char saved[99],*data=oso_clones[5+i].vars.data;
+        engine.szLevelName=i<3 ? "Helic_10" : "Helic_20";
+        memcpy(saved,data,99);
+        pos[0]=(MTH3D_tdstVector){-5000,0,0};
+        pos[1]=(MTH3D_tdstVector){b[0]+(b[3]+b[6])*.5f,b[1]+(b[4]+b[7])*.5f,b[2]+(b[5]+b[8])*.5f};
+        /* The native I2 cannot even enter I5 with only P2 in ZDD1. */
+        assert(!run(fans+i,enter));
+        assert(fn_p_stIntelligenceEvalTreeEngine(fans+i,enter,&result)==enter+46);
+        assert(!memcmp(saved,data,99) && !memcmp(&primary,dyn,sizeof primary) && !g_hCurrentSuperObjPerso);
+        GAM_g_ulEngineTrameNumber++;
+#ifdef OSO_CROSSWIND_BEFORE
+        cross_dispatch(1,0,0);
+#else
+        cross_dispatch(1,b[9]*b[10],b[9]*b[11]);
+#endif
+        cross_dispatch(1,0,0);
+        /* Exact unmodified P1 I5 control at the same pose. */
+        pos[0]=pos[1];
+        assert(fn_p_stEvalTree(fans+i,enter+27,&result)==enter+31);
+        assert(fn_p_stIntelligenceEvalTreeEngine(fans+i,horizontal,&result)==horizontal+165);
+        assert(DNM_M_bDynamicsIsStream(dyn) && DNM_M_xDynamicsGetStreamFactor(dyn)==1 &&
+               DNM_M_pDynamicsGetStreamSpeed(dyn)->xX==b[9]*b[10] &&
+               DNM_M_pDynamicsGetStreamSpeed(dyn)->xY==b[9]*b[11]);
+        *dyn=primary;
+    }
+#ifdef OSO_CROSSWIND_BEFORE
+    puts("BEFORE: P2 alone zero native stream in 4/4 ZDD1 centers; same-pose stock P1 +5X/+9X/+7X/-18Y");
+#else
+    puts("PASS P2 alone 4/4 from I2, fresh neutral, next-frame MEC +5X/+9X/+7X/-18Y per second; same-pose P1 controls");
+    active=15;
+    drivers("15 1 2 3 4 1 8 7 6");
+    sample(2,"15 16 7"); sample(3,"100 0 6");
+    pos[2]=pos[3]=pos[1];
+    oso_clones[8].intel->p_stCurrentComport=wind+4;
+    oso_clones[2].vars.data[519]=25;
+    oso_clones[3].vars.data[519]=18;
+    /* P1 also in range. Leave the actual I5 to run exactly once. */
+    assert(!run(fan,horizontal) && !DNM_M_bDynamicsIsStream(dyn));
+    assert(fn_p_stIntelligenceEvalTreeEngine(fan,horizontal,&result)==horizontal+165);
+    assert(DNM_M_pDynamicsGetStreamSpeed(dyn)->xY==-18);
+    cross_dispatch(1,0,-18);cross_dispatch(2,0,-18);cross_dispatch(3,0,-18);
+    assert(DNM_M_pDynamicsGetStreamSpeed(dyn)->xY==-18);
+    puts("PASS shared I5 P1 plus concurrent P2/P3/P4; retail C27 and d9=15,25,18");
+    engine.szLevelName="Helic_10";
+    pos[1]=(MTH3D_tdstVector){365,75,43};
+    pos[2]=(MTH3D_tdstVector){100,75,43};
+    pos[3]=(MTH3D_tdstVector){440,75,43};
+    assert(!run(fans,enter) && !run(fans+2,enter));
+    cross_dispatch(1,7,0);cross_dispatch(2,5,0);cross_dispatch(3,7,0);
+    assert(!run(fans+2,enter) && !run(fans,enter));
+    cross_dispatch(1,5,0);cross_dispatch(2,5,0);cross_dispatch(3,7,0);
+    puts("PASS Helic_10 #23/#38 overlap, both orders, last native setter per guest, no stacking");
+    pos[1]=pos[0];
+    engine.szLevelName="Helic_20";
+    active=2;
+    drivers("2 1 2 3 4 0 8 0 0");
+    for (i=0;i<=26;i++) {
+        v[519]=(char)i;
+        assert(!run(fan,horizontal));
+        cross_dispatch(1,0,(i>=11 && i<=18) || i==25 ? -18.f : 0.f);
+    }
+    v[519]=15;
+#define CROSS_DENY(change,undo) do { change; assert(!run(fan,horizontal)); undo; cross_dispatch(1,0,0); } while (0)
+    CROSS_DENY(client=1,client=0);
+    CROSS_DENY(scene=1,scene=0);
+    CROSS_DENY(fresh=2,fresh=0);
+    CROSS_DENY(dead=2,dead=0);
+    CROSS_DENY(oso_new_deaths=2,oso_new_deaths=0);
+    CROSS_DENY(reports[1].m_ulCurrSurfaceState=1,reports[1].m_ulCurrSurfaceState=0);
+    CROSS_DENY(horizontal[21].uParam.p_stEngObjValue=obj+1,horizontal[21].uParam.p_stEngObjValue=obj);
+    CROSS_DENY(oso_clones[8].vars.data[24]^=1,oso_clones[8].vars.data[24]^=1);
+    CROSS_DENY(oso_clones[8].vars.data[79]^=1,oso_clones[8].vars.data[79]^=1);
+    CROSS_DENY(oso_clones[8].tables->ucNbEntriesUsed=1,oso_clones[8].tables->ucNbEntriesUsed=0);
+    CROSS_DENY(engine.szLevelName="Helic_10",engine.szLevelName="Helic_20");
+    CROSS_DENY(keys[1]=16,keys[1]=0);
+    CROSS_DENY(st[8].ucMiscFlags=0,st[8].ucMiscFlags=4);
+    CROSS_DENY(fan->ulTypeOfLinkedObject=0,fan->ulTypeOfLinkedObject=HIE_C_ulActor);
+    st[1].ulCustomBits=GAM_C_CustBitAIUser1;
+    CROSS_DENY(pos[1].xX+=100,pos[1].xX-=100);
+    st[1].ulCustomBits=0;
+#define CROSS_LOSE(change,undo) do { assert(!run(fan,horizontal) && oso_vent_grants[1].hero.so); \
+    change; cross_dispatch(1,0,0); undo; } while (0)
+    CROSS_LOSE(v[519]=19,v[519]=15);
+    CROSS_LOSE(leases[1]^=1ull<<48,leases[1]=2);
+    CROSS_LOSE(dead=2,dead=0);
+    CROSS_LOSE(reports[1].m_ulCurrSurfaceState=1,reports[1].m_ulCurrSurfaceState=0);
+    CROSS_LOSE(GAM_g_ulEngineTrameNumber+=2,(void)0);
+    CROSS_LOSE(oso_vent_reset(),(void)0);
+    CROSS_LOSE(pos[1].xX+=100,pos[1].xX-=100);
+    CROSS_LOSE(DNM_M_pDynamicsGetStreamSpeed(dyn+1)->xX=1,DNM_M_pDynamicsGetStreamSpeed(dyn+1)->xX=0);
+    CROSS_LOSE(drivers("2 1 2"),drivers("2 1 2 3 4 0 8 0 0"));
+    assert(!run(fan,horizontal) && oso_vent_grants[1].hero.so);
+    oso_vent_stage(actors+1,1);
+    v[516]=0; /* mimic an independent Think write */
+    oso_vent_stage(actors+1,2);
+    assert(!v[516]);
+    v[516]=1;
+    sample(1,"0 0");
+    oso_vent_stage(actors+1,3);
+    assert(!DNM_M_bDynamicsIsStream(dyn+1) && !oso_vent_grants[1].hero.so);
+    puts("PASS d9 sweep, contact/ground, source/lease, scene/death, schedule, frame expiry and reset");
+    sample(1,"32 16 8");
+    for (i=0;i<14;i++) sample(1,"32 16 8");
+    assert(oso_applied[1].age==14 && !run(fan,horizontal));
+    sample(1,"32 16 8");
+    assert(!keys[1] && oso_applied[1].age==15);
+    cross_dispatch(1,0,0);
+    assert(!run(fan,horizontal));cross_dispatch(1,0,0);
+    sample(1,"33 16 8@1");
+    assert(!keys[1] && !run(fan,horizontal));cross_dispatch(1,0,0);
+    sample(1,"34 16 8");
+    assert(!run(fan,horizontal) && oso_vent_grants[1].hero.so);
+    oso_vent_stage(actors+1,1);oso_vent_stage(actors+1,2);
+    drivers("0 1 2 3 4 0 0 0 0"); /* relay drops before roster update */
+    oso_vent_stage(actors+1,3);
+    assert(!DNM_M_bDynamicsIsStream(dyn+1) && !oso_vent_grants[1].hero.so);
+    active=0;
+    assert(!run(fan,horizontal));
+    active=2;
+    drivers("2 1 2 3 4 0 9 0 0"); /* same owner, lease, address; different socket */
+    assert(!run(fan,horizontal));cross_dispatch(1,0,0);
+    sample(1,"35 16 9");
+    assert(!run(fan,horizontal));cross_dispatch(1,0,-18);
+    {
+        OsoSeats seats={0};
+        OsoInputAge input=oso_applied[1];
+        seats.local=1;seats.hero=actors;seats.slot[1]=(OsoSeat){actors+1,leases[1],16,16};
+        assert(!run(fan,horizontal) && oso_vent_grants[1].hero.so);
+        assert(oso_recovered_input(&seats,2,actors+1,&input,oso_applied+1));
+        keys[1]=seats.slot[1].current;
+        cross_dispatch(1,0,0);
+        oso_applied[1]=input;
+        sample(1,"35 16 9");
+        assert(!keys[1] && !run(fan,horizontal));cross_dispatch(1,0,0);
+        sample(1,"36 0 9");
+        assert(!run(fan,horizontal));cross_dispatch(1,0,-18);
+    }
+    puts("PASS age 14->15, wall timeout, held disconnect during Think, same-lease rejoin, respawn discards old mail; fresh neutral resumes");
+#endif
+}
+
 int main(void)
 {
     unsigned i;
@@ -643,5 +897,6 @@ int main(void)
     puts("PASS F7 corner veto, skipped mechanics, native gate close x8, pending grant cancelled");
     oso_vent_end();
     puts("PASS P1 native priority and solo, bad identities/scripts/links, revocation including high lease bits and socket rotation");
+    crosswind();
     return 0;
 }

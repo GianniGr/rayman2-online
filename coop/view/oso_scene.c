@@ -7,6 +7,9 @@ static OsoScene current;
 
 void oso_scene_disconnect(void) { current.map_revision = current.update = current.scene = 0; }
 unsigned long oso_scene_id(void) { return current.scene; }
+unsigned long oso_scene_visit(void) { return current.map_revision; }
+/* Unlike the latched ID, this rejects WORLD without its SCENE row. */
+int oso_scene_current(unsigned long tick) { return tick && current.update==tick; }
 /* Server-only callbacks for the native outer cinematic controller.
  * The controller supplies a unique token for the whole scene. */
 int oso_scene_begin(unsigned long token)

@@ -14,6 +14,7 @@ extern int oso_direct_owner(void *, unsigned long);
 extern uint64_t oso_direct_serial(void *, unsigned long);
 extern int oso_recent_grapple_release(unsigned long, uint64_t);
 extern int oso_recent_grapple_departure(unsigned long, uint64_t);
+extern int oso_recent_grapple_expiry(unsigned long, uint64_t);
 extern int oso_launch_tick(unsigned long);
 extern int oso_direct_shooter(void *, unsigned long, int);
 extern uint64_t oso_damage_lease(unsigned);
@@ -617,7 +618,7 @@ typedef struct {
     unsigned long index;
     uint64_t serial,lease;
     long personal;
-    int swung;
+    int swung,consumed;
 } OsoGrappleContact;
 static OsoGrappleContact oso_grapples[4];
 extern int oso_reflex(void *,unsigned);
@@ -654,7 +655,7 @@ static int oso_grapple_contact(HIE_tdstSuperObject *shot,HIE_tdstSuperObject *an
     if (owner<=0 || OSO_GRAPPLE_PHASE(shot)!=2) return 0;
     index=(unsigned long)(oso_std(shot)->otObjectPersonalType-C_AlwaysObjectType);
     oso_grapples[owner-1]=(OsoGrappleContact){anchor,shot,oso_player_actor(owner),index,
-        oso_direct_serial(shot,index),oso_damage_lease(owner),oso_std(anchor)->otObjectPersonalType,0};
+        oso_direct_serial(shot,index),oso_damage_lease(owner),oso_std(anchor)->otObjectPersonalType,0,0};
     return owner;
 }
 
@@ -758,6 +759,12 @@ void *oso_projectile_direction(void *actor, void *query, int read)
     void *result=query;
     if (!actor || !query || oso_seat() ||
         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return query;
+#ifdef OSO_TARGETING_H
+    /* Operator.c read 5 is a linked Position. The incoming bomb uses it
+     * for the same hero as its angle and three MainActor collider writes. */
+    if (read==5 && oso_enemy.rhop_bomb && actor==oso_enemy.actor)
+        return oso_aim_at(actor,query);
+#endif
     if (!checked) {
         const char *path=getenv("OSO_AIM_LOG");
         if (path && *path) out=fopen(path,"ab");
@@ -838,6 +845,26 @@ void oso_combat_retired(void *actor)
 #endif
 }
 
+/* A reserved return can restore the same lease before the Lum's next
+ * poll. A death can leave the original actor bound throughout. Neither
+ * restores the tether. Require the exact R1 contact and retirement. */
+#ifdef RAYMAN2_REGRESS
+static int oso_interrupted_swing(const OsoGrappleContact *c,int seat)
+{
+    unsigned bit=1u<<(seat-1);
+    if (!oso_player_actor(seat))
+        return oso_recent_grapple_departure(c->index,c->serial) ||
+               oso_recent_grapple_release(c->index,c->serial);
+    if (!c->consumed || !c->lease || c->lease!=oso_damage_lease(seat) ||
+        !(oso_combat_roster() & bit)) return 0;
+    if (oso_recent_grapple_departure(c->index,c->serial)) return 1;
+    return c->hero==oso_player_actor(seat) &&
+        (((unsigned)oso_dead_mask() | oso_new_deaths) & bit) &&
+        (oso_recent_grapple_expiry(c->index,c->serial) ||
+         oso_recent_grapple_release(c->index,c->serial));
+}
+#endif
+
 /* Only the remote shooter's stationary Lum needs to keep thinking when
  * it falls outside P1's view. Reflex 2 may need one final six-tick poll
  * to observe a released swing. Never lend it a retired projectile. */
@@ -857,16 +884,15 @@ int oso_grapple_due(void *actor)
         if (!(s->ucMiscFlags&GAM_C_Active) || (s->ucMiscFlags&GAM_C_DesactivateAtAll)) return 0;
         if (s->otObjectPersonalType!=c->personal) continue;
         holding=oso_reflex(actor,2);
-        /* A disconnected swinger leaves no live hero for reflex 2.
+        /* An interrupted swinger leaves no live tether for reflex 2.
          * Let the Lum observe a null action once its native poll runs.
          * Never wake reflex 1, use a replacement, or disturb another
          * player's authenticated tether on this same Lum. */
-        if (holding && c->swung && !oso_player_actor(i+1) &&
-            (oso_recent_grapple_departure(c->index,c->serial) ||
-             oso_recent_grapple_release(c->index,c->serial)) &&
+        if (holding && c->swung && oso_interrupted_swing(c,i+1) &&
             g_stEngineStructure.g_hMainActor &&
             !oso_grapple_anchor(actor,g_stEngineStructure.g_hMainActor,9)) {
-            for (int seat=1;seat<=4;++seat) if (oso_live_shooter(seat)) return 1;
+            for (int seat=1;seat<=4;++seat)
+                if (seat!=i+1 && oso_live_shooter(seat)) return 1;
         }
         if (!oso_grapple_seat(c,i+1) || !oso_live_shooter(i+1)) continue;
         if (!holding && !oso_reflex(actor,1)) return 0;
@@ -1149,6 +1175,46 @@ void oso_combat_reset(void)
 #endif
 }
 
+#if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
+/* Alw_Bombe_rhop I3 tests linked Ray.Position before polling for a shot.
+ * A dead/vacant #1 must not absorb a bomb meant for a surviving guest.
+ * The return arm uses DSG 9 (the shell), never a hero reference. */
+static int oso_rhop_bomb_react(HIE_tdstSuperObject *so)
+{
+    HIE_tdstSuperObject *ray=g_stEngineStructure.g_hMainActor,*chosen=NULL;
+    MS_tdxHandleToStandardGame s;
+    OsoEnemyScope previous;
+    OsoRebound *bomb;
+    double best=0;
+    int seat;
+    if (!oso_rebound_root || !ray || !so || !so->hGlobalMatrix ||
+        !(s=oso_std(so)) || s->otObjectFamilyType!=13 || s->otObjectModelType!=15 ||
+        !oso_rebound_ready() || oso_attack_allowed(1) || !(s=oso_std(ray)) || s->otObjectPersonalType ||
+        s->otObjectFamilyType || s->otObjectModelType || HIE_fn_SO_bIsSuperimposed(so) ||
+        !(bomb=oso_rebound_bomb(so))) return 0;
+    switch (oso_rhop_phase(bomb->shell)) {
+    case 2: case 3: case 4: case 13: case 14: case 16: case 17: case 18: case 19: break;
+    default: return 0;
+    }
+    for (seat=2;seat<=4;++seat) {
+        HIE_tdstSuperObject *hero=oso_player_actor(seat);
+        double d;
+        if (!hero || !oso_damage_lease(seat)) continue;
+        d=oso_enemy_dist(so,hero,1u<<(seat-1),0,0);
+        if (d>=0 && (!chosen || d<best)) { chosen=hero; best=d; }
+    }
+    if (!chosen) return 0;
+    previous=oso_enemy;
+    oso_enemy=(OsoEnemyScope){0};
+    oso_enemy.actor=so;
+    oso_enemy.target=chosen;
+    oso_enemy.rhop_bomb=1;
+    oso_react_enemy(so);
+    oso_enemy=previous;
+    return 1;
+}
+#endif
+
 static void oso_combat_react(HIE_tdstSuperObject *so)
 {
 #ifdef OSO_SHELL_PROXY_H
@@ -1170,6 +1236,9 @@ static void oso_combat_react(HIE_tdstSuperObject *so)
         fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(so));
         return;
     }
+#ifdef OSO_TARGETING_H
+    if (oso_rhop_bomb_react(so)) return;
+#endif
     if (!oso_seat() && g_stEngineStructure.g_hMainActor &&
         g_stEngineStructure.eEngineMode == E_EM_ModePlaying &&
         *level && _stricmp(level, "Menu") && (dir = getenv("OSO_DIR")) && *dir &&

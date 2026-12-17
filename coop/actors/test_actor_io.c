@@ -60,6 +60,40 @@ static FILE *record(const char *s)
     return f;
 }
 
+static void test_clocked_mailbox(void)
+{
+#if defined(_WIN32) && defined(_MSC_VER)
+    OsoInputAge a={0};
+    char row[100];
+    const char *invalid[]={"1 4@1\n","1 4 2@\n","1 4 2@0\n","1 4 2@-1\n",
+                           "1 4 2@18446744073709551616\n","1 4 2@18446744073709551615\n",
+                           "1 4 2@1 3\n","1 4 2 0@1\n"};
+    for (unsigned i=0;i<sizeof invalid/sizeof invalid[0];++i) {
+        FILE *f=record(invalid[i]);
+        assert(!oso_mailbox_keys(&a,f) && !a.valid && !a.seen);
+        fclose(f);
+    }
+    for (int neutral=0;neutral<2;++neutral) {
+        sprintf(row,"%d %d 1 65536@%llu\n",7290+neutral,neutral ? 0 : 1,
+                oso_mailbox_ns()-440751600ull);
+        FILE *f=record(row);
+        assert(!oso_mailbox_keys(&a,f) && !a.sampled && !a.heading && a.valid && !a.age);
+        assert(!strcmp(oso_input_status(&a,f),"TIMEOUT"));
+        assert(a.raw==(neutral ? 0 : 1) && a.generation==1);
+        fclose(f);
+    }
+    sprintf(row,"7292 1 1 49153@%llu\n",oso_mailbox_ns());
+    FILE *f=record(row);
+    assert(oso_mailbox_keys(&a,f)==1 && a.sampled && a.heading==49153 && !a.age);
+    for (int i=1;i<=15;i++) {
+        rewind(f);
+        assert(oso_mailbox_keys(&a,f)==(i<15));
+    }
+    assert(!a.sampled && a.age==15 && !a.heading);
+    fclose(f);
+#endif
+}
+
 static int opens, blocked;
 static unsigned long open_error;
 static FILE *open_input(const char *text, const char *mode)
@@ -388,19 +422,59 @@ static void test_swim_arrival(void)
 {
     int actor,other;
     for (int path=0;path<12;path++) {
-        OsoSwimArrival s={0};
+        OsoIdleArrival s={0};
         double pos[3]={12,5,0};
         for (int t=8;t<=435;t++) {
             if (t<90) pos[2]-=.25; /* Falls during the opening. */
             if (path==10 && t==433) ++pos[1];
-            assert(!oso_swim_arrival(&s,t==8 && path!=1,1,0,1,2,
+            assert(!oso_idle_arrival(&s,t==8 && path!=1,1,0,1,2,
                 path==2 && t==132 ? NULL : &actor,path==3 && t==50,
-                t>=90 && path!=4,pos));
+                t>=90 && path!=4,pos,NULL));
         }
         if (path==5) ++pos[0];
-        assert(oso_swim_arrival(&s,0,0,path!=6,path==7 ? 3 : 1,path==8 ? 4 : 2,
-            path==9 ? &other : &actor,0,path!=11,pos)==(path==0));
-        assert(!s.actor && !oso_swim_arrival(&s,0,0,1,1,2,&actor,0,1,pos));
+        assert(oso_idle_arrival(&s,0,0,path!=6,path==7 ? 3 : 1,path==8 ? 4 : 2,
+            path==9 ? &other : &actor,0,path!=11,pos,NULL)==(path==0));
+        assert(!s.actor && !oso_idle_arrival(&s,0,0,1,1,2,&actor,0,1,pos,NULL));
+    }
+}
+
+static void test_bast_arrival(void)
+{
+    /* bast20-cave-_d7mk79q, boundary 11682. MOVE1 samples are pre-step:
+       ENTRY 8..206, R4 guests on the upper floor, P1 free at step 207. */
+    int actors[4],hero;
+    OsoSeats seats={0};
+    OsoSeatFrame frame;
+    uint64_t serial=1;
+    assert(oso_seats_open(&seats,(OsoSeatOps){actors,spawn,drop},&hero,1,serial,1,1));
+    oso_actor_frame(&frame,&seats,15,0,&serial);
+    assert(oso_seats_apply(&seats,&frame)==1);
+    oso_actor_frame(&frame,&seats,15,0,&serial);
+    for (unsigned i=1;i<4;i++) {
+        for (int path=0;path<10;path++) {
+            OsoIdleArrival s={0};
+            for (int t=9;t<=208;t++) {
+                double pos[]={70.0301208,-70.0383987,-4.66969156};
+                double pilot[]={91.5566406,-85.3886185,-16.5241623};
+                if (t<15) { pos[0]=70.030098; pos[1]=-70.0286255; pos[2]=-4.50486374; }
+                if (t<15 || path==1) { pilot[0]=70.030098; pilot[1]=-70.0286255; }
+                if (path==2 && t==9) ++pilot[0];       /* different spawn */
+                if (path==3 && t==30) ++pos[1];       /* left and returned */
+                if (path==4 && t==205) ++pos[2];      /* unsettled */
+                int refresh=oso_idle_arrival(&s,t==9 && path!=5,t<207,t>=207 && path!=6,
+                    path==7 && t==40 ? 0 : frame.lease[0],frame.lease[i],&actors[i],
+                    path==8 && t==35,t>=16,pos,path==9 && t==207 ? NULL : pilot);
+                assert(refresh==(path==0 && t==207));
+                if (refresh) oso_seat_refresh(&seats,i,12,30);
+            }
+        }
+        frame.keys[i]=1;
+    }
+    assert(oso_seats_apply(&seats,&frame)==1 && seats.slot[0].actor==&hero);
+    for (unsigned i=1;i<4;i++) {
+        OsoSeat *p=&seats.slot[i];
+        assert(p->lease==i+1 && p->restore_hp==12 && p->restore_max==30);
+        assert(oso_seat_key(&seats,i+1,1)==1);
     }
 }
 
@@ -408,12 +482,14 @@ int main(void)
 {
     test_bank_swim();
     test_swim_arrival();
+    test_bast_arrival();
     test_heading();
     test_guide_lead();
     test_virtual_calibration();
     test_recovered_controls();
     test_poll_reasons();
     test_published_snapshot();
+    test_clocked_mailbox();
     test_host_presence();
     OsoInputAge a[4] = {{0}};
     {

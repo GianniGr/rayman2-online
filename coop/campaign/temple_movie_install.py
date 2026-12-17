@@ -22,8 +22,19 @@ def overlay(src):
         raise ValueError(f"Existing {header}")
     edits[header] = Path(__file__).with_name(header.name).read_bytes()
     after("Function", "                xReal = fn_xDistanceBetweenPersoAndWP(hNewSuperObjPerso, p_stValue->uParam.p_stEngObjValue);",
-          """            { extern void oso_tm_range(void *,void *,void *,void *,float);
-              oso_tm_range(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,p_stTree,xReal); }""")
+          """            { extern float oso_tm_range(void *,void *,void *,void *,float);
+              xReal=oso_tm_range(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,p_stTree,xReal); }""")
+    after("Operator", "p_stTree=fn_p_stOperatorGetPerso(hCurrentSuperObjPerso,p_stTree,&hNewCurrentSuperObjPerso);",
+          """        if (oso_direct && M_GetTypeInterpret(p_stTree)==E_ti_Function &&
+            (M_eFuncIdInterpret(p_stTree)==eFunc_DistanceZToPerso ||
+             M_eFuncIdInterpret(p_stTree)==eFunc_DistanceToWP)) {
+            extern void *oso_axel_origin(void *,void *,void *);
+            hNewCurrentSuperObjPerso=oso_axel_origin(hCurrentSuperObjPerso,p_stTree,hNewCurrentSuperObjPerso);
+        }""")
+    after("Intell", "oso_guardian_player_ref(p_SuperObjPerso,p_stTree,M_GetSetParam_p_stEngineObjValue(p_stValue));",
+          """        { extern void *oso_axel_ref(void *,void *,void *);
+          M_GetSetParam_p_stEngineObjValue(p_stValue)=
+              oso_axel_ref(p_SuperObjPerso,p_stTree,M_GetSetParam_p_stEngineObjValue(p_stValue)); }""")
     after("Procedur", "                fn_vForceActiveAnObject(p_stActivateObject);",
           """                { extern void oso_tm_active(void *,void *,void *);
                   oso_tm_active(p_SuperObjPerso,p_stTree,p_stActivateObject); }""")

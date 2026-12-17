@@ -41,6 +41,10 @@ SHAFT = ((-15.362, 5.316), (-74.523, -32.872), (-91.375, -57.929))
 LOWER = ((-36.244, 33.632), (-144.295, -74.523), (-105.661, -69.932))
 MOUTH = (-7.15, -43.74)
 OUTRO = (-3.71, -81.29)
+WEB = (38.8, -14.5)
+PRIMARY_WEB = (35., -11.)
+DECK = (41., -22.)
+EAST_LUM = (34.7621, -3.4885, -30.3803)  # #23 d2 waypoint, not a live target
 EXIT_BUDGET = 9000
 
 
@@ -97,9 +101,9 @@ def arrival_sample(sample, parts, identity, active=3):
     return None
 
 
-def opening_step(row, prev, seat):
-    """A continuous step by this runner on the undamaged guardian's south side."""
-    if not all(r and len(r) >= 9 and tuple(r[2:4]) == (45, 45) and r[7][seat] > 0
+def opening_step(row, prev, seat, *, pool=45):
+    """A continuous step by this runner on one pass of the south side."""
+    if not all(r and len(r) >= 9 and tuple(r[2:4]) == (pool, 45) and r[7][seat] > 0
                and r[seat] in (0, 2, 6, 10, 18, 22, 26) and r[8][seat] != 143
                for r in (prev, row)):
         return False
@@ -108,12 +112,12 @@ def opening_step(row, prev, seat):
     return .02 < math.dist(a[:2], b[:2]) < .2 and abs(b[2]-a[2]) < .4
 
 
-def opening_press(tick, row, frames, seat):
+def opening_press(tick, row, frames, seat, *, pool=45):
     """Find this ascent's applied running jump, never an airborne re-press."""
     pos = 6 if seat == 0 else 4
     for t in range(tick, tick-41, -1):
         prev = frames.get(t-1)
-        if not opening_step(row, prev, seat) or row[8][seat] not in (0, 80, 81, 82):
+        if not opening_step(row, prev, seat, pool=pool) or row[8][seat] not in (0, 80, 81, 82):
             break
         if row[seat] & JUMP and not prev[seat] & JUMP:
             if (row[8][seat] == 80 and -55.3 < prev[pos][2] < -54.9
@@ -121,6 +125,72 @@ def opening_press(tick, row, frames, seat):
                 return t
             break
         row = prev
+    return None
+
+
+def interrupted_jump(tick, row, frames, seat, press, first, direction):
+    """Recover a short ascent from applied keys, without assuming why they vanished."""
+    age = tick-press
+    # A full running jump releases at +15 or later. Include directional
+    # releases: our response to a split can reach the other seat first.
+    lost = any(not frames[k][seat] & JUMP for k in range(press+1, min(tick, press+15)))
+    lost |= age < 15 and not row[seat] & JUMP
+    if not lost:
+        # ah08buam: at 1234 P2 was neutral and P1 still held Jump.
+        # Repeating P1's hold reached it *after* its own release. Only
+        # protect a paired second leap with two verified ground presses.
+        other = 1-seat
+        if first or age >= 15 or row[other] or not row[seat] & JUMP:
+            return None
+        partner = opening_press(tick, row, frames, other, pool=row[2])
+        if partner is None or abs(partner-press) > 3:
+            return None
+    # Start crossing the sloped lip while still ascending: shortened
+    # flight leaves less time for the diagonal after X 43.
+    if not first:
+        direction = 10
+    if row[seat] & JUMP or age < (27 if first else 24):
+        return direction
+    pos = 6 if seat == 0 else 4
+    # P2 peaked at -51.80, below the clean-jump threshold (-51.5).
+    # Use measured lift near the apex, not an unconditional timeout.
+    if (row[8][seat] == 81 and row[pos][2]-frames[press][pos][2] >= 3
+            and row[pos][2]-frames[tick-1][pos][2] < .08):
+        return direction | JUMP
+    return direction
+
+
+def short_bank(tick, row, frames, seat):
+    """Clip 124 can land back on 3a598:4, before the second gap."""
+    pos = 6 if seat == 0 else 4
+    x, y, z = row[pos]
+    if not (36 < x < 49 and -90 < y < -78 and -55.25 < z < -49):
+        return None
+    # Down+Left runs along and slightly back from the takeoff edge.
+    # Release through the landing animation. Don't wait for 2: the
+    # first unlocked frame after 124 can be a single blank.
+    for k in range(tick, tick-33, -1):
+        sample = row if k == tick else frames.get(k)
+        if (not runner_alive(sample, seat) or len(sample) < 9
+                or sample[2:4] != row[2:4] or sample[8][seat] not in (0, 2, 80, 81, 82, 124)):
+            break
+        if sample[8][seat] != 124:
+            continue
+        sx, sy, sz = sample[pos]
+        if not (-55.35 < sz < -55 and sy <= -87.55 + .4924*(sx-34.65) + .55):
+            return None
+        if k == tick:
+            return 6
+        # Never invent a second Jump from a request, a slide off the
+        # edge, or a stale landing on the opposite bank.
+        if sample[seat] != 6:
+            return 10
+        if (row[8][seat] in (0, 2) and -55.16 < z < -55 and not row[seat] & JUMP
+                and y < -87.55 + .4924*(x-34.65)):
+            return 26
+        if row[8][seat] in (0, 80, 81, 82) and row[seat] & JUMP:
+            return 26 if tick-k <= 21 else 10
+        return 10
     return None
 
 
@@ -134,11 +204,18 @@ def opening_runner(tick, row, frames, seat, mask):
     if row[7][seat] <= 0 or clip == 143:
         return 0
     prev = frames.get(tick-1)
+    if clip == 0 and prev and len(prev) >= 9 and prev[8][seat] == 143:
+        return 0
+    retry = short_bank(tick, row, frames, seat)
+    if retry is not None:
+        return retry
     held = row[seat] & JUMP
     direction = mask & ~JUMP
     # A fresh Jump during clips 21/22 cancels the glide (23 at 1054).
     # Cover the blank transition frame too, even if motion has stalled.
     if clip in (21, 22) or (clip == 0 and prev and len(prev) >= 9 and prev[8][seat] in (21, 22)):
+        if 35 < x < 43 and -93 < y < -75 and row[seat] == 26 and mask == 2:
+            return 26
         return direction | held
     if not opening_step(row, prev, seat):
         return mask
@@ -183,6 +260,9 @@ def opening_runner(tick, row, frames, seat, mask):
     launch = row if press == tick else frames[press]
     if second and launch[pos][0] >= 43:
         return mask  # The later fireball dodge on the landing strip.
+    recovery = interrupted_jump(tick, row, frames, seat, press, first, direction)
+    if recovery is not None:
+        return recovery
     age = tick-press
     if held:
         # Make room for a real release even if a position update skips
@@ -598,6 +678,33 @@ def return_jump(tick, row, frames, mask):
     return mask
 
 
+def return_gap(tick, row, frames, seat, mask):
+    """Keep the independent return runways; repair only lost keys over a gap."""
+    if len(row) < 9 or mask not in (2, 6, 10, 18, 22, 26):
+        return mask
+    pos = 6 if seat == 0 else 4
+    x, y, _ = row[pos]
+    first = 15 <= x < 34 and y < -88
+    if not first and not (35 < x < 48 and -93 < y < -75):
+        return mask
+    if not runner_alive(row, seat):
+        return 0
+    retry = short_bank(tick, row, frames, seat)
+    if retry is not None:
+        return retry
+    prev = frames.get(tick-1)
+    if row[8][seat] in (21, 22) or (row[8][seat] == 0 and prev and len(prev) >= 9
+                                   and prev[8][seat] in (21, 22)):
+        if not first and x < 43 and row[seat] == 26 and mask == 2:
+            return 26
+        return mask if row[seat] & JUMP else mask & ~JUMP
+    press = opening_press(tick, row, frames, seat, pool=19)
+    if press is None or press == tick or frames[press][pos][0] >= 43:
+        return mask
+    recovery = interrupted_jump(tick, row, frames, seat, press, first, mask & ~JUMP)
+    return mask if recovery is None else recovery
+
+
 COMPASS = (2, 10, 8, 9, 1, 5, 4, 6)
 # P2's (Y, X) samples along the r2awrafy approach, ending at the spring.
 EAST_LANE = ((-58, 60.4), (-34, 55.4), (-30, 53.7), (-24, 49.0), (-14, 39.4))
@@ -807,19 +914,19 @@ def runner_alive(row, seat):
 
 def lower_camera(tick, frames, start):
     """Estimate Down from stable, actually applied input after the rail ends."""
-    for t in range(tick, max(start+13, tick-48), -1):
+    for t in range(tick, max(start+13, tick-180), -1):
         now, old = frames.get(t), frames.get(t-10)
-        if not now:
+        if not now or not old:
             break
-        if not old:
-            continue
         # Once P1 stops at the waypoint, P2 can still measure the camera.
         for seat, pos in ((0, 6), (1, 4)):
             mask = now[seat]
             if mask not in COMPASS or not runner_alive(frames.get(tick), seat):
                 continue
             run = [frames.get(k) for k in range(t-13, t+1)]
-            if (not all(runner_alive(r, seat) and r[seat] == mask for r in run)
+            if (not all(runner_alive(r, seat) and r[seat] == mask and
+                        (len(r) < 9 or r[8][seat] in (0, 1, 2, 3, 123, 124, 215))
+                        for r in run)
                     or not all(.02 < math.dist(a[pos][:2], b[pos][:2]) < .2
                                and abs(a[pos][2]-b[pos][2]) < .25 for a, b in zip(run, run[1:]))):
                 continue
@@ -845,7 +952,7 @@ def third_drop(tick, frames):
 
 
 def descent_sample(parts):
-    """Player-only steering data, never a substitute for a Guardian peer row."""
+    """Steering data only, never a substitute for a Guardian peer row."""
     state, keys, world = (parts.get(k, []) for k in ("STATE", "KEYS", "WORLD"))
     if (parts.get("ACTIVE") != ["3"] or parts.get("SCENE") != ["0"]
             or parts.get("EGATE") != ["0"] or len(state) != 7 or state[3] != "1"
@@ -858,16 +965,145 @@ def descent_sample(parts):
     guardian = [b for b in bodies if b[0] == "14"]
     if guardian:
         body = guardian[0]
-        if (len(guardian) != 1 or tuple(body[:3]) != probe.TARGETS["Helic_30"]
+        if (len(guardian) != 1 or len(body) < 9 or tuple(body[:3]) != probe.TARGETS["Helic_30"]
                 or body[4:6] != ["6", "45"] or int(body[3]) & 23 != 3):
             return None
     elif not any(tuple(b[:3]) in (("28", "GenCamera", "SUN_Cam_Distanc"),
                                   ("25", "Gen_Cinematique", "OLD_THX"),
                                   ("27", "Ray_Helic30", "NIK_Ray_Helic30")) for b in bodies):
         return None
-    return (int(keys[0]), int(keys[1]), None, None, tuple(map(float, state[4:])), None,
-            tuple(map(float, state[:3])), tuple(map(int, world[:2])),
-            tuple(int(k) >> 16 for k in keys[8:10]))
+    row = (int(keys[0]), int(keys[1]), None, None, tuple(map(float, state[4:])), None,
+           tuple(map(float, state[:3])), tuple(map(int, world[:2])),
+           tuple(int(k) >> 16 for k in keys[8:10]))
+    # Keep these live-only fields out of peers.json and damage replay.
+    cells = parts.get("CELLS", [])
+    lums = [b for b in bodies if b[0] == "23"]
+    if not lums and not cells:
+        return row
+    target = None
+    if (len(lums) == 1 and len(lums[0]) >= 9 and lums[0][1:3] == ["Lums", "BNT_grappinable"]
+            and int(lums[0][3]) & 23 == 6):
+        target = tuple(map(float, lums[0][6:9]))
+    return row + (target, bool(len(cells) == 45 and int(cells[34]) & 64), int(keys[5]))
+
+
+def compass_move(pose, goal, down, held, radius=0):
+    dx, dy = goal[0]-pose[0], goal[1]-pose[1]
+    if math.hypot(dx, dy) <= radius:
+        return 0
+    desired = (math.atan2(dy, dx)-down)*4/math.pi
+    if held in COMPASS and abs((desired-COMPASS.index(held)+4)%8-4) < .7:
+        return held
+    return COMPASS[round(desired)%8]
+
+
+def lum_history(tick, history):
+    """P2 only. End at any missing, locked or invalid post-fight sample."""
+    for k in range(tick, tick-300, -1):
+        r = history.get(k)
+        if (not runner_alive(r, 1) or len(r) < 12 or not r[10] or not r[9]
+                or math.dist(r[9], EAST_LUM) > 2):
+            break
+        yield k, r
+
+
+def spring_shot(tick, row, history, down, dz, pad):
+    """Test the earned P2 swing from the east web. A clip is only a steering cue."""
+    pose, held, clip = row[4], row[1], row[8][1]
+    target, unlocked, yaw = row[9:]
+    x, y, z = pose
+    if not unlocked or not target or math.dist(target, EAST_LUM) > 2:
+        return pad
+    aim = compass_move(pose, target, down, held)
+    deck = compass_move(pose, DECK, down, held)
+    first_swing = fired = None
+    low = z
+    for k, old in lum_history(tick, history):
+        if old[8][1] in (65, 66):
+            first_swing = k
+            low = min(low, old[4][2])
+        if old[1] & probe.SPACE:
+            fired = k
+            break
+        if not first_swing and tick-k >= 80:
+            break
+    if first_swing and fired:
+        if clip in (65, 66):
+            # Release on the rising, bridge-facing side, not at attachment.
+            if (tick-first_swing >= 39 and y < target[1]-2 and dz > 0
+                    and z >= max(low+5, target[2]-1)):
+                return deck | JUMP
+            return deck
+        if dz > 0 or clip == 0:
+            return deck
+    if fired:
+        # Keep facing the Lum through the projectile windup. Hold for up
+        # to twelve applied frames, then release even if the shot missed.
+        if tick-fired < 30:
+            pulse = held & probe.SPACE and any(
+                history.get(k) and not history[k][1] & probe.SPACE
+                for k in range(tick-11, tick))
+            return aim | (probe.SPACE if pulse else 0)
+        return pad
+    if not -39 < z < -33 or clip in (21, 22, 65, 66) or dz < -.05:
+        return pad
+    # Fix 0x7037e1 tests from the projectile. Allow for the muzzle offset.
+    dx, dy, height = (b-a for a, b in zip(pose, target))
+    angle = math.atan2(dy, dx)
+    facing = (yaw-1)*math.tau/65536-math.pi/2
+    if (yaw and not held & JUMP and math.dist(pose, target) < 20
+            and 0 < height-1.6 < .62*math.hypot(dx, dy)
+            and math.cos(angle-facing) > .87):
+        return aim | probe.SPACE
+    return aim if dz > 0 else pad
+
+
+def east_bridge(tick, row, history, seat, down):
+    """Reach the top of the east bridge before turning toward the shaft."""
+    pos = 6 if seat == 0 else 4
+    pose = row[pos]
+    x, y, z = pose
+    held, clip = row[seat], row[8][seat]
+    prev = history.get(tick-1)
+    if not runner_alive(prev, seat):
+        return 0
+    dz = z-prev[pos][2]
+    # Physical floors 37c7c -> 381c4 -> 29fb8 -> 29db4 slope from
+    # -30.58 to -35.5. The underside is solid. Do not head down the
+    # bridge just because a spring ascent passed through X 39.
+    if x < 22 and y < -27 and z >= -36:
+        return compass_move(pose, MOUTH, down, held)
+    if y < -20 and z >= -34.5 and x < 36.5:
+        return compass_move(pose, (20, -34), down, held)
+    if y < -20 and z >= -31.4 and x >= 36.5:
+        return compass_move(pose, (31, -28), down, held)
+    if z >= -30.7 and clip not in (65, 66):
+        move = compass_move(pose, DECK, down, held, .8)
+        # Feather above the lip, not on the low spring arc.
+        if y > -20 and dz <= 0 and z > -30 and clip not in (21, 22) and not held & JUMP:
+            move |= JUMP
+        return move
+    if not (20 < x < 52 and -26 < y < 2 and z > -56):
+        return 0
+    # Don't redirect either runner out of its original fight glide. Require
+    # an actual floor contact before first committing to the web.
+    if clip in (8, 21, 22) or (z < -54.9 and abs(dz) >= .04):
+        return 0
+    if z > -54.9:
+        for k in range(tick-1, tick-501, -1):
+            old = history.get(k)
+            if not runner_alive(old, seat) or len(old) < 9:
+                return 0
+            if -55.7 < old[pos][2] < -54.9 and old[8][seat] not in (8, 21, 22):
+                break
+        else:
+            return 0
+    if seat == 0:
+        # #23 tests MainActor proximity. Keep the primary on a separate
+        # part of the spring, within reach at altitude. Only P2 can shoot.
+        return compass_move(pose, PRIMARY_WEB, down, held, .7)
+    pad = compass_move(pose, WEB, down, held, .5)
+    return spring_shot(tick, row, history, down, dz, pad)
 
 
 def lower_room(tick, row, frames, *, motion=None):
@@ -877,38 +1113,43 @@ def lower_room(tick, row, frames, *, motion=None):
     # a dead, captured or still airborne runner must not hold up the other.
     if start is None or tick-start < 60 or not row:
         return 0, 0
-    down = lower_camera(tick, frames if motion is None else motion, start)
+    history = frames if motion is None else motion
+    down = lower_camera(tick, history, start)
     masks = []
     for i, pos in ((0, 6), (1, 4)):
         if not runner_alive(row, i):
             masks.append(0)
             continue
         x, y, z = row[pos]
-        if z > -54.9 or z < LOWER[2][0]:
+        if len(row) >= 12 and z > -56 and x > .8:
+            masks.append(east_bridge(tick, row, history, i, down))
+            continue
+        if (z > -54.9 and not (-16 < x <= .8 and -56 < y < -32)) or z < LOWER[2][0]:
             masks.append(0)
             continue
         if z > LOWER[2][1]:
             tx, ty = MOUTH
-            if math.hypot(tx-x, ty-y) < 1.6:
-                # Coast down the middle while falling. If still on solid
-                # ground, cross the landmark rather than park on the rim.
-                if z <= SHAFT[2][1]:
+            # #28 is a landmark, not a waypoint to return to. A runner
+            # passing it on a solid lip used to reverse every 1.6 units.
+            if y <= ty or math.hypot(tx-x, ty-y) < 1.6:
+                # Coast while falling near the center. Resume south on
+                # sustained level footing, including a shelf in the shaft.
+                if (abs(x-tx) < 1.6 and z <= SHAFT[2][1] and
+                        not all(runner_alive(history.get(k), i) and
+                                abs(history[k][pos][2]-z) < .02
+                                for k in range(tick-7, tick+1))):
                     masks.append(0)
                     continue
-                ty -= 3
+                ty = y if abs(x-tx) > 4 else y-3
         else:
             # Recover a lateral miss before committing to the long corridor.
             tx, ty = OUTRO
-            if y > LOWER[1][1] and not SHAFT[0][0]+2 < x < SHAFT[0][1]-2:
+            if y > LOWER[1][1] and not -6 < x < 3:
                 ty = y
             if math.hypot(tx-x, ty-y) < 1.6:
                 masks.append(0)
                 continue
-        desired = (math.atan2(ty-y, tx-x)-down)*4/math.pi
-        mask = COMPASS[round(desired)%8]
-        if row[i] in COMPASS and abs((desired-COMPASS.index(row[i])+4)%8-4) < .7:
-            mask = row[i]
-        masks.append(mask)
+        masks.append(compass_move(row[pos], (tx, ty), down, row[i]))
     return tuple(masks)
 
 
@@ -977,6 +1218,7 @@ def continuation(tick, row, frames, controls):
         masks[0] = 2
     masks[0] = regroup_dodge(tick, row, frames, west, masks[0])
     masks[1] = south_runway(tick, row, frames, south_lane(row[4], masks[1]))
+    masks = [return_gap(tick, row, frames, i, mask) for i, mask in enumerate(masks)]
     east = math.dist(row[5][:2], probe.ANCHOR)
     if row[4][0] > 20 and row[4][1] > -40 and east < 19:
         if east > 9 and masks[1]:
@@ -1364,19 +1606,26 @@ def lower_progress(world, start, end):
     """Measure live host motion, not requested masks or distances to cameras."""
     result = {"P1": {}, "P2": {}}
     previous = {}
+    footing = {}
     parts = {}
+    stamp = None
     for line in world:
-        kind, stamp, *fields = line.split()
-        tick = int(stamp)
+        kind, raw_tick, *fields = line.split()
+        tick = int(raw_tick)
         if tick < start:
             continue
         if tick > end:
             break
-        if kind in ("KEYS", "STATE", "SCENE", "EGATE", "LIFE", "OWNERS"):
+        if stamp != tick:
+            stamp = tick
+            parts.clear()
+        if kind in ("KEYS", "STATE", "SCENE", "EGATE", "LIFE", "OWNERS", "CELLS"):
             if kind in parts:
                 raise ValueError(f"Duplicate {kind} during Guardian descent")
             parts[kind] = fields
-        if kind != "WORLD":
+        if (kind != "WORLD" or parts.get("STATE", [])[3:4] != ["1"]
+                or not all(k in parts for k in ("SCENE", "EGATE", "OWNERS", "LIFE"))
+                or fields[3:4] != ["0"] or int(fields[2]) != len(fields)-4):
             continue
         for i, label in enumerate(("P1", "P2")):
             seen = result[label]
@@ -1386,6 +1635,15 @@ def lower_progress(world, start, end):
                 continue
             pose = tuple(map(float, parts["STATE"][4*i:4*i+3]))
             keys = parts.get("KEYS", [])
+            clip = int(keys[8+i]) >> 16 if len(keys) >= 10 else None
+            if clip == 143:
+                continue
+            if len(parts.get("CELLS", [])) == 45 and int(parts["CELLS"][34]) & 64:
+                seen.setdefault("grapple_bit", tick)
+            if clip in (65, 66):
+                seen.setdefault("swing_clip", tick)
+            if -36 < pose[2] < -29 and 1 < pose[0] < 43 and -43 < pose[1] < -20:
+                seen.setdefault("bridge_height", tick)
             if len(keys) >= 2 and int(keys[i]) & 15 in COMPASS:
                 seen.setdefault("first_direction", tick)
                 if (i in previous and previous[i][0] == tick-1
@@ -1397,6 +1655,16 @@ def lower_progress(world, start, end):
                 seen.setdefault("shaft_bounds", tick)
             if inside(pose, LOWER):
                 seen.setdefault("lower_bounds", tick)
+                # A bounds crossing can be a fall. Report a sustained
+                # floor-height run/landing clip separately from playback.
+                if (-91.5 < pose[2] < -91.2 and clip in (2, 3, 123, 124, 215)
+                        and math.dist(pose[:2], OUTRO) < 10):
+                    last, z, count = footing.get(i, (None, None, 0))
+                    if last != tick-1 or abs(pose[2]-z) >= .02:
+                        z, count = pose[2], 0
+                    footing[i] = tick, z, count+1
+                    if count+1 >= 4:
+                        seen.setdefault("lower_stable_clip", tick)
         parts.clear()
     return result
 
@@ -1627,11 +1895,42 @@ def replay(folder, measured=False):
     raise ValueError("Missing P1 fireball contact followed by a three-HP drop")
 
 
+class PursuitClock:
+    """Visit-relative pilot history. Journal, capture and proof ticks stay absolute."""
+    def __init__(self):
+        self.last = self.base = 0
+        self.rows = {}
+
+    def update(self, tick, frames):
+        # A same-map wipe keeps the network LEVEL and may be delivered
+        # in a batch. Process each completed P2 sample once, even when
+        # controls woke several ticks later.
+        pending = []
+        for t in reversed(frames):
+            if t <= self.last:
+                break
+            if t <= tick:
+                pending.append(t)
+        for t in reversed(pending):
+            row, prev = frames[t], frames.get(t-1)
+            if (prev and len(prev) >= 8 and prev[3] == 45 and max(prev[7]) == 0
+                    and len(row) >= 9 and tuple(row[2:4]) == (0, 0)
+                    and min(row[7]) > 0 and tuple(row[8]) == (105, 105)
+                    and all(math.dist(row[pos], (-27.29, -79.79, -55.10)) < .2
+                            for pos in (4, 6))):
+                self.base = t-1
+                self.rows.clear()
+            self.rows[t-self.base] = row
+            self.last = t
+        return tick-self.base, self.rows
+
+
 def trial(args):
     """Keep the original probe's two-hit verdict independent of the extended checks."""
     captures = []
     arrivals = [{}, {}]
     motion = {}
+    pursuit = PursuitClock()
     receiver = probe.receive
     sample = probe.sample
     budget = EXIT_BUDGET if args.require_exit else 5400
@@ -1646,11 +1945,24 @@ def trial(args):
                 source = client
                 parts = {}
                 stamp = None
+                cells_requested = False
+                checked = recover_until = 0
 
                 async def read():
-                    nonlocal stamp
+                    nonlocal stamp, cells_requested, checked, recover_until
+                    # The preceding WORLD has now passed the original
+                    # receiver's full-sample checks. Preserve clean cadence;
+                    # wake early only through an interrupted opening jump.
+                    t = next(reversed(frames), 0)
+                    last = frames.get(t)
+                    if (last and len(last) >= 9 and kwargs.get("updated") is not None
+                            and checked < t < 2150):
+                        checked = t
+                        if any(not last[i] and last[8][i] in (80, 81, 82) for i in (0, 1)):
+                            recover_until = t+105
+                        if t <= recover_until:
+                            kwargs["updated"].set()
                     line = await source.receive()
-                    last = frames.get(next(reversed(frames), None))
                     if last and tuple(last[2:4]) == (6, 45):
                         if stamp is None:
                             source.writer.write(b"SCENES\nGATES\n")
@@ -1660,7 +1972,18 @@ def trial(args):
                             parts.clear()
                         parts[kind] = values
                         if kind == "WORLD":
-                            motion[int(t)] = descent_sample(parts)
+                            # A culled or absent anchor must not put a real
+                            # post-fight run back on the legacy rim heading.
+                            if not cells_requested and (
+                                    any(s.startswith("23,Lums,BNT_grappinable,") for s in values[4:])
+                                    or any(s.startswith("14,garde_tfeu,STN_fayagwod,") for s in values[4:])
+                                    and motion):
+                                source.writer.write(b"CELLS\n")
+                                cells_requested = True
+                            pose = descent_sample(parts)
+                            if pose and len(pose) < 12 and cells_requested:
+                                pose += (None, False, 0)
+                            motion[int(t)] = pose
                             if kwargs.get("updated") is not None:
                                 kwargs["updated"].set()
                     return line
@@ -1679,12 +2002,16 @@ def trial(args):
         # refreshing a stale lower-room command on the heartbeat.
         if any(arrivals):
             return 0, 0
+        if args.extended and frames:
+            local, recent = pursuit.update(tick, frames)
+        else:
+            local, recent = tick, frames
         if args.extended and row and row[2] == 6:
             latest = next(reversed(motion), 0)
             if latest < tick or not frames:
                 return 0, 0
             return lower_room(latest, motion[latest], frames, motion=motion)
-        return dodge_loop(tick, row, frames, north_timing=timing)
+        return dodge_loop(local, row, recent, north_timing=timing)
 
     # Give the additional frames their own wall time. Scope the change to
     # the probe's outer wait, leaving the heartbeat and teardown deadlines intact.

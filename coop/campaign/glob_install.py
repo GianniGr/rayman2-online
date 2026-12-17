@@ -22,6 +22,11 @@ def patch(src):
     add("GAM/GameEng.c",b'#include "../oso_staged_teleport.h"',
         b'#include "../oso_glob_rescue.h"',True)
     add("GAM/GameEng.c",b'        oso_staged_tick();',b'        oso_glob_flower_tick();')
+    add("AI/Operator.c",b'            int oso_id=(int)M_ucVarIdInterpret(p_stTree);',
+        b'''            if (oso_id==78) {
+                extern void *oso_glob_attack_target(void *,void *,AI_tdstNodeInterpret *);
+                hSuperObjPerso=oso_glob_attack_target(p_SuperObjPerso,hSuperObjPerso,p_stTree);
+            }''')
     add("AI/Function.c",b'p_SuperObjPersoGenerated = fn_p_stAllocateAlways(otObjectModelType, gp_stDynamicWorld, p_SuperObjPerso, 0, &stMatrix);',
         b'''                    { extern void oso_glob_flower_spawn(void *,void *,void *,void *);
                       oso_glob_flower_spawn(p_SuperObjPerso,p_stEngineObject,p_SuperObjPersoGenerated,p_stTree); }''')
@@ -46,6 +51,12 @@ extern int oso_glob_rule(HIE_tdstSuperObject *,AI_tdstIntelligence *,
         b'''            if (!oso_routed)
                 oso_routed=oso_glob_rule(p_SuperObjPerso,p_stIntelligence,p_stTree,&stValue,
                                          ucIndTabAction>=ucTableNbEntries);''',True)
+    add("AI/Cond.c",b'    hFather  = (HIE_tdstSuperObject *)AI_M_GetSetParam_p_stSupObjValue(&stParam);',
+        b'''    if (hFather==p_SuperObjPerso && hNewSuperObjPerso==g_stEngineStructure.g_hMainActor) {
+        extern int oso_glob_flower_ignore_main(void *,void *,void *);
+        if (oso_glob_flower_ignore_main(p_SuperObjPerso,hNewSuperObjPerso,p_stTree))
+            return p_stTree; /* C104 initialized its result to FALSE */
+    }''')
     for just in (0,1):
         add("AI/Cond.c",b'pressed=oso_ly_button(p_SuperObjPerso,hHandle,p_stTree,%d,pressed); }'%just,
             b'''        { extern long oso_glob_button(void *,void *,void *,int,long);

@@ -8,12 +8,21 @@
 extern int oso_actor_key_state(int seat,unsigned bit);
 
 typedef struct {
+    void *controller,*marker;
+    unsigned long press_frame;
+    unsigned candidates;
+    int phase; /* #34: 4 jumping, 5 entered */
+    int neutral,confirmed;
+} OsoHubEntry;
+
+typedef struct {
     void *main, *actor;
     uint64_t lease;
-    unsigned long owner, frame;
-    int seat, armed;
+    unsigned long owner, frame, connection;
+    int seat, armed, sampled;
     /* A lost selection stays invalid even across a same-owner reconnect. */
     int selection; /* 0: none, 1: current driver, -1: lost driver */
+    OsoHubEntry entry;
 } OsoHubDelegate;
 static OsoHubDelegate oso_hub_delegate;
 
@@ -62,6 +71,13 @@ static int oso_hub_eligible(int seat)
            oso_hub_cursor(main,0) && oso_hub_cursor(actor,1);
 }
 
+static void oso_hub_disarm(OsoHubDelegate *s)
+{
+    if (s->selection) s->selection=-1;
+    s->armed=s->sampled=s->entry.neutral=s->entry.confirmed=0;
+    s->connection=0;
+}
+
 /* Re-resolve the slot before every borrow, condition and delayed request.
  * A freed Always address alone cannot identify its replacement. */
 static int oso_hub_current(void)
@@ -71,8 +87,8 @@ static int oso_hub_current(void)
     if (s->main==g_stEngineStructure.g_hMainActor && s->actor==oso_player_actor(s->seat) &&
         s->owner==oso_owner_id(s->seat-1) && s->lease==oso_actor_generation(s->seat) &&
         oso_hub_eligible(s->seat)) return 1;
-    if (s->selection) s->selection=-1;
-    s->seat=s->armed=0;
+    oso_hub_disarm(s);
+    s->seat=0;
     return 0;
 }
 
@@ -97,11 +113,23 @@ static void oso_hub_delegate_tick(void)
         }
     }
     s->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
-    if (s->seat>1) {
-        /* Missing input also clears current. Do not treat it as an
-         * intentional release, then replay a held key as a new press. */
-        if (!oso_hub_playable() || !oso_actor_key_state(s->seat,16)) s->armed=0;
-        else if (!(oso_actor_keys(s->seat)&63u)) s->armed=1;
+    if (s->seat) {
+        /* Reuse the applied driver sample (including native P1). RESUME
+         * can rotate the socket between steps without changing the actor. */
+        unsigned keys=0;
+        unsigned long connection=oso_bonus_sample(s->seat,&keys);
+        if (!connection || !oso_hub_playable()) {
+            s->armed=s->sampled=s->entry.neutral=s->entry.confirmed=0;
+            return;
+        }
+        if (s->connection && connection!=s->connection) oso_hub_disarm(s);
+        s->connection=connection;
+        s->sampled=1;
+        if (!(keys&63u)) s->armed=1;
+        if (s->entry.marker && !s->entry.confirmed) {
+            if (s->entry.neutral && keys==16) s->entry.confirmed=1;
+            s->entry.neutral=keys==0;
+        }
     }
 }
 
@@ -143,7 +171,14 @@ long oso_hub_button(void *actor,void *entry,long pressed)
         int seat=oso_hub_cursor_seat(g_stEngineStructure.g_hMainActor);
         pressed=seat && oso_actor_key_state(seat,key)==1;
     }
-    if (pressed && key==16) s->selection=oso_hub_current() ? 1 : -1;
+    if (pressed && key==16) {
+        s->selection=oso_hub_current() ? 1 : -1;
+        s->entry=(OsoHubEntry){0};
+        if (s->selection>0) {
+            s->entry.controller=actor;
+            s->entry.press_frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
+        }
+    }
     return pressed;
 }
 
@@ -154,6 +189,56 @@ static int oso_hub_delegate_request(void)
 {
     OsoHubDelegate *s=&oso_hub_delegate;
     if (!s->selection) return 1;
-    return s->selection>0 && oso_hub_standalone() && oso_hub_playable() && oso_hub_current();
+    /* A mismatched mailbox can precede the first sample on a new socket.
+     * Wait for a verified binding before honoring a socket-bound press. */
+    return s->selection>0 && oso_hub_standalone() && oso_hub_playable() && oso_hub_current() &&
+           (!s->connection || s->sampled);
+}
+
+/* A JustPressedBut is only a poll. #34 must actually take the jump on
+ * that step. Several Pastilles may enter 3 before #34 lands and dies.
+ * The native caller, never edge order, decides which one is the door. */
+static void oso_hub_entry_edge(void *actor,const OsoRule *edge)
+{
+    OsoHubEntry *e=&oso_hub_delegate.entry;
+    if (!e->controller || edge->reflex || !oso_director_map_equal(edge->level,"Mapmonde")) return;
+    if (edge->actor==34 || actor==e->controller) {
+        if (actor==e->controller && edge->actor==34 && edge->family==12 && edge->model==13) {
+            if (!e->phase && edge->from==2 && edge->to==4 &&
+                e->press_frame==g_stEngineStructure.stEngineTimer.ulTrameNumber) {
+                e->phase=4;
+                return;
+            }
+            if (e->phase==4 && edge->from==4 && edge->to==5) {
+                e->phase=5;
+                return;
+            }
+        }
+        *e=(OsoHubEntry){0};
+        return;
+    }
+    if (!e->phase) return;
+    for (unsigned i=0;i<OSO_HUB_MARKERS;i++) if (edge->actor==oso_hub_profile[i].id) {
+        e->candidates&=~(1u<<i);
+        if (e->phase==4 && oso_hub_markers[i].actor==actor) e->candidates|=1u<<i;
+        break;
+    }
+}
+
+/* Only after the normal marker/World/owner guard and a lost selection.
+ * Bind the refused native call. A fresh neutral -> Jump by the current
+ * driver can then authorize that same script's retry, not a new exit. */
+static int oso_hub_retry(void *actor)
+{
+    OsoHubDelegate *s=&oso_hub_delegate;
+    OsoHubEntry *e=&s->entry;
+    if (s->selection!=-1 || e->phase!=5 || !oso_hub_standalone() ||
+        s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber) return 0;
+    for (unsigned i=0;i<OSO_HUB_MARKERS;i++) {
+        if (!(e->candidates&(1u<<i)) || oso_hub_markers[i].actor!=actor) continue;
+        if (!e->marker) e->marker=actor;
+        return e->marker==actor && e->confirmed && oso_hub_current();
+    }
+    return 0;
 }
 #endif

@@ -20,10 +20,18 @@ static char *fixture_env(const char *key) {
 static int synthetic_clock;
 static DWORD simulated_ms;
 static DWORD fixture_time(void) { return synthetic_clock ? simulated_ms : GetTickCount(); }
+static int send_limit;
+static int fixture_send(SOCKET s,const char *bytes,int count,int flags)
+{
+    if (send_limit<0) { WSASetLastError(WSAEWOULDBLOCK); return SOCKET_ERROR; }
+    return send(s,bytes,send_limit && count>send_limit ? send_limit : count,flags);
+}
+#define send fixture_send
 #define GetFileAttributesA fixture_map
 #define getenv fixture_env
 #define GetTickCount fixture_time
 #include "../oso_net.c"
+#undef send
 #undef GetTickCount
 #undef getenv
 #undef GetFileAttributesA
@@ -367,6 +375,210 @@ static void check_delayed_start(void)
     synthetic_clock=0;
 }
 
+static void walk_frame(unsigned n, double x)
+{
+    row("SAMPLE %u 1",n);
+    row("KEYS %u 0 8 0 0 0 0 0 0 1 131073 0 0",n);
+    row("LIFE %u 0 0",n);
+    row("ACTIVE %u 3",n);
+    row("SCENE %u 0",n);
+    row("EGATE %u 0",n);
+    row("STATE %u 1 2 3 1 %.3f 5 6",n,x);
+    row("WORLD %u 3 3 0 0",n);
+}
+
+/* One measured write, a live walking sample, then three camera steps
+   without a new observation. Deliver the four whole worlds together. */
+static void check_walk_pacing(void)
+{
+    int hero=1;
+    float host[3], local[3]={4.125f,5,6}, x,y,z;
+    synthetic_clock=1;
+    simulated_ms=2000;
+    subscribe(0);
+    row("LEVEL 1 Morb_00");
+    row("SAMPLE 1 0"); row("KEYS 1 0 0 0 0");
+    frame(1,3,0,0);
+    oso_send(8,1);
+    oso_trace_queue(&prediction,12,++seq,8,1,motion_epoch,1);
+    assert(oso_trace_written(&prediction,12) && oso_history_written(&history,&prediction));
+    for (unsigned n=2;n<=7;++n) {
+        walk_frame(n,n<=3 ? 4.0 : 4.0+(n-3)*.125);
+        if (n>3 && n<7) continue;
+        simulated_ms+=16;
+        oso_send(8,1);
+        oso_preview_local(&hero,2,local);
+        if (n==2) { assert(!preview_tick); continue; }
+        assert(oso_preview_offset(&hero,2,&x,&y,&z) && x==.0625f && !y && !z);
+        if (n==3) {
+            for (unsigned gap=1;gap<=3;gap++) {
+                float last=x;
+                simulated_ms+=17;
+                oso_send(8,1);
+                oso_preview_local(&hero,2,local);
+                assert(oso_preview_offset(&hero,2,&x,&y,&z) && x>last && x-last<.125f);
+                assert(oso_position(2,host) && host[0]==4 && sampled_seq==1);
+            }
+        }
+    }
+    assert(oso_position(2,host) && host[0]==4.5f && !history.count && sampled_seq==1);
+    local[0]=4.6f;
+    local[1]=5.1f;
+    oso_send(9,1);
+    oso_preview_local(&hero,2,local);
+    assert(oso_preview_offset(&hero,2,&x,&y,&z) && x>0 && y>0 && x+y<=.5f);
+    oso_send(0,1);
+    oso_preview_local(&hero,2,local);
+    assert(!oso_preview_offset(&hero,2,&x,&y,&z)); /* changed direction cannot brake */
+    oso_send(8,1);
+    oso_preview_local(&hero,2,local);
+    assert(oso_preview_offset(&hero,2,&x,&y,&z));
+    walk_frame(8,4.5);
+    walk_frame(9,20);
+    walk_frame(10,4.5);
+    assert(!preview.tick && !oso_preview_offset(&hero,2,&x,&y,&z)); /* out and back */
+    oso_leave();
+    synthetic_clock=0;
+}
+
+/* Two complete rising WORLDs before one guest step, then no update.
+   Never let an intervening support, landing or lease boundary disappear. */
+static void check_ascent(void)
+{
+    int hero=1;
+    float host[3], local[3]={4,5,6.125f}, x,y,z;
+    enum { CLEAN, RIDER, LAND, LEASE, GAP, NO_SAMPLE, STALE, FLAT_LOCAL, END };
+    synthetic_clock=1;
+    for (int test=CLEAN;test<END;++test) {
+        simulated_ms=2000;
+        subscribe(0);
+        row("LEVEL 1 Morb_00");
+        row("SAMPLE 1 0"); row("KEYS 1 0 0 0 0");
+        frame(1,3,0,0);
+        oso_send(0,1);
+        oso_trace_queue(&prediction,12,++seq,0,1,motion_epoch,1);
+        assert(oso_trace_written(&prediction,12) && oso_history_written(&history,&prediction));
+        for (unsigned n=2;n<=4;++n) {
+            if (n==3 && test==GAP) continue;
+            if (n==3 && test==LEASE) row("GENERATIONS 3 2 0 0");
+            if (n!=3 || test!=NO_SAMPLE) row("SAMPLE %u 1",n);
+            row("KEYS %u 0 0 0 0 0 0 0 0 1 %u 0 0",n,n==3 && test==LAND ? 196609u : 262145u);
+            row("LIFE %u 0 0",n);
+            row("ACTIVE %u 3",n);
+            row("SCENE %u 0",n);
+            row("EGATE %u 0",n);
+            row("STATE %u 1 2 3 1 4 5 %.3f",n,6+(n-2)*.125);
+            if (n==3 && test==RIDER) row("PLATFORM 3 1 9,32767,0,0,0,32767,0,R2");
+            row("WORLD %u 3 3 0 0",n);
+            if (n==2) {
+                oso_send(0,1);
+                oso_preview_local(&hero,2,local);
+                assert(!preview_tick && preview.airborne && preview.actor==&hero);
+            }
+        }
+        assert(oso_position(2,host) && host[2]==6.25f && guest_leases[1]==2);
+        simulated_ms+=test==STALE ? 151 : 17;
+        oso_send(0,1);
+        const float flat[3]={4,5,6};
+        oso_preview_local(&hero,2,test==FLAT_LOCAL ? flat : local);
+        assert(oso_preview_offset(&hero,2,&x,&y,&z)==(test==CLEAN));
+        if (test==CLEAN) {
+            assert(z==.015625f && !x && !y && !history.count && sampled_seq==1);
+            assert(!oso_preview_offset(&hero,3,&x,&y,&z));
+            assert(oso_position(2,host) && host[2]==6.25f);
+            oso_send(0,1);
+            oso_preview_local(&hero,2,host);
+            assert(!oso_preview_offset(&hero,2,&x,&y,&z)); /* no local rise */
+        }
+        oso_leave();
+    }
+    synthetic_clock=0;
+}
+
+static void check_command_replay(void)
+{
+    int hero=1;
+    float host[3]={4,5,6}, local[3]={4.125f,5,6}, x,y,z;
+    synthetic_clock=1;
+    simulated_ms=2000;
+    subscribe(0);
+    row("HEADING 1");
+    row("LEVEL 1 Morb_00");
+    row("SAMPLE 1 0"); row("KEYS 1 0 0 0 0");
+    frame(1,3,0,0);
+    fixture_heading=65536;
+    oso_send(8,1);
+    oso_trace_queue(&prediction,12,++seq,8,1,motion_epoch,1);
+    prediction.heading=control_heading;
+    assert(oso_trace_written(&prediction,12) && oso_history_written(&history,&prediction));
+    for (unsigned n=2;n<=13;n++) {
+        row("SAMPLE %u 1",n);
+        row("KEYS %u 0 8 0 0 0 0 0 0 1 131073 0 0",n);
+        frame(n,3,0,0);
+        if (n>8) { fixture_heading=1; local[0]=4.0625f; }
+        oso_send(8,1);
+        oso_preview_local(&hero,2,local);
+        if (n==5 || n==8) {
+            oso_trace_queue(&prediction,12,++seq,8,n,motion_epoch,n);
+            prediction.heading=control_heading;
+            assert(oso_trace_written(&prediction,12) && oso_history_written(&history,&prediction));
+        }
+        if (n==12) assert(preview.x==.25f);
+    }
+    /* Two unequal spans: 6..8 at .125, 9..13 at .0625. Carry half
+       the older command, then blend with the ordinary .25 lead. */
+    assert(oso_preview_offset(&hero,2,&x,&y,&z) && x==.1875f && !y && !z);
+    assert(oso_position(2,local) && !memcmp(local,host,sizeof host));
+    assert(history.count==2 && sampled_seq==1 && prediction.latest==3);
+    OsoPreview p=preview;
+    p.x=.25f;
+    OsoInputHistory h=history;
+    OsoInputTrace t=prediction;
+    assert(!replay_delayed_walk(&p,&h,&t,1,32768,0,0)); /* camera swing, same keys */
+    assert(!replay_delayed_walk(&p,&h,&t,1,0,0,0));
+    assert(!replay_delayed_walk(&p,&h,&t,1,1,.125f,0)); /* host catching up */
+    assert(!replay_delayed_walk(&p,&h,&t,262145,1,0,0));
+    ++h.epoch;
+    assert(!replay_delayed_walk(&p,&h,&t,1,1,0,0));
+    h=history; h.inputs[1].mask=0;
+    assert(!replay_delayed_walk(&p,&h,&t,1,1,0,0));
+    h=history; ++h.inputs[0].seq;
+    assert(!replay_delayed_walk(&p,&h,&t,1,1,0,0));
+    h=history; h.inputs[1].heading=0;
+    assert(!replay_delayed_walk(&p,&h,&t,1,1,0,0));
+    h=history; h.inputs[1].step=p.step;
+    assert(!replay_delayed_walk(&p,&h,&t,1,1,0,0));
+    h=history;
+    OsoLocalDelta *d=&p.deltas[p.count-2];
+    d->x=0;
+    assert(!replay_delayed_walk(&p,&h,&t,1,1,0,0)); /* blocked */
+    d->y=.0625f;
+    assert(!replay_delayed_walk(&p,&h,&t,1,1,0,0)); /* turn */
+    d->x=.0625f; d->y=0;
+    assert(p.x==.25f && !p.y);
+    assert(replay_delayed_walk(&p,&h,&t,1,1,0,0) && p.x==.1875f);
+    oso_trace_queue(&t,12,4,8,13,motion_epoch,13);
+    t.heading=1;
+    assert(!oso_trace_written(&t,11) && !replay_delayed_walk(&p,&h,&t,1,1,0,0));
+    ++t.step;
+    assert(oso_trace_written(&t,1) && oso_history_written(&h,&t) && !h.inputs[2].heading);
+    oso_send(8,1);
+    oso_preview_local(&hero,2,local);
+    assert(!preview.tick && !oso_preview_offset(&hero,2,&x,&y,&z)); /* original expiry */
+    row("SAMPLE 14 2"); row("KEYS 14 0 0 0 0 0 0 0 0 1 1 0 0");
+    frame(14,3,0,0);
+    assert(!preview.tick && history.count==2); /* neutralized by host */
+    row("SAMPLE 15 3"); row("KEYS 15 0 8 0 0 0 0 0 0 1 131073 0 0");
+    frame(15,3,0,0);
+    assert(!history.count && preview.ack.seq==3 && !preview.count);
+    oso_send(8,1);
+    oso_preview_local(&hero,2,local);
+    assert(!oso_preview_offset(&hero,2,&x,&y,&z)); /* new anchor, no replay */
+    fixture_heading=0;
+    oso_leave();
+    synthetic_clock=0;
+}
+
 static void check_long_session(void)
 {
     /* A guest arriving after 24 simulated host hours. Feed another ten
@@ -407,6 +619,145 @@ static void check_long_session(void)
     oso_leave();
     synthetic_clock=0;
     puts("PASS 36000 late-session frames, 60 stalls and millisecond clock wrap");
+}
+
+/* Read exactly one control from the real nonblocking WinSock poll. */
+static void heartbeat(SOCKET relay,unsigned mask,unsigned long source)
+{
+    char actual[128], expected[128];
+    unsigned long number=seq+1;
+    oso_poll();
+    assert(seq==number && !pending);
+    for (unsigned i=0;;++i) {
+        assert(i+1<sizeof actual && recv(relay,actual+i,1,0)==1);
+        if (actual[i]=='\n') { actual[i+1]=0; break; }
+    }
+    /* A receipt probe during the hold carries no camera authority. */
+    snprintf(expected,sizeof expected,"INPUTT %lu %u %lu%s\n",number,mask,source,
+             source && !receipts.resume_after ? " 49153" : "");
+    if (strcmp(actual,expected)) fprintf(stderr,"expected %sreceived %s",expected,actual);
+    assert(!strcmp(actual,expected));
+    assert(prediction.tick==source && prediction.mask==mask && prediction.latest==number);
+}
+
+static void check_heartbeat(void)
+{
+    WSADATA data;
+    struct sockaddr_in addr={0};
+    int size=sizeof addr,timeout=2000;
+    u_long nonblock=1;
+    const char queued[]="LIFE 21777 0 0\nACTIVE 21777 3\nSTATE 21777 1 2 3 1 4 5 6\nWORLD 21777 3 3 0 0\n";
+    assert(!WSAStartup(MAKEWORD(2,2),&data));
+    SOCKET listener=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
+    addr.sin_family=AF_INET;
+    addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    assert(!bind(listener,(struct sockaddr *)&addr,size) && !listen(listener,1));
+    assert(!getsockname(listener,(struct sockaddr *)&addr,&size));
+    sock=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
+    assert(!connect(sock,(struct sockaddr *)&addr,size));
+    SOCKET relay=accept(listener,NULL,NULL);
+    assert(relay!=INVALID_SOCKET && !closesocket(listener));
+    assert(!ioctlsocket(sock,FIONBIO,&nonblock));
+    assert(!setsockopt(relay,SOL_SOCKET,SO_RCVTIMEO,(char *)&timeout,sizeof timeout));
+    synthetic_clock=1;
+    simulated_ms=UINT32_MAX-200u;
+    subscribe(0);
+    row("HEADING 1");
+    row("LEVEL 1 Rhop_10");
+    frame(21774,3,0,0);
+    pending=0; /* subscriptions already handled by subscribe() */
+    fixture_heading=49153;
+    sent=simulated_ms-50u;
+    oso_send(20,1);
+    heartbeat(relay,20,21774);
+    simulated_ms+=150;
+    heartbeat(relay,20,21774);
+    /* No device call during the stall. WORLD is waiting in the same poll
+       which discards the old command, before the next playing step. */
+    simulated_ms+=342;
+    assert(send(relay,queued,sizeof queued-1,0)==sizeof queued-1);
+    for (unsigned i=0;;++i) {
+        u_long bytes;
+        assert(!ioctlsocket(sock,FIONREAD,&bytes) && i<2000);
+        if (bytes==sizeof queued-1) break;
+        Sleep(1);
+    }
+    heartbeat(relay,0,0);
+    assert(awaiting_control && oso_snapshot_tick()==21777);
+    oso_send(20,1);
+    heartbeat(relay,4,21777);
+    simulated_ms+=50;
+    oso_send(16,1); /* blocked Jump alone is not a measured neutral */
+    heartbeat(relay,0,0);
+    simulated_ms+=50;
+    oso_send(0,0);
+    heartbeat(relay,0,0);
+    simulated_ms+=50;
+    oso_send(0,1);
+    heartbeat(relay,0,21777);
+    oso_send(16,1);
+    heartbeat(relay,16,21777);
+    simulated_ms+=50;
+    frame(21778,3,0,0);
+    oso_send(0,0);
+    heartbeat(relay,0,0);
+    oso_send(20,1);
+    assert(control==4);
+    oso_send(0,1);
+    oso_send(20,1);
+    heartbeat(relay,20,21778);
+    simulated_ms+=120;
+    frame(21779,3,0,0);
+    simulated_ms+=31; /* fresh WORLD but no new device sample */
+    heartbeat(relay,0,0);
+    oso_send(20,1);
+    assert(control==4);
+    simulated_ms+=50;
+    oso_input_focus(0);
+    oso_send(0,1);
+    heartbeat(relay,0,0);
+    oso_input_focus(1);
+    oso_send(20,1);
+    assert(!control); /* background zero did not release either held key */
+    oso_send(0,1);
+    simulated_ms+=50;
+    frame(21780,3,0,0);
+    current_vehicle.pilot=2;
+    receipts.resume_after=seq;
+    awaiting_control=1;
+    oso_send(20,1);
+    heartbeat(relay,0,0);
+    simulated_ms+=50;
+    oso_send(0,1);
+    heartbeat(relay,0,21780);
+    receipts=(OsoInputReceipts){0};
+    frame(21781,3,0,0);
+    oso_send(20,1);
+    send_limit=-1;
+    oso_poll();
+    assert(blocked_write && pending && !strncmp(tx,"INPUTT ",7));
+    simulated_ms+=151;
+    send_limit=0;
+    heartbeat(relay,0,0); /* never send the untouched pre-stall command */
+    frame(21782,3,0,0);
+    oso_send(0,1);
+    oso_send(20,1);
+    send_limit=4;
+    oso_poll();
+    assert(blocked_write && pending && !strncmp(tx,"TT ",3));
+    simulated_ms+=151;
+    send_limit=0;
+    oso_poll();
+    assert(sock!=INVALID_SOCKET && blocked_write);
+    simulated_ms+=199;
+    oso_poll();
+    assert(sock==INVALID_SOCKET && !pending && !control);
+    char partial[32];
+    assert(recv(relay,partial,sizeof partial,MSG_WAITALL)==4 && !memcmp(partial,"INPU",4));
+    close_session("fixture");
+    assert(!closesocket(relay) && !WSACleanup());
+    fixture_heading=synthetic_clock=0;
+    puts("PASS timed WinSock heartbeats, queued WORLD, physical release and pilot probe");
 }
 
 static int transport(unsigned port)
@@ -598,6 +949,10 @@ int main(int argc,char **argv)
     check_movies();
     check_jano();
     check_delayed_start();
+    check_command_replay();
+    check_walk_pacing();
+    check_ascent();
     check_long_session();
+    check_heartbeat();
     return 0;
 }

@@ -121,13 +121,25 @@ PROFILES = {
 }
 
 
-def require_owned(level, weighted, owned):
+def _stage_keys(key):
+    # Match the retail W43 initializer in oso_stage_yellows. Boat/Astro
+    # share 94 keys; key 1395 belongs to neither that stage nor Learn_10.
+    if key >= 1396:
+        return range(1396, 1401)
+    if key >= 1301:
+        return range(1301, 1395)
+    first = 1 + (key - 1) // 50 * 50
+    return range(first, first + 50)
+
+
+def require_owned(level, weighted, owned, *, counter=None, historical=False):
     """Check only observed awards. None means no complete registration;
     an empty registered set is positive evidence that no keys are owned.
     """
     profile = PROFILES.get(level.casefold())
     if owned is None or profile is None:
         return
+    stage = None
     for actor, weight in weighted:
         if actor[0] > 65536:  # Generated suffix has its own identity and rescue checks.
             continue
@@ -137,3 +149,12 @@ def require_owned(level, weighted, owned):
         for key in range(first, first + weight):
             if key not in owned:
                 raise ValueError(f"{level} fixed Lum {actor[0]} lacks World ownership of key {key}")
+        if stage is None:
+            stage = _stage_keys(first)
+    if stage is not None and counter is not None:
+        # A previous submap's ledger can predate additional pickups. A
+        # checkpoint or fresh departure describes this exact World instead.
+        baseline, remaining = counter
+        current = sum(key not in owned for key in stage)
+        if baseline > len(stage) or current > remaining or (not historical and current != remaining):
+            raise ValueError(f"{level} fixed Lum receipt contradicts the stage count")

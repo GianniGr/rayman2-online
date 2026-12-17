@@ -23,6 +23,7 @@ void oso_ski_reset(void);
 void oso_ski_swap(void *caller);
 void *oso_ski_main(OsoSeats *native,void *main);
 int oso_ski_prepare(OsoSeats *native,OsoSeatFrame *frame);
+void oso_ski_landing_clones(OsoSeats *native,const OsoSeatFrame *frame,unsigned fresh);
 void oso_ski_applied(const OsoInputAge *primary,const OsoInputAge applied[4],
                      const unsigned long generation[4]);
 int oso_ski_route(void *actor,int route);
@@ -48,7 +49,7 @@ typedef struct {
     unsigned long owner[4],connection[4],seq[4],frame,swap;
     unsigned profile,phase,pilot,authorized,vacant,keys[4],armed;
     OsoStand floor;
-    unsigned stable;
+    unsigned stable,return_rule;
 } OsoSkiRide;
 static OsoSkiRide oso_ski;
 
@@ -321,6 +322,7 @@ void oso_ski_swap(void *caller)
         rule=oso_ski_link();
         if (rule==9 || rule==11 || rule==14) {
             s->phase=OSO_SKI_RETURN;
+            s->return_rule=rule;
             s->swap=g_stEngineStructure.stEngineTimer.ulTrameNumber;
             /* Preserve the occupant only for the last installed-main
              * snapshot. OSO_SKI_RETURN cannot borrow the controls. */
@@ -463,6 +465,21 @@ int oso_ski_prepare(OsoSeats *native,OsoSeatFrame *frame)
     return 1;
 }
 
+#ifdef OSO_DIRECTOR_H
+/* Only the verified I9 recovery or I14 finish, after main promotion.
+ * The skier can already be retired. I11 has its own delayed loss path.
+ * A real template link interrupts the floor streak; never advance it here. */
+void oso_ski_landing_clones(OsoSeats *native,const OsoSeatFrame *frame,unsigned fresh)
+{
+    OsoSkiRide *s=&oso_ski;
+    if (s->phase!=OSO_SKI_LANDING || (s->return_rule!=9 && s->return_rule!=14) ||
+        s->stable || native!=s->native || !oso_ski_bound() || oso_scene_active() ||
+        oso_control_sequence() || oso_life_wiped() || (oso_campaign_deaths()&1u) ||
+        !oso_std(s->hero)->ucHitPoints || oso_hero_terminal(s->hero)) return;
+    oso_landing_clones(native,frame,fresh);
+}
+#endif
+
 /* A stale mail file is neutral, never a reason to elect another driver.
  * Only a validated drivers.txt binding may rotate a reserved connection.
  * Require a released guest A/Ctrl before accepting fresh button edges. */
@@ -474,16 +491,22 @@ void oso_ski_applied(const OsoInputAge *primary,const OsoInputAge applied[4],
     const OsoInputAge *a;
     unsigned long gen;
     s->authorized=0;
-    if (!pilot || !generation || !s->ticket || s->ticket!=s->native->tick ||
+    if (!generation || !s->ticket || s->ticket!=s->native->tick ||
         s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber) goto neutral;
-    gen=generation[i];
-    if (!gen || gen<s->owner[i] || gen<s->connection[i] ||
-        ((s->vacant&(1u<<i)) && (gen==s->connection[i] || gen==s->owner[i]))) goto neutral;
-    if (gen!=s->connection[i]) {
-        s->connection[i]=gen;
-        s->seq[i]=s->armed=0;
+    /* A passenger can rotate sockets more than once before taking over.
+     * Remember each boarding lease's last binding, even while staged. */
+    for (unsigned j=0;j<4;j++) {
+        gen=generation[j];
+        if (!s->owner[j] || s->owner[j]!=oso_owner_id(j) ||
+            s->lease[j]!=oso_actor_generation(j+1) || gen<s->owner[j] ||
+            gen<=s->connection[j] || ((s->vacant&(1u<<j)) && gen==s->owner[j])) continue;
+        s->connection[j]=gen;
+        s->vacant&=~(1u<<j);
+        s->seq[j]=0;
+        if (j==i) s->armed=0;
     }
-    s->vacant&=~(1u<<i);
+    if (!pilot || !(gen=generation[i]) || gen!=s->connection[i] ||
+        (s->vacant&(1u<<i))) goto neutral;
     a=i ? (applied ? applied+i : NULL) : primary;
     /* Only the original P1 keyboard can supply the two-field legacy
      * mailbox. Never use an unsigned sample to rearm a rotated socket. */
@@ -492,10 +515,16 @@ void oso_ski_applied(const OsoInputAge *primary,const OsoInputAge applied[4],
         a->seq<s->seq[i] || a->raw>OSO_BUTTONS ||
         (a->seq==s->seq[i] && s->keys[i]!=a->raw) ||
         (i && a->raw!=s->native->slot[i].current)) goto neutral;
+    if (i && !s->armed && (a->age || a->seq==s->seq[i])) return;
     s->seq[i]=a->seq;
     s->keys[i]=a->raw;
-    if (i && !s->armed && ((a->raw|s->native->slot[i].previous)&(16u|64u))) return;
-    s->armed=1;
+    if (i && !s->armed) {
+        if (a->raw&(16u|64u)) return;
+        /* A fresh release arms the next press. Don't pass the inherited
+         * JustReleased to the skier or require a second neutral step. */
+        s->armed=1;
+        if (s->native->slot[i].previous&(16u|64u)) return;
+    }
     s->authorized=pilot;
     return;
 neutral:
@@ -507,6 +536,9 @@ int oso_ski_route(void *actor,int route)
     OsoSkiRide *s=&oso_ski;
     if (!actor || route<0) return route;
     if (route && oso_ski_staged(actor)) return -1;
+    /* The retired skier may still step after Ray is installed. Route zero
+     * would expose the primary keyboard to both actors during landing. */
+    if (actor==s->skier && actor!=g_stEngineStructure.g_hMainActor && oso_ski_active()) return 1;
     if (actor!=g_stEngineStructure.g_hMainActor || !oso_ski_map() ||
         !oso_director_host() || oso_ski_fixed(actor,1,0,0)) return route;
     if (!s->authorized || actor!=s->skier || s->authorized!=oso_ski_pilot() ||

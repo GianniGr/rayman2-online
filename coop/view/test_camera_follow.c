@@ -7,7 +7,7 @@
 typedef int HIE_tdstSuperObject;
 static int pool[4], *GAM_g_hMainCharacterSO=pool, GAM_g_bInGameMenu, GAM_g_bEngineFrozen;
 typedef struct { int *hSuperObjectTargeted; } Binding, *MS_tdxHandleToInternalCineinfo;
-typedef struct { Binding *hCurrent, *hWork, *hVisibility; } Info, *MS_tdxHandleToCineinfo;
+typedef struct { Binding *hCurrent, *hWork, *hVisibility; unsigned char ucPerIAFlags; } Info, *MS_tdxHandleToCineinfo;
 typedef struct { int bValid; int *hCamera; } View, *tdxHandleToViewportManagement;
 static int camera, npc, *seen_target, *CAM_g_hOldTargetedPerso;
 static Binding current={pool}, work={pool}, visibility={&npc};
@@ -52,9 +52,16 @@ static void CAM_fn_vUpdateTargetPosition(Info *info){
 static unsigned oso_host_camera_targets(int *main){
     return main==pool && !scene ? available : 0;
 }
+#define C_PerIAFlags_VisibilityCopied 2
+static int save_current;
 static void CAM_fn_vCameraManagement(void){
     observed=GAM_g_hMainCharacterSO;
     work=current;
+    if (save_current && !(mock_info.ucPerIAFlags&C_PerIAFlags_VisibilityCopied)) {
+        visibility=current;
+        if (save_current==2) visibility.hSuperObjectTargeted=&npc;
+        mock_info.ucPerIAFlags|=C_PerIAFlags_VisibilityCopied;
+    }
     CAM_g_hOldTargetedPerso=seen_target=work.hSuperObjectTargeted;
 }
 #include "oso_camera_follow.h"
@@ -280,5 +287,38 @@ int main(void)
             assert(sent==before+2 && mask_sent==9 && acquired_sent);
         }
     }
+    /* Morb_10: first P1 falls, then P2. The camera saves a visibility
+       fallback while following a survivor, then restores it on another turn. */
+    seat=0;
+    GAM_g_hMainCharacterSO=pool;
+    for (int i=1;i<=3;i++) {
+        oso_camera_exit();
+        available=14;
+        current.hSuperObjectTargeted=work.hSuperObjectTargeted=CAM_g_hOldTargetedPerso=pool;
+        visibility.hSuperObjectTargeted=NULL;
+        mock_info.ucPerIAFlags=0;
+        save_current=0;
+        oso_camera_management();
+        assert(seen_target==pool+1 && !visibility.hSuperObjectTargeted);
+        available=1u<<i;
+        save_current=1;
+        oso_camera_management();
+        assert(seen_target==pool+i && current.hSuperObjectTargeted==pool);
+        assert(mock_info.ucPerIAFlags&C_PerIAFlags_VisibilityCopied);
+        current=work=visibility;
+        mock_info.ucPerIAFlags&=~C_PerIAFlags_VisibilityCopied;
+        if (work.hSuperObjectTargeted!=pool) return 71;
+        save_current=0;
+        oso_camera_management();
+        assert(seen_target==pool+i && current.hSuperObjectTargeted==pool);
+    }
+    /* A script retarget and an already saved target are not fresh copies. */
+    visibility.hSuperObjectTargeted=NULL;
+    save_current=2;
+    oso_camera_management();
+    assert(visibility.hSuperObjectTargeted==&npc);
+    save_current=1;
+    oso_camera_management();
+    assert(visibility.hSuperObjectTargeted==&npc);
     return 0;
 }

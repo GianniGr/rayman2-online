@@ -28,8 +28,8 @@ typedef struct {
     OsoSeats *native;
     HIE_tdstSuperObject *world,*hero,*ship;
     uint64_t session,revision,ticket,lease[4];
-    unsigned long owner[4],connection[4],seq[4],frame,swap;
-    unsigned phase,pilot,authorized,vacant,keys[4],armed,behavior;
+    unsigned long owner[4],connection[4],seq[4],frame,swap,loss_connection;
+    unsigned phase,pilot,authorized,vacant,keys[4],armed,behavior,loss_departures,boarding;
     unsigned char hp[4],maximum[4];
 } OsoMineRide;
 static OsoMineRide oso_mine;
@@ -155,6 +155,29 @@ static void oso_mine_block(void)
     oso_mine.authorized=oso_mine.armed=oso_mine.pilot=0;
 }
 
+/* #38's scene may outlast a connection. Pin live participants before
+ * the first caption, while their actors and relay bindings still exist. */
+static void oso_mine_boarding(const unsigned long generation[4])
+{
+    OsoMineRide *s=&oso_mine;
+    if (!generation || s->phase || !oso_mine_bound() || !oso_scene_active()) return;
+    unsigned live=oso_campaign_live(0);
+    s->boarding=s->vacant=0;
+    for (unsigned i=0;i<4;i++) {
+        s->hp[i]=s->maximum[i]=0;
+        s->connection[i]=0;
+        s->owner[i]=oso_owner_id(i);
+        s->lease[i]=oso_actor_generation(i+1);
+        if (generation[i]>=s->owner[i] && oso_mine_alive(i,live)) {
+            s->boarding|=1u<<i;
+            s->connection[i]=generation[i];
+        } else {
+            s->owner[i]=0;
+            s->lease[i]=0;
+        }
+    }
+}
+
 /* Intell.c keeps the calling macro node live throughout SetMainActor.
  * The two retail sites are I1r2 n21 (M4) and I6r1 n2 (M5). */
 static int oso_mine_swap_site(int returning)
@@ -191,6 +214,22 @@ void oso_mine_swap(void *caller)
         }
         live=oso_campaign_live(0);
         for (unsigned i=0;i<4;i++) {
+            unsigned bit=1u<<i;
+            OsoSeats *n=s->native;
+            /* An unoccupied P1 retains its local template. A guest must
+             * have actually lost its clone under the original reservation. */
+            if ((s->boarding&bit) && oso_scene_active() &&
+                !((oso_active_roster()|oso_campaign_deaths())&bit) &&
+                s->owner[i]==oso_owner_id(i) &&
+                (i ? !n->slot[i].actor && n->reserved[i]==s->lease[i] && s->hp[i] :
+                     n->slot[0].actor==s->hero && n->localLease==s->lease[0])) {
+                s->vacant|=bit;
+                continue;
+            }
+            if (s->owner[i]!=oso_owner_id(i) || s->lease[i]!=oso_actor_generation(i+1)) {
+                s->connection[i]=s->hp[i]=0;
+                s->vacant&=~bit;
+            }
             s->owner[i]=oso_owner_id(i);
             s->lease[i]=oso_actor_generation(i+1);
             if (!oso_mine_alive(i,live)) {
@@ -199,6 +238,7 @@ void oso_mine_swap(void *caller)
                 continue;
             }
         }
+        s->boarding=0;
         s->phase=OSO_MINE_QUEUED;
         s->swap=now;
         return;
@@ -326,11 +366,12 @@ int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame)
     if (!s->phase) {
         s->session=native->session;
         s->revision=native->revision;
-        return 0;
+        if (!oso_scene_active()) s->boarding=0;
+        if (!s->boarding) return 0;
     }
     s->ticket=s->authorized=0;
     if (!oso_mine_bound() || !frame || frame->session!=s->session ||
-        frame->revision!=s->revision || frame->tick!=native->tick+1) return 1;
+        frame->revision!=s->revision || frame->tick!=native->tick+1) return !!s->phase;
     s->vacant|=~oso_active_roster()&15u;
     /* Presence frees disconnected clones. Save their last actual health
      * before removal, not a boarding value or the ship's current HP. */
@@ -343,6 +384,10 @@ int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame)
             s->hp[i]=0;
             if (st && st->h_SuperObject==p->actor && (st->ucMiscFlags&GAM_C_Always) &&
                 st->ucHitPoints<=st->ucHitPointsMax) {
+                /* Remember a reserved drop through socket rotation. A
+                 * generation change alone is not a reservation. */
+                if (s->behavior==5 || s->behavior==6 || s->behavior==8)
+                    s->loss_departures|=1u<<i;
                 s->hp[i]=st->ucHitPoints;
                 s->maximum[i]=st->ucHitPointsMax;
             }
@@ -352,12 +397,15 @@ int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame)
             p->restore_max=s->maximum[i];
         }
     }
-    if (s->phase==OSO_MINE_RIDING) {
+    if (!s->phase) return 0; /* dialogue still owns staging and input */
+    /* Track validated connections through the final I8 wait too. Ray is
+     * already main then; only RIDING may elect or route a driver. */
+    if (s->phase==OSO_MINE_RIDING || s->phase==OSO_MINE_LANDING) {
         s->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
         s->ticket=frame->tick;
         /* Freeze the loss identity at the lethal edge. A missing input
          * sample never changes the election, even for an entire flight. */
-        if (s->behavior!=5 && s->behavior!=6) {
+        if (s->phase==OSO_MINE_RIDING && s->behavior!=5 && s->behavior!=6) {
             unsigned eligible=0,live=oso_campaign_live(0)&frame->ready&~frame->dead;
             for (unsigned i=0;i<4;i++) if (frame->lease[i]==s->lease[i] &&
                 oso_mine_alive(i,live)) eligible|=1u<<i;
@@ -387,6 +435,12 @@ void oso_mine_applied(const OsoInputAge *primary,const OsoInputAge applied[4],
         gen=generation[j];
         if (!s->owner[j] || gen<s->owner[j] || gen<=s->connection[j] ||
             ((s->vacant&(1u<<j)) && gen==s->owner[j])) continue;
+        /* A reserved reconnect may complete between two presence polls.
+         * Record only the relay binding applied to the original pilot lease. */
+        if (j && s->pilot==j+1 && s->connection[j] &&
+            (s->behavior==5 || s->behavior==6 || s->behavior==8) &&
+            s->owner[j]==oso_owner_id(j) && s->lease[j]==oso_actor_generation(j+1))
+            s->loss_connection=gen;
         s->connection[j]=gen;
         s->vacant&=~(1u<<j);
         s->seq[j]=0;

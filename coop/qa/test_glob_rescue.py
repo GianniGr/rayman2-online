@@ -318,8 +318,8 @@ class RescueApproach(unittest.TestCase):
 
     def test_guard_closes_then_waits_for_retirement_and_scene(self):
         pilot = glob.Pilot()
-        pilot.phase, pilot.leg = "escort", len(glob.TRAIL)-1
-        f = self.frame((*glob.TRAIL[-1], -18567.7))
+        pilot.phase, pilot.leg = "escort", len(glob.RAIN_TRAIL)-1
+        f = self.frame((*glob.RAIN_TRAIL[-1], -18567.7))
         f["WORLD"] = f["WORLD"][:4]
         self.assertEqual(pilot.command(4200, f), 0)
         self.assertEqual(pilot.phase, "guard")
@@ -371,10 +371,10 @@ class RescueApproach(unittest.TestCase):
         self.assertEqual(pilot.command(1353, f), 0)
         self.assertEqual((pilot.phase, pilot.leg), ("escort", 0))
 
-    def test_wait_for_globox_and_ride_instead_of_jumping_toward_lums(self):
+    def test_revision_two_wait_for_globox_and_ride(self):
         for leg, obstacle, z in ((6, glob.LASER, -18552), (11, glob.PLANT, -18582),
                                  (19, glob.FLAME[:2], -18569)):
-            pilot = glob.Pilot()
+            pilot = glob.Pilot(2)
             pilot.phase, pilot.leg = "escort", leg
             f = self.frame((*glob.TRAIL[leg], z))
             pilot.command(3000, f)
@@ -389,7 +389,7 @@ class RescueApproach(unittest.TestCase):
             self.assertEqual(pilot.leg, leg)
             pilot.command(3663, f)
             self.assertEqual(pilot.leg, leg+1)
-        pilot = glob.Pilot()
+        pilot = glob.Pilot(2)
         pilot.phase, pilot.leg = "escort", 12
         bank = self.frame((*glob.BOARD[:2], -18581.83))
         self.assertEqual(pilot.command(3900, bank), 0)
@@ -406,6 +406,122 @@ class RescueApproach(unittest.TestCase):
         pilot.leg = 13
         self.assertEqual(pilot.command(4512, self.frame((*glob.LAND[:2], -18589.95))), 0)
         self.assertEqual(pilot.stop, "lost flower")
+
+    def test_east_bank_clearance_and_independent_glide_edge(self):
+        pilot = glob.Pilot(4)
+        pilot.phase, pilot.leg, pilot.waiting = "escort", 12, 4653
+        lead = (*glob.LEAD, -18581.75)
+        self.assertEqual(pilot.command(5193, self.frame(lead)), 4)
+        bank = (*glob.PAD_EAST, -18581.75)
+        self.assertEqual(pilot.command(5220, self.frame(bank)), 0)
+        self.assertEqual(pilot.command(5226, self.frame(bank)), glob.JUMP)
+        def airborne(t, above, held, clip=4):
+            f = self.frame((*glob.PAD_EAST, glob.BOARD[2]+above), clip)
+            f["KEYS"][1] = str(held)
+            return pilot.command(t, f)
+        self.assertEqual(airborne(5235, -1.5, glob.JUMP), glob.JUMP)
+        self.assertEqual(airborne(5244, .1, glob.JUMP), 0)
+        self.assertEqual(airborne(5250, .4, 0), glob.RIGHT)
+        self.assertEqual(airborne(5259, 1, glob.RIGHT), glob.RIGHT | glob.JUMP)
+        self.assertEqual(airborne(5262, 1, glob.RIGHT | glob.JUMP, 21), glob.RIGHT)
+        self.assertIsNone(pilot.perched)
+        self.assertEqual(pilot.leg, 12)
+
+    def test_lead_beyond_globox_brake_then_wait_for_actual_ride(self):
+        npc = "35,globox,ARG_Fast_Globox,78,0,0,"
+        for point, stopped in (
+                ((16728.209, -3373.05981, -18582.2344), (16730.1, -3370.05, -18582.4)),
+                ((16728.1484, -3373.04565, -18582.248), (16730.1, -3369.63, -18582.3))):
+            self.assertLess(math.dist(point, stopped), 4)
+            self.assertGreater(math.dist(stopped[:2], glob.PLANT), 5)
+            self.assertGreater(math.dist(stopped, (*glob.LEAD, -18581.8)), 4)
+            old, pilot = glob.Pilot(2), glob.Pilot(3)
+            f = self.frame(point)
+            f["WORLD"].append(npc+",".join(map(str, stopped)))
+            for driver in old, pilot:
+                driver.phase, driver.leg = "escort", 11
+            self.assertEqual(old.command(4800, f), 0)
+            self.assertIsNone(old.waiting)
+            self.assertTrue(pilot.command(4800, f) & 4)
+        pilot.command(4851, self.frame((*glob.BEND, -18581.7)))
+        self.assertEqual(pilot.leg, 12)
+        bank = self.frame((*glob.LEAD, -18581.8))
+        self.assertEqual(pilot.command(4860, bank), 0)
+        bank["WORLD"].append(f["WORLD"][-1])
+        self.assertEqual(pilot.command(4863, bank), 0)
+        self.assertIsNone(pilot.waiting)
+        bank["WORLD"][-1] = npc+"16729.78,-3375.15,-18581.85"
+        self.assertEqual(pilot.command(5580, bank), 0)
+        self.assertEqual(pilot.command(6117, bank), 0)
+        launch = pilot.command(6120, bank)
+        self.assertTrue(launch & glob.JUMP)
+        self.assertTrue(launch & 8)  # west toward the flower
+        bank["STATE"][4:] = list(map(str, (*glob.BOARD[:2], -18581.8)))
+        self.assertEqual(pilot.command(6210, bank), 0)
+        self.assertEqual(pilot.command(6228, bank), glob.JUMP)
+        for t in (6252, 6336, 6444):
+            self.assertEqual(pilot.command(t, self.frame(glob.BOARD)), 0)
+            self.assertEqual(pilot.leg, 12)
+        mid = tuple((a+b)/2 for a, b in zip(glob.BOARD, glob.LAND))
+        self.assertEqual(pilot.command(6600, self.frame(mid)), 0)
+        self.assertEqual(pilot.leg, 13)
+        self.assertEqual(pilot.command(6801, self.frame((*glob.LAND[:2], -18578.8))), 0)
+        self.assertEqual(pilot.leg, 13)
+        pilot.command(6810, self.frame(glob.LAND))
+        self.assertEqual(pilot.leg, 14)
+
+    def test_still_burning_or_missing_flame_cannot_start_bridge(self):
+        pilot = glob.Pilot()
+        pilot.phase, pilot.leg = "escort", 19
+        f = self.frame((*glob.FIRE_BANK, -18569))
+        f["WORLD"].append("35,globox,ARG_Fast_Globox,78,0,0,16785.85,-3390.17,-18568.45")
+        flame = "28,flamme,MIC_FlammeGlobo,14,0,0,16794.7,-3389.89,-18569.6"
+        f["WORLD"].append(flame)
+        for t in (8100, 8460, 8640):
+            self.assertEqual(pilot.command(t, f), 0)
+        f["WORLD"].pop()
+        self.assertEqual(pilot.command(8652, f), 0)
+        self.assertEqual(pilot.leg, 19)
+        f["WORLD"].append(flame.replace(",14,", ",43,"))
+        self.assertEqual(pilot.command(8655, f), 0)
+        self.assertEqual(pilot.leg, 20)
+        pilot.command(8700, self.frame((*glob.RAIN_TRAIL[20], -18569.6)))
+        self.assertEqual(pilot.command(8703, self.frame((16793, -3387.5, -18569.6))), 6)
+        self.assertEqual(pilot.command(8706, self.frame((16794, -3389, -18581))), 0)
+        self.assertEqual(pilot.stop, "below far bank")
+
+    @unittest.skipUnless((glob.ROOT/"patched/local.json").is_file(), "needs local PC level")
+    def test_installed_rain_and_bridge(self):
+        from campaign.glob_profiles import nodes
+        from qa.earned_drop import cage_readers, intersections, triangles
+        data = glob.read_level(glob.levels(), glob.SNA, glob.DIGESTS)
+        _, ptr = cage_readers(data)
+        nodes(data, 0xeb28b+8, (1, 6), (3, 7), (0, 12), (13, 0x40800000))
+        nodes(data, 0xeacc3+30*8, (1, 7), (3, 3), (0, 12), (13, 0x40800000))
+        nodes(data, 0xe3fd3+16, (1, 6), (3, 7), (11, 0), (13, 0x40a00000),
+              (1, 6), (3, 7), (0, 12), (13, 0x40c00000))
+        nodes(data, 0xe45fb+16, (1, 6), (3, 3), (11, 0), (13, 0x41400000),
+              (1, 6), (3, 3), (0, 12), (13, 0x41200000))
+        self.assertEqual(data[0x7165:0x7165+15], b"MIC_FlammeGlobo")
+        faces = [f for ipo in (0x388dc, 0x389e0, 0x39304, 0x3a13c, 0x39e30, 0x3a448)
+                 for f in triangles(data, ptr, ipo) if f[2][2] > .75]
+
+        def support(x, y, z):
+            return next(intersections(faces, (x, y, z+4), (x, y, z-5)), None)
+
+        self.assertIsNone(support(16796, -3389, -18570))
+        self.assertEqual(support(16796, -3386.6, -18570)[1][0], 0x70158)
+        for path, z in ((glob.RAIN_TRAIL[10:12]+(glob.LEAD, glob.BOARD), -18582),
+                        (glob.RAIN_TRAIL[13:]+(glob.GUARD,), -18570)):
+            for a, b in zip(path, path[1:]):
+                dx, dy = b[0]-a[0], b[1]-a[1]
+                length = math.hypot(dx, dy)
+                steps = math.ceil(length*5)
+                for i in range(steps+1):
+                    for off in (-.8, 0, .8):
+                        x = a[0]+dx*i/steps-dy*off/length
+                        y = a[1]+dy*i/steps+dx*off/length
+                        self.assertIsNotNone(support(x, y, z), (x, y))
 
     @unittest.skipUnless((glob.ROOT/"patched/local.json").is_file(), "needs local PC level")
     def test_installed_route_has_support_both_ways(self):

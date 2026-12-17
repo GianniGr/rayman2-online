@@ -16,9 +16,13 @@ typedef struct {
 } OsoRazorReserve;
 typedef struct {
     AI_tdstNodeInterpret *rule;
-    unsigned long step,clock,owner[4];
+    unsigned long step,clock,owner[4],primary_generation;
     uint64_t lease[4];
     unsigned roster;
+    AI_tdstMind *stopped_ride;
+    AI_tdstComport *called;
+    unsigned long call_step;
+    unsigned staged;
 } OsoRazorWait;
 /* Separate from vehicle loss. This proof dies with the visit/allocator. */
 typedef struct {
@@ -184,6 +188,10 @@ static int oso_rr_death_held(void)
     return st && (st->ulCustomBits&mask)==mask && (oso_rr.ray->ulFlags&HIE_C_Flag_ulHidden);
 }
 
+#ifdef OSO_LIFE_H
+static void oso_rr_handback_edge(AI_tdstMind *m);
+#endif
+
 static void oso_razor_recovery_edge(void *actor,const OsoRule *e,unsigned long count)
 {
     OsoRazorRecovery *s=&oso_rr;
@@ -216,15 +224,18 @@ static void oso_razor_recovery_edge(void *actor,const OsoRule *e,unsigned long c
         }
         if (actor!=s->vehicle || count!=21 || e->family!=17 || e->model!=22)
             goto unsupported;
-        /* Zero HP takes I20's other branch. It disables vehicle AI;
-         * only a subsequent real Ray death procedure can claim loss. */
-        if (s->phase==OSO_RR_WAIT && e->from==20 && e->to==19 &&
+        /* Fresh zero HP still belongs to Ray's M58. Only a previously
+         * stopped primary can use the paired vehicle teardown instead. */
+        if (s->phase==OSO_RR_WAIT && s->behavior==20 && e->from==20 && e->to==19 &&
             g_stEngineStructure.g_hMainActor==s->ray && !g_stEngineStructure.g_hNextMainActor &&
             s->ray==oso_mine_movie_find(1,0,0,0) && !oso_std(s->ray)->ucHitPoints &&
             actor==oso_mine_movie_find(24,17,22,0) &&
             (m=oso_mine_movie_mind(actor,21,20,19,46,190)) && oso_mine_movie_rule(m,1) &&
             oso_mine_movie_byte(m,32,eDsgVarType_Boolean,183,1)) {
             s->behavior=19;
+#ifdef OSO_LIFE_H
+            oso_rr_handback_edge(m);
+#endif
             return;
         }
         if (s->phase==OSO_RR_FLY || s->phase==OSO_RR_RIDE || s->phase==OSO_RR_CRASH) {
@@ -483,6 +494,27 @@ void oso_razor_death_return(void *actor)
                 (unsigned long)d.st->ulCustomBits,oso_rr.ray->ulFlags);
 }
 
+#ifdef OSO_LIFE_H
+/* Only a committed death blocks Ray's own M58 for this proof. A pending
+ * death notification or a vacant local template is not that evidence. */
+static int oso_rr_dead_primary(void)
+{
+    return (oso_active_roster()&1u) && (oso_dead_mask()&1) &&
+           oso_rr.owner[0] && oso_rr.owner[0]==oso_owner_id(0) &&
+           oso_rr.ray==oso_mine_movie_find(1,0,0,0) && oso_rr.ray==oso_player_actor(1) &&
+           oso_rr.seats->localLease==oso_actor_generation(1) && oso_life_stopped(oso_rr.ray) &&
+           !oso_std(oso_rr.ray)->ucHitPoints;
+}
+
+static unsigned oso_rr_staged_guests(void)
+{
+    unsigned bits=0;
+    for (unsigned i=1;i<4;i++)
+        if (oso_razor_recovery_staged(oso_rr.seats->slot[i].actor)) bits|=1u<<i;
+    return bits;
+}
+#endif
+
 /* The no-checkpoint case has no placement actor to corroborate. Bind the
  * actual I20 FrozenWait to its rule and the committed party instead. It can
  * start in the handback dispatch itself, before Ray is installed. */
@@ -512,44 +544,148 @@ void oso_razor_recovery_wait(void *actor,void *next,long duration)
     w->step=s->step;
     w->clock=g_stEngineStructure.stEngineTimer.ulCurrentTimerCount;
     w->roster=oso_active_roster();
+    w->primary_generation=s->saved[0].generation;
     for (unsigned i=0;i<4;i++) {
         w->owner[i]=oso_owner_id(i);
         w->lease[i]=s->seats->slot[i].lease;
     }
+#ifdef OSO_LIFE_H
+    if (oso_rr_dead_primary()) {
+        w->stopped_ride=m;
+        w->staged=oso_rr_staged_guests();
+    }
+#endif
     oso_ai_observe(actor,1,"RAZOR_LOSS_WAIT",500);
 }
 
-/* Objinit.c enters ModePlayerDead even when both positions are NULL.
- * Require two typed nulls from the actual fixed World.d29, not two failed
- * argument conversions, a missing field or an unresolved non-null link. */
-static int oso_rr_default_placement(AI_tdstNodeInterpret *n,HIE_tdstSuperObject *world)
+/* The native I20 runs on #24, not on the keyboard owner's socket. The
+ * fixed Ray must still be the same allocation. A P1-only presence change
+ * also needs a committed surviving guest from the wait, and a return must
+ * prove the original reservation on a newer socket. */
+static int oso_rr_wait_roster(void)
+{
+    OsoRazorRecovery *s=&oso_rr;
+    OsoRazorWait *w=&s->wait;
+    OsoRazorReserve *r=s->saved;
+    unsigned active=oso_active_roster();
+    if (active==w->roster) return 1;
+    if ((active^w->roster)!=1u || !w->owner[0] ||
+        s->owner[0]!=oso_owner_id(0) || s->seats->slot[0].lease!=w->lease[0]) return 0;
+    if (active&1u) {
+        if (s->owner[0]!=w->owner[0] || r->owner!=w->owner[0] || r->lease!=w->lease[0] ||
+            r->vacant || !w->primary_generation || r->generation<=w->primary_generation ||
+            r->generation!=s->generation[0]) return 0;
+    } else if (s->generation[0] || (s->owner[0] && s->owner[0]!=w->owner[0])) return 0;
+    for (unsigned i=1;i<4;i++)
+        if ((active&(1u<<i)) && oso_razor_recovery_staged(s->seats->slot[i].actor)) return 1;
+    return 0;
+}
+
+/* Both branches execute after this same wait, on the same installed Ray. */
+static int oso_rr_wait_party(AI_tdstNodeInterpret *n)
 {
     OsoRazorRecovery *s=&oso_rr;
     OsoRazorWait *w=&s->wait;
     unsigned long now=g_stEngineStructure.stEngineTimer.ulCurrentTimerCount;
-    AI_tdstMind *m;
-    HIE_tdstSuperObject *target;
-    const char *field;
-    if (n!=w->rule || now<w->clock || now-w->clock<500 || s->step<=w->step ||
+    if (!n || n!=w->rule || now<w->clock || now-w->clock<500 || s->step<=w->step ||
         !s->committed || s->committed!=s->seats->tick || !w->roster ||
-        w->roster!=oso_active_roster() || s->seats->localLease!=w->lease[0] ||
+        !oso_rr_wait_roster() || s->seats->localLease!=w->lease[0] ||
         s->seats->slot[0].actor!=s->ray || n[5].eType!=E_ti_PersoRef || n[5].ucDepth!=4 ||
-        n[5].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(s->ray) ||
-        world!=oso_mine_movie_find(3,2,2,0) ||
-        !(m=oso_mine_movie_mind(world,2,0,0,68,770)) ||
-        !(field=oso_poloc_field(m,29,eDsgVarType_Perso,sizeof target)) ||
-        field!=m->p_stDsgMem->p_cDsgMemBuffer+80) return 0;
-    memcpy(&target,field,sizeof target);
-    if (target) return 0;
+        n[5].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(s->ray)) return 0;
     for (unsigned i=0;i<4;i++) {
         OsoSeat *p=s->seats->slot+i;
-        if (!(w->roster&(1u<<i))) continue;
+        if (!(oso_active_roster()&(1u<<i))) continue;
         if (!w->owner[i] || w->owner[i]!=oso_owner_id(i) ||
             !w->lease[i] || p->lease!=w->lease[i] ||
             (i && (s->owner[i]!=w->owner[i] || s->lease[i]!=w->lease[i])) ||
             (p->actor ? p->actor!=oso_player_actor(i+1) || p->lease!=oso_actor_generation(i+1)
                       : !(s->absent&(1u<<i)))) return 0;
     }
+    return 1;
+}
+
+#ifdef OSO_LIFE_H
+/* Existing P69 observer: after evaluation, BEFORE the comport changes.
+ * I20r1 n16 hides #24, n19 sets NoAI and n22 changes it to I19.
+ * A matching call by itself cannot spend a life. */
+static void oso_rr_handback_call(void *actor,void *next)
+{
+    OsoRazorRecovery *s=&oso_rr;
+    OsoRazorWait *w=&s->wait;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    if (!actor || actor!=s->vehicle || s->phase!=OSO_RR_WAIT || !w->stopped_ride) return;
+    w->called=NULL;
+    if (w->call_step) return;
+    w->call_step=s->step; /* Consume even a mismatched P69. */
+    if (s->behavior!=20 || !oso_rr_bound() || !oso_rr_play() ||
+        s->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        actor!=oso_mine_movie_find(24,17,22,0) ||
+        (m=oso_mine_movie_mind(actor,21,12,20,46,190))!=w->stopped_ride ||
+        !oso_mine_movie_rule(m,1) || !(c=m->p_stIntelligence->p_stCurrentComport) ||
+        c->ucNbRules!=1 || !c->p_stRules ||
+        !(n=c->p_stRules[0].p_stNodeInterpret) || n!=w->rule) return;
+#define OSO_RR_NODE(i,t,d,v) (n[i].eType==(t) && n[i].ucDepth==(d) && n[i].uParam.lValue==(v))
+    if (next!=n+24 || !OSO_RR_NODE(0,E_ti_MetaAction,1,eMetaAction_FrozenWait) ||
+        !OSO_RR_NODE(1,E_ti_Constant,2,500) || !OSO_RR_NODE(2,E_ti_KeyWord,1,eKeyWord_If) ||
+        !OSO_RR_NODE(3,E_ti_Condition,2,eCond_Greater) ||
+        !OSO_RR_NODE(4,E_ti_Function,3,eFunc_GetHitPoints) ||
+        !OSO_RR_NODE(6,E_ti_Real,3,0) || !OSO_RR_NODE(7,E_ti_KeyWord,1,eKeyWord_Then) ||
+        !OSO_RR_NODE(8,E_ti_Procedure,2,eProc_PlayerIsDeadWithPlacement) ||
+        !OSO_RR_NODE(15,E_ti_KeyWord,1,eKeyWord_Else) ||
+        !OSO_RR_NODE(16,E_ti_Procedure,2,eProc_ActChangeSpoFlag) ||
+        !OSO_RR_NODE(17,E_ti_Constant,3,1) || !OSO_RR_NODE(18,E_ti_Constant,3,1) ||
+        !OSO_RR_NODE(19,E_ti_Procedure,2,eProc_ChangeOneCustomBit) ||
+        !OSO_RR_NODE(20,E_ti_Constant,3,17) || !OSO_RR_NODE(21,E_ti_Constant,3,1) ||
+        !OSO_RR_NODE(22,E_ti_Procedure,2,eProc_ChangeMyComport) ||
+        n[23].eType!=E_ti_ComportRef || n[23].ucDepth!=3) return;
+#undef OSO_RR_NODE
+    w->called=n[23].uParam.pComport;
+}
+
+/* Post-change director callback. The terminal zero-HP arm has no P92 or
+ * placement operands. Use the normal ride-loss queue exactly once; the
+ * ledger still decides whether a wipe and checkpoint restore are due. */
+static void oso_rr_handback_edge(AI_tdstMind *m)
+{
+    OsoRazorRecovery *s=&oso_rr;
+    OsoRazorWait *w=&s->wait;
+    HIE_tdstSuperObject *boss;
+    AI_tdstMind *body;
+    AI_tdstComport *called=w->called;
+    unsigned staged;
+    w->called=NULL;
+    if (!called || m!=w->stopped_ride || m->p_stIntelligence->p_stCurrentComport!=called ||
+        w->call_step!=s->step || s->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        !oso_rr_play() || !oso_rr_dead_primary() || !oso_rr_wait_party(w->rule) ||
+        !(s->vehicle->ulFlags&HIE_C_Flag_ulHidden) ||
+        !(oso_std(s->vehicle)->ulCustomBits&GAM_C_CustBitNoAI) ||
+        !(staged=w->staged&oso_rr_staged_guests()) ||
+        !(boss=oso_mine_movie_find(20,16,19,1)) || !oso_std(boss)->ucHitPoints ||
+        !(body=oso_mine_movie_mind(boss,25,0,0,71,359)) ||
+        oso_mine_movie_mind(boss,25,0,12,71,359) || !oso_mine_movie_link(body,60,s->vehicle)) return;
+    s->phase=OSO_RR_END;
+    s->loss=s->step;
+    oso_ai_observe(s->vehicle,1,"RAZOR_STOPPED_I19",(int)staged);
+    oso_life_ride_loss();
+}
+#endif
+
+/* Objinit.c enters ModePlayerDead even when both positions are NULL.
+ * Require two typed nulls from the actual fixed World.d29, not two failed
+ * argument conversions, a missing field or an unresolved non-null link. */
+static int oso_rr_default_placement(AI_tdstNodeInterpret *n,HIE_tdstSuperObject *world)
+{
+    AI_tdstMind *m;
+    HIE_tdstSuperObject *target;
+    const char *field;
+    if (!oso_rr_wait_party(n) || world!=oso_mine_movie_find(3,2,2,0) ||
+        !(m=oso_mine_movie_mind(world,2,0,0,68,770)) ||
+        !(field=oso_poloc_field(m,29,eDsgVarType_Perso,sizeof target)) ||
+        field!=m->p_stDsgMem->p_cDsgMemBuffer+80) return 0;
+    memcpy(&target,field,sizeof target);
+    if (target) return 0;
     for (unsigned i=9;i<=12;i+=3) {
         if (n[i].eType!=E_ti_Operator || n[i].ucDepth!=3 || n[i].uParam.lValue!=eOperator_Dot ||
             n[i+1].eType!=E_ti_PersoRef || n[i+1].ucDepth!=4 ||
@@ -739,6 +875,8 @@ int oso_razor_recovery_prepare(OsoSeats *n,OsoSeatFrame *f,const unsigned long s
     if (s->seats!=n || !oso_rr_bound() || !oso_rr_frame(n,f) ||
         s->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber) return !!s->phase;
     s->prepared=f->tick;
+    s->owner[0]=oso_owner_id(0);
+    s->generation[0]=sockets ? sockets[0] : 0;
     s->defer=s->absent=0;
     for (unsigned i=1;i<4;i++) {
         unsigned long gen=sockets ? sockets[i] : 0;
@@ -758,6 +896,33 @@ int oso_razor_recovery_prepare(OsoSeats *n,OsoSeatFrame *f,const unsigned long s
             if (oso_razor_recovery_staged(n->slot[i].actor)) f->ready&=~(1u<<i);
     f->ready&=~pending;
     return 1;
+}
+
+/* Unlike a dropped guest, the fixed local slot keeps its body. Remember
+ * only a proven owner/lease and socket high water across an empty P1.
+ * No HP, input, or right to displace an existing pilot is reserved. */
+static void oso_rr_primary(OsoSeats *n)
+{
+    OsoRazorRecovery *s=&oso_rr;
+    OsoRazorReserve *r=s->saved;
+    unsigned long id=s->owner[0],gen=s->generation[0];
+    if (!id || id!=oso_owner_id(0) || n->slot[0].actor!=s->ray ||
+        n->slot[0].lease!=n->localLease) {
+        *r=(OsoRazorReserve){0};
+        return;
+    }
+    if (r->owner!=id || r->lease!=n->localLease) *r=(OsoRazorReserve){0};
+    if (!(oso_active_roster()&1u)) {
+        if (r->owner) r->vacant=1;
+        return;
+    }
+    if (gen<id || gen<r->generation || (r->vacant && gen==r->generation) ||
+        s->ray!=oso_player_actor(1) ||
+        n->localLease!=oso_actor_generation(1)) return;
+    r->owner=id;
+    r->lease=n->localLease;
+    r->generation=gen;
+    r->vacant=0;
 }
 
 /* Validate the whole living batch before refreshing even one lease. No
@@ -828,6 +993,7 @@ int oso_razor_recovery_apply(OsoSeats *n,const OsoSeatFrame *f)
         s->ray!=oso_player_actor(1) || s->death.st!=oso_std(s->ray) || !oso_rr_death_held() ||
         !!(oso_campaign_deaths()&1u)!=s->death.marked)) s->death=(OsoRazorDeath){0};
     if (result==1) {
+        oso_rr_primary(n);
         s->absent=deferred;
         s->committed=f->tick;
     }

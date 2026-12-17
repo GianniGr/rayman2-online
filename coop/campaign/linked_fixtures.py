@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from campaign import clark_switch_profiles as clark
-from campaign.glob_profiles import verify, levels, read_level, NAME, DIGESTS, SITES, FLOWER, node
+from campaign.glob_profiles import verify, levels, read_level, NAME, DIGESTS, SITES, FLOWER, ATTACK, node
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -54,7 +54,7 @@ def signatures():
     d=read_level(levels(),NAME,DIGESTS)
     out=bytearray()
     starts=[start for sites in SITES.values() for _,_,start in sites]
-    for start in [*starts,*FLOWER]:
+    for start in [*starts,*FLOWER,*(offset for _,_,offset in ATTACK)]:
         while True:
             depth,tag,arg=node(d,start)
             if tag not in (0,1,2,3,4,5,9,11,12,13):

@@ -373,6 +373,70 @@ def replay_limit(points, previous, step, projected):
     return u, v
 
 
+def replay_commands(points, steps, first, step, projected):
+    """Partition independent observations at completed command boundaries."""
+    dx, dy = (points[step][0][k]-points[step-1][1][k] for k in (0,1))
+    x = y = 0.
+    for start, end in zip(steps, steps[1:]+[step]):
+        if start < first:
+            continue
+        check(start < end, "Unmeasured pending command")
+        x, y = x*.5, y*.5
+        for n in range(start+1, end+1):
+            u, v = (points[n][0][k]-points[n-1][1][k] for k in (0,1))
+            check(math.hypot(u,v) > .00199 and
+                  u*dx+v*dy >= math.sqrt(.75)*math.hypot(u,v)*math.hypot(dx,dy)-1e-7,
+                  "Blocked or turning command")
+            x += u/(end-start)
+            y += v/(end-start)
+    a, b = projected
+    size, old = math.hypot(x,y), math.hypot(a,b)
+    hx, hy = (points[step][1][k]-points[step-1][1][k] for k in (0,1))
+    check(a*hx+b*hy <= .00001 and 0 < size <= old+.00001 and x*a+y*b >= math.sqrt(.75)*size*old-1e-7,
+          "Invalid command replay")
+    x, y = (a+x)*.5, (b+y)*.5
+    scale = .5/max(.5, abs(x)+abs(y))
+    return x*scale, y*scale
+
+
+def replay_pace(points, previous, epoch, step, projected, continuous, repeated):
+    """Debit forward host motion from the previous displayed point."""
+    check(previous and previous[:2] == (epoch,step-1), "Missing pace origin")
+    px, py = previous[2:4]
+    before, target = points[step]
+    base = points[step-1][1]
+    dx, dy = before[0]-base[0], before[1]-base[1]
+    hx, hy = target[0]-base[0], target[1]-base[1]
+    x, y = projected
+    size = math.hypot(x,y)
+    speed = math.hypot(dx,dy)
+    check(size and speed >= .00399 and min(px*x+py*y, dx*x+dy*y) >= -1e-6, "Invalid pace direction")
+    if repeated:
+        check(continuous and hx == hy == 0, "Invalid repeated run")
+    else:
+        check((hx or hy) and hx*x+hy*y > -1e-6, "No host progress")
+    prior = ((px-hx)*x+(py-hy)*y)/size
+    cap = max(prior, .5*speed, min(2.5*speed, prior+(.5 if repeated else 1)*(dx*x+dy*y)/size))
+    check(cap+.00099 < size, "Unnecessary pace correction")
+    if continuous:
+        cap += (size-cap)*.25
+    u, v = x/size, y/size
+    x, y = u*cap, v*cap
+    side = ((py+dy-hy)*u-(px+dx-hx)*v)*.5
+    if side*(dy*u-dx*v)>0:
+        side = math.copysign(min(abs(side),.5*abs(dy*u-dx*v),size-cap,.5*cap),side)
+        x, y = x-v*side, y+u*side
+    along = x*dx+y*dy
+    needed = (px-hx)*dx+(py-hy)*dy
+    check(along > 0, "Invalid pace projection")
+    if needed>along:
+        x, y = x*needed/along, y*needed/along
+    scale = .5/max(.5,abs(x)+abs(y))
+    x, y = x*scale, y*scale
+    check(math.hypot(x,y) < size-.00049 and x*dx+y*dy>=needed-2e-6, "Invalid pace result")
+    return x, y
+
+
 def replay_brake(points, corrected, previous, epoch, step):
     """Split only the distance left between the last visible pose and the new host."""
     check(previous and previous[:2] == (epoch, step-1) and step-1 in corrected and
@@ -433,6 +497,12 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
         if air and kind in ("AIR_PREVIEW", "AIR_PRESENT"):
             previous = None
             continue
+        paced = kind == "PREVIEW" and len(fields) in (13,14,15) and fields[-1] == "PACE"
+        if paced:
+            fields.pop()
+        commands = kind == "PREVIEW" and len(fields) in (13,14) and fields[-1] == "REPLAY"
+        if commands:
+            fields.pop()
         limited = kind == "PREVIEW" and len(fields) == 13 and fields[-1] == "LIMIT"
         if limited:
             fields.pop()
@@ -450,21 +520,43 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
             if len(fields) == 12:
                 continuous = int(fields[-1])
                 expected = replay_preview(points, corrected, previous, epoch, first, step, continuous)
-                if limited:
+                if limited or commands:
                     newest, pending = writes[step]
                     held, source, queued = row.sent[epoch, seq]
+                    spans = []
                     check(continuous and step-ack > 6 and mask and held in (0, mask) and
                           0 < pending == newest-seq <= 32 and
                           all(corrected[n][5] == mask for n in range(first, step+1)),
                           "Invalid delayed walk")
                     for j in range(seq+1, newest+1):
                         command, tick_sent, captured = row.sent.get((epoch,j), (None,0,0))
-                        check((command == mask or command == held == 0) and
+                        check((command == mask or (not commands and command == held == 0)) and
                               source <= tick_sent <= tick and queued < captured <= step,
                               "Invalid pending walk")
+                        spans.append(captured)
                         held, source, queued = command, tick_sent, captured
                     check(held == mask, "Missing pending walk")
+                if limited:
                     expected = replay_limit(points, previous, step, expected)
+                if commands:
+                    check(step-ack == 12 and pending >= 2 and mask < 16 and mask & 3 != 3 and mask & 12 != 12,
+                          "Invalid command history")
+                    if keys is not None:
+                        anim = keys[tick][seat+7]
+                        check(anim & 65535 and anim >> 16 in (0,1,2,3,12,159), "Invalid command clip")
+                    expected = replay_commands(points, spans, first, step, expected)
+                if paced:
+                    combined = actual[4] | mask
+                    elapsed = tick-corrected[step-1][1]
+                    check(0 <= elapsed <= 4, "Invalid pace interval")
+                    repeated = not elapsed
+                    check(count >= 2 and actual[4] and mask and combined < 16 and
+                          combined & 3 != 3 and combined & 12 != 12, "Invalid pace history")
+                    if keys is not None:
+                        anim = keys[tick][seat+7]
+                        check(anim & 65535 and anim >> 16 in ((2,) if repeated else (0,1,2,3,12,159)),
+                              "Invalid pace clip")
+                    expected = replay_pace(points, previous, epoch, step, expected, continuous, repeated)
                 error = math.dist(expected,(x,y))
                 check(error <= .0002, f"Bad reconciliation on P{seat} at step {step}")
                 replayed += 1

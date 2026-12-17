@@ -29,11 +29,13 @@ The host owns the story saves. Stop hosting before backing up or moving the **en
 
 ### Playtest status
 
-[v0.2.0 (r24)](https://github.com/GianniGr/rayman2-online/releases/tag/v0.2.0) is a Windows playtest, build `5f12b0a70581`. It adds launcher-hosted lobbies, readable save details, persistent PC settings and **Options → Video → Toggle Fullscreen**. Local tests covered hosting, co-op movement, level transfers and save recovery. A complete campaign playthrough and multi-PC verification are still pending. Passenger playback in the Marshes of Awakening and the final boss handoff are still under investigation.
+**v0.3.0 (r25)** improves shared checkpoints, collectible recovery, reconnects, passenger controls and guest movement. It also fixes cases where a puzzle, boss encounter or cutscene could stall after a player died or left.
+
+Local four-player tests reached the Marshes of Awakening, rescued Ssssam and confirmed that the party could reload the dock checkpoint and ride again after a crash. The full Marshes crossing, final boss handoff, end-to-end campaign and multi-PC playthrough still need verification.
 
 ## Development
 
-Follow the [co-op build guide](coop/README.md) to generate and build the dedicated server and graphical client together. The release tag points at the original engine base; use this fork’s branch history for the co-op sources. The root CMake project builds the underlying engine.
+Follow the [co-op build guide](coop/README.md) to generate and build the dedicated server and graphical client together. The co-op setup script uses a pinned engine revision from Git history. The root CMake project builds the underlying engine.
 
 <details>
 <summary>Upstream engine documentation, releases and build options (single-player)</summary>

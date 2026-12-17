@@ -1,6 +1,7 @@
 /* glob_profiles.py: actor schema and normalized rule signatures, PC x86. */
 static const OsoGlobActor oso_glob_actors[]={
     {23,16,22,"ZOR_InterrupteurLibereGolmon",7,8,23},
+    {25,17,24,"ZOR_Mat",4,11,35},
     {27,19,26,"CCC_PlantePlatfVersMat",4,5,17},
     {28,20,27,"CCC_FlammeGlobboxEteind",4,4,16},
     {29,18,28,"CCC_PeurPontEnFlammes",3,4,16},
@@ -46,4 +47,8 @@ static const OsoGlobSite oso_glob_sites[]={
 static const OsoGlobSite oso_glob_flowers[]={
     {0,4,1,1,48,0xea774edbu,0},
     {0,3,1,1,62,0xdbbbad6fu,0},
+};
+static const OsoGlobSite oso_glob_attacks[]={
+    {31,2,2,3,109,0x4eb96363u,0},
+    {31,6,1,3,23,0x1541f8dfu,0},
 };

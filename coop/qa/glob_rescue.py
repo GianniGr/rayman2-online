@@ -20,7 +20,7 @@ import shutil
 import tempfile
 from unittest.mock import patch
 
-from abilities.early_route import FIRE, JUMP, UP
+from abilities.early_route import FIRE, JUMP, RIGHT, UP
 from campaign.compile_events import parse_trace
 from net import host
 from net.client import Client
@@ -29,6 +29,7 @@ from qa.astro_route import mailboxes
 from qa.boat_exit import visit
 from qa.bonus_finish import applied
 from qa.ending_handoff import ROOT, RULES, committed, digest, inventory, require, transfer
+from qa import glob_mast
 from qa.grapple_script import KNOWN, read_level
 from qa.guide_guests import observe_votes
 from qa.learn30_exit import preserve
@@ -66,7 +67,7 @@ HIT = "eCond_HitByCollider"
 BIT = "eCond_IsCustomBitSet"
 COMPORT = "eProc_ChangeMyComport"
 ARRIVAL = 90
-REVISION = 2  # 1 = pre-revision plank pilot (diagnostic-glob-6hlg4nlm)
+REVISION = 5  # 3 = rain lead; 4 = flower jump; 5 = shoot the mast
 
 
 def has(words, key):
@@ -116,6 +117,31 @@ FLAME = (16794.7, -3389.9, -18569.6)
 TRAIL = (ESCORT[:6] + ((16730, -3308),) + ESCORT[7:11] + (PLANT, BOARD[:2], LAND[:2])
          + ESCORT[15:20] + ((16787, -3389),) + ESCORT[21:])
 
+# #35 I4r5 brakes at <4 XY from Ray. Lead him past the near lip of
+# #27's <5 circle, keeping Ray inside <6 on the bank (IPO 0x388dc).
+# Round the plant on the east instead of running through its ZDR.
+BEND = (16731.4, -3378.85)
+LEAD = (16729.6, -3378.85)
+# Pair 7: at LEAD P2 met the descending flower. The retries below d0
+# all peaked 2.160 units below the flower. Walk out on IPO 0x388dc.
+PAD_EAST = (16731.75, BOARD[1])
+PAD_WIDE = (16732.85, BOARD[1])
+FIRE_BANK = (16785.95, -3388.7)
+# Bypass the mast base via graph point 25. At the burning bridge the
+# straight line y=-3389 runs over the lower plane. Cross on 0x70158.
+RAIN_TRAIL = (TRAIL[:11] + (BEND, BOARD[:2], LAND[:2], (16768, -3414.4))
+              + TRAIL[15:19] + (FIRE_BANK, (16791, -3386.6), (16801, -3386.6),
+                                (16807, -3388.8), (16813, -3391.5), TRAIL[-1]))
+
+
+def flame_out(frame):
+    """#28 I4 kills itself after shrinking. A rotated record is not a kill."""
+    for item in frame["WORLD"][4:]:
+        fields = item.split(",")
+        if fields[:3] == ["28", "flamme", "MIC_FlammeGlobo"]:
+            return int(fields[3]) & 5 == 1
+    return False
+
 
 def plank(p, target):
     """Short look-ahead: aiming at the far end quantizes away the slope."""
@@ -125,10 +151,28 @@ def plank(p, target):
     return steer(p, (x, y))
 
 
+def bank_clip(clip):
+    # Idle variations, walk, brake and land. Not jump/fall/helicopter.
+    return clip in (0, 1, 2, 3, 70, 123, 158, 159, 215) or 218 <= clip <= 231
+
+
+def flower_air(age, clearance, remaining, clip, released, glided):
+    """Two separate edges: full jump, then a short helicopter request."""
+    if age < 18 and not released and not glided and clip not in (6, 8):
+        return JUMP
+    # Measured open jump peaks around +36. Don't push against the side
+    # on a short hop, chase the centre after overshooting or toggle glide.
+    if clearance < .22 or remaining < .95 or bank_clip(clip):
+        return 0
+    glide = (33 <= age < 39 and clearance > .7 and released and
+             not glided and clip not in (21, 22, 23) and remaining > 1.65)
+    return RIGHT | (JUMP if glide else 0)  # AXIS 16385: Right is west
+
+
 class Pilot:
     """One bounded P2 attempt. Only uses observations available to that socket."""
     def __init__(self, revision=REVISION):
-        require(revision in (1, REVISION), "Unknown rescue pilot")
+        require(revision in (1, 2, 3, 4, REVISION), "Unknown rescue pilot")
         self.revision = revision
         self.phase, self.leg = "approach", 0
         self.since = self.progress = 0
@@ -137,13 +181,21 @@ class Pilot:
         self.stop = None
         self.volley = self.aiming = None
         self.guard_hp = self.hurt = self.waiting = None
+        self.takeoff = None
         self.attempts = 0
+        self.pad = PAD_EAST
+        self.brake = self.perched = None
+        self.launches = []
+        if revision >= 5:
+            self.mast_shots = []
+            self.mast_turn = False
+            self.mast_brake = self.mast_clear = None
 
     def advance(self, t, p, phase, leg=0):
         self.reached.append((t, self.phase, self.leg, p))
         self.phase, self.leg, self.since = phase, leg, t
         self.best = math.inf
-        self.waiting = None
+        self.waiting = self.takeoff = None
         if phase != "pirate":  # carry the last observed plank hit into the fight
             self.guard_hp = self.hurt = None
 
@@ -222,8 +274,125 @@ class Pilot:
             return FIRE
         return 0
 
-    def follow(self, t, p, npc):
+    def board(self, t, p, keys):
+        """P2 only. The socket sees the body, not the generated child."""
+        held, clip = int(keys[1]), int(keys[9]) >> 16
+        height = p[2]-BOARD[2]
+        east = p[0]-BOARD[0]
+        grounded = bank_clip(clip)
+        if self.takeoff is None:
+            if height > -2 or not grounded:
+                self.brake = None
+                return 0
+            if math.dist(p[:2], self.pad) > .58 or east < 3.25:
+                self.brake = None
+                return steer(p, self.pad)
+            if held:
+                self.brake = None
+                return 0
+            if self.brake is None:
+                self.brake = t
+            if t-self.brake < 6:
+                return 0
+            self.takeoff = t
+            self.launches.append(dict(tick=t, start=p, peak=p[2]))
+            return JUMP
+
+        trial = self.launches[-1]
+        trial["peak"] = max(trial["peak"], p[2])
+        age = t-self.takeoff
+        if held & JUMP and not grounded and p[2] > trial["start"][2]+.1:
+            trial.setdefault("lift", t)
+        if "lift" in trial and not held & JUMP:
+            trial.setdefault("release", t)
+        if clip in (21, 22, 23):
+            trial.setdefault("heli", t)
+
+        if age >= 30 and grounded and height < -2:
+            # A real return to the floor permits another approach. Widen
+            # only after blocked lift, not after falling short horizontally.
+            if self.perched is not None or len(self.launches) >= 3:
+                self.stop = "lost flower" if self.perched is not None else "flower missed"
+            else:
+                self.pad = PAD_WIDE if trial["peak"] < BOARD[2] else PAD_EAST
+                self.brake = self.takeoff = None
+            return 0
+        if self.perched is None:
+            if ("release" in trial and trial["peak"] >= BOARD[2]+.22
+                    and grounded and not held and abs(height) < 1.15
+                    and math.dist(p[:2], BOARD[:2]) < 2.4):
+                self.perched = t
+            elif age < 18 or "lift" in trial:
+                return flower_air(age, height, east, clip, "release" in trial, "heli" in trial)
+            return 0
+
+        # Stay neutral for native C104 and its timer. Require actual motion
+        # along d0 -> d1 after settling; neither height nor elapsed time
+        # alone starts the crossing. Leg 13 still waits for the far bank.
+        dx, dy = LAND[0]-BOARD[0], LAND[1]-BOARD[1]
+        y = p[1]-BOARD[1]
+        length = math.hypot(dx, dy)
+        if held or height < -1.5 or abs(east*dy-y*dx) > 2.5*length:
+            self.stop = "lost flower"
+        elif grounded and t-self.perched >= 45 and east*dx+y*dy > 4*length:
+            self.advance(t, p, "escort", 13)
+        return 0
+
+    def flower(self, t, p, npc, frame):
+        if p[2] < -18586:
+            self.stop = "below flower"
+            return 0
+        if self.waiting is None:
+            if math.dist(p[:2], LEAD) > .55:
+                return steer(p, LEAD)
+            if (not npc or npc[0] != 4 or math.dist(npc[2][:2], PLANT) >= 5
+                    or math.dist(p[:2], PLANT) >= 6):
+                return 0
+            self.waiting = t
+        # #35 spent 493 ticks in I6 at #38 in both R25 runs. This delay
+        # only schedules an attempt; the child is absent from WORLD.
+        if t-self.waiting < 540:
+            return 0
+        if self.revision >= 4:
+            return self.board(t, p, frame["KEYS"])
+        # Jump inward from the bank. On a miss, recenter for a vertical
+        # retry. Remain still through the child's native C104 dwell.
+        if p[2] >= BOARD[2]-1.5:
+            if math.dist(p[:2], LAND[:2]) < math.dist(BOARD[:2], LAND[:2])-4:
+                self.advance(t, p, "escort", 13)
+                return 0
+            if self.takeoff is None or t-self.takeoff >= 18:
+                return 0
+        elif self.takeoff is None or t-self.takeoff >= 108:
+            self.takeoff = t
+        key = steer(p, BOARD) if math.dist(p[:2], BOARD[:2]) > .65 else 0
+        return key | (JUMP if t-self.takeoff < 18 else 0)
+
+    def follow(self, t, p, npc, frame):
         """Return a mask while waiting/boarding, None to walk the trail."""
+        if self.revision >= 3:
+            if self.leg == 11:
+                # Look ahead a short distance so quantized steering clears
+                # the plant before turning toward the boarding point.
+                if math.dist(p[:2], BEND) <= .55:
+                    self.advance(t, p, "escort", 12)
+                    return 0
+                return steer(p, (BEND[0], max(BEND[1], p[1]-1.25)))
+            if self.leg == 12:
+                return self.flower(t, p, npc, frame)
+            if self.revision >= 5 and self.leg == 16 and self.mast_clear is None:
+                return glob_mast.mast_step(self, t, p, npc, frame, bank_clip(int(frame["KEYS"][9]) >> 16))
+            if self.leg == 19:
+                if math.dist(p[:2], FIRE_BANK) > .55:
+                    return steer(p, FIRE_BANK)
+                if (self.waiting is None and npc and npc[0] == 4
+                        and math.dist(npc[2], FLAME) < 12 and math.dist(p, FLAME) < 10):
+                    self.waiting = t
+                if self.waiting is not None and flame_out(frame):
+                    self.advance(t, p, "escort", 20)
+                return 0
+            if self.leg >= 20:
+                return None
         aim = TRAIL[self.leg]
         if self.leg == 12:
             # Board vertically; a jump alone cannot complete the crossing.
@@ -291,6 +460,8 @@ class Pilot:
             self.since = t
         age = t-self.since
         timeout = 3000 if self.revision >= 2 and self.phase in ("pirate", "guard") else 1200
+        if self.revision >= 3 and self.phase == "escort" and self.leg in (12, 19):
+            timeout = 2400
         if age > timeout:
             self.stop = "stalled "+self.phase
             return 0
@@ -307,14 +478,18 @@ class Pilot:
         if returning or self.phase == "approach":
             return self.deck(t, p, clip, seen)
         if self.phase == "escort":
-            path = TRAIL if self.revision >= 2 else ESCORT
+            path = RAIN_TRAIL if self.revision >= 3 else (ESCORT, TRAIL)[self.revision-1]
+            if self.revision >= 3 and self.leg >= 14 and p[2] < -18577:
+                self.stop = "below far bank"
+                return 0
             if self.revision >= 2:
-                key = self.follow(t, p, seen.get(35))
+                key = self.follow(t, p, seen.get(35), f)
                 if key is not None:
                     return key
             aim = path[self.leg]
             d = math.dist(p[:2], aim)
-            if d < 2:
+            bridge = self.revision >= 3 and 20 <= self.leg <= 23
+            if d < (.65 if bridge else 2):
                 if self.leg+1 < len(path):
                     self.advance(t, p, self.phase, self.leg+1)
                 else:
@@ -322,6 +497,8 @@ class Pilot:
                 return 0
             if d < self.best-.5:
                 self.progress, self.best = t, d
+            if bridge:
+                return steer(p, (min(aim[0], p[0]+1.25), aim[1])) if self.leg == 21 else steer(p, aim)
             if 30 <= clip <= 34:
                 return UP
             key = steer(p, aim)
@@ -494,6 +671,20 @@ def native(visit_data, calls, end):
     # P86 dispatch is logged BEFORE the P96 post-guards, pre-native marker.
     mail = [("eFunc_GetHitPointsMax", -1), ("eCond_Different", 1), (SEND, -1)]
     no, yes = ("eCond_Equal", 0), ("eCond_Equal", 1)
+    # On first activation #75 can clear its initial max HP via branch 3.
+    # Only the complete I1 -> I2 dispatch, before any #74 plan, is exempt.
+    init = edges[75][0][0]
+    initial = [row for row in calls if row[1] == 75 and row[0] <= init]
+    if initial:
+        bootstrap = [("eProc_ActChangeSpoFlag", -1), (CHANGE, -1), (COMPORT, -1)]
+        bootstrap += mail + [no, no, yes, ("eProc_ChangeAction", -1)]
+        first = calls.index(initial[0])
+        require(init < start and initial == [(init, 75, 1, *op) for op in bootstrap]
+                and calls[first:first+len(initial)] == initial
+                and messages[:1] == [init]
+                and not any(t < start and uid == 74 and op == SEND for t, uid, _, op, _ in calls),
+                "Wrong #75 bootstrap")
+        messages = messages[1:]
     require(len(messages) == 9 and start <= messages[0] and messages[-1] == end and
             messages[6] <= answers[0] < answers[1] < messages[7] and
             all(a < b for a, b in zip(messages, messages[1:])), "Incomplete #75 signal sequence")
@@ -847,6 +1038,11 @@ def approach_report(trace, frames, end, calls):
         if launches and list(trace.parent.glob("*.pool.log")) == [trace.with_suffix(".pool.log")]:
             tracks = trajectories(trace.parent)
             result["tracked"] = sum(k in tracks for k in launches)
+            mast_shots = [k for k in launches if math.dist(pose(frames[k[1]])[1], glob_mast.TARGET) < 16]
+            result["mast_launches"] = [t for _, t in mast_shots]
+            result["closest_upright_mast"] = min(
+                ((math.dist(xyz, glob_mast.TARGET), k[1], t)
+                 for k in mast_shots for t, xyz in tracks.get(k, []) if t <= stop), default=None)
             result["closest_switch"] = min(((math.dist(xyz, SWITCH), k[1], t)
                                             for k in launches for t, xyz in tracks.get(k, []) if t <= stop),
                                            default=None)
@@ -872,6 +1068,7 @@ def inspect(folder, earned_from=None):
         boundary = report["boundary"] = first["boundary"]
         report["edges"] = [(t, key[1], *key[5:]) for _, t, key in first["rows"]
                            if key[1] in CAST and not key[4]][:100]
+        report["obstacles"] = glob_mast.obstacles(first["rows"])
         calls = list(ai(paths[0]))
         report["observed"] = [c for c in calls if c[3].startswith(("GLOB_", MAP_CALL))
                               or c[3] == HELD and c[4]]

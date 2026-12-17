@@ -20,11 +20,14 @@ typedef struct TestObject {
     int otObjectPersonalType, otObjectFamilyType, otObjectModelType;
     unsigned ucHitPoints, ulCustomBits, ucMiscFlags, ucHitPointsMax, ucHitPointsMaxMax;
     struct TestObject *hFirstElementDyn, *hNextBrotherDyn;
+#ifdef OSO_COUNTER_TARGETING
+    double *hGlobalMatrix;
+#endif
 } HIE_tdstSuperObject, *MS_tdxHandleToStandardGame;
 typedef HIE_tdstSuperObject Obj;
-static Obj heroes[4], shots[2], *creators[2], enemy, *gp_stDynamicWorld = &enemy;
+static Obj heroes[4], shots[4], *creators[4], enemy, *gp_stDynamicWorld = &enemy;
 static struct { unsigned long ulMaxNumberOfAlways; Obj *d_stAlwaysSuperObject;
-    Obj **d_hAlwaysGenerator; } g_stAlways = {2, shots, creators};
+    Obj **d_hAlwaysGenerator; } g_stAlways = {4, shots, creators};
 static struct { Obj *g_hMainActor; char szLevelName[16]; int eEngineMode; }
     g_stEngineStructure = {heroes, "test", 1};
 static struct { struct { uint64_t lease; } slot[4]; } oso_native;
@@ -60,12 +63,14 @@ static void *oso_player_actor(int seat)
     assert(seat >= 1 && seat <= 4);
     return (connected & (1u << (seat-1))) ? &heroes[seat-1] : NULL;
 }
+#ifndef OSO_COUNTER_TARGETING
 static int oso_is_player_actor(Obj *a)
 {
     int i;
     for (i=1; i<=4; ++i) if (a == oso_player_actor(i)) return 1;
     return 0;
 }
+#endif
 static const char *test_players;
 static const char *test_env(const char *key)
 {
@@ -79,16 +84,14 @@ static const char *family_name = "crab", *model_name = "MIC_Krab";
 static int rebound_test;
 #define oso_type_label(out,idx,model) strcpy(out,(idx)==50 ? "Lums" : (idx)==51 ? "BNT_grappinable" : \
     rebound_test && (idx)==5 ? ((model) ? "Alw_Projectile_" : "projectiles") : (model) ? model_name : family_name)
-#define oso_enemy_family(o,out) (strcpy(out,"crab") != NULL)
-#define oso_react_enemy(o) (++reactions)
 static int phase;
 static unsigned anchor_reflex;
 int oso_reflex(void *actor,unsigned ordinal) { return actor && ordinal==anchor_reflex; }
 static void *retired;
 static int test_projectile_phase(const Obj *shot)
 {
-    if (rebound_test && shot==shots) return 2;
-    if (rebound_test && shot==shots+1) return 3;
+    if (rebound_test && (shot==shots || shot==shots+2)) return 2;
+    if (rebound_test && (shot==shots+1 || shot==shots+3)) return 3;
     return shot ? phase : 0;
 }
 #define OSO_GRAPPLE_PHASE(o) test_projectile_phase(o)
@@ -104,7 +107,14 @@ int oso_world_cell_value(unsigned index,unsigned *value)
     *value=world_unlock ? 1u<<6 : 1u<<5;
     return 1;
 }
+#ifdef OSO_COUNTER_TARGETING
+static int oso_grapple_phase(Obj *so) { return test_projectile_phase(so); }
+#include "../targeting/oso_targeting.h"
+#else
+#define oso_enemy_family(o,out) (strcpy(out,"crab") != NULL)
+#define oso_react_enemy(o) (++reactions)
 #include "../targeting/oso_eligible.h"
+#endif
 #include "oso_combat_pool.h"
 #include "../world/oso_credit_ledger.h"
 /* The linked-switch fixture checks graph identity; inject its verdict here. */

@@ -50,8 +50,46 @@ def fixed(data):
     return h.word(h.ptr(h.brain)), h.word(h.ptr(h.brain+4))
 
 
+def entrance(data):
+    """Cask_10's metal and wood are separate KillPerso targets."""
+    wood = Script(data, (0x47e5, 30, 14, 20, "ZOR_PorteBoisDebut"))
+    metal = Script(data, (0x4b4d, 31, 15, 21, "ZOR_SparadrapPorteDebut"))
+    p, w = wood.ptr, wood.word
+    for pos, name in ((0x4865, b"porte_bois"), (0x488d, b"CEB_porte_bois"),
+                      (0x4bd1, b"sparadrap_metal"), (0x4bfd, b"STN_sparadrap_metal")):
+        require(data.startswith(name+b"\0", pos), f"Cask_10 WORLD label at {pos:#x}")
+    for std in (0x47e5, 0x4b4d):
+        require((w(std+16), w(std+20), data[std+40], data[std+41]) == (5, 3, 0, 10),
+                "Cask_10 entrance reset")
+    # I2 -> M6 -> explosion #11, type 5 and real[0] = 5.
+    matches(data, 0xc063b+16*8, (2, 11), (11, 7), (3, 66))
+    template = p(0xc063b+19*8)
+    std = p(template+4)
+    require(w(std+8) == 10 and data.startswith(b"alw_explosion\0", std+80), "Cask explosion")
+    brain = p(p(p(template+12)))
+    table = p(p(brain))
+    effect = p(p(table+36))
+    matches(data, effect+105*8, (2, 24), (11, 5), (4, 232), (12, 100), (12, 5),
+            (2, 24), (11, 5), (4, 233), (12, 100), (12, 0), (11, 6),
+            (2, 24), (11, 5), (4, 234), (12, 100), (12, 0), (13, 0x40a00000))
+    mt = metal.table(0, 3, 0xb8b57)
+    matches(data, metal.rule(mt, 2, 0xb8bd3)+5*8, (1, 9), (3, 207), (12, 0),
+            (13, 0x40a00000), (1, 4), (3, 205), (12, 5), (0, 8),
+            (4, 175), (12, 0x8004020), (12, 0x8000000))
+    matches(data, metal.rule(mt, 3, 0xb8cd3)+40*8, (4, 139), (0, 11))
+    wood.field(1, 4, 0, 0, 9, w(0x4b4d+12))
+    dt = wood.table(0, 3, 0xb87d3)
+    matches(data, wood.rule(dt, 2, 0xb886f), (0, 3), (2, 24), (11, 0), (1, 75),
+            (12, 28), (0, 8), (4, 69), (28, w(p(wood.brain))+24))
+    schedule = p(p(dt+28))
+    matches(data, schedule+16, (5, 0), (12, 1000))
+    matches(data, schedule+13*8, (4, 139), (0, 11))
+
+
 def verify(level, data, fix):
     first = level == "Cask_10"
+    if first:
+        entrance(data)
     barrels, flames, spray = MAPS[level]
     base, generator, flame = LAYOUT[level]
     offset = base-0xbe94f
@@ -79,7 +117,17 @@ def verify(level, data, fix):
         contact = b.macro(7, 6, 0xc0517+offset)
         detach = b.macro(7, 3, 0xc0263+offset)
         end = b.macro(7, 7, 0xc063b+offset)
-        matches(data, b.rule(rt, 1, 0xbf617+offset), (39, contact), (39, b.macro(7, 5, 0xc044b+offset)))
+        if first:
+            matches(data, b.rule(it, 2, 0xbea8f), (0, 0), (1, 1), (1, 2), (1, 29),
+                    (1, 48), (11, 6), (12, 2000), (0, 8), (39, end))
+        catch = b.rule(rt, 1, 0xbf617+offset)
+        matches(data, catch, (39, contact), (39, b.macro(7, 5, 0xc044b+offset)))
+        if level in ("Cask_10", "Cask_30"):
+            # I2/R1 can still be current after I29 clears Collectable:
+            # If2(1), then IfNot(TestCustomBit(8)) -> I4/R2.
+            b.check(catch, 2, (1, 0, 2), (2, 12, 1), (1, 0, 8), (2, 0, 1),
+                    (3, 1, 75), (4, 12, 8), (2, 0, 8))
+            matches(data, catch+18*8, (4, 71), (28, w(p(b.brain))+3*12), (28, w(p(b.brain+4))+12))
         matches(data, 0xc044b+offset+6*8, (1, 15), (0, 11), (12, 1), RAY, (12, 2), (0, 8),
                 (2, 11), (2, 12), RAY, (11, 80), (12, 1),
                 (2, 11), (2, 12), RAY, (11, 59), (0, 11))
@@ -130,14 +178,16 @@ def verify(level, data, fix):
         matches(data, 0xc063b+offset+61*8, (4, 85), (0, 11))
     for std, uid, name in flames:
         f = Script(data, (std, uid, *flame[:2], name))
-        if uid == 200:
-            obj = p(p(std+12)+4)
-            require(w(std+36) == w(std+44) == 0x201000 and data[std+40:std+44] == bytes((0, 10, 50, 60))
-                    and not w(obj+8) and p(obj+20) == 0x2d969 and not w(f.mind+8)
-                    and p(p(obj+32)) == 0x44898, "Morb_10 unseen flame")
-            init = f.rule(f.table(0, 2, flame[2]), 1, 0x14c493)
-            matches(data, init+16, (4, 174), (12, 17), (1, 2), (11, 0), (4, 341), (12, 4))
-            require(p(init+13*8) == flame[2]+12, "Morb_10 flame I2")
+        obj = p(p(std+12)+4)
+        bits, radius = ((0x201000, 50) if uid == 200 else (0x6c1000, 40) if uid == 45
+                        else (0x201000, 70) if first else (0x1000, 70))
+        require(w(std+36) == w(std+44) == bits and data[std+40:std+44] == bytes((0, 10, radius, radius+10))
+                and not w(obj+8) and w(obj+20) and not w(f.mind+8) and w(p(obj+32))
+                and (uid != 200 or (p(obj+20) == 0x2d969 and p(p(obj+32)) == 0x44898)),
+                f"#{uid} unseen flame")
+        init = f.rule(f.table(0, 2, flame[2]), 1, flame[2]+36)
+        matches(data, init+16, (4, 174), (12, 17), (1, 2), (11, 0), (4, 341), (12, 4))
+        require(p(init+13*8) == flame[2]+12, f"#{uid} flame I2")
         # Flame lists have a current buffer only, unlike the barrel.
         mem = p(f.mind+12)
         schema = p(p(mem))

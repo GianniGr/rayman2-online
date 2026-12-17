@@ -15,12 +15,18 @@ def install(root):
         code = code.replace(b"\n", nl)
         edits[path] = data.replace(anchor, code+nl+anchor if before else anchor+nl+code)
 
-    for name in ("oso_earth.h", "oso_earth_sites.h"):
+    for name in ("oso_earth.h", "oso_earth_sites.h", "oso_earth_animation.h"):
         if (src/name).exists():
             raise ValueError("Earth already installed")
         edits[src/name] = Path(__file__).with_name(name).read_bytes()
     insert("GAM/GameEng.c", b'#include "../oso_colossus.h"',
-           b'#include "AI/ActConst.h"\n#include "../oso_earth.h"')
+           b'#include "AI/ActConst.h"\n#include "../oso_earth.h"\n#include "../oso_earth_animation.h"')
+    # Extend only the unseen term of bNoDisplay. Preserve the native null
+    # animation, NoAnimPlayer, distance, frame-skip and end-state tests.
+    insert("GAM/GameEng.c", b"extern int oso_morb_deck_near(void *);",
+           b"struct tdstAnim3d_;\nstatic int oso_earth_wall_animation(void *,const struct tdstAnim3d_ *);")
+    insert("GAM/GameEng.c", b"                    && !oso_morb_deck_near(hCharacter))",
+           b"                    && !oso_earth_wall_animation(hCharacter,p_stCurrentAnim)", before=True)
     insert("GAM/GameEng.c", b"        oso_life_sync_roster();", b"        oso_earth_tick();")
     insert("GAM/Engine.c", b"        { extern void oso_colossus_reset(void); oso_colossus_reset(); }",
            b"        { extern void oso_earth_reset(void); oso_earth_reset(); }")

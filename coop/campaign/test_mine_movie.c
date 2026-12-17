@@ -1,6 +1,7 @@
 /* Isolated C11 fixture: use the same DSG reader as GameEng.c. */
 #include <assert.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #define OSO_POLOC_FIXTURE
@@ -56,7 +57,11 @@ struct Actor {
 #define HIE_fn_hGetSuperObjectObject(so) (&(so)->obj)
 static Std *oso_std(HIE_tdstSuperObject *so) { return &so->st; }
 static struct Actor world,inactive,a[50],*gp_stDynamicWorld=&world,*gp_stInactiveDynamicWorld=&inactive;
-static struct { const char *szLevelName; void *g_hMainActor,*g_hNextMainActor; } g_stEngineStructure;
+static struct {
+    const char *szLevelName;
+    void *g_hMainActor,*g_hNextMainActor;
+    struct { unsigned long ulTrameNumber; } stEngineTimer;
+} g_stEngineStructure;
 static int actions[23];
 static struct { int *d_stEntryElementArray; unsigned ulNumberOfEntryElement; } IPT_g_hInputStructure={actions,23};
 static AI_tdstNodeInterpret talk[53],goal[21];
@@ -77,6 +82,8 @@ static int oso_party_paused(void) { return paused; }
 static int oso_reconnecting(void) { return reconnecting; }
 static int oso_life_wiped(void) { return wiped; }
 static unsigned oso_campaign_live(unsigned active) { (void)active; return live; }
+static unsigned oso_active_roster(void) { return live; }
+FILE *oso_open_driver_snapshot(void) { return NULL; }
 static void *oso_player_actor(unsigned seat) { return seat==1 ? &a[1] : &a[2]; }
 static unsigned oso_owner_id(unsigned i) { return i ? 2 : owner; }
 static unsigned oso_actor_generation(unsigned seat) { return seat==1 ? lease : 8; }
@@ -351,6 +358,20 @@ int main(void)
     setup(); install_ship(); finish_trigger(4,1); link(41,4,39); edge(41,6,4); assert(!starts);
     setup(); install_ship(); finish_trigger(4,1); installed=0; edge(41,6,4); assert(!starts);
     setup(); install_ship(); finish_trigger(4,1); live=0; edge(41,6,4); assert(!starts);
+    /* A guest survives through the dialogue, installed ship and finish.
+     * The real vote marker is outside this isolated movie fixture. */
+    setup(); edge(38,3,4); live=4;
+    edge(44,1,2);
+    for (i=1;i<=4;i++) { enter(i); assert(poll(0)==1 && !poll(1)); leave(); }
+    edge(38,4,2);
+    install_ship(); assert(ends==1 && !published);
+    finish_trigger(4,1);
+    live=8;
+    edge(41,6,4);
+    assert(starts==2 && published && oso_movie_actor==41);
+    installed=0; a[19].st.ucMiscFlags=0;
+    oso_mine_movie_flush();
+    assert(ends==1 && published==oso_cut && oso_movie_actor==41);
     setup(); install_ship(); edge(41,6,4); assert(!starts);
     setup(); edge(38,3,4); oso_cut_group=8; oso_mine_movie_flush();
     assert(!oso_mine_movie.token && !ends && published==oso_cut);

@@ -6,7 +6,10 @@
 #include <stdio.h>
 #include <string.h>
 enum { eDsgVarType_WayPoint=8,eDsgVarType_Float=7,eProc_ChangeMap=86,eCond_JustPressedBut=45,
-       E_EM_ModeChangeLevel=2,OSO_WORLD_CELLS=45 };
+       E_EM_ModeChangeLevel=2,OSO_WORLD_CELLS=45,C_AlwaysObjectType=65536 };
+static void *oso_player_actor(unsigned);
+static unsigned long oso_owner_id(unsigned);
+static uint64_t oso_actor_generation(unsigned);
 #include <tm_types.h>
 
 static FILE *oso_trace;
@@ -38,9 +41,24 @@ static int oso_world_cell_value(unsigned index,unsigned *value)
 static void bit(unsigned key) { words[(key-1)/32]^=1u<<((key-1)%32); }
 static struct Actor *oso_credit_world(void) { return global; }
 static unsigned oso_campaign_live(unsigned active) { assert(active); return live; }
-static void *oso_player_actor(unsigned seat) { assert(seat==1); return hero; }
-static unsigned long oso_owner_id(unsigned i) { assert(!i); return owner; }
-static uint64_t oso_actor_generation(unsigned seat) { assert(seat==1); return lease; }
+static struct Actor *party[4];
+static unsigned fresh,other_owner[4];
+static uint64_t other_lease[4];
+static float range[4];
+static struct { struct Actor *actor,*target; unsigned spatial_only,reads; } oso_enemy;
+static unsigned oso_fresh_clones(void) { return fresh; }
+static void *oso_player_actor(unsigned seat) { return party[seat-1]; }
+static unsigned long oso_owner_id(unsigned i) { return i ? other_owner[i] : owner; }
+static uint64_t oso_actor_generation(unsigned seat) { return seat==1 ? lease : other_lease[seat-1]; }
+#define MTH_C_InfinitPlus 1.e30f
+static uint32_t waypoint[4];
+static float fn_xDistanceBetweenPersoAndWP(struct Actor *h,void *wp)
+{
+    assert(wp==waypoint);
+    for (unsigned i=1;i<4;i++) if (party[i]==h) return range[i];
+    assert(0);
+    return 0;
+}
 static int oso_campaign_page_vote(unsigned long t) { assert(t==97); ++calls; return approvals==live; }
 static void oso_dispatch(const OsoRule *r)
 {
@@ -50,11 +68,11 @@ static void oso_dispatch(const OsoRule *r)
 }
 #include "oso_temple_movie.h"
 
-static AI_tdstNodeInterpret init[26],gate[291],close_rule[54],poll[266],send[1094],skip[1032],receive[194];
+static AI_tdstNodeInterpret init[26],gate[291],close_rule[54],poll[266],send[1094],skip[1032],receive[194],
+                           rail[46],landing[139];
 static Rule enter[4]={{0},{0},{0},{init}},wait={gate},done[6]={{close_rule}},play[6]={{0},{poll},{send}},
             alternate[5]={{0},{skip}},signal[2]={{receive}};
 static char initial[4147],dest[16];
-static uint32_t waypoint[4];
 static const OsoTempleSite *p;
 static struct Actor *ctrl,*body;
 static unsigned via;
@@ -102,6 +120,9 @@ static void setup(unsigned site,unsigned from)
     g_stEngineStructure.ucPreviousLevel=90;
     g_stEngineStructure.ucExitIdToQuitPrevLevel=1;
     actor(1,0,0,"Rayman",46,115,523); hero=a+1;
+    memset(&oso_enemy,0,sizeof oso_enemy);
+    memset(party,0,sizeof party);
+    fresh=0; party[0]=hero;
     actor(3,2,2,"global",1,100,900); global=a+3;
     actor(p->id,p->family,p->model,p->thx,9,120,4147); ctrl=a+p->id;
     actor(p->proxy,p->pfamily,p->pmodel,p->dummy,2,p->fields,p->bytes); body=a+p->proxy;
@@ -112,6 +133,11 @@ static void setup(unsigned site,unsigned from)
     ctrl->c[7]=(AI_tdstComport){alternate,5};
     body->c[p->receive-1]=(AI_tdstComport){signal,p->receive==1 ? 2 : 1};
 #include <tm_nodes.inc>
+    if (p->id==37) {
+        ref(gate+10,1); ref(gate+17,1); ref(gate+23,1); ref(gate+30,1);
+        ref(rail+16,1); ref(landing+3,1); ref(landing+6,1);
+        landing[4].eType=28; landing[4].uParam.pComport=hero->c+7;
+    }
     ref(init+8,3); ref(close_rule+2,3); ref(close_rule+7,3); ref(close_rule+17,3);
     ref(poll+3,3); ref(poll+15,3);
     ref(gate+(via==3 ? 265 : 168),3); ref(gate+(via==3 ? 180 : 83),1);
@@ -227,8 +253,94 @@ static void accept(void)
     oso_trace=stdout; oso_tm_trace(128);
 }
 
+static void guest4(void)
+{
+    setup(0,3);
+    actor(5,0,0,"guest",46,115,523);
+    party[3]=a+5; party[3]->st.otObjectPersonalType=C_AlwaysObjectType+11;
+    party[3]->st.ucMiscFlags|=GAM_C_Always;
+    party[3]->st.ucHitPoints=party[3]->st.ucHitPointsMax=12;
+    party[3]->script.p_stComport=hero->c; /* shared Rayman behavior table */
+    other_owner[3]=77; other_lease[3]=UINT64_C(0x100000077);
+    range[3]=9.5f; live=8;
+}
+
+static void test_axel(void)
+{
+    void *literal;
+    static Rule movement[3]={{NULL},{rail},{NULL}},stop={landing};
+    guest4();
+    literal=&hero->obj;
+    assert(oso_tm_range(ctrl,hero,waypoint,gate+6,45)==9.5f);
+    assert(oso_axel_ref(ctrl,gate+10,literal)==&party[3]->obj);
+    assert(oso_axel_ref(ctrl,gate+30,literal)==&party[3]->obj);
+    assert(oso_axel_ref(ctrl,gate+17,literal)==literal &&
+           oso_axel_ref(ctrl,gate+23,literal)==literal && oso_axel_ref(ctrl,gate+180,literal)==literal);
+    activate(); ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+    edge(3,4,1);
+    assert(oso_tm_prompt()==97 && oso_tm.ray==hero && oso_tm.visitor==party[3]);
+    live=10; /* Another seat may join after the native lock. */
+    actor(2,0,0,"guest2",46,115,523); party[1]=a+2;
+    other_owner[1]=78; other_lease[1]=UINT64_C(0x200000077);
+    party[3]=NULL; live=2; /* visitor then disconnects during playback */
+    sent(0); cleanup(0); received(); accept();
+
+    for (int i=0;i<8;i++) {
+        guest4();
+        if (i==0) fresh=8;
+        if (i==1) range[3]=10;
+        if (i==2) other_owner[3]=0;
+        if (i==3) other_lease[3]=0;
+        if (i==4) bit(1158);
+        if (i==5) gate[11].uParam.lValue++;
+        if (i<4) assert(oso_tm_range(ctrl,hero,waypoint,gate+6,1)>=10);
+        else approach(45);
+        if (i<6) assert(oso_tm.phase==TM_WAIT);
+        activate();
+        if (i==6) other_lease[3]+=UINT64_C(0x100000000);
+        if (i==7) live=2;
+        edge(3,4,1);
+        assert(!oso_cut && !request());
+    }
+    guest4();
+    live=9;
+    assert(oso_tm_range(ctrl,hero,waypoint,gate+6,2)==2 && oso_tm.visitor==hero);
+    assert(oso_tm_range(ctrl,hero,waypoint,gate+6,25)==9.5f && oso_tm.visitor==party[3]);
+    guest4();
+    party[0]=NULL; owner=lease=0; /* vacant template is only a cast member */
+    assert(oso_tm_range(ctrl,hero,waypoint,gate+6,1)==9.5f);
+    activate(); edge(3,4,1);
+    assert(oso_tm_prompt()==97 && oso_tm.ray==hero && oso_tm.visitor==party[3]);
+    live=0;
+    sent(0); received(); assert(!request());
+    guest4();
+    actor(23,13,16,"STN_ouodeugwod",9,16,80);
+    bit(1158);
+    a[23].c[2]=(AI_tdstComport){movement,3};
+    a[23].c[8]=(AI_tdstComport){&stop,1};
+    oso_enemy.actor=a+23; oso_enemy.spatial_only=1; oso_enemy.target=party[3];
+    for (unsigned from=4;from<=8;from+=4) {
+        state(23,from,3,2);
+        assert(oso_axel_origin(a+23,rail+11,hero)==party[3]);
+        assert(oso_axel_origin(a+23,rail+17,hero)==party[3]);
+        assert(oso_axel_origin(a+23,rail+10,hero)==hero);
+        fresh=8; assert(oso_axel_origin(a+23,rail+11,hero)==hero); fresh=0;
+        bit(1158); assert(oso_axel_origin(a+23,rail+11,hero)==hero); bit(1158);
+    }
+    state(23,3,9,1);
+    assert(oso_axel_ref(a+23,landing+3,literal)==&party[3]->obj);
+    assert(oso_axel_ref(a+23,landing+6,literal)==&party[3]->obj);
+    landing[4].uParam.pComport=hero->c+6;
+    assert(oso_axel_ref(a+23,landing+6,literal)==literal);
+    landing[4].uParam.pComport=hero->c+7;
+    assert(oso_axel_ref(a+23,landing+99,literal)==literal);
+    live=9;
+    assert(oso_axel_ref(a+23,landing+3,literal)==literal);
+}
+
 int main(void)
 {
+    test_axel();
     for (unsigned i=0;i<3;i++) {
         setup(i,3); assert(!request());
         assert(!oso_tm_departure(dest,1));

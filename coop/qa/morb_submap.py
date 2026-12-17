@@ -1346,6 +1346,37 @@ def native(trace, points, report, frames):
     return uid, t
 
 
+def standing_wall_takeoff(t, sample, frames, points, report):
+    """#20 moved the still-linked jumper once more before the first lift."""
+    edge = t-1
+    source = report.get("press_sources", {}).get(edge)
+    if (source is None or not 0 < edge-source <= 12 or t+1 not in frames
+            or not any((start, stage, target) == (source, "wall", 20)
+                       for start, stage, target, _ in report["entrance"])
+            or report["barrel_ai"][20].get("through") != t):
+        return False
+    # This is an idle launch, not a running jump (80), fall or glide.
+    # Require the declared wall command through the first free step.
+    mask = steer(points[source][1], WALL) | JUMP
+    for u in range(source, t+2):
+        f = frames[u]
+        key, anim = int(f["KEYS"][1]), int(f["KEYS"][9])
+        gen, seq = f["SAMPLES"][2:4]
+        if gen != f["OWNERS"][1] or int(seq) <= 0 or riders(f, 20) != (2 if u < t else 0):
+            return False
+        if u < edge:
+            if key or anim >> 16 != 0:
+                return False
+        elif key != mask or anim >> 16 != 4 or (u <= t and anim & 0xffff != 1):
+            return False
+    # Both starts are high-precision hero positions. Don't absorb a
+    # partial lift into the much coarser WORLD carrier delta allowance.
+    lift = points[t][1][2]-sample[2]
+    free = points[t+1][1][2]-points[t][1][2]
+    return (.1 < free < .3 and abs(lift-free) < .02
+            and math.dist(sample[:2], points[t][1][:2]) < .02)
+
+
 def takeoff(t, uid, r, frames, points, report):
     """Two native update orders: jump edge now (25) or one step ago (24)."""
     prior = riders(frames[t-1], uid)
@@ -1359,7 +1390,12 @@ def takeoff(t, uid, r, frames, points, report):
         return False
     sample = tuple(map(float, r[11:]))
     if flags == 24:
-        return int(r[10]) >> 16 == 80 and .1 < points[t][1][2]-sample[2] < .3
+        if not .1 < points[t][1][2]-sample[2] < .3:
+            return False
+        if uid == 20 and report["revision"] >= 10 and not int(before[1]) & 15:
+            return (int(r[10]) == int(after[9])
+                    and standing_wall_takeoff(t, sample, frames, points, report))
+        return int(r[10]) >> 16 == 80
     # r21: MOVE1 is still grounded on the parent. Publication has already
     # removed P2; vertical lift starts on the *next* airborne step.
     launch = ("wall", 20) if uid == 20 else ("jump", uid-1)
@@ -1438,6 +1474,10 @@ def carrier_step(t, r, frames, points, report, linked):
                     or not takeoff(t, uid, r, frames, points, report)):
                 continue
         elif report["revision"] >= 4 and not all((riders(frames[u], uid) or 0) & 2 for u in (t-1, t)):
+            continue
+        elif (uid == 20 and report["revision"] >= 10 and int(r[7]) & JUMP
+              and int(frames[t]["KEYS"][9]) >> 16 == 4 and travel >= .03):
+            # Still R2 on the press: no independent launch displacement yet.
             continue
         if not int(r[7]) and travel >= .03 and not (
                 uid == 20 and landing_brake(t, r, frames, points, report, linked)):

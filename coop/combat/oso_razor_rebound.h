@@ -1,9 +1,10 @@
 #ifndef OSO_RAZOR_REBOUND_H
 #define OSO_RAZOR_REBOUND_H
-/* Passive Rhop_10 arena-one proof. Include in Always.c after oso_combat_pool.h
+/* Rhop_10 arena-one proof. Include in Always.c after oso_combat_pool.h
  * and in oso_combat.h after oso_impact.h. AI translation units include
  * this header alone for the callbacks. See qa/razor_rebound_profiles.py.
- * Never change a generator, priority, condition result, AI variable or HP.
+ * The impact gates reject only expired incoming player shots. After a
+ * turn the bomb belongs to the shell; its native impact is observational.
  *
  * Host callbacks (all superobjects, not engine objects):
  * - reset at combat reset; tick after oso_expire_generators, before AI.
@@ -27,7 +28,26 @@ void oso_rebound_get(void *,void *,unsigned,int);
 /* Enemy Always allocations have a serial but no OsoShotOwner.actor.
  * Validate against the live native array, not the next holder of the slot. */
 uint64_t oso_rebound_serial(void *actor,unsigned long index,void **generator);
+void oso_rebound_connections(uint64_t retired[4]);
 #ifdef OSO_COMBAT_POOL_H
+/* The relay can replace a socket between two host samples, keeping both
+ * hero and lease. Before this frame's AI, all existing allocation serials
+ * predate the new connection. A missing driver sample proves no change. */
+void oso_rebound_connections(uint64_t retired[4])
+{
+#ifdef OSO_DRIVER_PAD_H
+    static unsigned long previous[4];
+    for (unsigned i=0;i<4;i++) {
+        unsigned long current=oso_socket_generation[i];
+        if (!current) continue;
+        if (previous[i] && previous[i]!=current) retired[i]=oso_shot_serial;
+        previous[i]=current;
+    }
+#else
+    (void)retired;
+#endif
+}
+
 uint64_t oso_rebound_serial(void *actor,unsigned long index,void **generator)
 {
     const OsoShotOwner *entry;
@@ -51,7 +71,7 @@ typedef struct {
     void *bomb,*shell,*collider,*hero;
     uint64_t serial,shot,lease;
     unsigned long written,turned,delivered,read;
-    unsigned owner,stage,phase;
+    unsigned owner,stage,phase,replacing;
 } OsoRebound;
 static OsoRebound oso_rebounds[1024],oso_rebound_shell;
 /* One fixed shell and one immediate native HP operation. Never carry the
@@ -63,6 +83,9 @@ static struct {
 } oso_rebound_pending;
 static void *oso_rebound_root;
 static unsigned long oso_rebound_frame;
+/* Like oso_shot_serial, these cutoffs are process-monotone. Resetting
+ * the observer during a pause cannot make an old allocation usable. */
+static uint64_t oso_rebound_retired[4];
 
 static void oso_rebound_reset(void)
 {
@@ -84,6 +107,7 @@ static int oso_rebound_online(void)
 static int oso_rebound_current(const OsoRebound *p)
 {
     return p->owner && p->owner<=4 && p->hero && p->lease &&
+        p->shot>oso_rebound_retired[p->owner-1] &&
         p->hero==oso_player_actor((int)p->owner) &&
         p->lease==oso_damage_lease(p->owner) && oso_live_shooter((int)p->owner);
 }
@@ -100,6 +124,7 @@ static void oso_rebound_tick(void)
         now-oso_rebound_frame>1) oso_rebound_reset();
     oso_rebound_root=gp_stDynamicWorld;
     oso_rebound_frame=now;
+    oso_rebound_connections(oso_rebound_retired);
     /* A respawn or same-ticket reconnect cannot revive an earlier shot. */
     for (i=0;i<sizeof oso_rebounds/sizeof *oso_rebounds;++i) {
         OsoRebound *p=&oso_rebounds[i];
@@ -146,6 +171,42 @@ static OsoRebound *oso_rebound_bomb(HIE_tdstSuperObject *actor)
     return p->bomb==actor && p->shell==shell ? p : NULL;
 }
 
+/* C66 can outlive the shot. Match the proven vector on this bomb
+ * allocation, not the current occupant of the shot's slot. */
+static int oso_rebound_expired(const OsoRebound *p,void *collider)
+{
+    return p->collider==collider && ((p->stage==OSO_RB_REAL && !oso_rebound_current(p)) ||
+        (p->stage==OSO_RB_TYPE && p->replacing)); /* still the expired vector */
+}
+
+#ifdef OSO_COMBAT_H
+static int oso_rebound_stale_write(HIE_tdstSuperObject *source,HIE_tdstSuperObject *target)
+{
+    MS_tdxHandleToStandardGame s;
+    OsoRebound *p;
+    int owner;
+    if (!oso_rebound_root || !source || !oso_rebound_ready() ||
+        !(p=oso_rebound_bomb(target)) || p->stage>=OSO_RB_RETURNING ||
+        !(s=oso_std(source)) || s->otObjectFamilyType!=5 || s->otObjectModelType!=5 ||
+        OSO_GRAPPLE_PHASE(source)!=2 || !oso_player_effect_source(source)) return 0;
+    owner=oso_projectile_owner(source);
+    if (owner<=0) return owner<0;
+    return !oso_live_shooter(owner) || oso_direct_serial(source,
+        s->otObjectPersonalType-C_AlwaysObjectType)<=oso_rebound_retired[owner-1];
+}
+
+static int oso_rebound_stale_read(HIE_tdstSuperObject *actor,void *collider)
+{
+    OsoRebound *p;
+    if (!oso_rebound_root || !oso_rebound_ready() || !(p=oso_rebound_bomb(actor)) ||
+        !oso_rebound_expired(p,collider)) return 0;
+    /* Cond.c clears priority even on a veto. I3 is still incoming and
+     * must be able to accept another counter on the next poll. */
+    p->stage=0;
+    return 1;
+}
+#endif
+
 void oso_rebound_field(void *source,void *target,void *collider,unsigned previous,
                         unsigned priority,unsigned kind,int value)
 {
@@ -173,7 +234,8 @@ void oso_rebound_field(void *source,void *target,void *collider,unsigned previou
     p=oso_rebound_bomb(target);
     if (!p || p->stage>=OSO_RB_RETURNING) return;
     /* Fix.sna flight writes type 0, vector[0], real[0] to the same DSG
-     * result. A second equal-priority writer taints the whole mailbox. */
+     * result. Only a fresh triplet replacing a proven expired report may
+     * restart at equal priority. Two living writers remain ambiguous. */
     s=source ? oso_std((HIE_tdstSuperObject *)source) : NULL;
     if (!s || s->otObjectFamilyType!=5 || s->otObjectModelType!=5 ||
         priority!=10 || value || (owner=oso_projectile_owner(source))<=0 ||
@@ -182,8 +244,10 @@ void oso_rebound_field(void *source,void *target,void *collider,unsigned previou
         p->stage=0;
         return;
     }
-    if (!previous && kind==OSO_RB_TYPE && !p->stage) {
+    if (kind==OSO_RB_TYPE && ((!previous && !p->stage) ||
+        (previous==10 && shot!=p->shot && oso_rebound_expired(p,collider)))) {
         p->written=oso_rebound_frame;
+        p->replacing=previous==10;
         p->collider=collider;
         p->owner=(unsigned)owner;
         p->hero=oso_player_actor(owner);

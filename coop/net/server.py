@@ -68,6 +68,51 @@ def audit_ns():
     return _input_clock()()
 
 
+class MailboxFence:
+    """Windows byte ranges: 1..4 audit ordering, 5..8 in-flight recovery."""
+    def __init__(self, file, slot):
+        self.file = file
+        self.slot = slot
+        self.pending = False
+        self.clocked = False
+
+    def supports_clock(self):
+        # A new session starts with an empty file. Only a native reader
+        # that checks QPC on the actual snapshot opts in, outside lock bytes.
+        if not self.clocked:
+            self.file.seek(16)
+            self.clocked = self.file.read(4) == b"QPC1"
+        return self.clocked
+
+    def recovery(self, pending):
+        import msvcrt
+        if pending == self.pending:
+            return
+        # A hint only: a native probe already in progress wins this race.
+        self.file.seek(self.slot + 4)
+        try:
+            msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK if pending else msvcrt.LK_UNLCK, 1)
+        except PermissionError:
+            if not pending:
+                raise
+        else:
+            self.pending = pending
+
+    def replace(self, tmp, path):
+        import msvcrt
+        # A rename can already be visible to CreateFile before replace returns.
+        # Stage the bytes outside the lock. Never block the event loop on a
+        # reader: contention follows the ordinary busy-mailbox retry path.
+        self.file.seek(self.slot)
+        fd = self.file.fileno()
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        try:
+            tmp.replace(path)
+            self.stamp = audit_ns()
+        finally:
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+
+
 class MovieFrame(NamedTuple):
     tick: int
     token: int
@@ -133,7 +178,7 @@ class SceneVotes:
     def __init__(self):
         self.pending = None
         self.movie = None
-        self.learn_start = 0
+        self.learn_movie = None
         self.state = self.first = self.last = self.token = 0
         self.level = None
         self.audience = ()
@@ -177,19 +222,19 @@ class SceneVotes:
             record = route.record if route else None
             token = (self.pending[1] if self.pending and self.pending[0] == self.state == tick
                      and record else 0)
-            # Votes for an ordinary Learn prompt must not carry into #51,
-            # even if a companion disappears or changes under the same token.
-            learn_start = 0
+            # Keep guide votes separate from the waypoint and both first
+            # rescue variants, even if a companion changes under one token.
+            learn_movie = None
             if token and self.movie and self.movie[:3] == (tick, token, record):
                 fields = self.movie.line.split()
-                if fields[3] == b"51" and record.split()[2].lower() == b"learn_10":
-                    learn_start = int(fields[4])
+                if record.split()[2].lower() == b"learn_10" and fields[3] in (b"51", b"57", b"67"):
+                    learn_movie = int(fields[3]), int(fields[4])
             if (not token or token != self.token or self.level != record or self.last + 1 != tick
-                    or learn_start != self.learn_start):
+                    or learn_movie != self.learn_movie):
                 self.reset_votes()
                 self.first = tick
             self.last, self.token, self.level, self.pending = tick, token, record, None
-            self.learn_start = learn_start
+            self.learn_movie = learn_movie
 
     def vote(self, peer, tick, token):
         self.refresh(peer.peers, peer.seats)
@@ -216,8 +261,10 @@ class SceneVotes:
         """Bind movie decisions to their voters, including reserved resumes."""
         if self.approved == NO_SKIP:
             return None
-        if not self.learn_start and self.approved.split()[2].lower() not in (
-                "ski_10", "helic_10", "batam_20", "glob_20"):
+        if not self.learn_movie and self.approved.split()[2].lower() not in (
+                "bast_22", "glob_10", "mine_10",
+                "ski_10", "helic_10", "batam_20", "glob_20", "end_10", "staff_10",
+                "poloc_10", "poloc_20", "poloc_30", "poloc_40"):
             return None
         voters = dict(self.audience)
         return self.approved + " " + " ".join(str(voters.get(n, 0)) for n in range(1, 5))
@@ -239,6 +286,14 @@ class SceneVotes:
                 peer.last_vote_status = state
 
 
+class HeldSeat(NamedTuple):
+    deadline: float
+    lease: object
+    name: bytes
+    keys: tuple
+    local: bool
+
+
 class LiveSeats(_Roster):
     """Lease generations rotate on reconnect. Actor identities survive the hold."""
     def __init__(self, capacity, compatibility=None, *, local_first=False):
@@ -256,22 +311,24 @@ class LiveSeats(_Roster):
 
     def expire(self):
         now = time.monotonic()
-        for seat, (deadline, lease, _, _) in list(self.held.items()):
-            if now >= deadline:
+        for seat, held in list(self.held.items()):
+            if now >= held.deadline:
                 del self.held[seat]
-                self.leave(lease)
-                self.identities[lease.seat - 1] = 0
+                self.leave(held.lease)
+                self.identities[seat - 1] = 0
 
     def resume(self, token):
         # At most four seats. Both candidates, if present, refer to one
         # reservation. Claiming either consumes the reservation atomically.
-        for seat, (deadline, lease, name, keys) in self.held.items():
-            if any(secrets.compare_digest(token, key) for key in keys):
+        for seat, held in self.held.items():
+            if any(secrets.compare_digest(token, key) for key in held.keys):
                 del self.held[seat]
-                return deadline, lease, name
+                return held.deadline, held.lease, held.name
         return None
 
     def release(self, peer):
+        peer.cancel_handoff()
+        peer.fence = None
         if peer.token:
             lease = self.reserve(peer.lease)
             # If the socket died during delivery of the rotated token, the
@@ -282,12 +339,21 @@ class LiveSeats(_Roster):
                 keys = (peer.token, previous)
             else:
                 deadline, keys = time.monotonic() + HOLD_SECONDS, (peer.token,)
-            self.held[lease.seat] = (deadline, lease, peer.name, keys)
+            self.held[lease.seat] = HeldSeat(deadline, lease, peer.name, keys, peer.lobby_local)
             self.expire()
         else:
             if not self.leave(peer.lease):
                 raise RuntimeError("Lost connection lease")
             self.identities[peer.slot - 1] = 0
+
+    def driver_state(self, peers):
+        # A reserved identity keeps its owner but rotates its input lease.
+        ready = self.snapshot().ready
+        identities = " ".join(map(str, self.identities))
+        presence = f"{ready} {identities}"
+        generations = (peers[n].lease.generation if n in peers and ready & (1 << (n-1))
+                       else 0 for n in range(1, 5))
+        return ready, identities, presence, presence + " " + " ".join(map(str, generations))
 
 
 def announce_roster(peers):
@@ -303,6 +369,10 @@ def announce_roster(peers):
             peer.write(b"GENERATIONS %d %d %d %d\n" % generations)
             peer.generations = generations
         if peer.roster is not None and peer.roster != mask:
+            # A closing socket can leave the voting audience one poll before
+            # ROSTER. The client clears its prompt on ROSTER; repeat the
+            # current feedback after it, without carrying forward any votes.
+            peer.last_vote_status = None
             peer.write(f"ROSTER {mask}\n".encode("ascii"))
             peer.roster = mask
             for seat in occupied:
@@ -362,6 +432,7 @@ class JumpPress(NamedTuple):
     frame: int
     deadline: float
     heading: int = 0
+    received_ns: int = 0
 
 
 class JumpEdges:
@@ -419,7 +490,8 @@ class JumpEdges:
                 or mask & MENU):
             self.pending = None
         elif mask & JUMP and not (peer.mask & JUMP):
-            self.pending = JumpPress(seq, mask, peer.sample_tick, peer.lease, self.ready, now + .050, heading)
+            self.pending = JumpPress(seq, mask, peer.sample_tick, peer.lease, self.ready, now + .050,
+                                     heading, peer.received_ns)
             self.backlog_through = self.ready
         elif self.pending and (mask ^ self.pending.mask) & ~JUMP:
             # Never keep holding a charge or direction after it changes.
@@ -435,7 +507,8 @@ class JumpEdges:
 
 class Peer(asyncio.Protocol):
     """Each TCP connection owns only the first free slot until reset."""
-    def __init__(self, peers, seats, baseline=None, stream=None, input_wakeup=None, audit=None):
+    def __init__(self, peers, seats, baseline=None, stream=None, input_wakeup=None, audit=None,
+                 input_lock=None):
         self.peers = peers
         self.seats = seats
         self.baseline = baseline
@@ -443,6 +516,10 @@ class Peer(asyncio.Protocol):
         self.input_wakeup = input_wakeup
         self.input_retries = 0
         self.audit = audit
+        self.input_lock = input_lock
+        self.fence = None
+        self.received_ns = 0
+        self.released = False
         self.input_reason = "OK"
         self.timed = False
         self.headings = False
@@ -514,7 +591,12 @@ class Peer(asyncio.Protocol):
         else:
             self.admit()
 
+    def cancel_handoff(self):
+        if self.fence and self.fence.pending:
+            self.fence.recovery(False)
+
     def connection_lost(self, exc):
+        self.cancel_handoff()
         if self.greeting:
             self.greeting.cancel()
             self.seats.waiting.discard(self)
@@ -550,8 +632,11 @@ class Peer(asyncio.Protocol):
             if lobby and not lobby.started:
                 # Keep the last seat free for the launcher PC, even when
                 # friends reach the server before its owner opens the game.
-                if (not lobby.is_local(self.link) and
-                        len(self.peers) >= lobby.capacity-1 and not lobby.owner(self.peers)):
+                # A dropped guest can still return without a fresh JOIN.
+                # A held local seat already reserves space for the owner.
+                guests_held = sum(not seat.local for seat in self.seats.held.values())
+                if (not lobby.is_local(self.link) and not lobby.owner(self.peers)
+                        and len(self.peers) + guests_held >= lobby.capacity-1):
                     return self.reject()
             # Only menu hosts reserve the first seat for the local game.
             # The supervisor connects to the selected interface itself.
@@ -571,6 +656,7 @@ class Peer(asyncio.Protocol):
         if getattr(self.seats, "lobby", None):
             self.lobby_local = self.seats.lobby.is_local(self.link)
         self.slot = slot
+        self.fence = MailboxFence(self.input_lock, slot) if self.input_lock else None
         self.last = self.window = time.monotonic()
         self.received = 0
         self.link.write(f"ID {slot}\n".encode("ascii"))
@@ -619,6 +705,7 @@ class Peer(asyncio.Protocol):
         self.received += len(data)
         if (self.received > 4096 or now - self.last >= DROP_AFTER or
                 (self.unconfirmed and now >= self.unconfirmed[0])):
+            self.cancel_handoff()
             self.link.abort()
             return
         lines = (self.pending + data).split(b"\n")
@@ -672,6 +759,7 @@ class Peer(asyncio.Protocol):
                     self.write(b"TOKEN " + self.token + b"\n")
                 continue
             if line in (b"LEAVE", b"LEAVE\r"):
+                self.cancel_handoff()
                 self.token = None
                 self.stopping = True
                 self.link.close()
@@ -798,6 +886,8 @@ class Peer(asyncio.Protocol):
                         tick = int(match[3]) if timed else 0
                         if tick > 0xffffffff:
                             continue
+                        if self.fence:
+                            self.received_ns = audit_ns()
                         self.sample_tick = 0
                         if tick < self.input_tick or not self.current_frame(tick):
                             stale = True
@@ -808,6 +898,7 @@ class Peer(asyncio.Protocol):
                                 self.sample_tick = tick
                         if not self.sample_tick:
                             heading = 0
+                            self.cancel_handoff()
                         if self.edges:
                             press = self.edges.pending
                             self.edges.submit(self, seq, mask, now, heading)
@@ -821,6 +912,13 @@ class Peer(asyncio.Protocol):
                             self.link.abort()
                             return
                         self.unconfirmed = None
+                    elif (timed and not stale and self.input_wakeup
+                          and (self.released or now - self.last >= RELEASE_AFTER)):
+                        # The mailbox can be zero even if the mask didn't change.
+                        # Don't wait another timer quantum to resume a live seat.
+                        if self.released and self.fence and self.sample_tick and self.published_inputs:
+                            self.fence.recovery(True)
+                        self.input_wakeup.set()
                     self.paused = bool(mask & MENU)
                     if self.paused:
                         self.jano.clear()
@@ -878,13 +976,25 @@ class Peer(asyncio.Protocol):
                 # The next command may arrive during a sharing-violation retry.
                 reason = (("CLOSED" if self.link.is_closing() else "EXPIRED") if released
                           else "EDGE" if press else self.input_reason)
-            # A busy seat must not stall other mailboxes or WORLD delivery.
-            # Retry from current controls on the next pass, never from a
-            # queued press or expiry that a newer heartbeat has superseded.
-            guard = (lambda: self.edges.live(self, press)) if press else None
+            # Staging itself can take longer than the silence deadline.
+            # Recheck at rename, including ordinary (non-jump) heartbeats.
+            last = self.last
+
+            def live():
+                return (time.monotonic() - last < RELEASE_AFTER
+                        and not self.link.is_closing()
+                        and (not press or self.edges.live(self, press)))
+
+            clock_ns = None
+            if len(status) >= 3 and self.fence and self.fence.supports_clock():
+                clock_ns = press.received_ns if press else self.received_ns
             try:
-                committed = await publish(path, *status, guard=guard, attempts=1)
+                committed = await publish(path, *status, guard=None if released else live,
+                                          attempts=1, clock_ns=clock_ns,
+                                          replace=self.fence.replace if self.audit and self.fence else None)
             except PermissionError:
+                # Retry from current controls on the next pass. Never
+                # stall the other seats or WORLD delivery for this one.
                 self.input_retries += 1
                 if self.input_retries >= PUBLISH_ATTEMPTS:
                     raise
@@ -892,15 +1002,18 @@ class Peer(asyncio.Protocol):
             if not committed:
                 return previous
             if self.audit:
-                self.audit.write(f"COMMIT {audit_ns()} {self.slot} {self.lease.generation} "
+                stamp = self.fence.stamp if self.fence else audit_ns()
+                self.audit.write(f"COMMIT {stamp} {self.slot} {self.lease.generation} "
                                  f"{status[0]} {status[1]} {self.audit_tick()} "
                                  f"{status[2] if len(status) >= 3 else 0} {reason}\n")
-            # Only commands committed to disk can be acknowledged.
-            if len(status) >= 3:
+            # A rename may itself have stalled. Log the actual replacement
+            # above but don't admit an expired command for a new receipt.
+            if len(status) >= 3 and time.monotonic() - last < RELEASE_AFTER:
                 self.published_inputs[status[0]] = source
                 if len(self.published_inputs) > 256:
                     self.published_inputs.popitem(last=False)
         self.input_retries = 0
+        self.released = released
         return status
 
     def send_pause(self, frozen, now):
@@ -1094,6 +1207,7 @@ class Peer(asyncio.Protocol):
                 if self.unpaired_tick == tick:
                     self.playable.clear()
                     self.jano.clear()
+                    self.cancel_handoff()
                     # A re-created actor may retain the connection's lease,
                     # but cannot confirm commands from its previous lifetime.
                     self.published_inputs.clear()
@@ -1136,7 +1250,7 @@ class Peer(asyncio.Protocol):
 
 
 async def publish(path, seq=0, mask=0, generation=None, heading=None, *, guard=None,
-                  attempts=PUBLISH_ATTEMPTS):
+                  attempts=PUBLISH_ATTEMPTS, replace=None, clock_ns=None):
     """Replace atomically. Windows may temporarily hold the old file open."""
     tmp = path.with_suffix(".tmp")
     row = str(seq) if mask is None else f"{seq} {mask}"
@@ -1144,12 +1258,17 @@ async def publish(path, seq=0, mask=0, generation=None, heading=None, *, guard=N
         row += f" {generation}"
         if heading is not None:
             row += f" {heading}"
+        if clock_ns is not None:
+            row += f"@{clock_ns}"
     tmp.write_bytes((row + "\n").encode("ascii"))
     for attempt in range(attempts):
         if guard and not guard():
             return False  # A newer action or deadline won while the file was busy.
         try:
-            tmp.replace(path)
+            if replace is None:
+                tmp.replace(path)
+            else:
+                replace(tmp, path)
             return True
         except PermissionError:
             if attempt + 1 == attempts:
@@ -1167,13 +1286,21 @@ async def poll_inputs(seats, peers, paths, written):
         if age >= DROP_AFTER or (peer.unconfirmed and now >= peer.unconfirmed[0]):
             peer.link.abort()
         closed = peer.link.is_closing()
-        if peer.jano.sample is not None:
-            if closed or age >= RELEASE_AFTER:
-                peer.jano.clear()
-            else:
-                await peer.jano.write(peer, paths[slot])
-        written[slot] = await peer.publish_input(paths[slot], written[slot],
-                                                 closed or age >= RELEASE_AFTER)
+        released = closed or age >= RELEASE_AFTER
+        try:
+            if peer.jano.sample is not None:
+                if released:
+                    peer.jano.clear()
+                else:
+                    await peer.jano.write(peer, paths[slot])
+            written[slot] = await peer.publish_input(paths[slot], written[slot], released)
+            # Clear on this very pass whether staging was cancelled or the
+            # rename itself crossed the deadline. Don't await another timer.
+            if not released and time.monotonic() - peer.last >= RELEASE_AFTER:
+                written[slot] = await peer.publish_input(paths[slot], written[slot], True)
+        finally:
+            # Never keep the reader waiting for a retry or the next heartbeat.
+            peer.cancel_handoff()
         if peer.input_retries:
             retry = True
         elif closed:
@@ -1309,7 +1436,13 @@ class RingStream(Stream):
 _streams = {}
 
 
-async def drain_world(folder, relay, timeout=5):
+def drivers_ready(relay):
+    """Check the last complete mailbox publication on the relay's event loop."""
+    stream = _streams.get(relay)
+    return stream is not None and stream.drivers_ready()
+
+
+async def drain_world(folder, relay, timeout=5, *, stopping=False):
     """After engine exit, wait for the last frame to reach the relay loop."""
     deadline = asyncio.get_running_loop().time() + timeout
     while True:
@@ -1326,6 +1459,9 @@ async def drain_world(folder, relay, timeout=5):
         except PermissionError:
             pass
         if asyncio.get_running_loop().time() >= deadline:
+            if stopping:
+                # A stop during loading need not produce a destination pair.
+                return None
             raise RuntimeError("Timed out draining the final world snapshot")
         await asyncio.sleep(.01)
 
@@ -1477,6 +1613,7 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
     loop = asyncio.get_running_loop()
     input_wakeup = asyncio.Event()
     audit = None
+    input_lock = None
     address = str(ipaddress.IPv4Address(bind))
     interfaces = address
     if include_loopback and address != "127.0.0.1":
@@ -1486,13 +1623,25 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
         # interface must fail startup rather than publish a partial READY.
         interfaces = [address, "127.0.0.1"]
     announcement = None
-    server = await loop.create_server(lambda: Peer(peers, seats, baseline, stream, input_wakeup, audit),
+    server = await loop.create_server(lambda: Peer(peers, seats, baseline, stream, input_wakeup, audit,
+                                                  input_lock),
                                       interfaces, port, backlog=4)
     try:
         audit_dir = os.getenv("OSO_INPUT_AUDIT")
         if audit_dir:
             audit_ns()  # Initialize the clock before the first command.
             audit = (Path(audit_dir) / "relay.input.log").open("a", encoding="ascii", newline="\n")
+        if os.name == "nt":
+            input_lock = (root / "input.sync").open("w+b", buffering=0)
+        published = None
+
+        def ready_for_child():
+            # A socket may change during a Windows rename retry or between
+            # the last poll and launch. Do not start with the previous lease.
+            return (published == (stream.base, seats.driver_state(peers))
+                    and not any(p.link.is_closing() for p in peers.values()))
+
+        stream.drivers_ready = ready_for_child
         _streams[asyncio.current_task()] = stream
         address = server.sockets[0].getsockname()[1]
         # Both RayTogether's original bridge and v1 bind loopback before READY.
@@ -1518,25 +1667,19 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             finally:
                 timer.cancel()
                 input_wakeup.clear()
+            input_base, published = stream.base, None
             retry_inputs = await poll_inputs(seats, peers, paths, written)
             # A respawn or idle input never changes party difficulty. A joined
             # seat counts after its first accepted heartbeat, until it leaves.
-            ready_mask = seats.snapshot().ready
+            current = seats.driver_state(peers)
+            ready_mask, current_ids, current_presence, current_drivers = current
             if lobby:
                 lobby.update(peers, ready_mask, time.monotonic())
             if announcement is not None and time.monotonic() >= next_preview:
                 announcement[:] = lobby_record(address, capacity, local_slot, peers, lobby.started)
                 next_preview = time.monotonic() + .2
-            current_ids = " ".join(map(str, seats.identities))
             # One atomic read for native ownership and eligibility. The
             # separate files remain available to older diagnostic readers.
-            current_presence = f"{ready_mask} {current_ids}"
-            # A reserved identity keeps its owner but rotates its input lease.
-            # Publish both atomically so native vehicle/cursor delegation can
-            # reject a cached mailbox after a vacancy, including on resume.
-            generations = (peers[n].lease.generation if n in peers and ready_mask & (1 << (n-1))
-                           else 0 for n in range(1, 5))
-            current_drivers = current_presence + " " + " ".join(map(str, generations))
             if drivers != current_drivers:
                 await publish(drivers_path, current_drivers, None)
                 drivers = current_drivers
@@ -1573,6 +1716,8 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             if size != party:
                 await publish(party_path, size, None)
                 party = size
+            if not retry_inputs:
+                published = input_base, current
             # There is no await between staging the first record and flushing.
             # Combine the rows already available, without waiting for a future
             # WORLD or delaying votes, transfers or another seat's controls.
@@ -1640,6 +1785,10 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             for peer in peers.values():
                 peer.audit = None
             audit.close()
+        if input_lock:
+            for peer in peers.values():
+                peer.fence = None
+            input_lock.close()
         server.close()
         for pending in list(seats.waiting):
             pending.greeting.cancel()

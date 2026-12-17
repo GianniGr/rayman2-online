@@ -70,9 +70,30 @@ static inline int oso_replay_fresh(HIE_tdstSuperObject *so)
            oso_cage_lum_integer(m,12)==p->count && !oso_cage_lum_integer(m,28);
 }
 
+/* Ski_10 #56 reads World[852] before the full checkpoint can be
+ * committed. On the unrescued branch it hides the tow serpent until the
+ * movie's final action; that action will not run for a retired cage.
+ * Defer only the initial poll. The native script still owns both branches,
+ * including the unrescued fallback when the primary is rejected. */
+static inline int oso_replay_dock(HIE_tdstSuperObject *so)
+{
+    MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
+    AI_tdstDsgMem *m;
+    if (!st || st->otObjectPersonalType!=55 || st->otObjectFamilyType!=24 ||
+        st->otObjectModelType!=32 || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
+        (st->ucMiscFlags&(GAM_C_Always|GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || oso_seat() ||
+        !oso_cage_lum_level(g_stEngineStructure.szLevelName,"Ski_10") ||
+        oso_learn_rule(so)!=1 || !(m=oso_cage_lum_mem(so))) return 0;
+    return (*m->p_p_stDsgVar)->ucNbDsgVar==7 && (*m->p_p_stDsgVar)->ulSize==28 &&
+           oso_cage_lum_field(m,2,8,eDsgVarType_Perso,0,4) && oso_cage_lum_integer(m,8) &&
+           oso_cage_lum_field(m,3,12,eDsgVarType_Perso,0,4) && !oso_cage_lum_integer(m,12) &&
+           oso_cage_lum_field(m,5,20,eDsgVarType_Integer,0,4) && oso_cage_lum_integer(m,20)==852;
+}
+
 static inline int oso_replay_wait(HIE_tdstSuperObject *so,int read_restore)
 {
-    return oso_replay_pending && !read_restore && oso_replay_fresh(so);
+    return oso_replay_pending && !read_restore && (oso_replay_fresh(so) || oso_replay_dock(so));
 }
 
 /* Until native retirement the fixed receipt is still required by the next

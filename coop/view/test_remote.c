@@ -170,6 +170,55 @@ static void air(void)
     }
 }
 
+static void landing(void)
+{
+    /* Morb_00 P2, jump-f3d0f1mx. Start with the recorded cursor at
+     * WORLD 432, then one delayed update followed by a landing burst. */
+    const float z[]={-100.267654f,-100.553764f,-100.850983f,-101.159309f,
+                     -101.478752f,-101.625992f,-101.625992f};
+    OsoRemoteTrail trail={0};
+    OsoRemoteClock before={432,1000,726,431,432},clock=before;
+    for (unsigned i=0;i<4;i++) {
+        float point[3]={0,0,z[i]};
+        oso_remote_push(&trail,430+i,i==3 ? 2662 : 375,point,49106);
+    }
+    OsoRemoteTrail original=trail;
+    OsoRemotePoint p=render(&trail,&clock,2662,1);
+    assert(clock.from_tick==432 && clock.to_tick==433 && p.xyz[2]>=z[3]);
+    assert(p.xyz[2]-z[6]<.63f); /* previously .742638 */
+    assert(!memcmp(&trail,&original,sizeof trail));
+    for (unsigned i=4;i<7;i++) {
+        float point[3]={0,0,z[i]};
+        oso_remote_push(&trail,430+i,3470,point,49106);
+    }
+    p=render(&trail,&clock,3470,1);
+    assert(trail.count==1 && !clock.lag && p.xyz[2]==z[6]);
+
+    /* A blocked placement still snaps immediately. A repeated WORLD
+     * drains in real time; no more samples are invented. */
+    clock=before;
+    assert(render(&original,&clock,2662,0).xyz[2]==z[3] && !clock.lag);
+    clock=before;
+    render(&original,&clock,2662,1);
+    unsigned lag=clock.lag;
+    render(&original,&clock,2912,1);
+    assert(lag>250 && clock.lag==lag-250);
+    assert(render(&original,&clock,3662,1).xyz[2]==z[3] && !clock.lag);
+
+    /* No fast path for a missing segment, level-speed slope, reversal
+     * or large horizontal move. Each retains the ordinary buffer. */
+    for (unsigned i=0;i<4;i++) {
+        trail=original;
+        if (i==0) --trail.point[3].tick;
+        if (i==1) trail.point[3].xyz[2]=z[2]+(z[2]-z[1]);
+        if (i==2) trail.point[3].xyz[2]=z[2]-.1f;
+        if (i==3) trail.point[3].xyz[0]=1;
+        clock=before;
+        render(&trail,&clock,2662,1);
+        assert(clock.lag==895);
+    }
+}
+
 static void turns_and_apex(void)
 {
     OsoRemoteTrail trail={0};
@@ -251,6 +300,7 @@ int main(void)
     corner();
     boundaries();
     air();
+    landing();
     turns_and_apex();
     settled_start();
     for (unsigned n=1;n<=4;++n) steady_walk(n);

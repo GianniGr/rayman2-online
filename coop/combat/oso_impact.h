@@ -11,12 +11,43 @@ typedef struct {
     void *actor, *collider, *root, *shooter;
     long id, family, model;
     unsigned priority, owner, cause, fields, consumed, rhop_type, rhop_phase;
+    unsigned pending; /* missing fields when replacing a stale hit */
     double real[2]; /* PC CollSet has two real slots. */
     uint64_t lease;
     unsigned long frame,epoch,rhop_frame;
     char level[sizeof g_stEngineStructure.szLevelName];
 } OsoImpact;
 static OsoImpact oso_impacts[256],oso_switch_hit;
+
+/* A Rhop bomb is pooled, so it never reaches the fixed enemy ledger. */
+static int oso_rebound_stale_write(HIE_tdstSuperObject *,HIE_tdstSuperObject *);
+static int oso_rebound_stale_read(HIE_tdstSuperObject *,void *);
+
+enum { OSO_MORB_REAL=1, OSO_MORB_TYPE=2 };
+enum { OSO_AXEL_ICE=2 }; /* C66-only; not an index into oso_falls. */
+
+/* Astro_00 #22 M6 (I4/I6) subtracts int(real[0]) after C66. The
+ * priority and type alone must never re-arm a departed player's scalar. */
+static int oso_ship_input(MS_tdxHandleToStandardGame s,unsigned priority)
+{
+    return priority==10 && !oso_seat() && s && s->otObjectPersonalType==21 &&
+        s->otObjectFamilyType==16 && s->otObjectModelType==19 &&
+        !(s->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) &&
+        !strcmp(g_stEngineStructure.szLevelName,"Astro_00");
+}
+
+/* PC mask-1 shot: Clark #16, timed inputs #25-27 and rescue cage #37.
+ * The permanent entrance button #28 is a separate puzzle. */
+static int oso_morb_input(MS_tdxHandleToStandardGame s,unsigned priority)
+{
+    if (priority!=10 || oso_seat() || !s || (s->ucMiscFlags&GAM_C_Always) ||
+        strcmp(g_stEngineStructure.szLevelName,"Morb_20")) return 0;
+    return (s->otObjectPersonalType==15 && s->otObjectFamilyType==13 && s->otObjectModelType==15) ||
+           (s->otObjectPersonalType>=24 && s->otObjectPersonalType<=26 &&
+            s->otObjectFamilyType==20 && s->otObjectModelType==22) ||
+           (s->otObjectPersonalType==36 && s->otObjectFamilyType==25 && s->otObjectModelType==27);
+}
+
 static struct { void *actor; OsoImpact report; unsigned depth,reads; int field; double amount; } oso_operand;
 
 static OsoImpact *oso_impact_find(void *actor)
@@ -48,6 +79,14 @@ static int oso_report_current(const OsoImpact *p)
 
 extern int oso_known_player_effect(void *,unsigned long);
 
+/* A failed pool lookup alone does not establish a player projectile. */
+static int oso_player_effect_source(HIE_tdstSuperObject *source)
+{
+    MS_tdxHandleToStandardGame s=source ? oso_std(source) : NULL;
+    return s && s->otObjectPersonalType>=C_AlwaysObjectType &&
+           oso_known_player_effect(source,s->otObjectPersonalType-C_AlwaysObjectType);
+}
+
 /* Do not let a verified player projectile queue a report that a teammate's
  * own script can later turn into self-damage. Preserve direct player actions
  * and native environment messages. A later hurt is logged independently. */
@@ -61,12 +100,7 @@ static int oso_incoming_write(HIE_tdstSuperObject *source,
     for (slot=1;slot<=4;++slot) if (oso_player_actor(slot)==target) break;
     allowed=!expired_fields && !(owner>0 && cause==OSO_CAUSE_GENERATOR &&
               (owner!=slot || !oso_generator_eligible((unsigned)owner)));
-    if (owner<0 && source) {
-        MS_tdxHandleToStandardGame s=oso_std(source);
-        if (s && s->otObjectPersonalType>=C_AlwaysObjectType &&
-            oso_known_player_effect(source,s->otObjectPersonalType-C_AlwaysObjectType))
-            allowed=0;
-    }
+    if (owner<0 && oso_player_effect_source(source)) allowed=0;
     if (!checked) {
         const char *path=getenv("OSO_INCOMING_LOG");
         if (path && *path && !oso_seat()) out=fopen(path,"ab");
@@ -121,12 +155,17 @@ static OsoImpact oso_falls[2],oso_drop;
 static unsigned oso_drop_read;
 static unsigned long oso_drop_read_frame;
 
+/* Water_20 #38 also consumes C66, but the fall has no HP damage
+ * operation and must never index either Helic_30 ceiling slot. */
 static int oso_drop_index(HIE_tdstSuperObject *actor)
 {
     MS_tdxHandleToStandardGame s;
-    if (oso_seat() || strcmp(g_stEngineStructure.szLevelName,"Helic_30") ||
-        !actor || !(s=oso_std(actor)) || s->otObjectFamilyType!=13 ||
-        s->otObjectModelType!=15 || (s->ucMiscFlags&GAM_C_Always) ||
+    if (oso_seat() || !actor || !(s=oso_std(actor)) || (s->ucMiscFlags&GAM_C_Always)) return -1;
+    if (s->otObjectPersonalType==37 && s->otObjectFamilyType==10 &&
+        s->otObjectModelType==22 && !strcmp(g_stEngineStructure.szLevelName,"Water_20"))
+        return OSO_AXEL_ICE;
+    if (strcmp(g_stEngineStructure.szLevelName,"Helic_30") ||
+        s->otObjectFamilyType!=13 || s->otObjectModelType!=15 ||
         (s->otObjectPersonalType!=15 && s->otObjectPersonalType!=16)) return -1;
     return s->otObjectPersonalType-15;
 }
@@ -156,21 +195,39 @@ static void oso_impact_defeated(void *actor)
     }
 }
 
-static void oso_drop_consume(int index,HIE_tdstSuperObject *actor,void *collider,unsigned priority)
+static int oso_drop_consume(int index,HIE_tdstSuperObject *actor,void *collider,unsigned priority)
 {
     OsoImpact *p=oso_impact_find(actor);
+    int allowed=1;
+    if (index==OSO_AXEL_ICE) {
+        /* STN_Aglagla B2 drains an early hit. Reject only a proven stale
+         * shooter at B6r1; Cond.c clears priority either way. The ice has
+         * a mask-1 sphere. Priority 10 alone cannot identify a grapple. */
+        if (priority==10 && oso_impact_matches(p,actor,collider,priority) &&
+            p->cause==OSO_CAUSE_GENERATOR && OSO_GRAPPLE_PHASE(actor)==6) {
+            allowed=oso_report_current(p);
+            oso_impact_trace("ICE",actor,priority,(int)p->owner,allowed);
+        }
+        if (p && p->actor==actor) *p=(OsoImpact){0};
+        return allowed;
+    }
     /* OSO_GRAPPLE_PHASE reads the ordinal of any native intelligence.
      * Later contacts while falling cannot replace the original shooter. */
     if (OSO_GRAPPLE_PHASE(actor)==2) {
         oso_falls[index]=(OsoImpact){0};
-        if (oso_impact_matches(p,actor,collider,priority) && p->cause==OSO_CAUSE_GENERATOR &&
-            oso_report_current(p) && GAM_g_ulEngineTrameNumber-p->frame<=6) {
-            oso_falls[index]=*p;
-            oso_falls[index].frame=GAM_g_ulEngineTrameNumber;
-            oso_impact_trace("FALL",actor,priority,(int)p->owner,1);
+        if (oso_impact_matches(p,actor,collider,priority) && p->cause==OSO_CAUSE_GENERATOR) {
+            /* C66 alone starts the fall. Cond.c drains the priority even
+             * when the recorded shooter lost eligibility before this poll. */
+            allowed=oso_report_current(p);
+            if (allowed && GAM_g_ulEngineTrameNumber-p->frame<=6) {
+                oso_falls[index]=*p;
+                oso_falls[index].frame=GAM_g_ulEngineTrameNumber;
+                oso_impact_trace("FALL",actor,priority,(int)p->owner,1);
+            }
         }
     }
     if (p && p->actor==actor) *p=(OsoImpact){0};
+    return allowed;
 }
 
 static int oso_drop_damage(HIE_tdstSuperObject *actor)
@@ -261,7 +318,10 @@ static int oso_grapple_read(HIE_tdstSuperObject *actor,int writer)
         if (c->anchor==actor && c->personal==oso_std(actor)->otObjectPersonalType &&
             oso_grapple_seat(c,i+1) && c->serial==oso_direct_serial(c->shot,c->index)) {
             allowed=1;
-            break;
+            if (writer==i+1) {
+                c->consumed=1;
+                break;
+            }
         }
     }
     oso_impact_trace("GREAD",actor,10,writer,allowed);
@@ -281,7 +341,7 @@ int oso_cage_shooter(void *target)
     s=oso_std(actor);
     p=oso_impact_find(actor);
     if ((s->ucMiscFlags&GAM_C_Active) && !(s->ucMiscFlags&GAM_C_DesactivateAtAll) &&
-        p && !p->consumed && p->collider && oso_impact_matches(p,actor,p->collider,10) &&
+        p && !p->consumed && !p->pending && p->collider && oso_impact_matches(p,actor,p->collider,10) &&
         GAM_g_ulEngineTrameNumber-p->frame<=4 && p->cause==OSO_CAUSE_GENERATOR &&
         oso_report_current(p) && oso_live_shooter((int)p->owner))
         return (int)p->owner;
@@ -346,7 +406,7 @@ void oso_guardian_drop_bit(void *source,void *target,unsigned long before,unsign
     oso_drop=(OsoImpact){0};
     oso_drop_read=0;
     index=oso_drop_index(actor);
-    if (index<0) return;
+    if (index<0 || index>=2) return;
     p=&oso_falls[index];
     if (!(before&(1ul<<28)) && (after&(1ul<<28)) &&
         oso_impact_matches(p,actor,p->collider,p->priority) && oso_report_current(p) &&
@@ -400,9 +460,10 @@ int oso_impact_write(void *source,void *target,void *collider,unsigned previous,
     OsoImpact *p;
     unsigned cause;
     uint64_t lease;
-    int owner, allowed, button, player, drop, cage;
+    int owner, allowed, button, player, drop, cage, morb, ship;
     if (oso_switch_hit.actor==actor) oso_switch_hit.actor=NULL;
     if (!actor || !collider || !priority || !oso_impact_online()) return 1;
+    if (priority==10 && oso_rebound_stale_write(source,actor)) return 0;
     player=oso_is_player_actor(actor);
     if (!player && !oso_seat() && (priority==10 || previous==10)) {
         int writer=priority==10 ? oso_grapple_contact(source,actor) : 0;
@@ -414,6 +475,7 @@ int oso_impact_write(void *source,void *target,void *collider,unsigned previous,
     if (!player && !button) button=oso_bast10_input(actor);
 #endif
     drop=oso_drop_index(actor);
+    if (drop==OSO_AXEL_ICE && priority!=10) drop=-1;
     cage=!player && oso_cage_impact_target(actor);
     if (!player && !button && !cage && drop<0 && !oso_replicated_enemy(actor)) return 1;
     owner=oso_combat_source(source,&cause);
@@ -421,6 +483,10 @@ int oso_impact_write(void *source,void *target,void *collider,unsigned previous,
      * Suppress player messages only for a currently host-driven proxy. */
     allowed=!owner || (owner>0 && oso_generator_eligible((unsigned)owner) &&
                        (!oso_seat() || !oso_enemy_driven(actor)));
+    /* Do not let an expired effect overwrite another shooter's report. */
+    morb=!player && oso_morb_input(oso_std(actor),priority);
+    if ((drop>=0 || morb) && !allowed && (cause==OSO_CAUSE_GENERATOR ||
+        oso_player_effect_source(source))) return 0;
     if (player) {
         /* A new self-effect cannot refresh an expired report by replacing
          * only its type while a vector or scalar still belongs to the old
@@ -445,6 +511,18 @@ int oso_impact_write(void *source,void *target,void *collider,unsigned previous,
     if (!p) return 1;
     if (p->consumed) *p=(OsoImpact){0};
     lease=owner>0 && allowed ? oso_damage_lease((unsigned)owner) : 0;
+    /* A new shot may replace a proven expired one. Guardian drops and
+     * timed buttons only need priority. The cage must receive its own
+     * real[0], and Clark also needs a fresh type 0. */
+    if (previous!=priority) p->pending=0;
+    ship=previous==priority && oso_ship_input(oso_std(actor),priority);
+    if ((drop>=0 || morb || ship) && lease && cause==OSO_CAUSE_GENERATOR && previous==priority &&
+        p->cause==OSO_CAUSE_GENERATOR && oso_impact_matches(p,actor,collider,priority) &&
+        (!oso_report_current(p) || (ship && p->pending))) {
+        previous=0;
+        if (ship) p->pending=OSO_MORB_REAL;
+        if (morb && !button) p->pending=cage ? OSO_MORB_REAL : OSO_MORB_REAL|OSO_MORB_TYPE;
+    }
     if (!lease || (previous==priority && (!oso_impact_matches(p,actor,collider,previous) ||
         p->owner!=(unsigned)owner || p->lease!=lease || p->cause!=cause ||
         p->shooter!=oso_player_actor(owner)))) {
@@ -485,8 +563,14 @@ void oso_rhop_type(void *target,void *collider,unsigned type)
 {
 #ifdef RAYMAN2_REGRESS
     OsoImpact *p;
-    if (!target || !collider || type>255 || oso_seat() ||
-        strcmp(g_stEngineStructure.szLevelName,"Rhop_10")) return;
+    if (!target || !collider || type>255 || oso_seat()) return;
+    if (!type && !strcmp(g_stEngineStructure.szLevelName,"Morb_20")) {
+        p=oso_impact_find(target);
+        if (oso_impact_matches(p,target,collider,10) && !p->consumed &&
+            p->frame==GAM_g_ulEngineTrameNumber) p->pending&=~OSO_MORB_TYPE;
+        return;
+    }
+    if (strcmp(g_stEngineStructure.szLevelName,"Rhop_10")) return;
     p=oso_impact_find(target);
     if (oso_impact_matches(p,target,collider,10) && !p->consumed &&
         p->frame==GAM_g_ulEngineTrameNumber && p->id==19 && p->family==16 &&
@@ -536,10 +620,19 @@ int oso_impact_consume(void *target,void *collider,unsigned priority)
     int owner=0, allowed=1, drop;
     oso_switch_hit.actor=NULL;
     if (!actor || !collider || !priority || !oso_impact_online()) return 1;
+    if (priority==10 && oso_rebound_stale_read(actor,collider)) return 0;
     drop=oso_drop_index(actor);
-    if (drop>=0) {
-        oso_drop_consume(drop,actor,collider,priority);
-        return 1;
+    if (drop>=0) return oso_drop_consume(drop,actor,collider,priority);
+    /* A visible switch or cage can act on C66 without a visibility
+     * override. Reject the hit itself; Cond.c still drains the priority. */
+    if (oso_morb_input(oso_std(actor),priority)) {
+        p=oso_impact_find(actor);
+        if (oso_impact_matches(p,actor,collider,priority) && !p->consumed &&
+            p->cause==OSO_CAUSE_GENERATOR && (p->pending || !oso_report_current(p))) {
+            oso_impact_trace("REJECT",actor,priority,(int)p->owner,0);
+            *p=(OsoImpact){0};
+            return 0;
+        }
     }
     if (oso_cage_impact_target(actor)) {
         p=oso_impact_find(actor);
@@ -583,7 +676,8 @@ int oso_impact_consume(void *target,void *collider,unsigned priority)
     p=oso_impact_find(actor);
     if (oso_impact_matches(p,actor,collider,priority) && !p->consumed) {
         owner=(int)p->owner;
-        allowed=oso_report_current(p) && (!oso_seat() || !oso_enemy_driven(actor));
+        allowed=!(p->pending && oso_ship_input(oso_std(actor),priority)) &&
+            oso_report_current(p) && (!oso_seat() || !oso_enemy_driven(actor));
     }
     /* A single area hit may be read by several actors in one frame.
      * Keep each recipient's one-use scalar proof on its own mailbox. */
@@ -611,6 +705,7 @@ void oso_impact_field(void *target,void *collider,unsigned priority,int field,do
     p=oso_impact_find(target);
     if (oso_impact_matches(p,target,collider,priority) && !p->consumed &&
         p->frame==GAM_g_ulEngineTrameNumber) {
+        if (!field) p->pending&=~OSO_MORB_REAL;
         p->fields |= 1u<<field;
         p->real[field]=value;
     }

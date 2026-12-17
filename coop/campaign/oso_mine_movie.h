@@ -5,6 +5,11 @@
 #define OSO_MINE_MOVIE_H
 #include <stddef.h>
 #include <string.h>
+#ifdef OSO_POLOC_FIXTURE
+#include "../actors/oso_driver_binding.h"
+#else
+#include "oso_driver_binding.h"
+#endif
 
 extern int oso_mine_active(void);
 extern void *oso_mine_vehicle(void);
@@ -14,6 +19,10 @@ typedef struct {
     AI_tdstMind *reader;
     void *trigger_object,*kill_cursor;
     unsigned long token;
+    void *contact;
+    uint64_t lease;
+    unsigned long frame,owner,connection;
+    unsigned seat;
     unsigned showing,answered;
     int killed,launched,ending;
 } OsoMineMovie;
@@ -50,11 +59,30 @@ static int oso_mine_movie_playing(void)
            !g_stEngineStructure.g_hNextMainActor;
 }
 
-/* Boarding is a fixed-Ray contact. A live guest elsewhere cannot lend a
- * vacant template that contact. Once staged, any live bound seat can stay. */
-static int oso_mine_movie_live(int boarding)
+static int oso_mine_movie_bindings(unsigned long generation[4])
 {
-    unsigned i,eligible=oso_campaign_live(boarding);
+    extern FILE *oso_open_driver_snapshot(void);
+    unsigned long owners[4];
+    FILE *f=oso_open_driver_snapshot();
+    if (!f) return 0;
+    for (unsigned i=0;i<4;i++) owners[i]=oso_owner_id(i);
+    int ok=oso_driver_binding(f,oso_active_roster(),owners,generation);
+    return !fclose(f) && ok;
+}
+
+/* A guest needs the actual #38 distance sample. OLD_THX can suspend
+ * for a frame after locking Ray. Never substitute a different survivor. */
+static int oso_mine_movie_live(const unsigned long *boarding)
+{
+    OsoMineMovie *s=&oso_mine_movie;
+    unsigned i,eligible=oso_campaign_live(boarding!=NULL);
+    if (boarding && s->seat) {
+        i=s->seat-1;
+        return i>=1 && i<4 && (eligible&(1u<<i)) &&
+            g_stEngineStructure.stEngineTimer.ulTrameNumber-s->frame<=1 &&
+            s->contact==oso_player_actor(i+1) && s->lease==oso_actor_generation(i+1) &&
+            s->owner==oso_owner_id(i) && s->connection && boarding[i]==s->connection;
+    }
     for (i=0;i<(boarding ? 1u : 4u);++i) {
         void *hero=oso_player_actor(i+1);
         if ((eligible&(1u<<i)) && hero && (i || hero==oso_mine_movie.ray) &&
@@ -159,7 +187,7 @@ void oso_mine_movie_bit(void *actor,void *target,void *next,unsigned long before
     if (!actor || actor!=target || !s->finish || s->trigger || oso_cut || oso_scene_id() ||
         (before&(1ul<<27)) || (before^after)!=(1ul<<27) || !oso_mine_movie_playing() ||
         !(so=oso_mine_movie_find(42,23,31,1)) || actor!=so || oso_std(so)->ulCustomBits!=after ||
-        !oso_mine_movie_live(0) || !oso_mine_movie_full()) return;
+        !oso_mine_movie_live(NULL) || !oso_mine_movie_full()) return;
     m=oso_mine_movie_mind(so,2,1,2,4,13);
     if (!oso_mine_movie_rule(m,1) || !oso_mine_movie_link(m,0,s->ship)) return;
     c=g_p_stIntelligence->p_stCurrentComport;
@@ -184,7 +212,7 @@ void oso_mine_movie_killed(void *actor,void *next,void *object)
     }
 }
 
-static int oso_mine_movie_cast(AI_tdstMind *thx,int finish)
+static int oso_mine_movie_cast_ready(AI_tdstMind *thx,int finish,int locked)
 {
     OsoMineMovie *s=&oso_mine_movie;
     HIE_tdstSuperObject *partner,*speaker,*gate;
@@ -193,7 +221,7 @@ static int oso_mine_movie_cast(AI_tdstMind *thx,int finish)
     int key;
     if (!thx || !s->ray || !s->ship || s->ray!=oso_mine_movie_find(1,0,0,0) ||
         s->ship!=oso_mine_movie_find(19,14,18,0) ||
-        (oso_std(s->ray)->ulCustomBits&0x12000ul)!=0x12000ul ||
+        (locked && (oso_std(s->ray)->ulCustomBits&0x12000ul)!=0x12000ul) ||
         !oso_mine_movie_byte(thx,12,eDsgVarType_Boolean,4143,1) ||
         !oso_mine_movie_byte(thx,14,eDsgVarType_0To255,4141,finish ? 19 : 7) ||
         !(field=oso_poloc_field(thx,49,eDsgVarType_Integer,sizeof key))) return 0;
@@ -211,6 +239,11 @@ static int oso_mine_movie_cast(AI_tdstMind *thx,int finish)
            (finish || ((!s->speaker || speaker==s->speaker) &&
                        g_stEngineStructure.g_hMainActor==s->ray && !oso_mine_active() &&
                        (oso_std(s->ship)->ulCustomBits&GAM_C_CustBitNoAI)));
+}
+
+static int oso_mine_movie_cast(AI_tdstMind *thx,int finish)
+{
+    return oso_mine_movie_cast_ready(thx,finish,1);
 }
 
 static void oso_mine_movie_caption(void *actor,const OsoRule *r,unsigned long count)
@@ -252,6 +285,7 @@ static int oso_mine_movie_edge(void *actor,OsoRule *r,unsigned long count)
     HIE_tdstSuperObject **slot;
     AI_tdstMind *m;
     unsigned from;
+    unsigned long generation[4];
     int finish;
     if (!oso_director_map_equal(r->level,"Mine_10")) return 0;
     if (r->reflex || (r->actor!=38 && r->actor!=41 && r->actor!=44))
@@ -279,13 +313,18 @@ static int oso_mine_movie_edge(void *actor,OsoRule *r,unsigned long count)
     if (s->token && !finish && actor==s->board && (r->from==4 || r->from==8) && r->to==2)
         s->launched=1;
     if (r->from==1 && r->to==from && !s->token && oso_mine_movie_rule(m,4)) {
+        if (!finish) s->seat=0;
         *slot=actor;
         return 1;
     }
     if (s->token) return 1;
+    /* One complete relay read for both the contact and the passenger list.
+     * A missing snapshot cannot authorize a guest or reserve an occupant. */
+    if (!finish && !oso_mine_movie_bindings(generation)) memset(generation,0,sizeof generation);
     if (actor!=*slot || r->from!=from || r->to!=4 || r->group || r->event[0] ||
         r->destination[0] || oso_cut || oso_movie_actor || oso_scene_id() || oso_scene_destination ||
-        !oso_mine_movie_playing() || !oso_mine_movie_rule(m,1) || !oso_mine_movie_live(!finish) ||
+        !oso_mine_movie_playing() || !oso_mine_movie_rule(m,1) ||
+        !oso_mine_movie_live(finish ? NULL : generation) ||
         (finish && (!s->killed || !oso_mine_movie_full())) || !oso_mine_movie_cast(m,finish)) {
         *slot=NULL;
         return 1;
@@ -296,6 +335,9 @@ static int oso_mine_movie_edge(void *actor,OsoRule *r,unsigned long count)
     if (oso_cut && oso_cut==oso_scene_id()) {
         s->token=oso_cut;
         s->ending=finish;
+#ifdef OSO_MINE_DEFINED
+        if (!finish) oso_mine_boarding(generation);
+#endif
     } else {
         oso_movie_actor=0;
         *slot=NULL;
@@ -320,7 +362,7 @@ long oso_mine_movie_button(void *actor,void *entry,void *next,int just,long nati
         !oso_mine_movie_visit()) return native;
     if (just) return actor==s->board ? 0 : native;
     if (actor!=s->speaker && actor!=oso_mine_movie_find(44,20,33,0)) return native;
-    if (!(token=oso_mine_movie_prompt()) || !oso_mine_movie_playing() || !oso_mine_movie_live(0) ||
+    if (!(token=oso_mine_movie_prompt()) || !oso_mine_movie_playing() || !oso_mine_movie_live(NULL) ||
         actor!=s->speaker || actor!=oso_mine_movie_find(44,20,33,1) ||
         !s->board || s->board!=oso_mine_movie_find(38,20,28,1) ||
         page<1 || page>4 || (s->answered&(1u<<page))) return 0;

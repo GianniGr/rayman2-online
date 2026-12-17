@@ -211,8 +211,98 @@ static int invoke(int uid,int index)
 }
 static void tick(void) { ++oso_sim; oso_pr_flush(); }
 
+static void arrive(unsigned mask,unsigned placed_mask,int gate,long before,long after)
+{
+    OsoEcoRun run={0};
+    OsoEco pin={0};
+    prepare(mask);
+    g_stEngineStructure.lSubMapNumber=after;
+    g_stEngineStructure.stEngineTimer.ulTrameNumber=4243;
+    for (int i=0;i<4;i++) heroes[i].pos=(Vector){126.330688f,-133.98584f,-100.250053f};
+    heroes->ai.p_stCurrentComport=intel;
+    reactions->p_stCurrentComport=reflex+13;
+    pin.profile=oso_eco_profiles+(gate==223 ? 3 : 2);
+    pin.who.main=heroes;
+    pin.who.submap=before;
+    run.pin=&pin;
+    run.phase=4;
+    run.rule=3;
+    run.consumed=gate!=0;
+    oso_eco_run=&run;
+    oso_pr_link(heroes);
+    oso_eco_run=NULL;
+    oso_pr_placed(placed_mask);
+}
+
+static void link_party(unsigned mask,unsigned placed_mask,int gate)
+{
+    /* R7 cold entry: native $02 lookup succeeds but the number stays zero. */
+    arrive(mask,placed_mask,gate,0,0);
+}
+
+static unsigned held_at(unsigned long frame)
+{
+    unsigned held=0;
+    g_stEngineStructure.stEngineTimer.ulTrameNumber=frame;
+    oso_pr_descent_tick();
+    for (unsigned i=0;i<4;i++) if (oso_pr_held(heroes+i)) held|=1u<<i;
+    assert(!oso_pr_held(sites+143));
+    return held;
+}
+
+static void descent(void)
+{
+    /* 2xait2es: #143 disabled 4246..4392. P2 was already on lava at
+     * 4309 while the primary had not yet begun its native descent. */
+    link_party(15,15,223);
+    for (unsigned t=4244;t<=4371;t++) {
+        if (t==4250) heroes->ai.p_stCurrentComport=intel+45;
+        assert(held_at(t)==14);
+        assert(!moves && !placed && !appeared && !sites[251].vars[0]);
+    }
+    heroes->ai.p_stCurrentComport=intel+2;
+    reactions->p_stCurrentComport=reflex+2;
+    assert(!held_at(4372));
+    heroes->ai.p_stCurrentComport=intel+45;
+    reactions->p_stCurrentComport=reflex+13;
+    assert(!held_at(4373));
+    link_party(15,11,223); assert(held_at(4244)==10);
+    link_party(9,9,223); assert(held_at(4244)==8);
+    link_party(15,15,221); assert(!held_at(4244));
+    link_party(15,15,0); assert(!held_at(4244));
+    link_party(15,14,223); assert(!held_at(4244));
+    arrive(15,15,223,0x10000,0); assert(!held_at(4244));
+    arrive(15,15,223,0,0x20000); assert(!held_at(4244));
+    arrive(15,15,223,0x10000,0x20000); assert(held_at(4244)==14);
+    assert(!held_at(4274)); /* never entered I46 */
+    for (int k=0;k<15;k++) {
+        link_party(15,15,223);
+        assert(held_at(4244)==14);
+        switch (k) {
+        case 0: connections[1]+=10; break;
+        case 1: leases[1]+=UINT64_C(1)<<32; break;
+        case 2: identities[1]+=10; break;
+        case 3: terminal=2; break;
+        case 4: heroes[1].pos.z-=.1f; break;
+        case 5: dynamics[1].linked=1; break;
+        case 6: fresh=2; break;
+        case 7: dead=2; break;
+        case 8: ++g_stEngineStructure.lSubMapNumber; break;
+        case 9: reactions->p_stCurrentComport=reflex+3; break;
+        case 10: client=1; break;
+        case 11: oso_pr_reset(); break;
+        case 12: ++leases[0]; break;
+        case 13: heroes->ai.p_stCurrentComport=intel+45; break;
+        case 14: reconnect=1; break;
+        }
+        assert(held_at(k==13 ? 4424 : 4245)==(k<8 ? 12u : 0u));
+        assert(!oso_pr_held(heroes+1));
+    }
+}
+
 int main(void)
 {
+    descent();
     for (unsigned mask=1;mask<16;mask++) for (unsigned i=0;i<4;i++) if (mask&(1u<<i)) {
         prepare(mask);
         heroes[i].pos.x=1;

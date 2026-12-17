@@ -72,10 +72,25 @@ typedef struct OsoPrRun {
 static OsoPrArrival oso_pr;
 OsoPrRun *oso_pr_run;
 
+/* #223 -> $02 drops the party above #143. Native P1 waits in I1/I46
+ * with R14 while the fruit is disabled. A gathered clone retains its old
+ * movement state and otherwise falls straight through the absent platform. */
+typedef struct {
+    OsoPrSeat members[4];
+    unsigned long link,frame;
+    long submap;
+    unsigned mask;
+    unsigned rider;
+    HIE_tdstSuperObject *fruit,*sector;
+    int pending,entered;
+} OsoPrDescent;
+static OsoPrDescent oso_pr_drop;
+
 void oso_pr_reset(void)
 {
     if (oso_pr_run) oso_pr_run->failed=1;
     oso_pr=(OsoPrArrival){0};
+    oso_pr_drop=(OsoPrDescent){0};
 }
 
 /* Referenced positions remain legitimate even if the one-shot apparition
@@ -83,7 +98,8 @@ void oso_pr_reset(void)
 static HIE_tdstSuperObject *oso_pr_actor(int uid)
 {
     HIE_tdstSuperObject *roots[]={gp_stDynamicWorld,gp_stInactiveDynamicWorld},*so,*found=NULL;
-    const OsoPrActor *p=NULL;
+    static const OsoPrActor fruit={119,14,15,"YAL_BNT_ThePrune_I3"};
+    const OsoPrActor *p=uid==fruit.uid ? &fruit : NULL;
     const char *name;
     unsigned i;
     for (i=0;i<sizeof oso_pr_actors/sizeof *oso_pr_actors;i++)
@@ -145,6 +161,166 @@ static int oso_pr_body(OsoPrSeat *b,unsigned seat,int bind)
     }
     if (bind) { b->dyn=dyn; b->mind=m; }
     return b->dyn==dyn && b->mind==m;
+}
+
+#ifdef OSO_DIRECTOR_H
+/* The airborne exception is for an ordinary passenger on the fixed #119
+ * only. Parent-only staging, forced links and other prunes do not qualify. */
+static HIE_tdstSuperObject *oso_pr_fruit(OsoPrSeat *b)
+{
+    HIE_tdstSuperObject *fruit=oso_live_support(b->who.seat),*hero=b->who.hero;
+    MS_tdxHandleToStandardGame st;
+    DNM_tdstDynamics *dyn=b->dyn;
+    if (!fruit || fruit!=oso_pr_actor(119) || fruit->hFatherDyn!=gp_stDynamicWorld ||
+        HIE_fn_SO_bIsSuperimposed(fruit) || !(st=oso_std(fruit)) ||
+        !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
+        !fn_ucStandardGameGetPlatFormType(st) || !GAM_fn_hGetCurrentSector(hero) ||
+        oso_has_interaction(hero) || oso_reflex(hero,14) || !MEC_fn_bIsBaseMechanic(dyn) ||
+        DNM_M_bDynamicsIsLockPlatform(dyn) || DNM_M_bDynamicsIsPlatformCrash(dyn) ||
+        !DNM_M_bDynamicsIsOnGround(dyn) || DNM_M_bDynamicsIsSwim(dyn) ||
+        DNM_M_bDynamicsIsHanging(dyn)) return NULL;
+    return fruit;
+}
+#endif
+
+/* Inside the accepted Basic.c callback, before the ECO evaluation unwinds.
+ * A matching position alone, a map request or an ordinary GATHER cannot arm. */
+static void oso_pr_link(void *source)
+{
+    OsoEcoRun *r=oso_eco_run;
+    oso_pr_drop=(OsoPrDescent){0};
+    if (!r || !r->consumed || r->failed || r->phase!=4 || r->rule!=3 ||
+        !r->pin || !r->pin->profile || r->pin->profile->uid!=223 ||
+        r->pin->who.main!=source || source!=g_stEngineStructure.g_hMainActor ||
+        !oso_director_host() ||
+        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Plum_10")) return;
+    /* Basic.c looks up the $02 matrix even on an unnumbered cold visit.
+     * fn_vSetLevelName preserves zero in that case. Use the pre-link pin. */
+    oso_pr_drop.submap=r->pin->who.submap ? 0x20000 : 0;
+    if (g_stEngineStructure.lSubMapNumber!=oso_pr_drop.submap) return;
+    oso_pr_drop.pending=1;
+    oso_pr_drop.link=g_stEngineStructure.stEngineTimer.ulTrameNumber;
+#ifdef OSO_DIRECTOR_H
+    /* Bind while the authorized pin still exists. Do not detach anybody
+     * during traversal. The life clock can restart on the map case change. */
+    OsoPrDescent *d=&oso_pr_drop;
+    OsoFade *s=&r->pin->who;
+    unsigned seat=s->seat;
+    unsigned long sockets[4];
+    if (seat<2 || seat>4 || !oso_eco_running || r->frame!=d->link || r->pin->route!=3 ||
+        !oso_eco_live(s) || !oso_eco_receipt(r->pin) || !oso_fr_snapshot(sockets) ||
+        !sockets[0] || !s->connection || s->connection!=sockets[seat-1]) return;
+    OsoPrSeat *b=d->members+seat-1;
+    if (!oso_pr_body(b,seat,1) || !(d->fruit=oso_pr_fruit(b)) ||
+        !oso_pr_body(d->members,1,1) || !(d->sector=GAM_fn_hGetCurrentSector(s->main))) return;
+    d->members->who.connection=sockets[0];
+    b->who.connection=s->connection;
+    d->rider=seat;
+#endif
+}
+
+static const MTH3D_tdstVector oso_pr_destination={126.33069f,-133.98584f,-100.25005f};
+
+static int oso_pr_at_link(OsoPrSeat *b)
+{
+    HIE_tdstSuperObject *h=b->who.hero;
+    return h->hFatherDyn==gp_stDynamicWorld && !oso_rider_linked(b->dyn) &&
+        !oso_has_interaction(h) && oso_cp_distance(oso_pr_destination,
+            *POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(h)))<.0001;
+}
+
+#ifdef OSO_DIRECTOR_H
+/* Check the actual Basic destination before normal placement could hide
+ * a displaced main. A guest needs the native R14 wait for descent. */
+static int oso_pr_air_arrival(const float xyz[3])
+{
+    OsoPrDescent *d=&oso_pr_drop;
+    OsoPrSeat *main=d->members;
+    MTH3D_tdstVector *pos;
+    if (!d->pending || !d->rider || d->link!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        !oso_pr_ready() || oso_fade_paused() || !gp_stDynamicWorld->hGlobalMatrix ||
+        !oso_pr_body(main,1,0) || !oso_pr_at_link(main) || !oso_reflex(main->who.hero,14) ||
+        !SECT_hFatherSector || GAM_fn_hGetCurrentSector(main->who.hero)!=d->sector) return 0;
+    pos=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(main->who.hero));
+    return oso_cp_distance(oso_pr_destination,*pos)==0 &&
+        pos->xX==xyz[0] && pos->xY==xyz[1] && pos->xZ==xyz[2] &&
+        SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,pos)==d->sector;
+}
+
+static int oso_pr_air_rider(unsigned seat,HIE_tdstSuperObject *hero,const float xyz[3])
+{
+    OsoPrDescent *d=&oso_pr_drop;
+    unsigned long sockets[4];
+    if (seat!=d->rider || !oso_pr_air_arrival(xyz)) return 0;
+    OsoPrSeat *b=d->members+seat-1;
+    d->rider=0;
+    if (hero!=b->who.hero || !oso_pr_body(b,seat,0) || oso_pr_fruit(b)!=d->fruit ||
+        !oso_fr_snapshot(sockets) || sockets[0]!=d->members->who.connection ||
+        sockets[seat-1]!=b->who.connection) return 0;
+    return oso_release_rider(hero,b->dyn) && oso_view_place(hero,xyz) &&
+        GAM_fn_hGetCurrentSector(hero)==d->sector && oso_pr_at_link(b);
+}
+#endif
+
+static void oso_pr_placed(unsigned placed)
+{
+    OsoPrDescent *d=&oso_pr_drop;
+    unsigned long sockets[4];
+    if (!d->pending) return;
+    d->pending=0;
+    if (!(placed&1) || !(placed&14) || d->link!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        g_stEngineStructure.lSubMapNumber!=d->submap || !oso_pr_ready() || !oso_fr_snapshot(sockets)) return;
+    for (unsigned i=0;i<4;i++) {
+        OsoPrSeat *b=d->members+i;
+        if (!(placed&(1u<<i)) || !sockets[i] || !oso_pr_body(b,i+1,1) || !oso_pr_at_link(b)) {
+            if (!i) return;
+            continue;
+        }
+        b->who.connection=sockets[i];
+        d->mask|=1u<<i;
+    }
+}
+
+/* Decide once before hierarchy traversal so guest ordering cannot stagger
+ * the release. Stop on the first frame after P1 leaves the native wait.
+ * Never write an actor, take platform ownership or choose a landing. */
+static void oso_pr_descent_tick(void)
+{
+    OsoPrDescent *d=&oso_pr_drop;
+    unsigned long sockets[4],now=g_stEngineStructure.stEngineTimer.ulTrameNumber;
+    AI_tdstMind *m;
+    AI_tdstComport *intel,*reflex;
+    if (!d->mask) return;
+    if (now-d->link>180 || !oso_pr_ready() || oso_fade_paused() || !oso_fr_snapshot(sockets)) goto end;
+    for (unsigned i=0;i<4;i++) if (d->mask&(1u<<i)) {
+        OsoPrSeat *b=d->members+i;
+        if (sockets[i]!=b->who.connection || !oso_pr_body(b,i+1,0) || !oso_pr_at_link(b)) {
+            if (!i) goto end;
+            d->mask&=~(1u<<i);
+        }
+    }
+    if (!(d->mask&14)) goto end;
+    m=d->members[0].mind;
+    intel=oso_col_table(m->p_stIntelligence,46);
+    reflex=oso_col_table(m->p_stReflex,16);
+    if (m->p_stReflex->p_stCurrentComport!=reflex+13) goto end;
+    if (m->p_stIntelligence->p_stCurrentComport==intel+45) d->entered=1;
+    else if (d->entered || m->p_stIntelligence->p_stCurrentComport!=intel || now-d->link>30) goto end;
+    d->frame=now;
+    return;
+end:
+    *d=(OsoPrDescent){0};
+}
+
+/* Actor-enter/leave still consume the seat's own pad and movement journal.
+ * Only the ordinary character simulation is held, never the main actor. */
+static int oso_pr_held(HIE_tdstSuperObject *actor)
+{
+    OsoPrDescent *d=&oso_pr_drop;
+    if (!d->mask || d->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber) return 0;
+    for (unsigned i=1;i<4;i++) if ((d->mask&(1u<<i)) && actor==d->members[i].who.hero)
+        return oso_pr_body(d->members+i,i+1,0) && oso_pr_at_link(d->members+i);
+    return 0;
 }
 
 static OsoPrSeat *oso_pr_owner(OsoPrArrival *t) { return &t->members[t->seat-1]; }

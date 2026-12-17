@@ -9,11 +9,14 @@
 #include <AI/EnumFild.h>
 #include <AI/EnumVar.h>
 
+typedef struct Macro AI_tdstMacro;
 typedef struct {
-    union { long lValue; void *p_stEngObjValue; } uParam;
+    union { long lValue; void *p_stEngObjValue; AI_tdstMacro *p_stMacro; } uParam;
     unsigned char ucDepth,eType;
 } AI_tdstNodeInterpret;
 typedef struct { AI_tdstNodeInterpret *p_stNodeInterpret; } Tree;
+struct Macro { Tree *p_stInitTree,*p_stCurrentTree; };
+AI_tdstNodeInterpret *g_p_stTreeMacro;
 typedef struct { Tree *p_stRules; unsigned ucNbRules; } AI_tdstComport;
 typedef struct { void *p_stComport; unsigned ulNbComport; } AI_tdstScriptAI;
 typedef struct {
@@ -79,7 +82,7 @@ static const char *expected;
 static const char *expect_map(const char *key) { assert(!strcmp(key,"OSO_EXPECT_MAP")); return expected; }
 static const char *fn_szFindPersonalTypeNameOfPersonalType(long id)
 {
-    return id==35 ? "MIC_Ski_Rayman" : "MIC_Ski_Serpent";
+    return (id==35 || id==26) ? "MIC_Ski_Rayman" : "MIC_Ski_Serpent";
 }
 static void *HIE_fn_hGetSuperObjectObject(HIE_tdstSuperObject *a) { return &a->obj; }
 static Std *oso_std(HIE_tdstSuperObject *a) { return &a->st; }
@@ -112,7 +115,14 @@ static int oso_comport_id(AI_tdstScriptAI *t,void *value,unsigned long *id)
 #define OSO_SKI_IMPLEMENTATION
 #include "oso_ski_ride.h"
 #define getenv expect_map
+#define RAYMAN2_REGRESS
+static int oso_water_rumble(AI_tdstNodeInterpret *n,int freq,int power)
+{
+    return n->eType==4 && n->uParam.lValue==900 && n[1].uParam.lValue==freq &&
+           n[2].uParam.lValue==power && n[3].uParam.lValue==1;
+}
 #include "oso_ski_loss.h"
+#undef RAYMAN2_REGRESS
 #undef getenv
 
 static AI_tdstNodeInterpret hand[77],timeout[9];
@@ -262,8 +272,127 @@ static void fallen(int notify)
     dead=1;
     hero.st.ucHitPoints=0;
 }
+/* PC I11 -> handback -> I15/22 -> M7. Use the same rule and seat
+ * adapters as Ski_60, with independent optional loader insertions. */
+static AI_tdstNodeInterpret bank_call[40],bank_body[24];
+static Tree bank_tree;
+static AI_tdstMacro bank_macro;
+static HIE_tdstSuperObject bank_p2,bank_p4;
+
+static void bank_rumble(AI_tdstNodeInterpret *n,long freq,long power)
+{
+    n[0]=(AI_tdstNodeInterpret){{900},1,4};
+    n[1].uParam.lValue=freq;
+    n[2].uParam.lValue=power;
+    n[3].uParam.lValue=1;
+}
+
+static AI_tdstNodeInterpret *bank_arm(unsigned pilot,unsigned mask,int rumble)
+{
+    OsoRule fall={"Ski_10",1,0,0,0,15,22};
+    HIE_tdstSuperObject *party[]={&hero,&bank_p2,&guest,&bank_p4};
+    AI_tdstNodeInterpret *n=bank_body;
+    setup(pilot);
+    expected="Ski_10";
+    strcpy(g_stEngineStructure.szLevelName,expected);
+    oso_ski.profile=10;
+    skier.st.otObjectPersonalType=26;
+    skier.st.otObjectFamilyType=14;
+    skier.st.otObjectModelType=18;
+    snake.st.otObjectPersonalType=20;
+    snake.st.otObjectFamilyType=12;
+    snake.st.otObjectModelType=15;
+    snake.bytes[82]=snake.initial[82]=0;
+    roster=mask;
+    for (unsigned i=0;i<4;i++) if (mask&(1u<<i)) {
+        if (i) {
+            init(party[i],65536+i,0,0,46,523,115,2);
+            party[i]->st.ucMiscFlags|=GAM_C_Always;
+        }
+        seats.slot[i].actor=party[i];
+        oso_ski.owner[i]=owner[i]=i+1;
+        oso_ski.lease[i]=seats.slot[i].lease=i+201;
+    }
+    handback();
+    oso_ski_loss_edge(&hero,&fall);
+    terminal=22;
+    hero.ai.p_stCurrentComport=hero.actions+21;
+    hero.actions[21]=(AI_tdstComport){hero.rules,1};
+    hero.rules[0].p_stNodeInterpret=bank_call;
+    memset(bank_call,0,sizeof bank_call);
+    memset(bank_body,0,sizeof bank_body);
+    g_p_stTreeMacro=bank_call+32;
+    if (rumble&1) {
+        bank_rumble(bank_call+30,45,2);
+        g_p_stTreeMacro+=4;
+    }
+    if (rumble&2) {
+        bank_rumble(n,30,0);
+        n+=4;
+    }
+    bank_tree.p_stNodeInterpret=bank_body;
+    bank_macro.p_stInitTree=bank_macro.p_stCurrentTree=&bank_tree;
+    *g_p_stTreeMacro=(AI_tdstNodeInterpret){{0},3,39};
+    g_p_stTreeMacro->uParam.p_stMacro=&bank_macro;
+    n[10]=(AI_tdstNodeInterpret){{92},3,4};
+    n[13]=(AI_tdstNodeInterpret){{29},5,11};
+    n[16]=(AI_tdstNodeInterpret){{79},3,4};
+    g_p_stIntelligence=&hero.ai;
+    g_ucNRule=g_ucIsInMacro=1;
+    return n;
+}
+
+static void test_bank_loss(void)
+{
+    AI_tdstNodeInterpret *n;
+    for (int r=0;r<4;r++) for (int place=0;place<2;place++) {
+        for (unsigned count=2;count<=4;count++) {
+            n=bank_arm(1,(1u<<count)-1,r);
+            assert(oso_ski_bank_loss(&hero,n+(place ? 15 : 17),place));
+            assert(!oso_ski_bank_loss(&hero,n+(place ? 15 : 17),place));
+        }
+        n=bank_arm(3,14,r);
+        assert(oso_ski_bank_loss(&hero,n+(place ? 15 : 17),place));
+    }
+    for (int k=0;k<23;k++) {
+        n=bank_arm(1,15,3);
+        switch (k) {
+        case 0: oso_ski.return_rule=14; break;
+        case 1: oso_ski_loss.fall=0; break;
+        case 2: terminal=45; break;
+        case 3: seats.session++; break;
+        case 4: seats.revision++; break;
+        case 5: owner[2]++; break;
+        case 6: seats.slot[3].lease+=UINT64_C(1)<<32; break;
+        case 7: oso_ski.vacant=4; break;
+        case 8: g_p_stTreeMacro--; break;
+        case 9: g_ucIsInMacro++; break;
+        case 10: n[13].uParam.lValue++; break;
+        case 11: bank_call[31].uParam.lValue++; break;
+        case 12: bank_body[1].uParam.lValue++; break;
+        case 13: host=0; break;
+        case 14: scene=1; break;
+        case 15: oso_ski.swap++; break;
+        case 16: expected="Ski_60"; break;
+        case 17: g_p_stIntelligence=&guest.ai; break;
+        case 18: oso_ski.ticket++; break;
+        case 19: seats.slot[1].actor=&guest; break;
+        case 20: g_stEngineStructure.g_hNextMainActor=&skier; break;
+        case 21: oso_ski_reset(); break;
+        case 22: dead=4; break;
+        }
+        assert(!oso_ski_bank_loss(&hero,n+15,1));
+    }
+    n=bank_arm(1,15,0);
+    assert(!oso_ski_bank_loss(&guest,n+15,1));
+    assert(!oso_ski_bank_loss(&hero,n+17,1));
+    assert(!oso_ski_bank_loss(&hero,n+15,0));
+    puts("Ski_10 I11 dock loss: both M7 branches, 2-4 seats, guest pilot, rumble and rejection checks passed");
+}
+
 int main(void)
 {
+    test_bank_loss();
     AI_tdstNodeInterpret copy[9];
     OsoRule remount={"Ski_60",37,21,27,0,3,2};
     fallen(1);

@@ -1,17 +1,18 @@
-/* Host director, after oso_ski_ride.h's implementation. PC Ski_60 only.
+/* Host director, after oso_ski_ride.h's implementation. PC Ski_10/60.
  * Procedur.c: after SetMainActor queues its evaluated target and calls
  * oso_ski_swap(caller), call oso_ski_loss_swap(caller,p_stTree).
  * Feed oso_ski_loss_edge alongside oso_ski_edge; reset on visit teardown.
  * Only at eProc_PlayerIsDead, query oso_ski_native_loss(caller,p_stTree)
  * synchronously. Zero always falls through to oso_life_notify(caller).
  * One identifies a native controller event, not a seat number or a death
- * mask. Life owns the response. Never query from placement or life_mark.
+ * mask. Life owns the response. Only Ski_10 also consumes Ray's M7 placement via oso_ski_bank_loss.
  */
 #ifndef OSO_SKI_LOSS_H
 #define OSO_SKI_LOSS_H
 
 typedef struct {
     HIE_tdstSuperObject *world,*hero,*serpent,*skier,*holder;
+    HIE_tdstSuperObject *passenger[4];
     uint64_t session,revision,lease;
     unsigned long owner,swap;
     unsigned seat;
@@ -41,7 +42,9 @@ static int oso_ski_loss_context(void)
     HIE_tdstSuperObject *so;
     unsigned found=0;
     const char *map=getenv("OSO_EXPECT_MAP");
-    if (s->profile!=60 || !map || !oso_director_map_equal(map,"Ski_60") ||
+    int first=s->profile==10;
+    if ((!first && s->profile!=60) || !map ||
+        !oso_director_map_equal(map,first ? "Ski_10" : "Ski_60") ||
         !oso_ski_bound() || !oso_visit_started || oso_stage==OSO_ENCOUNTER_DEFEATED ||
         oso_life_wiped() || oso_party_paused() || oso_reconnecting() || oso_encounter_waiting() ||
         GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_scene_active() || oso_control_sequence() ||
@@ -50,8 +53,8 @@ static int oso_ski_loss_context(void)
         MS_tdxHandleToStandardGame st=oso_std(so);
         const char *name;
         unsigned bit;
-        if (!st || (st->otObjectPersonalType!=35 && st->otObjectPersonalType!=36)) continue;
-        bit=st->otObjectPersonalType==35 ? 1u : 2u;
+        if (!st || (st->otObjectPersonalType!=(first ? 26 : 35) && st->otObjectPersonalType!=(first ? 20 : 36))) continue;
+        bit=st->otObjectPersonalType==(first ? 26 : 35) ? 1u : 2u;
         if ((found&bit) || so->hFatherDyn!=gp_stDynamicWorld ||
             so!=(bit==1 ? s->skier : s->serpent) ||
             !(name=fn_szFindPersonalTypeNameOfPersonalType(st->otObjectPersonalType)) ||
@@ -79,14 +82,14 @@ static AI_tdstNodeInterpret *oso_ski_loss_rule(HIE_tdstSuperObject *so,int serpe
 
 #define OSO_SKI_NODE(n,t,d,v) ((n).eType==(t) && (n).ucDepth==(d) && (n).uParam.lValue==(v))
 
-/* Skier #36 I11 rule 2, 0xbb80b. Do not arm from the common I10
+/* #27/#36 I11 rule 2, 0xdbef3 / 0xbb7bb. Do not arm from the common I10
  * destination, the I9 macro, or the successful I14 handback. */
 void oso_ski_loss_swap(void *caller,void *next)
 {
     OsoSkiRide *s=&oso_ski;
     OsoSkiLoss *p=&oso_ski_loss;
     AI_tdstNodeInterpret *n;
-    unsigned i=s->pilot-1;
+    unsigned live,i=s->pilot-1;
     oso_ski_loss_reset();
     if (s->phase!=OSO_SKI_RETURN || !caller || caller!=s->skier || i>=4 ||
         caller!=g_stEngineStructure.g_hMainActor || s->hero!=g_stEngineStructure.g_hNextMainActor ||
@@ -114,7 +117,38 @@ void oso_ski_loss_swap(void *caller,void *next)
     p->seat=s->pilot;
     p->owner=s->owner[i];
     p->lease=s->lease[i];
+    /* A successful handback or a late arrival cannot supply this proof.
+     * Snapshot only other live guests bound since the boarding edge. */
+    live=oso_campaign_live(0);
+    for (unsigned j=1;j<4;j++) if (j!=i && oso_ski_alive(j,live))
+        p->passenger[j]=oso_ski_loss_holder(j+1);
     oso_ai_observe(caller,2,"SKI_LOSS_SWAP",(int)p->seat);
+}
+
+/* During LANDING no more driver tickets are issued, so vacant retains
+ * every absence. A disconnected pilot can outlast the 8s reservation
+ * before the 10s callback. Never follow a retired clone. Life queues the
+ * whole active party: require ALL of it to be continuous staged guests. */
+static int oso_ski_loss_vacant(unsigned i)
+{
+    OsoSkiLoss *p=&oso_ski_loss;
+    OsoSkiRide *s=&oso_ski;
+    OsoSeats *n=s->native;
+    unsigned active=oso_active_roster(),live=oso_campaign_live(0);
+    unsigned long owner=oso_owner_id(i);
+    if (!active || (active&~14u) || active!=live || (active&s->vacant) ||
+        !(s->vacant&(1u<<i)) || s->return_rule!=11 || s->authorized || s->ticket ||
+        (owner && owner!=p->owner)) return 0;
+    if (!i) {
+        if (p->holder!=p->hero || n->slot[0].actor!=p->hero ||
+            n->localLease!=p->lease || n->slot[0].lease!=p->lease) return 0;
+    } else if (n->slot[i].actor || n->slot[i].lease ||
+               n->reserved[i]!=(owner ? p->lease : 0)) return 0;
+    for (unsigned j=1;j<4;j++) if (active&(1u<<j)) {
+        if (!p->passenger[j] || p->passenger[j]!=oso_ski_loss_holder(j+1) ||
+            !oso_ski_alive(j,live) || !oso_std(p->passenger[j])->ucHitPoints) return 0;
+    }
+    return 1;
 }
 
 /* During the I11 fall Rayman can enter I22 before the serpent even
@@ -124,8 +158,9 @@ static int oso_ski_loss_same_pilot(void)
 {
     OsoSkiLoss *p=&oso_ski_loss;
     unsigned i=p->seat-1;
-    if (i>=4 || p->holder!=oso_ski_loss_holder(p->seat) ||
-        p->owner!=oso_ski.owner[i] || p->lease!=oso_ski.lease[i]) return 0;
+    if (i>=4 || p->owner!=oso_ski.owner[i] || p->lease!=oso_ski.lease[i]) return 0;
+    if (!(oso_active_roster()&(1u<<i))) return oso_ski_loss_vacant(i);
+    if (p->holder!=oso_ski_loss_holder(p->seat)) return 0;
     if (!p->fall) return oso_std(p->holder)->ucHitPoints &&
         oso_ski_alive(i,oso_campaign_live(0));
     if (i || p->holder!=p->hero || oso_hero_terminal(p->hero)!=22 ||
@@ -170,6 +205,18 @@ static void oso_ski_loss_edge(void *actor,const OsoRule *r)
 {
     OsoSkiLoss *p=&oso_ski_loss;
     if (!p->seat || !r || r->reflex) return;
+    if (oso_ski.profile==10) {
+        /* No timer here. Retire a stale witness on remount or if the
+         * fixed hero leaves the lethal state before notifying Life. */
+        if (actor==p->serpent && r->to==2) oso_ski_loss_reset();
+        else if (actor==p->hero && oso_ski.phase==OSO_SKI_LANDING) {
+            if (p->fall) oso_ski_loss_reset();
+            else if (r->actor==1 && !r->family && !r->model && r->from==15 && r->to==22 &&
+                     oso_director_map_equal(r->level,"Ski_10") && p->swap==oso_ski.swap &&
+                     p->hero==g_stEngineStructure.g_hMainActor) p->fall=1;
+        }
+        return;
+    }
     if (actor==p->hero && p->seat==1 && oso_ski.phase==OSO_SKI_LANDING) {
         if (p->fall) {
             oso_ski_loss_reset();
@@ -233,5 +280,72 @@ int oso_ski_native_loss(void *actor,void *next)
     oso_ski_loss_reset();
     return match;
 }
+/* Ski_10 has no automatic retry: #21's DSG0 is false. Once #27
+ * relinquishes control from I11 the remaining players are staged at
+ * the dock. Only Ray's own I22r1 -> M7 death may spend this handback.
+ * The ordinary wipe queue and checkpoint reader own the restart. */
+int oso_ski_bank_loss(void *actor,void *next,int placement)
+{
+    extern AI_tdstNodeInterpret *g_p_stTreeMacro;
+    OsoSkiLoss *p=&oso_ski_loss;
+    OsoSkiRide *s=&oso_ski;
+    AI_tdstMind *mind;
+    AI_tdstIntelligence *ai;
+    AI_tdstComport *c;
+    AI_tdstMacro *macro;
+    AI_tdstNodeInterpret *call,*n;
+    tdstEngineObject *obj;
+    unsigned live,active,i;
+    const char *map;
+    if (s->profile!=10 || !p->seat || p->seat>4 || !p->fall || !actor || actor!=p->hero ||
+        s->phase!=OSO_SKI_LANDING || s->return_rule!=11 || s->ticket || s->authorized ||
+        s->swap!=p->swap || s->world!=p->world || s->hero!=p->hero ||
+        s->serpent!=p->serpent || s->skier!=p->skier || !oso_ski_bound() ||
+        s->session!=p->session || s->revision!=p->revision || p->seat!=s->pilot ||
+        !(map=getenv("OSO_EXPECT_MAP")) || !oso_director_map_equal(map,"Ski_10") ||
+        g_stEngineStructure.g_hMainActor!=actor || g_stEngineStructure.g_hNextMainActor ||
+        !oso_visit_started || oso_stage==OSO_ENCOUNTER_DEFEATED || oso_life_wiped() ||
+        oso_party_paused() || oso_reconnecting() || oso_encounter_waiting() ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_scene_active() ||
+        oso_control_sequence() || !oso_world_required() || oso_world_preview.active ||
+        oso_hero_terminal(actor)!=22) return 0;
+    active=oso_active_roster();
+    live=oso_campaign_live(0);
+    if (!active || (active&~15u) || (active&s->vacant) ||
+        p->lease!=s->lease[p->seat-1] || p->owner!=s->owner[p->seat-1]) return 0;
+    /* A replacement cannot inherit a prior occupant's proof. Ray is
+     * already terminal here, so check his binding without a live-HP test. */
+    for (i=0;i<4;i++) if (active&(1u<<i)) {
+        void *bound=i+1==p->seat ? p->holder : i ? p->passenger[i] : p->hero;
+        if (!bound || bound!=oso_ski_loss_holder(i+1) ||
+            !oso_ski_alive(i,i ? live : active)) return 0;
+    }
+    if (!(obj=HIE_fn_hGetSuperObjectObject(p->hero)) || !obj->h_Brain ||
+        !(mind=obj->h_Brain->p_stMind) || !(ai=mind->p_stIntelligence) ||
+        ai!=g_p_stIntelligence || ucIsInSchedule || g_ucNRule!=1 || g_ucIsInMacro!=1 ||
+        !(c=ai->p_stCurrentComport) || c->ucNbRules!=1 || !c->p_stRules ||
+        !(call=c->p_stRules[0].p_stNodeInterpret)) return 0;
+    /* The PC loader may insert controller vibration independently at
+     * the call site and at the start of M7. Match each full insertion. */
+#ifdef RAYMAN2_REGRESS
+    if (oso_water_rumble(call+30,45,2)) call+=4;
+#endif
+    if (g_p_stTreeMacro!=call+32 ||
+        call[32].eType!=E_ti_MacroRef || call[32].ucDepth!=3 ||
+        !(macro=call[32].uParam.p_stMacro) || !macro->p_stInitTree || !macro->p_stCurrentTree ||
+        !(n=macro->p_stInitTree->p_stNodeInterpret) || n!=macro->p_stCurrentTree->p_stNodeInterpret)
+        return 0;
+#ifdef RAYMAN2_REGRESS
+    if (oso_water_rumble(n,30,0)) n+=4;
+#endif
+    if (next!=n+(placement ? 15 : 17) ||
+        !OSO_SKI_NODE(n[10],E_ti_Procedure,3,eProc_PlayerIsDeadWithPlacement) ||
+        !OSO_SKI_NODE(n[13],E_ti_DsgVarRef,5,29) ||
+        !OSO_SKI_NODE(n[16],E_ti_Procedure,3,eProc_PlayerIsDead)) return 0;
+    oso_ai_observe(actor,1,"SKI_BANK_LOSS",(int)active);
+    oso_ski_loss_reset();
+    return 1;
+}
+
 #undef OSO_SKI_NODE
 #endif

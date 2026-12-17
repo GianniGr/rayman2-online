@@ -42,6 +42,8 @@ WELL = ROOT_LOGS/"bast20-cave-bhkyc7ps"
 SNAP = ROOT_LOGS/"bast20-cave-jy_kvf5x"
 SHORT = ROOT_LOGS/"bast20-cave-_2wfpqj9"
 BLOCK81 = ROOT_LOGS/"bast20-cave-yajjeqy2"
+BLOCK27 = ROOT_LOGS/"bast20-cave-w3is_dd1"
+ARRIVAL = ROOT_LOGS/"bast20-cave-_d7mk79q"
 
 
 def frame(t, pos, mask=0):
@@ -63,7 +65,7 @@ class Controls(unittest.TestCase):
                     cave.stage(source, Path(work))
             audit.assert_not_called()
             self.assertFalse(list(Path(work).iterdir()))
-        for revision in (None, True, 0, 16, 1.0, "2"):
+        for revision in (None, True, 0, cave.REVISION+1, 1.0, "2"):
             with self.subTest(revision=revision), self.assertRaisesRegex(RuntimeError, "revision"):
                 cave.Pilot(110, revision)
 
@@ -586,10 +588,10 @@ class Notch(unittest.TestCase):
             with patch.object(cave, "audit", return_value=proof):
                 manifest, before = cave.source_proof(folder)
                 self.assertEqual((manifest["revision"], manifest["origin"], manifest["base"], before[3][0]),
-                                 (15, marker, tick, tick))
+                                 (cave.REVISION, marker, tick, tick))
                 with self.assertRaisesRegex(RuntimeError, "revision handoff"):
                     cave.source_proof(folder, revision=2)
-                for revision in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
+                for revision in cave.REVISIONS[2:]:
                     with patch.object(cave, "host_hash", return_value="changed"), \
                             self.assertRaisesRegex(RuntimeError, "revision handoff"):
                         cave.source_proof(folder, revision=revision)
@@ -695,7 +697,7 @@ class Yard(unittest.TestCase):
         with patch.object(cave, "audit", return_value=proof):
             manifest, before = cave.source_proof(SAVE76)
             self.assertEqual((manifest["revision"], manifest["origin"], manifest["seat"], before[3][0]),
-                             (15, 76, 1, 4910))
+                             (cave.REVISION, 76, 1, 4910))
             self.assertEqual(cave.source_proof(SAVE76, revision=5)[0]["revision"], 5)
             with self.assertRaisesRegex(RuntimeError, "R21 revision"):
                 cave.source_proof(SAVE76, revision=4)
@@ -1657,6 +1659,26 @@ class TwoStops(unittest.TestCase):
                              for t in range(11212, 11228)))
 
 
+@unittest.skipUnless((ARRIVAL/"frames.jsonl").exists() and (SAVE76/"checkpoint.txt").exists(),
+                     "Earned Bast_22 arrival unavailable")
+class Arrival(unittest.TestCase):
+    def test_earned_transfer_and_automatic_overlap(self):
+        proof = cave.audit(ARRIVAL)
+        self.assertTrue(proof["complete"])
+        self.assertEqual((proof["exit"]["actor"], proof["exit_tick"], proof["revision"],
+                          proof["arrival_checkpoint"], proof["last_tick"]), (107, 11682, 8, 11899, 12270))
+        self.assertIsNone(proof["death"])
+
+    def test_unrelated_frame_cannot_bind_primary(self):
+        before = cave.hub.saved(SAVE76)
+        with (ARRIVAL/"frames.jsonl").open() as stream:
+            rows = {r["tick"]: r for r in map(json.loads, stream) if r["tick"] in (11683, 11899)}
+        self.assertEqual(cave.committed(ARRIVAL, before, 11682, rows), 8)
+        rows[11899]["xyz"] = rows[11683]["xyz"]
+        with self.assertRaisesRegex(RuntimeError, "checkpoint overlap"):
+            cave.committed(ARRIVAL, before, 11682, rows)
+
+
 class Gallery(unittest.TestCase):
     live = b"27,pirate_sbire,OLD_SBIRE_shoot,46,1,3,76.1379,-66.2038,5.74301"
     down = live.replace(b",46,1,", b",46,0,")
@@ -1693,6 +1715,47 @@ class Gallery(unittest.TestCase):
         self.tick(247, self.retired)
         self.assertEqual(self.p.reached["gunner"], 247)
         self.assertEqual(self.p.target[0], "line43")
+
+    @unittest.skipUnless((BLOCK27/"frames.jsonl").exists() and (SAVE76/"checkpoint.txt").exists(), "R15 unavailable")
+    def test_revision_fifteen_replay_and_first_divergence(self):
+        start = json.loads((BLOCK27/"start.json").read_bytes())
+        before = cave.hub.saved(SAVE76)
+        proof = cave.analyze(BLOCK27, start, before)
+        self.assertEqual((proof["pilot_revision"], proof["stop"], proof["last_tick"], proof["last_clip"]),
+                         (15, "blocked_gunner", 11197, 135))
+        self.assertFalse(proof["complete"] or proof["contact"] or proof["death"])
+        with self.assertRaisesRegex(RuntimeError, "Changed pilot command at 11031"):
+            cave.analyze(BLOCK27, dict(start, revision=16), before)
+
+    def test_gunner_recoil_requires_fresh_retirement_and_west_echo(self):
+        self.tick(3, self.live)
+        self.tick(4, self.down, clip=128)
+        for t in range(5, 13):
+            self.assertEqual(self.tick(t, self.down, clip=135), 0)
+        self.assertEqual(self.tick(13, self.retired, clip=135), cave.RIGHT)
+        self.assertEqual(self.tick(14, self.retired, clip=135), cave.RIGHT)
+        self.assertEqual(self.tick(15, self.retired, mask=cave.RIGHT, clip=12), cave.RIGHT)
+        for t in range(16, 20):
+            pos = (81-.12*(t-15), -62, 5.61)
+            self.assertEqual(self.tick(t, self.retired, pos, mask=cave.RIGHT, clip=2),
+                             cave.RIGHT if t < 19 else 0)
+        self.assertEqual(self.tick(20, self.retired, clip=1), 0)
+        self.assertNotIn("gunner", self.p.reached)
+        self.tick(21, self.retired, clip=1)
+        self.assertEqual(self.p.reached["gunner"], 21)
+        self.assertEqual(self.p.target[0], "line43")
+
+    def test_gunner_recovery_rejects_stale_world_or_invented_floor(self):
+        self.tick(3, self.live)
+        self.tick(4, self.down, clip=128)
+        for t in range(5, 12):
+            self.assertEqual(self.tick(t, self.retired, clip=135), 0)
+        self.assertEqual(self.tick(12, clip=135), 0)
+        self.assertEqual(self.tick(13, self.retired, clip=135), cave.RIGHT)
+        self.tick(14, clip=135)
+        self.assertEqual(self.p.stop, "lost_gunner_recovery")
+        self.assertNotIn(135, cave.GROUND)
+        self.assertNotIn("gunner", self.p.reached)
 
     def test_south_turn_and_independent_runup(self):
         self.at("line43", (71.65, -60.95, 5.61))

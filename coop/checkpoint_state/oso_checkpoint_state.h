@@ -1393,7 +1393,8 @@ static int oso_saved_actors(OsoSaved *data, int restore, int early_player)
     OsoSavedHeader *h = &data->h;
     int revisit = oso_saved_revisit(data);
     int weighted = !restore || oso_saved_awards(data);
-    unsigned first=0, capacity=weighted && h->yellow>0 ? oso_stage_yellows(h->level,&first) : 0;
+    unsigned first=0, capacity=(weighted || (revisit && early_player)) && h->yellow>0 ?
+        oso_stage_yellows(h->level,&first) : 0;
     int reapplied = revisit && restore && h->yellow>0 && oso_yellow_count()==h->yellow;
     OsoAwardBits bits={0};
     OsoGeneratedPlan generated;
@@ -1447,6 +1448,7 @@ static int oso_saved_actors(OsoSaved *data, int restore, int early_player)
                     return 0;
                 if (counter) {
                     unsigned key=oso_lum_key(so);
+                    if (!weighted) award=oso_yellow_weight(h->level,id);
                     /* Legacy cap hints are actor-specific. A weighted save
                      * instead carries the actual visit baseline for all IDs. */
                     if (capacity) {
@@ -1456,7 +1458,6 @@ static int oso_saved_actors(OsoSaved *data, int restore, int early_player)
                     if (i>=OSO_SAVED_MAX || (remaining && (counter!=remaining || initial!=total))) return 0;
                     remaining=counter;
                     total=initial;
-                    if (!weighted) award=oso_yellow_weight(h->level,id);
                     if (!oso_award_key(&bits,key,award)) return 0;
                     if (reapplied && (oso_yellow_award(id)!=award ||
                         !(s->ucMiscFlags&GAM_C_DesactivateAtAll) || (s->ucMiscFlags&GAM_C_Active)))
@@ -1510,6 +1511,12 @@ static int oso_saved_actors(OsoSaved *data, int restore, int early_player)
         if (yellows!=(unsigned)h->yellow || !remaining || yellows>255 ||
             (total && (yellows>total || *remaining>total)))
             return 0;
+        if (restore && weighted) {
+            baseline=data->yellow_counter[2];
+            if (data->yellow_counter[0]!=3 || data->yellow_counter[1]!=43 ||
+                baseline>127 || baseline!=data->yellow_counter[3]+yellows || (total && baseline>total))
+                return 0;
+        }
         if (!restore) {
             baseline=oso_yellow_total();
             if (!baseline || baseline>127 || (total && baseline>total) ||
@@ -1518,21 +1525,15 @@ static int oso_saved_actors(OsoSaved *data, int restore, int early_player)
             data->yellow_counter[1]=43;
             data->yellow_counter[2]=(uint8_t)baseline;
             data->yellow_counter[3]=*remaining;
+        } else if (revisit && early_player && capacity && !generated.count) {
+            /* I1 counts all owned stage keys, including other submaps and
+             * legacy OSL1 awards. Never debit a transferred bundle twice. */
+            if (!oso_awards_already_owned(&bits)) return 0;
+            restored_counter=oso_stage_remaining(&bits,first,capacity);
+            if (restored_counter>*remaining || (weighted && restored_counter>data->yellow_counter[3])) return 0;
+            bits.merge=0;
         } else if (weighted) {
-            baseline=data->yellow_counter[2];
-            if (data->yellow_counter[0]!=3 || data->yellow_counter[1]!=43 ||
-                baseline>127 || baseline!=data->yellow_counter[3]+yellows || (total && baseline>total))
-                return 0;
             if (generated.count) restored_counter=generated.remaining;
-            else if (revisit && early_player && capacity) {
-                /* An early committed transfer includes the local awards
-                 * plus any taken elsewhere since this ledger was sealed.
-                 * W43 may already reflect both. Never charge either twice. */
-                if (!oso_awards_already_owned(&bits)) return 0;
-                restored_counter=oso_stage_remaining(&bits,first,capacity);
-                if (restored_counter>data->yellow_counter[3] || restored_counter>*remaining) return 0;
-                bits.merge=0;
-            }
             else {
                 /* The entry can already include awards from a different submap.
                  * Never replace a smaller live entry with a larger saved baseline. */
@@ -1793,6 +1794,20 @@ static int oso_preview_eligible(const OsoSaved *data, MS_tdxHandleToStandardGame
 #endif
 }
 
+/* The link target can spell the same map in lowercase. Compare all
+ * bytes, including zero padding, without changing the saved hash input. */
+static int oso_checkpoint_map(const char saved[32],const char level[32])
+{
+    unsigned i;
+    for (i=0;i<32;i++) {
+        unsigned a=(unsigned char)saved[i], b=(unsigned char)level[i];
+        if (a>='A' && a<='Z') a+='a'-'A';
+        if (b>='A' && b<='Z') b+='a'-'A';
+        if (a!=b) return 0;
+    }
+    return 1;
+}
+
 static int oso_checkpoint_failure(const char *phase)
 {
     if (getenv("OSO_SAVE_SURVEY")) oso_save_survey(phase);
@@ -1816,7 +1831,7 @@ static int oso_checkpoint_restore_pair(unsigned long key, const char *suffix,
     ok=fread(&data.h,sizeof data.h,1,in)==1 &&
        (!memcmp(data.h.magic,"OSC1",4) || !memcmp(data.h.magic,"OSC2",4) ||
         !memcmp(data.h.magic,"OSC3",4) || oso_saved_v4(&data)) &&
-       !memcmp(data.h.level,level,sizeof level) && data.h.key==key &&
+       oso_checkpoint_map(data.h.level,level) && data.h.key==key &&
        data.h.count<=OSO_SAVED_MAX &&
        fread(data.items,sizeof data.items[0],data.h.count,in)==data.h.count &&
        (!memcmp(data.h.magic,"OSC1",4) || (fread(&data.n,4,1,in)==1 &&

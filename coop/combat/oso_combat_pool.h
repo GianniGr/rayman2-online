@@ -8,7 +8,7 @@ typedef struct {
     uint64_t lease, serial, parent;
     unsigned long allocated, parent_index;
     unsigned seat, projectile, launch;
-    uint64_t released_serial, departed_serial;
+    uint64_t released_serial, departed_serial, expired_serial;
     unsigned long released_frame;
 } OsoShotOwner;
 
@@ -132,7 +132,7 @@ static void oso_forget_generator(unsigned long index)
     if (index < sizeof oso_shots / sizeof *oso_shots) {
         OsoShotOwner *entry=&oso_shots[index];
         uint64_t released=oso_direct_owner(entry->actor,index)>0 ? entry->serial : 0;
-        uint64_t departed;
+        uint64_t departed,expired=entry->expired_serial;
         unsigned long frame;
         oso_departed_grapple(entry);
         departed=entry->departed_serial;
@@ -143,7 +143,8 @@ static void oso_forget_generator(unsigned long index)
          * including when the same slot immediately serves the same hero. */
         entry->released_serial=released;
         entry->departed_serial=departed;
-        entry->released_frame=departed ? frame : (unsigned long)GAM_g_ulEngineTrameNumber;
+        entry->expired_serial=expired;
+        entry->released_frame=(departed || expired) ? frame : (unsigned long)GAM_g_ulEngineTrameNumber;
     }
 }
 
@@ -161,6 +162,13 @@ int oso_recent_grapple_departure(unsigned long index,uint64_t serial)
         (unsigned long)GAM_g_ulEngineTrameNumber-oso_shots[index].released_frame<=6ul;
 }
 
+int oso_recent_grapple_expiry(unsigned long index,uint64_t serial)
+{
+    return serial && index<sizeof oso_shots/sizeof *oso_shots &&
+        oso_shots[index].expired_serial==serial &&
+        (unsigned long)GAM_g_ulEngineTrameNumber-oso_shots[index].released_frame<=6ul;
+}
+
 void oso_expire_generators(void)
 {
     unsigned i, unavailable=oso_refresh_combat_owners();
@@ -172,6 +180,14 @@ void oso_expire_generators(void)
              entry->lease != oso_damage_lease(entry->seat))) {
             oso_shot_event(i,"EXPIRE");
             oso_departed_grapple(entry);
+            /* Death can invalidate a still-bound shooter before KillAlways.
+             * Preserve only an exact direct allocation, not a stale lease or
+             * child. The Lum separately requires an actual death. */
+            if (entry->seat>1 && (unavailable & (1u<<(entry->seat-1))) &&
+                oso_direct_owner(entry->actor,i)==(int)entry->seat) {
+                entry->expired_serial=entry->serial;
+                entry->released_frame=(unsigned long)GAM_g_ulEngineTrameNumber;
+            }
             entry->lease = 0;
         }
     }

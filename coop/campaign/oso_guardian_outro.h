@@ -31,40 +31,44 @@ static HIE_tdstSuperObject *oso_guardian_runner(unsigned seat,unsigned live,HIE_
  * The highest real runner gives this monotone comparison party semantics.
  * The interpreter still reads both fields, adds five and tests strict >.
  * Neither I8r1's timeout nor I4's subsequent hit test is a player read. */
-static void *oso_guardian_height(HIE_tdstSuperObject *actor,void *node,void *original)
+static HIE_tdstSuperObject *oso_guardian_arena(HIE_tdstSuperObject *actor,void *node,int operand)
 {
-    HIE_tdstSuperObject *ray,*body,*arena,*best=NULL;
+    HIE_tdstSuperObject *ray,*body,*arena;
     AI_tdstMind *m;
     AI_tdstComport *table;
     AI_tdstNodeInterpret *n;
-    unsigned live;
-    float z=0;
     int retry=g_ucNRule==1;
-    if (!actor || !original || !oso_guardian_fight_bound() || oso_guardian_fight.world ||
+    if (!actor || !oso_guardian_fight_bound() || oso_guardian_fight.world ||
         oso_guardian_outro.stopped || oso_guardian_fight.hits>=3 ||
         (g_ucNRule!=2 && !retry) || !(ray=g_stEngineStructure.g_hMainActor) ||
-        original!=HIE_fn_hGetSuperObjectObject(ray) || !oso_std(actor) ||
-        oso_std(actor)->otObjectPersonalType!=12 || !oso_guardian_playing() ||
+        !oso_std(actor) || oso_std(actor)->otObjectPersonalType!=12 || !oso_guardian_playing() ||
         oso_guardian_fight_key()!=0 || ray!=oso_clark_ray() ||
         actor!=oso_ly_find(13,2,12,"World") ||
         !(body=oso_ly_find(14,11,13,"STN_fayagwod")) || body!=oso_guardian_fight.body ||
         !oso_guardian_fight_body(body) || !(oso_std(body)->ucMiscFlags&GAM_C_Active) ||
         !(arena=GAM_fn_hGetCurrentSector(body)) || arena!=GAM_fn_hGetCurrentSector(actor))
-        return original;
+        return NULL;
     m=oso_ly_mind(actor,9,5,20,7,retry ? 3 : 8);
     if (retry && !m) m=oso_ly_mind(actor,9,5,20,8,3);
-    if (!oso_ly_rule(m,retry ? 1 : 2)) return original;
+    if (!oso_ly_rule(m,retry ? 1 : 2)) return NULL;
     table=(*m->p_stIntelligence->p_p_stScriptAI)->p_stComport;
     n=retry ? oso_tm_rule(table+2,1,1) : oso_tm_rule(table+7,2,2);
-    if (!n || node!=n+4 || !oso_tm_arg(n,0,0) || !oso_tm_arg(n+1,1,7) ||
+    if (!n || node!=(operand ? n+4 : n) || !oso_tm_arg(n,0,0) || !oso_tm_arg(n+1,1,7) ||
         !oso_tm_arg(n+2,2,15) || !oso_tm_arg(n+3,2,12) || !oso_tm_ref(n+4,ray) ||
         !oso_tm_arg(n+5,9,0) || !oso_tm_arg(n+6,2,0) || !oso_tm_arg(n+7,2,15) ||
         !oso_tm_arg(n+8,2,12) || !oso_tm_ref(n+9,body) || !oso_tm_arg(n+10,9,0) ||
         !oso_tm_arg(n+11,12,5) || !oso_tm_arg(n+12,0,8) || !oso_tm_arg(n+13,2,11) ||
         !oso_tm_arg(n+14,11,0) || !oso_tm_arg(n+15,12,2) || !oso_tm_arg(n+16,4,88) ||
         !oso_tm_arg(n+17,12,1) || !oso_tm_arg(n+18,4,69) || n[19].eType!=28 ||
-        n[19].uParam.pComport!=table+3 || n[20].ucDepth) return original;
-    live=oso_campaign_live(1)&~oso_fresh_clones();
+        n[19].uParam.pComport!=table+3 || n[20].ucDepth) return NULL;
+    return arena;
+}
+
+static HIE_tdstSuperObject *oso_guardian_highest(HIE_tdstSuperObject *arena)
+{
+    HIE_tdstSuperObject *best=NULL;
+    unsigned live=oso_campaign_live(1)&~oso_fresh_clones();
+    float z=0;
     for (unsigned seat=1;seat<=4;seat++) {
         HIE_tdstSuperObject *hero=oso_guardian_runner(seat,live,arena);
         const MTH3D_tdstVector *pos;
@@ -73,7 +77,7 @@ static void *oso_guardian_height(HIE_tdstSuperObject *actor,void *node,void *ori
         best=hero;
         z=pos->xZ;
     }
-    return best ? HIE_fn_hGetSuperObjectObject(best) : original;
+    return best;
 }
 
 static AI_tdstNodeInterpret *oso_guardian_room(HIE_tdstSuperObject *actor,int playing)
@@ -127,9 +131,8 @@ static AI_tdstNodeInterpret *oso_guardian_room(HIE_tdstSuperObject *actor,int pl
     return n;
 }
 
-/* Reselect in seat order only inside this synchronous, non-yielding branch.
- * No lease or actor survives a poll. A parked P1 elsewhere cannot stand in
- * for a visitor, and an in-room living P1 retains the original operands. */
+/* Reselect in seat order. P1 in the room is a real visitor for the 6->4
+ * scene even though neither of the player's operands needs redirecting. */
 static HIE_tdstSuperObject *oso_guardian_visitor(HIE_tdstSuperObject *actor)
 {
     HIE_tdstSuperObject *room=GAM_fn_hGetCurrentSector(actor);
@@ -137,9 +140,23 @@ static HIE_tdstSuperObject *oso_guardian_visitor(HIE_tdstSuperObject *actor)
     if (!room) return NULL;
     for (unsigned seat=1;seat<=4;seat++) {
         HIE_tdstSuperObject *hero=oso_guardian_runner(seat,live,room);
-        if (hero) return seat==1 ? NULL : hero;
+        if (hero) return hero;
     }
     return NULL;
+}
+
+/* The main sector can stay active with only a dead or vacant Ray inside.
+ * Falling back to his literal can pass #13's height test, or let #25 I6
+ * clear d16 and deactivate itself (P85) before a survivor arrives. Skip
+ * only the verified fresh poll; let the next normal AI turn retry it. */
+int oso_guardian_defer(void *actor,void *tree)
+{
+    HIE_tdstSuperObject *arena;
+    if (!oso_guardian_fight.token || !actor || !tree) return 0;
+    if (actor==oso_guardian_outro.controller)
+        return tree==oso_guardian_room(actor,0) && !oso_guardian_visitor(actor);
+    arena=oso_guardian_arena(actor,tree,0);
+    return arena && !oso_guardian_highest(arena);
 }
 
 /* C78 and F43 only. The d16 handshake (15/21) belongs to the cinematic
@@ -148,12 +165,19 @@ static HIE_tdstSuperObject *oso_guardian_visitor(HIE_tdstSuperObject *actor)
 void *oso_guardian_player_ref(void *actor,void *node,void *original)
 {
     AI_tdstNodeInterpret *n;
-    HIE_tdstSuperObject *hero;
-    if (!oso_guardian_fight.token) return original;
-    if (actor!=oso_guardian_outro.controller) return oso_guardian_height(actor,node,original);
-    if (!original || !(n=oso_guardian_room(actor,0)) ||
+    HIE_tdstSuperObject *hero,*arena,*ray;
+    if (!oso_guardian_fight.token || !original) return original;
+    if (actor!=oso_guardian_outro.controller) {
+        ray=g_stEngineStructure.g_hMainActor;
+        if (!ray || original!=HIE_fn_hGetSuperObjectObject(ray) ||
+            !(arena=oso_guardian_arena(actor,node,1)) || !(hero=oso_guardian_highest(arena)))
+            return original;
+        return HIE_fn_hGetSuperObjectObject(hero);
+    }
+    if (!(n=oso_guardian_room(actor,0)) ||
         (node!=n+8 && node!=n+28) ||
-        original!=n[8].uParam.p_stEngObjValue || !(hero=oso_guardian_visitor(actor)))
+        original!=n[8].uParam.p_stEngObjValue || !(hero=oso_guardian_visitor(actor)) ||
+        hero==g_stEngineStructure.g_hMainActor)
         return original;
     return HIE_fn_hGetSuperObjectObject(hero);
 }

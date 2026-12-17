@@ -111,7 +111,7 @@ static int oso_input_due(OsoJumpPace *p, uint32_t now, uint32_t sent,
 typedef struct {
     unsigned long step, epoch, first, latest, acknowledged;
     unsigned long seq, tick, queued_epoch, queued_step, captured;
-    unsigned mask, remaining;
+    unsigned mask, remaining, heading;
 } OsoInputTrace;
 
 static void oso_trace_queue(OsoInputTrace *t, unsigned bytes, unsigned long seq,
@@ -121,6 +121,7 @@ static void oso_trace_queue(OsoInputTrace *t, unsigned bytes, unsigned long seq,
     t->remaining=bytes;
     t->seq=seq;
     t->mask=mask;
+    t->heading=0;
     t->tick=tick;
     t->queued_epoch=epoch;
     t->queued_step=t->step;
@@ -157,7 +158,7 @@ static int oso_trace_ack(OsoInputTrace *t, unsigned long seq, unsigned long epoc
 #define OSO_HISTORY_CAPACITY 32u
 typedef struct {
     unsigned long seq, tick, step;
-    unsigned mask;
+    unsigned mask, heading;
 } OsoSentInput;
 
 typedef struct {
@@ -197,7 +198,10 @@ static int oso_history_written(OsoInputHistory *h, const OsoInputTrace *t)
         h->tick-t->captured>45u || (h->count && t->seq<=h->inputs[h->count-1].seq))
         return 0;
     if (h->count==OSO_HISTORY_CAPACITY) oso_history_remove(h,1);
-    h->inputs[h->count++]=(OsoSentInput){t->seq,t->tick,t->queued_step,t->mask};
+    /* A line completed on a later control step still needs its receipt,
+       but cannot attest a timely camera sample for command replay. */
+    h->inputs[h->count++]=(OsoSentInput){t->seq,t->tick,t->queued_step,t->mask,
+                                         t->step==t->queued_step ? t->heading : 0};
     return 1;
 }
 

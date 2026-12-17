@@ -8,6 +8,7 @@ import struct
 import subprocess
 import tempfile
 
+import install as kit
 from qa.first_cage import cage_readers
 from qa.mask_profiles import levels, require
 from qa.ski_profiles import Script as Fixed, check, node
@@ -23,6 +24,13 @@ SITE = {"init": (1, 1, 74, 0x4dd6e5b0), "next": (1, 2, 3, 0x6a8ddc53),
         "enter": (2, 1, 47, 0x3bd42546), "leave": (6, 1, 20, 0xbc6583bb),
         "apply": (6, 2, 123, 0x0908943e)}
 GATE = {"boot": (1, 1, 12, 0xabd234a0), "gate": (2, 1, 56, 0x1d89ab64)}
+CROSS = {"horizontal": (5, 1, 166, 0x19333637)}
+CROSS_CONFIG = {
+    ("Helic_10", 23): ("JEZ_GenWind_Mod_01", 99, (5, 1, 0, 0, 50)),
+    ("Helic_10", 33): ("JEZ_GenWind_Mod_03", 80, (9, 1, 0, 0, 50)),
+    ("Helic_10", 38): ("JEZ_GenWind_transition", 99, (7, 1, 0, 0, 50)),
+    ("Helic_20", 17): ("JEZ_GenWind_Mod_01", 99, (18, 0, -1, 0, 90)),
+}
 
 
 def fixed(d):
@@ -92,8 +100,9 @@ def reaction(d, a, s):
     require(w(wrapper) == 2 and not w(m+8) and w(ai) == w(m) and not w(ai+4)
             and p(ai+8) == s.table and p(p(m+12)) == s.model+8
             and w(actions) and w(actions+4) == 3, "Unexpected PC intelligence or resume table")
-    require(w(a.std+36) == (0xa000 if a.uid == 25 else 0x8a000) and
-            d[a.std+51] == (70 if a.uid == 25 else 50), "Unexpected AI distance flags")
+    flags = {16: 0x2000, 21: 0, 20: 0xa000, 19: 0x8a000}
+    require(w(a.std+36) == flags[a.model] and
+            d[a.std+51] == (50 if a.model == 19 else 70), "Unexpected AI distance flags")
 
 
 def geometry(d, a):
@@ -112,6 +121,7 @@ def geometry(d, a):
 
 def verify(work=None):
     census, manifest, sites, volumes, other = [], [], {}, [], []
+    cross = []
     for level, d, digest in images(levels()):
         manifest.append(f"{level}:{digest}\n")
         if level == "Fix":
@@ -147,10 +157,22 @@ def verify(work=None):
                     f"Unexpected generator {a}")
             tree = rules(s, SITE)
             origin, lo, hi = geometry(d, a)
-            if mode == 2:
-                check(d, s.rule(5), (1, 0, 0), (2, 1, 10), (3, 0, 11), (3, 12, 1), (3, 11, 5))
-                continue
             reaction(d, a, s)
+            if mode == 2:
+                name, percent, config = CROSS_CONFIG[level, a.uid]
+                require(a.name == name and d[s.buf+97] == percent and
+                        struct.unpack_from("<5f", d, s.buf) == config, "Mode 2 wind config")
+                sites.update(rules(s, CROSS))
+                body = sites["horizontal"]
+                require([i for i, (_, t, _) in enumerate(body) if t == 23] == [8, 16, 21, 26] and
+                        [v for _, t, v in body if t == 4] ==
+                        [277, 276, 275, 260, 260]*2 + [88, 69], "Unexpected I5 writes")
+                check(d, s.rule(5), (1, 0, 0), (2, 1, 10), (3, 0, 11), (3, 12, 1), (3, 11, 5),
+                      (1, 0, 8), (2, 0, 1), (3, 2, 24), (4, 23, 0x1a22d8), (4, 1, 27))
+                check(d, s.rule(5)+8*160, (1, 0, 9), (2, 4, 88), (3, 12, 1), (2, 4, 69))
+                cross.append((*origin, *lo, *hi, *config, percent))
+                print(a.uid, name, "I2/I5", hex(s.rule(2)), hex(s.rule(5)), config, percent)
+                continue
             sites.update(tree)
             speed, x, y, z, angle = struct.unpack_from("<5f", d, s.buf)
             dims = tuple(round(b-c, 3) for b, c in zip(hi, lo))
@@ -178,6 +200,10 @@ def verify(work=None):
             for row in volumes:
                 print("{" + ",".join(repr(float(v))+"f" for v in row) + "},", file=out)
             print("};", file=out)
+            print("static const float cross_boxes[4][15]={", file=out)
+            for row in cross:
+                print("{" + ",".join(repr(float(v))+"f" for v in row) + "},", file=out)
+            print("};", file=out)
 
 
 def fixture(work, src=None):
@@ -185,7 +211,7 @@ def fixture(work, src=None):
     if src is None:
         src = installed_source(work)
     verify(work)
-    root = Path(__file__).resolve().parents[1]
+    root = kit.KIT
     inc = root / "patched/Rayman2.exe/include"
     pc = inc.parent / "src"
     try:
@@ -197,7 +223,7 @@ def fixture(work, src=None):
     for path, markers in (
         (pc / "AI/AI_Proto.c", ("fn_bDoIntelligencePerso(", "return fn_bIntelligenceEngine(")),
         (src / "GAM/GameEng.c", ("oso_native_step(hCharacter);", "oso_cask_react(hCharacter);",
-                                 "oso_near_player(hSuperObj,", "oso_vent_begin();",
+                                 "oso_near_player(hSuperObj,", "oso_actor_tick(hMainChar);", "oso_vent_begin();",
                                  "fn_vTreatDynamicHierarchy(", "oso_vent_end();")),
         (src / "GAM/ia_dnm.c", ("if (!fn_b3dDataCanComputeBrain(", "oso_vent_stage(p_stSuperObj,1)",
                                 "fn_bDoReflexPerso(", "fn_bDoIntelligencePerso(", "oso_vent_stage(p_stSuperObj,2)",
@@ -226,8 +252,10 @@ def fixture(work, src=None):
             require(entries[i][0].endswith(name) and entries[i][1] == "1", f"Unexpected {file}{i}")
     extract(src, work / "vent_helpers.inc", (
         ("oso_mushroom.h", "oso_mushroom_table oso_mushroom_mind oso_mushroom_private oso_mushroom_live"),
-        ("oso_bast_barrel.h", "oso_bast_fields"), ("oso_morb_change.h", "oso_morb_hero"),
-        ("oso_ly_rescue.h", "oso_ly_find"), ("GAM/Always.c", "oso_vent_clone"),
+        ("oso_bast_barrel.h", "oso_bast_fields"), ("oso_director.h", "oso_campaign_live"),
+        ("oso_morb_change.h", "oso_morb_hero"),
+        ("oso_ly_rescue.h", "oso_ly_find"), ("GAM/Always.c", "oso_vent_clone oso_vent_sample"),
+        ("oso_direct_teleport.h", "oso_direct_connection"),
     ))
     extract(pc, work / "vent_math.inc", (
         ("AI/AITools.c", "fn_ucAreThereFloatIfYesConvertThem fn_ucIsThereFloatIfYesConvertItToInteger"),
@@ -248,9 +276,10 @@ def fixture(work, src=None):
                         "fn_vSetProcedureActionReturn fn_ucGetProcedureActionReturn fn_p_stEvalProcedure "
                         "fn_ucIsThereAnotherCommand fn_ucGetActionReturn oso_mushroom_eval "
                         "fn_p_stIntelligenceEvalTreeEngine"),
-        ("AI/Function.c", "fn_p_stMathTernarReal fn_p_stLocalToGlobal"),
+        ("AI/Function.c", "fn_p_stMathTernarReal fn_p_stLocalToGlobal fn_p_stGlobalToLocal fn_p_stMathAbsoluteValue"),
         ("AI/Keyword.c", "fn_p_stSkipThenElseParameter fn_p_stIfKeyWord fn_p_stElseKeyWord"),
-        ("AI/Cond.c", "fn_p_stComparisonCondition fn_p_stZDDCondition"),
+        ("AI/Cond.c", "fn_p_stComparisonCondition fn_p_stZDDCondition fn_p_stBooleanCondition "
+                      "oso_g20_supported fn_p_stReportOnSurfaceCondition"),
         ("AI/Operator.c", "fn_vGetUltraOperatorPerso fn_vSetUltraOperatorPerso fn_p_stOperatorGetPerso "
                           "fn_p_stDotOperator fn_p_stUltraOperator fn_p_stVectorDotOperator fn_p_stVectorOperator "
                           "fn_p_stScalarOperator fn_p_stArrayOperator fn_vOperatorSetDsgVar "
@@ -275,6 +304,7 @@ def fixture(work, src=None):
                                        env=dict(os.environ, OSO_VENT_LOG=str(log)))
 
     log = work / "receipt.log"
+    (work / "fixture").mkdir()
     baseline = run("")
     print("\n".join(baseline.decode().splitlines()))
     require(not log.exists() and run(log) == baseline and run(work) == baseline,
