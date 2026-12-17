@@ -11,8 +11,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = """net.test_net net.test_host net.test_campaign net.test_checkpoints net.test_host_slots
-net.test_progress net.test_permanent_unlocks net.test_generated_lums net.test_party net.test_cinematics net.test_flow net.test_reconnect net.test_menu_server
-net.test_special_lum net.test_fixed_lums net.test_health_transfer net.test_osc8 net.test_wipe net.test_wipe_session combat.test_special_lum_hooks
+net.test_lum_reserve net.test_charge_reserve net.test_ending_commit net.test_boss_commit net.test_credits_reader net.test_wipe_rejoin net.test_progress net.test_permanent_unlocks net.test_generated_lums net.test_party net.test_cinematics net.test_flow net.test_reconnect net.test_menu_server
+net.test_special_lum net.test_fixed_lums net.test_health_transfer net.test_osc8 net.test_wipe net.test_wipe_session net.test_transfer_reservations combat.test_special_lum_hooks
 world.test_rewards world.test_interactions world.test_sparse_carry world.test_carmen abilities.test_grapple_party abilities.test_early_route
 campaign.test_spectator_evidence campaign.test_guardian_progress targeting.test_guardian_route
 coop3.test_combat coop3.test_objects coop3.test_story coop3.test_recovery
@@ -33,6 +33,7 @@ view/test_razor_view.c combat/test_razor_charge.c
 campaign/test_ball_exit.c campaign/test_mounted_finish.c life/test_survivors.c
 campaign/test_morb_change.c campaign/test_morb_fade.c campaign/test_direct_teleport.c campaign/test_forest_direct.c campaign/test_temple_fight.c campaign/test_staged_teleport.c
 view/test_ski_view.c actors/test_ski_loss.c view/test_mine_view.c campaign/test_colossus.c
+actors/test_mine_passenger.c campaign/test_mine_boarding.c
 actors/test_mine_ride.c actors/test_mine_loss.c campaign/test_mine_movie.c world/test_plum_keys.c
 actors/test_seat_departure.c campaign/test_ly_rescue.c targeting/test_jano_contact.c campaign/test_eco_exit.c
 actors/test_inert_helpers.c campaign/test_poloc_dialogue.c
@@ -44,7 +45,8 @@ life/test_encounters.c life/test_four.c life/test_death_health.c view/test_scene
 coop3/test_ui.c coop3/test_remote.c scaling/test_scaling.c labels/test_join_notice.c
 net/test_extra.c net/test_motion.c net/test_retry.c net/test_world_ref.c actors/test_actor_io.c view/test_view.c view/test_remote.c
 targeting/test_targeting.c targeting/test_targeting_four.c world/test_pickup_four.c view/test_camera_follow.c
-combat/test_authority.c combat/test_razor_rebound.c world/test_interaction_policy.c campaign/test_director.c
+combat/test_authority.c combat/test_grapple_interrupt.c combat/test_guardian_authority.c combat/test_clark_authority.c combat/test_axel_authority.c combat/test_razor_rebound.c world/test_interaction_policy.c campaign/test_director.c
+combat/test_razor_counter.c
 checkpoint_state/test_checkpoint_state.c checkpoint/test_landing.c life/test_midfight.c abilities/test_movement.c
 checkpoint/test_placement.c
 life/test_support.c campaign/test_runtime.c campaign/test_boundary.c net/test_level.c menu/test_destination.c world/test_sector_set.c
@@ -53,7 +55,7 @@ world/test_basic_lums.c world/test_fixed_alw.c world/test_plum_mirror.c
 world/test_plum_recovery.c world/test_cage_lums.c checkpoint_state/test_generated_lums.c
 world/test_rescue_profiles.c campaign/test_mine_docks.c targeting/test_bast_barrel.c world/test_earth.c
 checkpoint_state/test_rescue_replay.c checkpoint_state/test_rescue_codec.c
-checkpoint_state/test_health_transfer.c checkpoint_state/test_health_actors.c
+checkpoint_state/test_health_transfer.c checkpoint_state/test_wipe_rejoin.c checkpoint_state/test_health_actors.c
 world/test_credit.c world/test_platform.c world/test_pickups.c world/test_respawn.c""".split()
 if os.name == "nt":
     NATIVE.append("net/test_air_hud.c")

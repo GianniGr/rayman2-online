@@ -71,9 +71,8 @@ static const tdstArray *oso_jano_array(AI_tdstMind *m,unsigned i,unsigned type,u
 
 /* Find across both lists before dereferencing a cached actor. A hidden
  * #41 is a cast link, not the movie receiver. #61 also targets #62. */
-static int oso_jano_cast(void)
+static int oso_jano_cast_valid(const OsoJanoChoice *s,int approach)
 {
-    OsoJanoChoice *s=&oso_jano;
     AI_tdstMind *m,*partner,*proxy;
     const tdstArray *actors,*plans;
     if (!s->root || s->root!=gp_stDynamicWorld || !s->inactive || s->inactive!=gp_stInactiveDynamicWorld ||
@@ -84,7 +83,7 @@ static int oso_jano_cast(void)
         !s->partner || s->partner!=oso_mine_movie_find(67,21,26,0) ||
         !s->speaker || s->speaker!=oso_mine_movie_find(75,19,27,0) ||
         !s->menu || s->menu!=oso_mine_movie_find(76,23,30,0)) return 0;
-    m=oso_mine_movie_mind(s->movie,9,3,4,120,4147);
+    m=oso_mine_movie_mind(s->movie,9,approach ? 1 : 3,approach ? 3 : 4,120,4147);
     partner=oso_mine_movie_mind(s->partner,2,0,0,15,60);
     proxy=oso_mine_movie_mind(s->receiver,2,0,0,6,40);
     if (!m || m!=s->thx || !partner || !proxy ||
@@ -99,6 +98,20 @@ static int oso_jano_cast(void)
         actors->d_ArrayElement[19].hSuperObject!=s->menu || !plans) return 0;
     for (int i=10;i<=14;++i) if (plans->d_ArrayElement[i].lValue!=20193+i) return 0;
     return 1;
+}
+
+static int oso_jano_cast(void) { return oso_jano_cast_valid(&oso_jano,0); }
+
+/* The approach check resolves into a local copy. Only the actual I3->I4
+ * edge binds the cast for the menu. */
+static int oso_jano_resolve(OsoJanoChoice *s,int approach)
+{
+    s->boss=oso_ly_find(41,15,18,"OLD_jano_boss_I1");
+    s->receiver=oso_ly_find(62,20,25,"MOM_Ray_Vulca12");
+    s->partner=oso_ly_find(67,21,26,"MOM_JanoC_Vulca14");
+    s->speaker=oso_ly_find(75,19,27,"MOM_THX_BlaBla2");
+    s->menu=oso_ly_find(76,23,30,"MOM_Choix");
+    return oso_jano_cast_valid(s,approach);
 }
 
 static int oso_jano_wait(void)
@@ -172,19 +185,26 @@ static int oso_jano_publish(unsigned long tick,unsigned long *start,unsigned *se
     return 1;
 }
 
-static int oso_jano_eligible(unsigned seat)
+static int oso_jano_seat(unsigned seat,void *ray)
 {
     const char *local,*expected;
     void *hero=oso_player_actor(seat);
     if (!hero || !oso_owner_id(seat-1) || !oso_actor_generation(seat) ||
         !(oso_campaign_live(0)&(1u<<(seat-1)))) return 0;
-    if (seat==1) return hero==oso_jano.ray;
-    local=getenv("OSO_LOCAL_FIRST");
+    if (seat==1) return hero==ray;
     expected=getenv("OSO_EXPECT_MAP");
-    return expected && oso_director_map_equal(expected,"Vulca_20") &&
-           (!local || strcmp(local,"1")) && hero!=oso_jano.ray &&
-           !(oso_active_roster()&1u) && !oso_owner_id(0) && !oso_player_actor(1);
+    if (!expected || !oso_director_map_equal(expected,"Vulca_20") || hero==ray) return 0;
+    /* The movie pauses respawns. A bound, confirmed-dead P1 cannot
+     * answer even on a menu host. A hidden hero or a reserved socket
+     * alone is not proof of death. */
+    if (oso_active_roster()&1u)
+        return (oso_dead_mask()&1) && oso_player_actor(1)==ray &&
+               oso_owner_id(0) && oso_actor_generation(1);
+    local=getenv("OSO_LOCAL_FIRST");
+    return (!local || strcmp(local,"1")) && !oso_owner_id(0) && !oso_player_actor(1);
 }
+
+static int oso_jano_eligible(unsigned seat) { return oso_jano_seat(seat,oso_jano.ray); }
 
 static int oso_jano_current(OsoJanoDriver *d)
 {
@@ -370,12 +390,7 @@ static int oso_jano_edge(void *actor,OsoRule *r,unsigned long count)
                    !oso_movie_actor && !oso_scene_destination && !r->group && !r->event[0] &&
                    !r->destination[0] && actor==s->movie && m==s->thx && oso_mine_movie_rule(m,1) &&
                    oso_jano_playing() && oso_campaign_live(0)) {
-            s->boss=oso_ly_find(41,15,18,"OLD_jano_boss_I1");
-            s->receiver=oso_ly_find(62,20,25,"MOM_Ray_Vulca12");
-            s->partner=oso_ly_find(67,21,26,"MOM_JanoC_Vulca14");
-            s->speaker=oso_ly_find(75,19,27,"MOM_THX_BlaBla2");
-            s->menu=oso_ly_find(76,23,30,"MOM_Choix");
-            if (!oso_jano_cast() || (oso_std(s->ray)->ulCustomBits&0x12000ul)!=0x12000ul) return 1;
+            if (!oso_jano_resolve(s,0) || (oso_std(s->ray)->ulCustomBits&0x12000ul)!=0x12000ul) return 1;
             oso_movie_actor=65;
             strcpy(r->event,"SCENE");
             oso_dispatch(r);

@@ -7,8 +7,8 @@
 
 static void sync_party(unsigned changed)
 {
-    oso_death_sync();
     oso_survivor_sync(changed);
+    oso_death_sync();
 }
 
 static void request(void)

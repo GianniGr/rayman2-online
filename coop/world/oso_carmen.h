@@ -5,6 +5,158 @@
 #define OSO_CARMEN_H
 #ifdef RAYMAN2_REGRESS
 
+/* Whale_00 #92 and Whale_05 #21: I3 starts a fade BEFORE I5 waits for
+ * ground/swim and F66. Fix World I2r6 saturates d60 at 195, then clears
+ * only d58. Without the later d59 reverse, Fix #5 skips both air arms.
+ * Bind a clean onset only; never infer ownership from a dark screen. */
+static char *oso_whale_wait_fade(OsoStaged *s,float *amount)
+{
+    AI_tdstMind *m=oso_staged_mind(s->global);
+    AI_tdstComport *a=m ? oso_staged_table(m->p_stIntelligence,2) : NULL;
+    char *b;
+    const uint32_t fade_hash=0xc6376fb3u;
+    if (!a || m->p_stIntelligence->p_stCurrentComport!=a+1 ||
+        !oso_whale_tree(oso_whale_root(a+1,7,5),116,fade_hash) ||
+        !m->p_stDsgMem || !(b=m->p_stDsgMem->p_cDsgMemBuffer) ||
+        b==m->p_stDsgMem->p_cDsgMemBufferInit ||
+        !m->p_stDsgMem->p_p_stDsgVar || !*m->p_stDsgMem->p_p_stDsgVar ||
+        (*m->p_stDsgMem->p_p_stDsgVar)->ulSize!=770) return NULL;
+    for (unsigned i=0;i<3;i++)
+        if (oso_key_field(m,68,57+i,eDsgVarType_Boolean,1)!=(unsigned char *)b+745-i ||
+            (unsigned char)b[745-i]>1) return NULL;
+    if (b[745] || oso_key_field(m,68,60,eDsgVarType_Float,4)!=(unsigned char *)b+352) return NULL;
+    memcpy(amount,b+352,4);
+    return *amount>=0 && *amount<=195 ? b : NULL;
+}
+
+static char *oso_whale_wait_camera(OsoStaged *s)
+{
+    AI_tdstMind *m=oso_staged_mind(s->camera);
+    const unsigned char *p=oso_key_field(m,97,0,eDsgVarType_Boolean,1);
+    return p && *p<=1 && p==(unsigned char *)m->p_stDsgMem->p_cDsgMemBuffer+463 &&
+        m->p_stDsgMem->p_cDsgMemBuffer!=m->p_stDsgMem->p_cDsgMemBufferInit ? (char *)p : NULL;
+}
+
+static void oso_whale_wait_begin(OsoStaged *s)
+{
+    AI_tdstIntelligence *ai=s->mind->p_stIntelligence;
+    char *world,*camera;
+    float amount;
+    if (s->seat<2 || !s->connection ||
+        !((s->profile->uid==92 && !strcmp(s->profile->level,"Whale_00")) ||
+          (s->profile->uid==21 && !strcmp(s->profile->level,"Whale_05"))) ||
+        !oso_fr_permitted() || !oso_fr_idle(ai) ||
+        (oso_std(s->controller)->ulCustomBits&GAM_C_CustBitAIUser1) ||
+        !(world=oso_whale_wait_fade(s,&amount)) || amount!=0 || world[744] || world[743])
+        return;
+    oso_whale_wait.ai=ai;
+    oso_whale_wait.actions=ai->p_stActionTable;
+    oso_whale_wait.entries=ai->p_stActionTable->p_stEntry;
+    oso_whale_wait.vars=s->mind->p_stDsgMem->p_cDsgMemBuffer;
+    oso_whale_wait.world=world;
+    oso_whale_wait.camera=camera=oso_whale_wait_camera(s);
+    oso_whale_wait.camera0=camera ? (unsigned char)*camera : 0;
+}
+
+/* I3's final P69 is after both assignments. A skipped World write cannot
+ * give this controller a claim on a later fade from another source. */
+static void oso_whale_wait_confirm(OsoStaged *s)
+{
+    float amount;
+    char *world=oso_whale_wait_fade(s,&amount);
+    if (!world || world!=oso_whale_wait.world || !world[744] || world[743] || amount!=0)
+        oso_whale_wait.ai=NULL;
+}
+
+/* drivers.txt precedes presence.txt. Accept only the prospective removal
+ * of this seat (reserved or released), and only to BLOCK the current turn.
+ * The following post-sync turn needs a new, matching full snapshot. */
+static int oso_whale_wait_closing(OsoStaged *s)
+{
+    unsigned long owners[4],gen[4];
+    unsigned next=oso_active_roster()&~(1u<<(s->seat-1));
+    extern FILE *oso_open_driver_snapshot(void);
+    FILE *f=oso_open_driver_snapshot();
+    int ok;
+    if (!f) return 0;
+    for (unsigned i=0;i<4;i++) owners[i]=oso_owner_id(i);
+    ok=oso_driver_binding(f,next,owners,gen);
+    if (!ok && !ferror(f) && !fseek(f,0,SEEK_SET)) {
+        owners[s->seat-1]=0;
+        ok=oso_driver_binding(f,next,owners,gen);
+    }
+    if (fclose(f) || !ok) return 0;
+    s->hero=NULL;
+    s->object=NULL;
+    oso_whale_wait.closing=1;
+    oso_whale_wait.deadline=g_stEngineStructure.stEngineTimer.ulTrameNumber+1;
+    return 1;
+}
+
+/* Abort only a witnessed I3 -> I5 before any allocation attempt, with a
+ * confirmed lost guest and another authenticated survivor. No replacement
+ * hero, HP write, change-map call, child retirement or oxygen setter. */
+static int oso_whale_wait_cancel(OsoStaged *s)
+{
+    AI_tdstIntelligence *ai=oso_whale_wait.ai;
+    OsoFadeRecovery view={0};
+    HIE_tdstSuperObject *link,*so;
+    unsigned long gen[4];
+    unsigned seat=s->seat,bit,live;
+    char *world,*camera;
+    float amount;
+    if (!ai || oso_staged_run || s->phase!=5 || s->prefix || s->consumed || s->hp ||
+        s->child || s->reused || seat<2 || seat>4 || !s->owner || !s->lease || !s->connection ||
+        !oso_fr_permitted() || !oso_staged_controller(s) ||
+        s->profile!=oso_staged_profile(s->controller) || ai!=s->mind->p_stIntelligence ||
+        ai->p_stPrevComport!=s->table+2 || ai->p_stCurrentComport!=s->table+4 ||
+        (uintptr_t)ai->ulNoComportInit!=(uintptr_t)s->table || !oso_fr_idle(ai) ||
+        ai->p_stActionTable!=oso_whale_wait.actions ||
+        ai->p_stActionTable->p_stEntry!=oso_whale_wait.entries ||
+        !oso_staged_fields(s,&link) || link || !oso_staged_script(s) ||
+        s->mind->p_stDsgMem->p_cDsgMemBuffer!=oso_whale_wait.vars ||
+        !(oso_std(s->controller)->ulCustomBits&GAM_C_CustBitAIUser1) ||
+        !(world=oso_whale_wait_fade(s,&amount)) || world!=oso_whale_wait.world ||
+        !oso_fr_snapshot(gen)) return 0;
+    bit=1u<<(seat-1);
+    if (oso_whale_wait.closing && ((oso_active_roster()&bit) ||
+        oso_whale_wait.deadline!=g_stEngineStructure.stEngineTimer.ulTrameNumber)) return 0;
+    if (oso_active_roster()&bit) {
+        if (gen[seat-1]!=s->connection || oso_owner_id(seat-1)!=s->owner ||
+            oso_actor_generation(seat)!=s->lease || oso_player_actor(seat)!=s->hero ||
+            (oso_fresh_clones()&bit) || !oso_std(s->hero) ||
+            HIE_fn_hGetSuperObjectObject(s->hero)!=s->object ||
+            (!(oso_campaign_deaths()&bit) && oso_std(s->hero)->ucHitPoints)) return 0;
+    } else if (gen[seat-1] || oso_player_actor(seat) || oso_actor_generation(seat) ||
+               (oso_owner_id(seat-1) && oso_owner_id(seat-1)!=s->owner)) return 0;
+    live=oso_campaign_live(1)&~oso_fresh_clones()&~bit;
+    if (!live) return 0;
+    view.gate.actor=s->controller;
+    view.gate.ai=ai;
+    view.gate.alpha=oso_whale_wait.vars;
+    view.mind=s->mind;
+    view.actions=ai->p_stActionTable;
+    view.entries=view.actions->p_stEntry;
+    for (so=s->world->hFirstElementDyn;so;so=so->hNextBrotherDyn)
+        if (!oso_fr_other(&view,so)) return 0;
+    for (unsigned i=1;i<=4;i++) {
+        so=i==1 ? s->primary : oso_player_actor(i);
+        if (!oso_fr_other(&view,so) || (i!=seat && ((so && so==s->hero) ||
+            oso_actor_generation(i)==s->lease || oso_owner_id(i-1)==s->owner ||
+            gen[i-1]==s->connection))) return 0;
+    }
+    camera=oso_whale_wait_camera(s);
+    if (camera && camera==oso_whale_wait.camera && *camera==1)
+        *camera=(char)oso_whale_wait.camera0;
+    /* Request the same reverse as the I2r34 tail. World owns the actual
+     * decrement, saturation, P314 display and clearing both latches. */
+    if (world[744] || amount>0) world[743]=1;
+    oso_sync_aiuser1(s->controller,0);
+    oso_staged_reset();
+    fn_vReinitComport(ai); /* I1 -> I3; fresh native If2 and strict radius */
+    return 1;
+}
+
 enum { CAR_BUTTON, CAR_WHALE, CAR_FIRST, CAR_COUNT=7 };
 static const struct {
     int id,family,model,reset;

@@ -68,11 +68,16 @@ static struct {SO *g_hMainActor; int eEngineMode; char szLevelName[24];
 #define g_stEngineStructure engine
 #define E_EM_ModePlaying 1
 #define fn_h_StandardGameGetSuperObject(x) ((x)->h_SuperObject)
-#define fn_vStandardGameSetIsActivable(s,x) ((s)->ucMiscFlags&=~2)
 #define fn_vDesactiveAnObject(obj) store(obj)
 #define oso_world_actor(so,other) ((so)!=(other) && !(((Actor*)so)->st.ucMiscFlags&GAM_C_Always))
 #define oso_actor2() (&a[1].so)
-#define oso_type_label(out,idx,model) strcpy(out,model?"BNT_TonneauFuse":"tonneau_boum")
+static void oso_type_label(char *out,long idx,int model) {
+    if (!strcmp(engine.szLevelName,"Cask_10")) {
+        if (idx==(model?20:14)) {strcpy(out,model?"CEB_porte_bois":"porte_bois");return;}
+        if (idx==(model?21:15)) {strcpy(out,model?"STN_sparadrap_m":"sparadrap_metal");return;}
+    }
+    strcpy(out,model?"BNT_TonneauFuse":"tonneau_boum");
+}
 #undef GAM_g_ulEngineTrameNumber
 static unsigned long GAM_g_ulEngineTrameNumber,owners[4];
 static uint64_t lease[4];
@@ -179,6 +184,28 @@ static int paused,terminal,hidden;
 #define GAM_fn_hGetCurrentSector(h) ((h)==&a[7].so ? &shore_sector : carrier_sector)
 #define fn_h_SectInfoGetCurrentSector(s) (&shore_sector)
 #include "flame.inc"
+
+/* Installed WORLD puzzle dispatch and native kill flags. Stub teardown of
+ * graphics/sound only; no local keg, hit or shooter is supplied on join. */
+typedef struct {long id; char family[16],model[16]; int flags,interaction;} OsoEntity;
+static int kills,epoch;
+#define oso_snapshot_tick() 401ul
+#define oso_snapshot_epoch() epoch
+#define oso_level() engine.szLevelName
+#define oso_apply_interaction(...) abort()
+#define oso_puzzle_log(event,...) assert(!strcmp(event,"REMOVE"))
+#define fn_vForceActiveAnObject(o) abort()
+#define PLA_fn_vDesInitAllChildOfCharacter(...) (++kills)
+#define fn_vInitOneObject(...) abort()
+#define SND_fn_vKillObjectSound2(...) ((void)0)
+#ifndef M_UnactivateObject
+#define M_UnactivateObject(o) fn_vStandardGameSetIsActive((o)->h_StandardGame,0)
+#define M_ObjectIsActivable(o) fn_bf1StandardGameGetIsActivable((o)->h_StandardGame)
+#define M_GetSuperObject(o) ((o)->h_StandardGame->h_SuperObject)
+#endif
+void oso_director_retired(void *so) {abort();}
+void oso_combat_retired(void *so) {abort();}
+#include "door.inc"
 
 /* Feed the native communication procedure its evaluated Ultra and PC constants. */
 static SO *ultra;
@@ -403,6 +430,7 @@ static void copy(void) {
 }
 static void unseen(SO *so) {
     MS_tdxHandleToStandardGame st=oso_std(so);
+    unsigned long bits=st->ulCustomBits;
     assert(!oso_sector_controller_due(so)); /* not this turn's stamp */
     st->ulLastTrame=GAM_g_ulEngineTrameNumber;
     if (player==a) {assert(!oso_sector_controller_due(so));return;}
@@ -414,13 +442,23 @@ static void unseen(SO *so) {
     staged=&player->so;assert(!oso_sector_controller_due(so));staged=NULL;
     carrier_sector=&native;assert(!oso_sector_controller_due(so));carrier_sector=&shore_sector;
     st->ulCustomBits|=GAM_C_CustBitNoAI;assert(!oso_sector_controller_due(so));
-    st->ulCustomBits=0x201800;
+    st->ulCustomBits=bits;
     st->ucMiscFlags|=GAM_C_TooFar;assert(!oso_sector_controller_due(so));st->ucMiscFlags=14;
     owners[touch]++;assert(!oso_sector_controller_due(so));owners[touch]--;
     lease[touch]+=UINT64_C(0x100000000);assert(!oso_sector_controller_due(so));
     lease[touch]-=UINT64_C(0x100000000);
-    a[7].pose.stTranslationVector.xX=50;assert(!oso_sector_controller_due(so));
+    a[7].pose.stTranslationVector.xX=st->ucTransparencyZoneMin;assert(!oso_sector_controller_due(so));
     a[7].pose.stTranslationVector.xX=0;assert(oso_sector_controller_due(so));
+    if (pin->id!=71) {
+        st->ulCustomBits^=GAM_C_CustBitUsesTransparencyZone;
+        assert(!oso_sector_controller_due(so));
+        st->ulCustomBits=bits;
+        ++st->ucTransparencyZoneMax;assert(!oso_sector_controller_due(so));--st->ucTransparencyZoneMax;
+        bar->pose.stTranslationVector.xX=1.8f;assert(!oso_sector_controller_due(so));
+        bar->pose.stTranslationVector.xX=0;
+        ++st->otObjectModelType;assert(!oso_sector_controller_due(so));--st->otObjectModelType;
+        assert(oso_sector_controller_due(so));
+    }
 }
 static void oso_observe_reaction(SO *so,int seat) {
     long result;
@@ -449,7 +487,7 @@ static void oso_observe_reaction(SO *so,int seat) {
     case COPY:case WRONG_COPY: copy(); break;
     case IGNITE:case WRONG_LIST:
         assert(oso_cask_turn->barrel==pin);
-        if (pin->id==71 && mode==IGNITE) unseen(so);
+        if ((a[7].st.ulCustomBits&GAM_C_CustBitOutOfVisibility) && mode==IGNITE) unseen(so);
         assert(!oso_cask_step(fire) && resolve(fire+3,player) && resolve(fire+10,player));
         LINK(a+7,8)=mode==WRONG_LIST?&a[8].so:&bar->so;
         ultra=LINK(a+7,8);
@@ -754,7 +792,157 @@ static void shore(void) {
     puts("PASS x86 Morb_10: #71/#200 P1-P4, R5/M5, vetoes, I30, no-waypoint I3/R3, owner/lease loss");
 }
 
+/* P3's ordinary throw ends in I2/R1. P2 accepts the falling catch
+ * between keg turns. Supply the verified hero I29 write, not a copy. */
+static void falling_take(int map,int index) {
+    setup(map,index);
+    oso_barrel_returned=1;
+    player=a+2;touch=2;
+    take();turn(COPY);
+    assert(oso_world_interaction(&bar->so,0)==48);
+    bar->st.ulCustomBits|=GAM_C_CustBitCollectable;
+    LINK(player,260)=NULL;
+    turn(THROW);engine.stEngineTimer.ulCurrentTimerCount++;
+    turn(THROWN);
+    assert(!pin->seat && !stores && oso_barrel_rule(bar->ai)==2 && oso_barrel_rule(bar->ai+1)==1);
+    ++GAM_g_ulEngineTrameNumber;
+    player=a+1;touch=1;
+    phase(player,37,4);turn(FALL);
+    assert(pin->phase==CASK_REQUEST && pin->seat==2 && pin->request==1 && LINK(player,260)==&bar->so);
+    player->buf[500]=0;phase(player,29,13);
+    bar->st.ulCustomBits&=~GAM_C_CustBitCollectable;
+    assert(!oso_modules[1].id && oso_world_interaction(&bar->so,0)==OSO_RELEASED_FIXED);
+}
+
+static void catch_loss(void) {
+    for (int j=0;j<6;j++) {
+        falling_take(j<3?10:30,j%3);
+        switch(j) {
+        case 0:oso_life.dead=2;break;
+        case 1:roster=13;oso_cask_forget(&player->so);break;
+        case 2:lease[1]+=UINT64_C(0x100000000);break;
+        case 3:oso_cask_forget(&player->so);break; /* same address, owner and lease */
+        case 4:owners[1]++;break;
+        case 5:player->st.ucHitPoints=0;
+            world.hFirstElementDyn=NULL;idle.hFirstElementDyn=&bar->so;
+            bar->so.hFatherDyn=&idle;bar->st.ucMiscFlags=10;break;
+        }
+        oso_cask_tick();
+        roster=15;oso_cask_tick();
+        assert(!pin->seat && stores==(j==5?0:1) && !(bar->st.ucMiscFlags&7));
+        assert(!LINK(a,260) && !oso_modules[1].id &&
+               oso_world_interaction(&bar->so,0)==OSO_RELEASED_FIXED);
+    }
+    /* A live catch proceeds to the first actual copy. A request
+     * that never cleared bit 8 leaves the native projectile alone. */
+    falling_take(10,1);oso_cask_tick();
+    assert(pin->seat==2 && !stores);
+    phase(bar,4,2);turn(COPY);
+    assert(pin->phase==CASK_HELD && oso_world_interaction(&bar->so,0)==32);
+    setup(30,1);phase(bar,2,1);phase(player,37,4);turn(FALL);
+    assert(pin->seat==2);
+    roster=13;oso_cask_tick();
+    assert(!pin->seat && !stores && oso_barrel_rule(bar->ai)==2 && (bar->st.ucMiscFlags&7)==6);
+    puts("PASS Cask I2/R1 catch: P3 throw to P2, live copy, death, disconnect, lease, reuse, owner, culled HP, contact only");
+}
+
+static void entrance(void) {
+    for (int culled=0;culled<2;culled++) {
+        OsoEntity wood={30,"porte_bois","CEB_porte_bois",11},metal={31,"sparadrap_metal","STN_sparadrap_m",11};
+        Actor *door=a+7,*panel=a+8;
+        setup(10,2);
+        guest=3;epoch=7;kills=0;
+        world.hFirstElementDyn=NULL;
+        for (int j=0;j<2;j++) {
+            Actor *h=door+j;
+            SO *root=culled?&idle:&world;
+            actor(7+j,30+j,14+j,20+j,1,gerbe,gerbe);
+            h->st.eInitFlagWhenDeadOrTaken=OI_WhenMapJustLoaded;
+            h->st.ucMiscFlags=culled?10:14;
+            h->obj.h_SectInfo=(void *)&shore_sector;
+            h->so.hFatherDyn=root;h->so.hNextBrotherDyn=root->hFirstElementDyn;
+            root->hFirstElementDyn=&h->so;
+        }
+        assert(!oso_replicated_family(wood.family) && !oso_replicated_family(metal.family));
+        oso_sync_puzzle(&wood,400,0);
+        epoch=0;oso_sync_puzzle(&wood,401,0);epoch=8;
+        wood.flags=10;oso_sync_puzzle(&wood,401,0);
+        wood.flags=11|GAM_C_Always;oso_sync_puzzle(&wood,401,0);
+        wood.flags=11;wood.interaction=128;oso_sync_puzzle(&wood,401,0);wood.interaction=0;
+        wood.id=31;oso_sync_puzzle(&wood,401,0);wood.id=30;
+        door->st.eInitFlagWhenDeadOrTaken=OI_WhenPlayerIsDead;oso_sync_puzzle(&wood,401,0);
+        door->st.eInitFlagWhenDeadOrTaken=OI_WhenMapJustLoaded;
+        ++door->st.otObjectModelType;oso_sync_puzzle(&wood,401,0);--door->st.otObjectModelType;
+        strcpy(engine.szLevelName,"Cask_30");oso_sync_puzzle(&wood,401,0);
+        strcpy(engine.szLevelName,"Cask_10");
+        assert(!kills);
+        /* Either actor can retire first. A partial frame may carry just
+         * one explicit retirement; the sibling's absence means nothing. */
+        oso_sync_puzzle(culled?&metal:&wood,401,1);
+        assert(kills==1 && (culled?panel:door)->st.ucMiscFlags==11);
+        assert((culled?door:panel)->st.ucMiscFlags==(culled?10:14));
+        oso_sync_puzzle(&wood,401,0);oso_sync_puzzle(&metal,401,0);
+        assert(kills==2 && panel->st.ucMiscFlags==11 && door->st.ucMiscFlags==11);
+    }
+    puts("PASS Cask_10 entrance: independent active and culled WORLD kills, guards, duplicate delivery");
+}
+
+static void released(void) {
+    for (int j=0;j<6;j++) {
+        setup(j<3?10:30,j%3);
+        oso_barrel_returned=1;
+        take();turn(COPY);
+        bar->st.ulCustomBits|=GAM_C_CustBitCollectable;
+        LINK(player,260)=NULL;
+        if (j&1) turn(THROW);
+        oso_cask_forget(&player->so);
+        roster=13;oso_cask_tick();roster=15;
+        if (j%3==1) owners[1]+=10;
+        if (j%3==2) lease[1]+=UINT64_C(0x100000000);
+        phase(player,2,4);
+        if (!(j&1)) turn(ORPHAN_THROW);
+        assert(pin->phase==CASK_THROW && !oso_cask_owner(pin) && !oso_modules[1].id);
+        assert(oso_world_interaction(&bar->so,0)==OSO_RELEASED_FIXED);
+        /* A warm occupant can take a different keg during the R2 wait. */
+        Actor *old=bar;OsoCask *prior=pin;
+        bar=a+4+(j+1)%3;pin=oso_casks+(j+1)%3;
+        take();turn(COPY);
+        assert(pin->phase==CASK_HELD && oso_modules[1].id==pin->id);
+        bar=old;pin=prior;
+        engine.stEngineTimer.ulCurrentTimerCount++;
+        turn(THROWN);
+        assert(!pin->seat && !stores && oso_barrel_rule(bar->ai)==2 && oso_barrel_rule(bar->ai+1)==1);
+        assert(LINK(player,260)!=&bar->so && oso_world_interaction(LINK(player,260),0)==32);
+    }
+    puts("PASS six Cask releases: departure before/inside R2 wait, warm reuse, owner/lease change, new hold");
+}
+
+static void unseen_casks(void) {
+    for (int j=0;j<6;j++) {
+        setup(j<3?10:30,j%3);
+        oso_barrel_returned=1;
+        touch=1+j%3;player=a+touch;
+        player->module.stTranslationVector.xX=0;
+        take();turn(COPY);
+        Actor *f=a+7;
+        f->st.otObjectPersonalType+=j%3;
+        f->st.ulCustomBits=j>=3?0x1800:j==2?0x6c1800:0x201800;
+        f->st.ucTransparencyZoneMin=j==2?40:70;
+        f->st.ucTransparencyZoneMax=f->st.ucTransparencyZoneMin+10;
+        f->mind.p_stReflex=NULL;
+        f->obj.h_SectInfo=(void *)&shore_sector;
+        turn(IGNITE);
+        assert(pin->lit && !oso_sector_controller_due(&f->so));
+        turn(NOWAIT);assert(pin->phase==CASK_FLIGHT);
+    }
+    puts("PASS six unseen Cask flames: P2-P4 held keg, sector, distance, identity and lifecycle vetoes");
+}
+
 int main(void) {
+    released();
+    entrance();
+    unseen_casks();
+    catch_loss();
     shore();
     approach();
     controllers(10);

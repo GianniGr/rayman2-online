@@ -246,6 +246,14 @@ def install_guardian_watch(sub):
 
 def install_director(sub):
     install_guardian_watch(sub)
+    anchor = b'            p_stTree = AI_M_GetNodeInterpretN(AI_M_GetRuleN(p_stIntelligence, cNRule), 0);'
+    sub('AI/Intell.c', anchor, anchor + b'''
+#ifdef RAYMAN2_REGRESS
+        if (cNRule<=1 && !g_ucIsInMacro && ucIndTabAction>=ucTableNbEntries) {
+            extern int oso_guardian_defer(void *,void *);
+            if (oso_guardian_defer(p_SuperObjPerso,p_stTree)) continue;
+        }
+#endif''')
     anchor = b'M_GetSetParam_p_stEngineObjValue(p_stValue) = M_p_stPersoRefInterpret(p_stTree);'
     sub('AI/Intell.c', anchor, anchor + b"""
 #ifdef RAYMAN2_REGRESS
@@ -305,10 +313,20 @@ def install_director(sub):
         b'            oso_director_retired(M_GetSuperObject(p_stObject));\n'
         b'            oso_combat_retired(M_GetSuperObject(p_stObject));\n'
         b'        }\n    }\n\n    SND_fn_vKillObjectSound2')
-    # Only an accepted same-map link has a resolved destination.
+    # Only an accepted same-map link has a resolved destination. On Morb's
+    # signed path keep the loaded map spelling and the key Basic just used
+    # for the successful lookup. The general level loader discards the high
+    # word when starting from submap zero and copies the lowercase literal.
     anchor = b'                    fn_vSetLevelName(szNewLevelName);'
-    sub('GAM/Basic.c', anchor, anchor + b'\n'
-        b'                    { extern void oso_submap_arrived(void *); oso_submap_arrived(p_stSO); }')
+    sub('GAM/Basic.c', anchor, b'''                    {
+                        extern int oso_morb_resolved(void *,const char *,const MTH3D_tdstVector *);
+                        extern void oso_submap_arrived(void *);
+                        if (oso_morb_resolved(p_stSO,szNewLevelName,&p_stPosition->stTranslationVector))
+                            g_stEngineStructure.lSubMapNumber = GAM_M_MakeSubMapNumber(lSubMap,lEntry);
+                        else
+                            fn_vSetLevelName(szNewLevelName);
+                        oso_submap_arrived(p_stSO);
+                    }''')
     anchor = b'#include "../oso_view.h"'
     sub('GAM/GameEng.c', anchor, anchor + b'\n#include "../oso_director.h"')
     anchor = b'        oso_view_apply();'

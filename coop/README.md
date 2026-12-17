@@ -1,8 +1,8 @@
-# Rayman 2 Online · r24 source
+# Rayman 2 Online · v0.3.0 (r25)
 
-This directory contains the co-op source for the [v0.2.0 Windows playtest](https://github.com/GianniGr/rayman2-online/releases/tag/v0.2.0). The game port comes from [Torisutan/rayman2-pc-sdl](https://github.com/Torisutan/rayman2-pc-sdl). The co-op installers target its exact base revision `0379c83877bb864177912c00306d3f8db1423332`.
+This directory contains the Windows co-op playtest source. The game port comes from [Torisutan/rayman2-pc-sdl](https://github.com/Torisutan/rayman2-pc-sdl). The co-op installers target its exact base revision `0379c83877bb864177912c00306d3f8db1423332`.
 
-The SHA-256 of `OpenSpace-Coop-4P-5f12b0a70581.zip` is `30edd30f51287f59321cadbba291b1f419c3c40b6525299ee75f064323c15be8`. Clone the fork with history so setup can archive the engine base. See [launcher integration](net/LAUNCHER.md) for the dedicated host and save interface.
+Clone the fork with history so setup can archive the engine base. See [launcher integration](net/LAUNCHER.md) for the dedicated host and save interface. For prebuilt downloads and checksums, see [Releases](https://github.com/GianniGr/rayman2-online/releases).
 
 ## Build on Windows
 

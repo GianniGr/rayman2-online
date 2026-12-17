@@ -97,6 +97,7 @@ void oso_world_teardown(void)
     oso_island_reset();
 #endif
     oso_pool_teardown();
+    oso_guardian_pending.frame.tick=0;
     oso_probe_tick = 0;
     memset(oso_cage_granted_at,0,sizeof oso_cage_granted_at);
     oso_gate_lum_at=0;
@@ -1511,6 +1512,7 @@ static void oso_guest_owned(const char *level,unsigned long tick,const uint32_t 
         oso_learn_switch.tag=0;
     }
     second=(HIE_tdstSuperObject *)oso_actor2();
+    oso_guardian_owned(tick,cells,second);
     for (int root=0;root<2;++root) {
         if (!roots[root]) continue;
         for (so=roots[root]->hFirstElementDyn;so;so=next) {

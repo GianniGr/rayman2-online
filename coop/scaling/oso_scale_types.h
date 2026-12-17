@@ -56,6 +56,9 @@ static inline unsigned oso_script_max(const char *level, long personal,
                                       const char *family, const char *model)
 {
     if (!oso_scale_type(level,personal,family,model)) return 0;
+    /* Astro_00 #22 I10 sets current and maximum to 15 after the 3/3
+     * spawn. Guests must accept the combat tiers and the final zero. */
+    if (!strcmp(level,"Astro_00") && personal==21 && !strcmp(model,"MIC_SbireNinja")) return 15;
     if (!strcmp(level,"Water_10") && personal==23 && !strcmp(model,"FRH_sbire_gnak")) return 6;
     if (!strcmp(model,"OLD_SBIRE_alarm") && ((!strcmp(level,"Bast_10") && personal==18) ||
         (!strcmp(level,"Earth_10") && personal==71))) return 6;

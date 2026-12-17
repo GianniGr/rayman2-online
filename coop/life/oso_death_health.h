@@ -19,6 +19,7 @@ typedef struct {
     unsigned long marked;
     OsoHealthRow row;
     int captured,zero;
+    HIE_tdstSuperObject *finale; /* export-only pin; never a wipe or respawn */
 } OsoDeathProof;
 static OsoDeathProof oso_deaths[4];
 
@@ -128,13 +129,36 @@ static void oso_death_receipt(unsigned i,const OsoDeathProof *p,int placement)
 }
 #endif
 
+#ifdef OSO_DEATH_HEALTH
+static HIE_tdstSuperObject *oso_rf_adult(unsigned long tick,const char *target);
+
+/* Preserve the same synchronous death-source and first-zero checks on
+ * Rhop. An installed vehicle cannot supply any of the four health bytes. */
+static MS_tdxHandleToStandardGame oso_death_finale(unsigned i,void *actor,HIE_tdstSuperObject *ray)
+{
+    unsigned char *table[3];
+    MS_tdxHandleToStandardGame fixed=oso_health_registered(table);
+    if (!fixed || fixed->h_SuperObject!=ray || !actor || actor!=oso_player_actor(i+1) ||
+        !(oso_life.roster&(1u<<i)) || (oso_fresh_clones()&(1u<<i)) ||
+        !oso_actor_generation(i+1) || (fixed->ucMiscFlags&GAM_C_DesactivateAtAll) ||
+        ((oso_active_roster()&1u) && oso_player_actor(1)!=ray)) return NULL;
+    return i ? oso_health_clone_shape(i,ray) : actor==ray ? fixed : NULL;
+}
+#endif
+
 static void oso_death_mark(unsigned i,void *actor,int placement)
 {
     OsoDeathProof p={0};
     if (i>=4 || ((oso_life.dead|oso_new_deaths)&(1u<<i))) return;
     oso_deaths[i]=p;
-    if (!(p.epoch=oso_health_context(0)) || !(p.st=oso_death_target(i,actor)) ||
-        !oso_death_source(actor,placement)) return;
+    if (!(p.epoch=oso_health_context(0))) return;
+#ifdef OSO_DEATH_HEALTH
+    if ((p.finale=oso_rf_adult(0,NULL))!=NULL)
+        p.st=oso_death_finale(i,actor,p.finale);
+    else
+#endif
+        p.st=oso_death_target(i,actor);
+    if (!p.st || !oso_death_source(actor,placement)) return;
     p.row.owner=(uint32_t)oso_owner_id(i);
     p.world=gp_stDynamicWorld;
     p.actor=actor;
@@ -142,7 +166,7 @@ static void oso_death_mark(unsigned i,void *actor,int placement)
     p.marked=oso_sim;
     oso_deaths[i]=p;
 #ifdef OSO_CHECKPOINT_H
-    oso_death_receipt(i,&p,placement);
+    if (!p.finale) oso_death_receipt(i,&p,placement);
 #endif
 }
 
@@ -152,9 +176,14 @@ static int oso_death_bound(unsigned i,const OsoDeathProof *p)
      * the same AI step. Only the complete party loss may cross that mode
      * boundary. New proof still requires playing mode in oso_death_mark. */
     int total=oso_life.roster && (oso_life.dead|oso_new_deaths)==oso_life.roster;
-    return p->epoch && p->world==gp_stDynamicWorld && p->row.owner==oso_owner_id(i) &&
-           p->lease==oso_actor_generation(i+1) && p->actor==oso_player_actor(i+1) &&
-           p->epoch==oso_health_context(total) && p->st==oso_death_target(i,p->actor);
+    if (!p->epoch || p->world!=gp_stDynamicWorld || p->row.owner!=oso_owner_id(i) ||
+        p->lease!=oso_actor_generation(i+1) || p->actor!=oso_player_actor(i+1) ||
+        p->epoch!=oso_health_context(total)) return 0;
+#ifdef OSO_DEATH_HEALTH
+    if (p->finale)
+        return p->finale==oso_rf_adult(0,NULL) && p->st==oso_death_finale(i,p->actor,p->finale);
+#endif
+    return p->st==oso_death_target(i,p->actor);
 }
 
 /* Clear even on a short absence. A replacement in the same pool slot is
@@ -198,6 +227,7 @@ static void oso_death_zero(unsigned i,void *actor)
     if (p->zero) p->row.health.h=hp.b;
     if (!oso_health_valid(&p->row.health)) goto discard;
     p->captured=1;
+    if (p->finale) return; /* No general death-health receipt for export-only proof. */
     oso_health_trace(p->zero ? "DEATH_ZERO" : "DEATH_POSITIVE",i+1,p->row.owner,&hp);
 #ifdef OSO_CHECKPOINT_H
     {
@@ -216,16 +246,22 @@ discard:
 
 /* Project a verified restart row without touching the actor or consuming
  * evidence. The flag distinguishes a real zero even if positive H==B. */
-static int oso_death_row(unsigned i,OsoHealthRow *out,int *zero_hp)
+static int oso_death_project(unsigned i,OsoHealthRow *out,int *zero_hp,int departure)
 {
     const OsoDeathProof *p;
     if (i>=4 || !out || !zero_hp || !(oso_life.dead&(1u<<i)) ||
         (oso_new_deaths&(1u<<i))) return 0;
     p=&oso_deaths[i];
-    if (!p->captured || !oso_death_bound(i,p) || !oso_death_unchanged(p)) return 0;
+    if ((!departure && p->finale) || !p->captured || !oso_death_bound(i,p) ||
+        !oso_death_unchanged(p)) return 0;
     *out=p->row;
     *zero_hp=p->zero;
     return 1;
+}
+
+static int oso_death_row(unsigned i,OsoHealthRow *out,int *zero_hp)
+{
+    return oso_death_project(i,out,zero_hp,0);
 }
 
 static int oso_death_wipe(OsoHealthRow out[4],unsigned *zero_mask)

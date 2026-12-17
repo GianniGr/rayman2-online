@@ -4,6 +4,7 @@ python -B -m qa.charge_live --archives
 python -B -m qa.charge_live --diagnose DIRECTORY
 python -B -m qa.charge_live --audit DIRECTORY
 python -B -m qa.charge_live --record
+python -B -m qa.charge_live --record --pipe-rider
 
 Fresh direct visit, four claimed sockets. No incoming save, power, HP,
 entry override or test checkpoint. A route miss is never recovery proof.
@@ -12,6 +13,7 @@ import argparse
 import asyncio
 from collections import deque
 from dataclasses import replace
+from functools import partial
 from hashlib import sha256
 import json
 import math
@@ -24,7 +26,7 @@ import tempfile
 from unittest.mock import patch
 
 from abilities.early_route import DOWN, RIGHT, UP
-from net import checkpoints, host
+from net import checkpoints, host, progress
 from qa import health_handoff as survey, marker_receipt, morb_submap as route, wipe_live as wipe
 from qa.earned_drop import intersections, triangles
 from qa.first_cage import cage_readers
@@ -46,7 +48,9 @@ BEAM1 = PLANKS+" BEAM1"
 NET1 = BEAM1+" NET1"
 PIPE1 = NET1+" PIPE1"
 PROFILE = PIPE1+" LINK1"
-PROFILES = (LEGACY, PLANKS, BEAM1, NET1, PIPE1, PROFILE)
+GLIDE1 = PIPE1+" GLIDE1"
+RESERVE = GLIDE1+" CHG1"
+PROFILES = (LEGACY, PLANKS, BEAM1, NET1, PIPE1, PROFILE, GLIDE1, RESERVE)
 BEAM = ["97", "boite_laser", "MIC_BoiteDisco"]
 RUN_GAP = {28: 13.7, 56: 10.75, 29: 6.55}
 # oso_publish_vehicle returns without a row on Morb. Unlike Mine, even
@@ -63,6 +67,7 @@ DOCK_END = (-13601.62, 4834.43)
 STOP = (-13603.1, 4833.87, 13319.5)
 PIPE = (-13592.25, 4956, 13338.5)
 STAND = (-13591.8, 5033.2)
+BRAKE = 1.25
 PICKUP = ["163", "megashoot", "ARG_MegaShoot"]
 BARREL = ["71", "tonneau_boum", "BNT_TonneauFuse"]
 FLAME = ["200", "flamme", "BNT_EnferDeDant"]
@@ -99,10 +104,13 @@ def profiles():
                 and ptr(ptr(obj+32)) == 0x46710 and
                 math.dist(struct.unpack_from("<3f", data, ptr(ptr(std+12)+36)+4), target) < .001,
                 f"Wrong fixed #{uid} or sector")
+        if uid == 163:
+            require(word(ptr(obj)+0x94) == 1 and word(std+36) == 0x202001,
+                    "Wrong #163 channel count or animation flags")
     faces = [f for ipo in (0x46a1c, 0x46e2c) for f in triangles(data, ptr, ipo) if f[2][2] > .75]
     for (x, y), elem, z in ((MARKER[:2], 0x83dec, MARKER[2]), (PARK, 0x83dec, 13317.2),
                             (LIP, 0x83dec, 13317.28), (PIT, 0x80424, FLOOR),
-                            (POWER[:2], 0x80424, FLOOR)):
+                            (POWER[:2], 0x80424, FLOOR), (STAND, 0x83dec, 13317.19)):
         _, face, point = min(intersections(faces, (x, y, 13335), (x, y, 13300)))
         require(face[0] == elem and abs(point[2]-z) < .05, "Wrong retail ledge or drop")
     actors = {a.uid: a for a in mega.actors(data)[0]}
@@ -190,7 +198,8 @@ class Pilot:
         require(mode == "charge" and profile in PROFILES, "Unexpected control profile")
         self.course = route.Pilot(5 if profile == LEGACY else 6)
         self.assist = profile == PROFILE
-        self.guided = self.assist or profile == PIPE1
+        self.coast = profile in (GLIDE1, RESERVE)
+        self.guided = self.assist or self.coast or profile == PIPE1
         self.net = self.guided or profile == NET1
         self.beam = self.net or profile == BEAM1
         self.rider = self.lift = None
@@ -697,13 +706,25 @@ class Pilot:
         if not self.contact:
             # All four arrive directly above #136. Move the guests clear
             # while falling; keep them on the same side of the marker.
-            if all(math.dist(q[:2], STAND) < .75 and abs(q[2]-MARKER[2]) < .15 for q in xyz[1:]):
+            # At .12 units/tick the pending commands and coast carry a
+            # falling guest another ~1.2 units. PIPE1 chased a .4 circle
+            # indefinitely. Brake early on the supported side of #136.
+            stop, radius = (BRAKE, BRAKE) if self.coast else (.4, .75)
+            if all(math.dist(q[:2], STAND) < radius and abs(q[2]-MARKER[2]) < .15
+                   and (not self.coast or not int(f["KEYS"][i]))
+                   for i, q in enumerate(xyz[1:], 1)):
                 self.parked = self.parked or t
             else:
                 self.parked = None
             # Never react to an old 6 or to proximity alone. The receipt
             # audit separately binds this cue to the native P1 operation.
             center, _ = item(f["WORLD"], PICKUP, live_only=not bits)
+            if self.coast and center:
+                # Require the fixed live -> retired row as well as the
+                # pair. The native POWER_CONTACT is checked offline.
+                actors = [v.split(",") for v in f["WORLD"][4:] if v.startswith("163,")]
+                if len(actors) != 1 or len(actors[0]) != 9 or int(actors[0][3]) & 0x17 != (3 if bits else 6):
+                    center = None
             near = center and math.dist(center, POWER) < 1 and math.dist(p, center) < 2
             if bits == 6 and self.armed == t-1 and near and self.parked and t-self.parked >= 12:
                 self.contact = t
@@ -724,7 +745,7 @@ class Pilot:
                         self.deploy = t
                     if self.deploy and t-self.deploy < 12:
                         key |= JUMP
-                return (key, *(steer(q, STAND) if math.dist(q[:2], STAND) > .4 else 0 for q in xyz[1:]))
+                return (key, *(steer(q, STAND) if math.dist(q[:2], STAND) > stop else 0 for q in xyz[1:]))
         if bits != 6:
             return IDLE
         # Give P2 a traversed approach from outside the 1.5 overlap.
@@ -737,13 +758,22 @@ class Pilot:
             self.overlap = None
             return 0, steer(second, MARKER), 0, 0
         self.overlap = self.overlap or t
+        if self.coast:
+            # The uninterrupted glide already reaches I15 -> I22 on
+            # 0x80424. Leave the full descent for P2's supported return.
+            return IDLE
         if t-self.overlap >= 15 and not t % 3 and clip in (21, 22) and not held and not self.release:
             self.release = t
             return JUMP, 0, 0, 0
         return IDLE
 
 
-def record():
+def record(*, pipe_rider=False):
+    # GLIDE1 keeps PIPE1's #22 passenger through the real request.
+    # The original PIPE1 is still selected by its archived header.
+    profile = GLIDE1 if pipe_rider else PROFILE
+    if pipe_rider and getattr(progress, "_CHARGE_TAG", None) == b"CHG1":
+        profile = RESERVE
     require(hasattr(host, "recovery") and wipe.BANK_PROFILE == "BANK2", "Need staged P108/T95 host")
     profiles()
     exe = host.ROOT/"patched/build/Release/Rayman2.exe"
@@ -751,13 +781,13 @@ def record():
     survey.EVIDENCE.mkdir(exist_ok=True, parents=True)
     folder = Path(tempfile.mkdtemp(prefix="diagnostic-charge-", dir=survey.EVIDENCE))
     print("Evidence", folder, flush=True)
-    (folder/"DIAGNOSTIC-START.txt").write_text(f"{MAP} charge {digest} {PROFILE}\n")
+    (folder/"DIAGNOSTIC-START.txt").write_text(f"{MAP} charge {digest} {profile}\n")
     clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("OSO_", "R2_"))}
     clean["OSO_INPUT_AUDIT"] = str(folder)
     # Scope the existing four-socket recorder to this single standalone QA run.
     # Observe the real supervisor reads and both launch environments unchanged.
     with patch.dict(os.environ, clean, clear=True), host.campaign_writer(folder/"campaign.json"), \
-            patch.multiple(wipe, MAP=MAP, WATCH=WATCH, Pilot=Pilot, budget=lambda mode: TICKS,
+            patch.multiple(wipe, MAP=MAP, WATCH=WATCH, Pilot=partial(Pilot, profile=profile), budget=lambda mode: TICKS,
                            CHANNELS=CHANNELS+("PLATFORM",),
                            SUBSCRIBE=wipe.SUBSCRIBE+b"PLATFORMS\nRIDERS\n"), \
             wipe.observe(folder):
@@ -768,8 +798,9 @@ def record():
             env["OSO_MEGASHOOT_LOG"] = str(trace.with_suffix(".power.log"))
             if env.get("OSO_WIPE_DELTA"):
                 shutil.copyfile(folder/"game.log", folder/"proof/game.log")
-                for backup in folder.glob("campaign.json.*.osc.bak"):
-                    shutil.copyfile(backup, folder/"proof"/backup.name)
+                for suffix in (".bak", ".earned"):
+                    for backup in folder.glob("campaign.json.*.osc"+suffix):
+                        shutil.copyfile(backup, folder/"proof"/backup.name)
             return trace
 
         with patch.object(host, "engine_trace", watch):
@@ -827,7 +858,7 @@ def decode(row, state, level, boundary):
     return wipe.Anchor(int(fields[2]), sha256(row+state).digest(), positions, block, world, checksum), counts
 
 
-def selected(folder, boundary):
+def selected(folder, boundary, *, reserve=False):
     proof = folder/"proof"
     row, state = ((proof/name).read_bytes() for name in wipe.PAIR)
     anchor, counts = decode(row, state, MAP, boundary-1)
@@ -849,12 +880,22 @@ def selected(folder, boundary):
     previous, prior_counts = decode(prior+b"\n", payload, MAP, anchor.key-1)
     require(backup[:32] == previous.digest and previous.world == EMPTY and previous.block == anchor.block,
             "Foreign or already charged backup")
+    primary = anchor.digest+row+state
+    names = {slot, slot+".bak"}
+    if reserve:
+        # P172 seals the complete charge-changing primary under its
+        # visit-specific filename. It cannot replace either generation.
+        names.add(slot+".earned")
     for root in (folder, proof):
-        require({p.name for p in root.glob("campaign.json.*.osc*")} == {slot, slot+".bak"}
-                and (root/slot).read_bytes() == anchor.digest+row+state
+        require({p.name for p in root.glob("campaign.json.*.osc*")} == names
+                and (root/slot).read_bytes() == primary
                 and (root/(slot+".bak")).read_bytes() == backup
                 and (root/wipe.PAIR[0]).read_bytes() == row and (root/wipe.PAIR[1]).read_bytes() == state,
                 "Changed primary, backup or staged pair")
+        if reserve:
+            path = root/(slot+".earned")
+            require(path.read_bytes() == survey.sealed(path, b"CHG1"+primary),
+                    "Wrong charge reserve or visit")
     require((proof/"restore.txt").read_bytes() == row, "Not restoring the primary")
     log = list(rows(folder/"checkpoint.log"))
     states = list(rows(folder/"checkpoint-state.log"))
@@ -1236,7 +1277,7 @@ def audit(folder):
                          f"next approach milestone: {miss['next']}; use --diagnose for raw observations")
     old, new = wipe.health_logs(folder, digest, profile.split()[:1], False)
     boundary = int((folder/"proof/wipe.txt").read_bytes())
-    anchor, keys = selected(folder, boundary)
+    anchor, keys = selected(folder, boundary, reserve=profile == RESERVE)
     frames = host_frames(folder)
     require(len(frames) == TICKS and 90 < keys[0] < anchor.key < boundary < TICKS
             and list(rows(folder/"maps.txt")) == [["1", MAP], [str(boundary+1), MAP]], "Wrong session clocks")
@@ -1371,17 +1412,26 @@ def diagnose(folder):
             "Incomplete first visit")
     info["first_visit"] = dict(steps=len(clock), first_local=next(iter(clock)), last_local=next(reversed(clock)))
     info["p1_calls"], info["requests"], info["range_128"] = [], [], {}
+    checks = []
     for level, step, uid, rule, name, value in rows(trace.with_suffix(".trace.ai")):
         if level not in (MAP, spelling):
             continue
         if uid == "1" and (name == SUB or name.startswith("eProc_PlayerIsDead")):
             info["p1_calls"].append((clock[int(step)], name))
+        if uid == "163" and name == "eFunc_DistanceToPerso":
+            checks.append(clock[int(step)])
         if uid == "128" and name == "MORB_RANGE_SEAT":
             t = clock[int(step)]
             seat = info["range_128"].setdefault(int(value), dict(first=t, count=0))
             seat.update(last=t, count=seat["count"]+1)
         if name == "MORB_REQUEST_SEAT":
             info["requests"].append((clock[int(step)], int(uid), int(value)))
+    if info["regroup"]:
+        inside = [t for t in clock.values() if math.dist(pose(frames[t])[0], POWER) < 2]
+        info["range_163"] = dict(checks=len(checks), last=checks[-1] if checks else None,
+                                 inside=len(inside), first_inside=inside[0] if inside else None,
+                                 last_inside=inside[-1] if inside else None,
+                                 checks_inside=sorted(set(checks).intersection(inside)))
     info["markers"] = [(int(r[2]), int(r[3]), int(r[4])) for r in rows(trace.with_suffix(".life.log"))
                        if r[0] == "MARKER_SAVE"]
     info["link_seats"] = {clock[local]: [s for s, p in enumerate(pose(frames[clock[local]]), 1)
@@ -1466,11 +1516,14 @@ def main(argv=None):
     action.add_argument("--audit", type=Path, metavar="DIRECTORY")
     action.add_argument("--diagnose", type=Path, metavar="DIRECTORY", help="Read unverified route observations")
     action.add_argument("--record", action="store_true", help="Launch a fresh loopback diagnostic")
+    cli.add_argument("--pipe-rider", action="store_true", help="Use GLIDE1, with P2 aboard #22 at the link")
     args = cli.parse_args(argv)
+    if args.pipe_rider and not args.record:
+        cli.error("--pipe-rider requires --record")
     if args.diagnose:
         result = diagnose(args.diagnose)
     else:
-        result = record() if args.record else audit(args.audit) if args.audit else archives(args.archives)
+        result = record(pipe_rider=args.pipe_rider) if args.record else audit(args.audit) if args.audit else archives(args.archives)
     print(json.dumps(result, indent=2, allow_nan=False))
 
 

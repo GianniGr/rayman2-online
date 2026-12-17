@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr
 from io import StringIO
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -21,6 +22,7 @@ PLANKS = ROOT/"diagnostic-charge-f_o5g1w2"
 BEAM1 = ROOT/"diagnostic-charge-zy5seb8k"
 NET1 = ROOT/"diagnostic-charge-i6iuzd6a"
 PIPE1 = ROOT/"diagnostic-charge-e1j3cimw"
+RIDER = ROOT/"diagnostic-charge-w5xvtgng"
 
 
 class Controls(unittest.TestCase):
@@ -682,6 +684,88 @@ class Link(unittest.TestCase):
             self.assertEqual(bool(key & c.JUMP), t == 6552)
         self.assertEqual((p.link, p.deploy, p.armed), (6537, 6552, 6552))
         self.assertIsNone(p.contact)
+
+
+class Glide(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.frames = c.host_frames(RIDER)
+
+    def test_radius_crossing_without_a_native_distance_check(self):
+        with patch.object(c.host, "session", side_effect=AssertionError):
+            info = c.diagnose(RIDER)
+        self.assertEqual(info["profile"], c.PIPE1)
+        self.assertEqual(info["sends"], {s: dict(count=3599, matches=True) for s in c.SEATS})
+        self.assertIsNone(info["replay_error"])
+        self.assertEqual(info["placements"], [(6583, 15, 15)])
+        self.assertEqual(info["range_163"], dict(checks=70, last=6863, inside=59,
+                                                first_inside=6923, last_inside=6981, checks_inside=[]))
+        trace, = RIDER.glob("*.trace.ai")
+        ticks = [int(r[1]) for r in c.rows(trace) if r[2] == "163"]
+        self.assertEqual((min(ticks), max(ticks)), (6584, 6866))
+        flags = [next(int(x.split(",")[3]) for x in self.frames[t]["WORLD"] if x.startswith("163,"))
+                 for t in (6866, 6867, 6952)]
+        self.assertEqual(flags, [14, 46, 46])
+        self.assertAlmostEqual(info["closest_p1"][0], .40518, places=4)
+        self.assertEqual((info["markers"], info["words"]), ([(135, 135, 4)], [(1, 0)]))
+        self.assertEqual(info["first_loss"], (7154, 1, 12, 7))
+        self.assertFalse(info["verified"] or info["wipe_ticket"])
+
+    def test_same_rider_and_glide_brake_guests_before_overshoot(self):
+        before, after = c.Pilot(profile=c.PIPE1), c.Pilot(profile=c.GLIDE1)
+        changes = []
+        for t, f in self.frames.items():
+            old, new = before.step(t, f), after.step(t, f)
+            self.assertEqual(old[0], new[0])
+            if not t % 3 and new != old:
+                changes.append((t, old, new))
+            if t == 6923:
+                # First nominal If4 opportunity in radius. Recorded
+                # guests are still moving outside the old stand window.
+                self.assertIsNone(before.parked)
+                self.assertIsNone(after.parked)
+        self.assertEqual(changes[0], (6618, (10, 6, 6, 6), (10, 0, 0, 0)))
+        self.assertTrue(all(new[1:] == (0, 0, 0) for t, old, new in changes))
+        self.assertEqual((after.link, after.lift, after.deploy), (6583, None, 6621))
+        self.assertIsNone(after.contact)
+        self.assertGreater(math.dist(c.STAND, c.MARKER[:2])-c.BRAKE, 1.5)
+
+    def test_return_needs_parked_live_to_retired_edge_and_pair(self):
+        # Isolated button decisions only. Never feed these views to the
+        # recorder, audit, or native receipt readers.
+        live = self.frames[6924]
+        p = c.Pilot(profile=c.RESERVE)
+        p.course.target = 128
+        p.step(6583, self.frames[6583])
+        still = dict(live, KEYS=[*live["KEYS"][:1], "0", "0", "0", *live["KEYS"][4:]])
+        pair = dict(still, CELLS=[*still["CELLS"][:30], "6", *still["CELLS"][31:]])
+        retired = dict(pair, WORLD=[s.replace("163,megashoot,ARG_MegaShoot,46,",
+                                              "163,megashoot,ARG_MegaShoot,43,") for s in pair["WORLD"]])
+        for t in range(6900, 6912):
+            self.assertEqual(p.step(t, still), c.IDLE)
+        self.assertEqual(p.step(6912, pair), c.IDLE)  # still live
+        self.assertEqual(p.step(6913, retired), c.IDLE)  # stale
+        self.assertEqual(p.step(6914, live), c.IDLE)  # moving guests
+        self.assertEqual(p.step(6915, retired), c.IDLE)
+        self.assertIsNone(p.contact)
+        for t in range(6916, 6930):
+            self.assertEqual(p.step(t, still), c.IDLE)
+        self.assertEqual(p.step(6930, retired), (0, c.RIGHT, 0, 0))
+        self.assertEqual(p.contact, 6930)
+        marker = dict(retired, STATE=[*retired["STATE"][:4], *map(str, c.MARKER)])
+        for t in range(6950, 6990):
+            self.assertEqual(p.step(t, marker), c.IDLE)
+        self.assertIsNone(p.release)
+        self.assertEqual(p.step(7154, self.frames[7154]), c.IDLE)  # actual uncharged hit
+        self.assertIsNone(p.drop)
+        hit = dict(marker, WORLD=["7", *marker["WORLD"][1:]],
+                   CELLS=[*marker["CELLS"][:30], "2", *marker["CELLS"][31:]])
+        for t, active in ((7155, 1), (7197, 2), (7239, 3)):
+            keys = p.step(t, hit)
+            self.assertEqual([i for i, key in enumerate(keys) if key], list(range(1, active+1)))
+        lip = dict(hit, STATE=[*hit["STATE"][:4], *map(str, c.LIP), str(c.MARKER[2])])
+        self.assertTrue(p.step(7242, lip)[1] & c.JUMP)
+        self.assertFalse(p.step(7260, lip)[1] & c.JUMP)
 
 
 class RealReceipts(unittest.TestCase):

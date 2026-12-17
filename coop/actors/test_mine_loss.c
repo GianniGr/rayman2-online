@@ -257,7 +257,7 @@ static void edge(unsigned from,unsigned to)
     oso_mine_loss_edge(&ship,&r);
 }
 
-static void crash(void)
+static void fall_wait(void)
 {
     edge(2,5);
     assert(!oso_mine.authorized && !oso_mine_pilot());
@@ -266,6 +266,10 @@ static void crash(void)
     g_p_stTreeMacro=NULL;
     edge(5,6);
     oso_mine_loss_wait(&ship,body+2,1000);
+}
+
+static void resume_fall(void)
+{
     NOW+=1000;
     FRAME+=60;
     oso_mine.frame=FRAME;
@@ -273,6 +277,12 @@ static void crash(void)
     g_ucIsInMacro=1;
     g_p_stTreeMacro=body+2;
     g_stEngineStructure.g_hNextMainActor=&hero;
+}
+
+static void crash(void)
+{
+    fall_wait();
+    resume_fall();
 }
 
 static void swap(void *cursor)
@@ -326,6 +336,138 @@ static int placement(void)
 static int plain(void)
 {
     return oso_mine_native_loss(&ship,death+17,0,NULL,NULL);
+}
+
+/* P2 piloting with P3 aboard. Use actual reservation/removal/reallocation
+ * instead of mutating the proof. A returning owner gets a different clone. */
+static HIE_tdstSuperObject returned;
+static uint64_t serial=300;
+static void transit_drop(void *ctx,unsigned seat,void *actor)
+{
+    HIE_tdstSuperObject *prev=seat==2 ? &hero : &guest;
+    assert(ctx==&hero && prev->hNextBrotherDyn==actor);
+    prev->hNextBrotherDyn=((HIE_tdstSuperObject *)actor)->hNextBrotherDyn;
+    ((HIE_tdstSuperObject *)actor)->hFatherDyn=NULL;
+}
+
+static void *transit_spawn(void *ctx,unsigned seat,uint64_t lease)
+{
+    assert(ctx==&hero && lease && (seat==2 || seat==3));
+    init(&returned,65540,0,0,46,523,115,2);
+    returned.st.ucMiscFlags|=GAM_C_Always;
+    returned.hNextBrotherDyn=hero.hNextBrotherDyn;
+    hero.hNextBrotherDyn=&returned;
+    return &returned;
+}
+
+static void transit_frame(unsigned seat,unsigned long generation)
+{
+    unsigned i=seat-1;
+    OsoSeatFrame f;
+    unsigned long gen[4]={0,119,120,0};
+    gen[i]=generation;
+    ++FRAME;
+    assert(oso_mine_template(&seats,g_stEngineStructure.g_hMainActor)==&hero);
+    if (generation) roster|=1u<<i;
+    else roster&=~(1u<<i);
+    combat=roster;
+    oso_host_presence(&seats,i,owner[i],owner[i],roster,&serial);
+    oso_actor_frame(&f,&seats,roster|1u,0,&serial);
+    assert(oso_mine_prepare(&seats,&f) && !(f.ready&6));
+    assert(oso_seats_apply(&seats,&f)==1);
+    oso_mine_applied(NULL,NULL,gen);
+    assert(!oso_mine_pilot() && !oso_mine.authorized && oso_mine.pilot==2);
+    assert(oso_mine_route(&ship,0)==1);
+}
+
+enum { DOWN, LOST, BACK, FAST, NEW_OWNER, BAD_LEASE, LOST_WITNESS, LATE_WITNESS,
+       STALE_SOCKET, WRONG_CURSOR, REPLACED_WITNESS, ROTATED_WITNESS, DEAD_WITNESS,
+       SOCKET_ONLY, ZERO_ONLY, END_CASES };
+
+static int transit(unsigned hp,unsigned seat,int late,int path)
+{
+    int ok;
+    setup(2,hp,1);
+    init(&other,65538,0,0,46,523,115,2);
+    other.st.ucMiscFlags|=GAM_C_Always;
+    guest.hNextBrotherDyn=&other;
+    owner[0]=owner[3]=0;
+    seats.ops.spawn=transit_spawn;
+    seats.ops.drop=transit_drop;
+    seats.localLease=seats.slot[0].lease=200;
+    seats.slot[2].actor=&other;
+    seats.slot[2].lease=oso_mine.lease[2]=202;
+    owner[2]=oso_mine.owner[2]=oso_mine.connection[2]=120;
+    roster=combat=6;
+    if (path==LATE_WITNESS) oso_mine.lease[2]=oso_mine.owner[2]=0;
+    fall_wait();
+    assert(oso_mine_loss.state==OSO_ML_WAIT6);
+    if (late) {
+        resume_fall();
+        swap(hand+5);
+        delay_start();
+        install();
+    }
+    if (path==DOWN || path==ZERO_ONLY) {
+        if (path==DOWN) dead=oso_seat_bit(seat);
+        oso_std(oso_player_actor(seat))->ucHitPoints=0;
+        transit_frame(seat,owner[seat-1]);
+    } else if (path==FAST) {
+        transit_frame(seat,130);
+    } else if (path==SOCKET_ONLY) {
+        ++oso_mine.connection[1]; /* No applied generation. */
+    } else {
+        transit_frame(seat,0);
+        assert(!oso_player_actor(seat) && seats.reserved[seat-1]==199+seat);
+        if (path==BACK || path==STALE_SOCKET) {
+            transit_frame(seat,path==BACK ? 130 : owner[seat-1]);
+            assert(oso_player_actor(seat)==&returned && oso_mine_staged(&returned));
+        }
+        if (path==NEW_OWNER) owner[1]++;
+        if (path==BAD_LEASE) ++seats.reserved[1];
+        if (path==LOST_WITNESS) hero.hNextBrotherDyn=NULL;
+        if (path==REPLACED_WITNESS) owner[2]++;
+        if (path==ROTATED_WITNESS) ++oso_mine.connection[2];
+        if (path==DEAD_WITNESS) dead=4;
+    }
+    if (!late) {
+        resume_fall();
+        swap(hand+5);
+        delay_start();
+        install();
+    }
+    NOW+=200;
+    FRAME+=12;
+    assert(oso_mine.phase==OSO_MINE_LANDING && oso_mine.pilot==2 &&
+           !oso_mine_pilot() && !oso_mine_snapshot_pilot() && !oso_mine.authorized);
+    ok=path==WRONG_CURSOR ? oso_mine_native_loss(&ship,death+16,0,NULL,NULL) :
+       hp>3 ? placement() : plain();
+    assert(!placement() && !plain());
+    return ok;
+}
+
+static int transit_cases(void)
+{
+    int failed=0,rejected=0,invalid=0;
+    for (unsigned hp=3;hp<=4;hp++) for (int late=0;late<=1;late++) {
+        for (unsigned seat=2;seat<=3;seat++) for (int path=DOWN;path<=FAST;path++) {
+            if (!transit(hp,seat,late,path)) {
+                printf("MISS P%u %s during I%d -> P%d\n",seat,
+                       path==DOWN ? "down" : path==LOST ? "lost" : path==BACK ? "back" : "fast",
+                       late ? 8 : 6,hp>3 ? 92 : 79);
+                ++failed;
+            }
+        }
+        for (int path=NEW_OWNER;path<END_CASES;path++) {
+            if (transit(hp,2,late,path)) {
+                printf("UNEXPECTED path %d during I%d -> P%d\n",path,late ? 8 : 6,hp>3 ? 92 : 79);
+                ++invalid;
+            } else ++rejected;
+        }
+    }
+    printf("Mine transit: %d/32 callbacks accepted, %d/%d invalid attempts rejected\n",
+           32-failed,rejected,rejected+invalid);
+    return failed+invalid;
 }
 
 int main(void)
@@ -486,5 +628,5 @@ int main(void)
     REJECT(edge(8,2));
 #undef REJECT
     puts("Mine_10: verified delayed P92/P79, guest ownership, timing and one-shot fallback");
-    return 0;
+    return transit_cases()!=0;
 }

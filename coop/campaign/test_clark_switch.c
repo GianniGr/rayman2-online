@@ -112,7 +112,7 @@ static void PLA_fn_bSetNewState(HIE_tdstSuperObject *s,void *a,int force,int eve
 #define oso_attack_allowed(i) oso_generator_eligible(i)
 #define oso_impact_trace(a,b,c,d,e) ((void)0)
 #define oso_drop_index(a) (-1)
-#define oso_drop_consume(a,b,c,d) ((void)0)
+#define oso_drop_consume(a,b,c,d) 1
 #define oso_cage_impact_target(a) 0
 #define oso_cage_shooter(a) 0
 #define oso_is_player_actor(a) ((a)==&ray || (a)==&guest)

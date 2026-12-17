@@ -64,7 +64,7 @@ def track(t):
 
 
 def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False, dropped=None,
-            revision=m.REVISION, held=45):
+            revision=m.REVISION, held=45, unnumbered=False):
     """Deliberately offset local clock and use distinct 64-bit actor leases."""
     logs = defaultdict(list)
     logs["a.trace"] = ["VISIT 11 Plum_10", "EDGE 890 Plum_10 223 16 54 0 1 3",
@@ -105,6 +105,8 @@ def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False
                                 f"EDGE {TAKE+10} Plum_10 46 23 28 1 1 2"])
     logs["game.log"].append("# level Plum_10")
     logs["maps.txt"].append("1 Plum_10")
+    if unnumbered:
+        logs["maps.txt"].append(f"{LINK} plum_10")
     logs["drivers-3.txt"].append(f"15 {IDS} {IDS}")
     logs[m.MARKER].append("Parser fixture only")
     logs["route.json"].append(json.dumps(m.manifest(END, 0, "a"*64, revision)))
@@ -118,9 +120,12 @@ def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False
     keys, shifts = [0]*4, [0.]*4
     previous, riders = [m.SPAWN]*4, 0
     for t in range(1, END+1):
-        logs["a.interaction.log"].append(f"LEVEL {t} {t+10} Plum_10")
-        sub = m.digest(0 if t < LINK else 0x20000)
-        logs["game.log"].append(f"{t+100} aa mode=9 lvl=Plum_10 tmr.trame={m.digest(t+11)} eng.submap={sub}")
+        linked = unnumbered and t >= LINK
+        level = "plum_10" if linked else "Plum_10"
+        local = t-LINK+1 if linked else t
+        logs["a.interaction.log"].append(f"LEVEL {t} {t+10} {level}")
+        sub = m.digest(0 if unnumbered or t < LINK else 0x20000)
+        logs["game.log"].append(f"{t+100} aa mode=9 lvl={level} tmr.trame={m.digest(t+11)} eng.submap={sub}")
         pos, uid, q, mask = track(t)
         if t == dropped:
             mask &= ~2
@@ -183,7 +188,7 @@ def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False
             ground = "0 0 0" if airborne else "1 1 1"
             if revision >= 3 and seat == 2 and t >= TAKE:
                 ground = "1 1 0"
-            logs["a.life.log"].append(f"WATER1 {t} {seat} 0 0 0 {ground} 1")
+            logs["a.life.log"].append(f"WATER1 {local} {seat} 0 0 0 {ground} 1")
             peer = logs[f"p{seat}.log"]
             peer.extend([f"LIFE {t} 0 0", f"ACTIVE {t} 15", f"SAMPLE {t} {applied}"])
             peer.extend(f"{k} {t} {v}" for k, v in data.items())
@@ -290,7 +295,7 @@ class Proof(unittest.TestCase):
                 self.assertEqual(m.audit(root)["key"]["take"], TAKE)
         for value in ("1", "2", "3", "4", "5"):
             self.reject("route.json", '"revision": 6', '"revision": '+value, "wrong command")
-        for value in ("true", "6.0", "7"):
+        for value in ("true", "6.0", "8"):
             self.reject("route.json", '"revision": 6', '"revision": '+value, "Invalid plan")
 
     def test_native_recoil_on_both_fruits(self):
@@ -346,6 +351,39 @@ class Proof(unittest.TestCase):
         self.addCleanup(cp.unlink)
         self.assertFalse(m.inspect(self.root)["passed"])
         self.assertEqual(bogus.read_text(), '{"passed":true}')
+
+    def test_native_life_clock_restarts_only_at_verified_case_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            journal(root, unnumbered=True)
+            life = root/"a.life.log"
+            engine = root/"game.log"
+            interaction = root/"a.interaction.log"
+            self.reject("a.life.log", f"WATER1 {LINK} 1", "WATER1 1 1", "ground journal")
+            wake = "CAGE_RULE Plum_10 1010 51 1 6 0 0\n"
+            interaction.write_text(interaction.read_text().replace("LEVEL 1000 ", wake+"LEVEL 1000 "))
+            with self.assertRaisesRegex(ValueError, "Unbound cage"):
+                m.audit(root)
+            trace = root/"a.trace"
+            trace.write_text(trace.read_text().replace("PLUM_PLACED", "EDGE 1010 plum_10 51 25 30 0 1 2\n"
+                                                       "EDGE 1010 plum_10 51 25 30 0 2 6\nPLUM_PLACED"))
+            result = m.audit(root)
+            self.assertEqual(result["life_clock_restart"], LINK)
+            self.assertEqual(result["key"]["take"], TAKE)
+            self.assertEqual(result["drop_observations"]["boarding"][:2], [936, 936])
+            valid = engine.read_text()
+            engine.write_text(valid.replace("lvl=plum_10", "lvl=Plum_10", 1))
+            with self.assertRaisesRegex(ValueError, "unexpected submap"):
+                m.audit(root)
+            engine.write_text(valid)
+            life.write_bytes((self.root/"a.life.log").read_bytes())
+            with self.assertRaisesRegex(ValueError, "ground journal"):
+                m.audit(root)
+            (root/"checkpoint.log").write_text("RESTORE CP2 Plum_10 80 WIPE\n")
+            failed = m.inspect(root)
+            self.assertFalse(failed["passed"])
+            self.assertIn("Party wipe", failed["errors"][0])
+            self.assertEqual(failed["drop_observations"]["link"], LINK)
 
 
 class Boarding(unittest.TestCase):
@@ -447,6 +485,42 @@ class Boarding(unittest.TestCase):
                      (37, (10, -20), (9.5, -19.5), 1)):
             self.assertEqual(m.chuteaim(*args, high_bank=True), m.chuteaim(*args))
 
+    def test_last_lip_waits_for_support_and_clearance(self):
+        # xlybj1ni #119. Only the first sample actually had both riders.
+        # Project the two seats onto later cap samples for command tests.
+        def frame(q, mask=3):
+            x, y, z = q
+            a = list(map(str, (x, y, z+.9)))
+            b = list(map(str, (x-.073, y+.139, z+.894)))
+            return dict(STATE=a+["1"]+b, EXTRA=["12"]+a+["12", "30"]+a+["12", "30"],
+                        WORLD=["6", "12", "1", "0", f"119,prune,BNT_ThePrune,46,0,0,{x},{y},{z}"],
+                        PLATFORM=["1", f"119,32767,0,0,0,32767,0,R{mask}"], KEYS=["0"]*12,
+                        MAXHP=["30", "30"], SCENE=["0"], EGATE=["0"], LIFE=["0"]*5)
+
+        def pilot(seat, revision=7):
+            bot = m.Pilot(seat, revision=revision)
+            bot.events["ride119"] = 162
+            bot.legs[119] = 40
+            return bot
+
+        start = frame((19.727, -83.266, -462.417))
+        end = (25.1388, -98.1317, -469.096)
+        self.assertEqual(pilot(2, 6).command(4146, start), m.JUMP | m.DOWN)
+        bots = [pilot(s) for s in m.SEATS]
+        for t, f in ((4146, start), (4194, frame((21.123, -94.1159, -466.223))),
+                     (4209, frame((24.474, -97.4669, -468.461)))):
+            self.assertFalse(any(bot.command(t, f) for bot in bots))
+        for t, first, second in ((4212, m.JUMP, m.JUMP | m.LEFT), (4221, m.JUMP, m.LEFT),
+                                 (4227, 0, m.LEFT), (4248, m.JUMP, m.LEFT)):
+            self.assertEqual([bot.command(t, frame(end)) for bot in bots], [first, second, 0, 0])
+        for t, q, mask, why in ((4212, end, 1, "lost"), (4269, end, 3, "stop"),
+                               (4236, (25.6848, -102.88, -476.884), 3, "stop")):
+            bot = pilot(2)
+            bot.command(4146, start)
+            self.assertEqual(bot.command(t, frame(q, mask)), 0)
+            self.assertEqual(bot.events[why], t)
+            self.assertNotIn("exit119", bot.events)
+
     def test_link_descent_uses_actual_cap_and_rider_bits(self):
         def frame(x, mask, dz=4):
             a = list(map(str, m.LINK))
@@ -511,6 +585,10 @@ class Geometry(unittest.TestCase):
         self.assertEqual(face, (0x7a5e4, 1))
         self.assertAlmostEqual(hit[2], -102.017, places=3)
         self.assertAlmostEqual(hits(*m.LINK[:2])[0x936f0][2], -124.29, places=2)
+        self.assertEqual(data[0x27ccd+51], 26)  # #223 ucTooFarLimit
+        self.assertTrue(w(0x27ccd+36) & 0x80000)  # NoAIWhenTooFar
+        self.assertAlmostEqual(hits(17.996, -91.272)[0x50848][2], -468.51, places=2)
+        self.assertAlmostEqual(hits(25.139, -98.132)[0x4f720][2], -480.36, delta=.05)
         for xy, element, material in (((-279.094, -268.653), 0x68548, 0x08000001),
                                       ((-280.17, -279.45), 0x5fe20, 0xc0001),
                                       ((-275.952179, -215.534348), 0x70fec, 0x08000001),

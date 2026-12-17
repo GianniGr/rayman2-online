@@ -74,6 +74,7 @@ typedef struct {
     unsigned long seq, generation;
     unsigned age, seen, sampled;
     unsigned valid, raw, heading;
+    unsigned probe_release; /* One unused Windows handoff, never input authority. */
 } OsoInputAge;
 
 /* A confirmed return ends the previous life’s input history. Retain the
@@ -211,36 +212,61 @@ static inline int oso_handoff_step(OsoHandoff *s, uint64_t lease, int locked,
     return 1;
 }
 
-/* A clone already present when the map entry starts can fall to the
-   bottom under land physics instead of inheriting the locked pose.
-   Track the original actor only through this one scripted entry. */
+/* Startup clones can land under ordinary physics instead of inheriting
+   the locked pose. Observe only original, idle actors until release. */
 typedef struct {
     OsoHandoff floor;
     void *actor;
     uint64_t host;
-} OsoSwimArrival;
+    double origin[2];
+    int tunnel;
+} OsoIdleArrival;
 
-static inline int oso_swim_arrival(OsoSwimArrival *s,int begin,int entry,int swimming,
-                                    uint64_t host,uint64_t lease,void *actor,unsigned keys,
-                                    int grounded,const double xyz[3])
+static inline int oso_idle_arrival(OsoIdleArrival *s,int begin,int entry,int released,
+                                   uint64_t host,uint64_t lease,void *actor,unsigned keys,
+                                   int grounded,const double xyz[3],const double *tunnel)
 {
-    if (begin) *s=(OsoSwimArrival){.actor=actor,.host=host};
+    if (begin) *s=(OsoIdleArrival){.actor=actor,.host=host,
+        .origin={xyz[0],xyz[1]},.tunnel=!!tunnel};
     if (!host || !lease || !actor || keys || actor!=s->actor || host!=s->host ||
-        (!begin && lease!=s->floor.lease) || (!entry && !swimming)) {
-        *s=(OsoSwimArrival){0};
-        return 0;
+        (!begin && lease!=s->floor.lease) || (!entry && !released) ||
+        s->tunnel!=!!tunnel) goto cancel;
+    if (tunnel) {
+        /* Bast_22 #51: same spawn as P1, then a short vertical drop
+           (.010 XY drift). Never recall a player who left that spot.
+           Require P1 to leave the shared two-unit spawn radius. */
+        double x=xyz[0]-s->origin[0],y=xyz[1]-s->origin[1];
+        double dx=tunnel[0]-s->origin[0],dy=tunnel[1]-s->origin[1];
+        if (!(x*x+y*y<=.0025) || (begin && !(dx*dx+dy*dy<=.0025)) ||
+            (!entry && !(dx*dx+dy*dy>4.0))) goto cancel;
     }
     /* Land idle animates, so compare physical position and floor contact
        rather than the clip frame. Never wait beyond the release step. */
     int ready=oso_handoff_step(&s->floor,lease,entry,grounded,xyz);
-    if (!entry) *s=(OsoSwimArrival){0};
+    if (!entry) *s=(OsoIdleArrival){0};
     return ready;
+cancel:
+    *s=(OsoIdleArrival){0};
+    return 0;
 }
+
+#if defined(_WIN32) && defined(_MSC_VER)
+/* Same counter and epoch as net.server.audit_ns. A stopped writer cannot
+   release its own mailbox. A first read after a stall can have frame age 0. */
+static inline uint64_t oso_mailbox_ns(void)
+{
+    LARGE_INTEGER now,hz;
+    if (!QueryPerformanceFrequency(&hz) || !QueryPerformanceCounter(&now)) return 0;
+    return now.QuadPart/hz.QuadPart*1000000000ull +
+           now.QuadPart%hz.QuadPart*1000000000ull/hz.QuadPart;
+}
+#endif
 
 static inline unsigned oso_mailbox_keys(OsoInputAge *a, FILE *file)
 {
     unsigned long seq, mask, generation = 0;
     int c;
+    int timeout = 0;
     unsigned long fields[4]={0};
     a->sampled = a->valid = a->raw = a->heading = 0;
     if (a->age < 15) ++a->age;
@@ -264,6 +290,20 @@ static inline unsigned oso_mailbox_keys(OsoInputAge *a, FILE *file)
     }
     seq=fields[0]; mask=fields[1]; generation=fields[2];
     if (!seq && mask) return 0;
+#if defined(_WIN32) && defined(_MSC_VER)
+    if (c=='@' && generation) {
+        uint64_t received=0, now;
+        unsigned digits=0;
+        while ((c=fgetc(file))>='0' && c<='9') {
+            unsigned d=(unsigned)(c-'0');
+            if (++digits>20 || received>(UINT64_MAX-d)/10u) return 0;
+            received=received*10u+d;
+        }
+        now=oso_mailbox_ns();
+        if (!received || received>now) return 0;
+        timeout=now-received>=350000000ull;
+    }
+#endif
     if (c == '\r') c = fgetc(file);
     if (c == '\n') c = fgetc(file);
     if (c != EOF || ferror(file)) return 0;
@@ -275,6 +315,7 @@ static inline unsigned oso_mailbox_keys(OsoInputAge *a, FILE *file)
         a->age = 0;
         a->seen = 1;
     }
+    if (timeout) return 0; /* Preserve raw identity and real frame age for the audit. */
     a->sampled = a->age < 15 && generation;
     if (a->sampled) a->heading=(unsigned)fields[3];
     return a->age < 15 ? (unsigned)mask : 0;
@@ -285,11 +326,72 @@ static inline const char *oso_input_status(const OsoInputAge *a, FILE *file)
     if (!file) return "OPEN";
     if (!a->valid) return ferror(file) ? "IO" : "INVALID";
     if (!a->seq) return "RELEASE";
+    if (a->generation && !a->sampled && a->age<15) return "TIMEOUT";
     return a->age >= 15 ? "EXPIRED" : "OK";
 }
 
 #ifdef RAYMAN2_REGRESS
 void oso_audit_input(unsigned seat, const OsoInputAge *a, const char *status, int error);
+#if defined(_WIN32) && defined(_MSC_VER)
+/* Never block the simulation indefinitely, even when a relay is suspended
+   inside a Windows rename while holding the audit byte. Return 1 for an
+   immediate lock, 2 after waiting, 0 on failure. */
+static inline int oso_input_lock(HANDLE lock, unsigned offset, unsigned budget_ms)
+{
+    OVERLAPPED at={0};
+    LARGE_INTEGER start,now,hz;
+    at.Offset=offset;
+    for (unsigned n=0;;++n) {
+        if (LockFileEx(lock,LOCKFILE_FAIL_IMMEDIATELY,0,1,0,&at)) return n ? 2 : 1;
+        if (GetLastError()!=ERROR_LOCK_VIOLATION || n>=budget_ms) return 0;
+        if (!n) {
+            if (!QueryPerformanceFrequency(&hz) || !QueryPerformanceCounter(&start)) return 0;
+        } else if (!QueryPerformanceCounter(&now) ||
+                   now.QuadPart-start.QuadPart>=hz.QuadPart*budget_ms/1000) return 0;
+        Sleep(1);
+    }
+}
+
+/* In audit mode only, order the snapshot and POLL stamp against rename
+   and COMMIT on bytes 1..4. Never hold this lock during the handoff. */
+static inline HANDLE oso_input_fence(unsigned seat, OsoInputAge *a)
+{
+    static int checked, auditing;
+    static HANDLE lock=INVALID_HANDLE_VALUE;
+    if (!checked) {
+        const char *audit=getenv("OSO_INPUT_AUDIT"), *dir=getenv("OSO_DIR");
+        char path[4096];
+        checked=1;
+        auditing=audit && *audit;
+        if (dir && *dir && strlen(dir)+sizeof "/input.sync"<=sizeof path) {
+            sprintf(path,"%s/input.sync",dir);
+            lock=CreateFileA(path,GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                             NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+            if (lock!=INVALID_HANDLE_VALUE) {
+                DWORD written;
+                if (SetFilePointer(lock,16,NULL,FILE_BEGIN)==16)
+                    WriteFile(lock,"QPC1",4,&written,NULL);
+            } else {
+                lock=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                 NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+            }
+        }
+    }
+    if (lock!=INVALID_HANDLE_VALUE) {
+        /* A release can be read several times before a fresh RECV reserves
+           byte 5..8. Carry only the unused probe across valid 0 0 reads.
+           A stuck writer spends the wait once; always read the real file. */
+        if ((a->generation && a->seq) || (a->probe_release && a->valid && !a->seq)) {
+            int acquired=oso_input_lock(lock,seat+4,8);
+            a->probe_release=acquired==1;
+            if (acquired) UnlockFile(lock,seat+4,0,1,0);
+        } else a->probe_release=0;
+        if (!auditing) return INVALID_HANDLE_VALUE;
+        if (!oso_input_lock(lock,seat,50)) return NULL;
+    }
+    return lock;
+}
+#endif
 #endif
 
 typedef FILE *(*OsoInputOpen)(const char *name, const char *mode);
@@ -300,6 +402,14 @@ typedef FILE *(*OsoInputOpen)(const char *name, const char *mode);
 static inline unsigned oso_poll_input(unsigned seat, OsoInputAge *a,
                                       OsoInputOpen open_record, const char *name)
 {
+#if defined(RAYMAN2_REGRESS) && defined(_WIN32) && defined(_MSC_VER)
+    HANDLE fence=oso_input_fence(seat,a);
+    if (!fence) {
+        oso_mailbox_keys(a,NULL);
+        oso_audit_input(seat,a,"FENCE",ETIMEDOUT);
+        return 0;
+    }
+#endif
     FILE *file = open_record(name, "rb");
     int recovered = 0;
 #if defined(_WIN32) && defined(_MSC_VER)
@@ -323,6 +433,9 @@ static inline unsigned oso_poll_input(unsigned seat, OsoInputAge *a,
     if (file) fclose(file);
 #ifdef RAYMAN2_REGRESS
     oso_audit_input(seat, a, status, error);
+#if defined(_WIN32) && defined(_MSC_VER)
+    if (fence!=INVALID_HANDLE_VALUE) UnlockFile(fence,seat,0,1,0);
+#endif
 #endif
     return mask;
 }

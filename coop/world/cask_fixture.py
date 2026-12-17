@@ -25,9 +25,11 @@ def profiles(work):
     # One-bit faults in the interpreted data only. Include both approach rules.
     faults = (
         (fix, (0x6ba021+75*8, 0x6c29e9+27*8)),
-        (first, (0xbfd2b+5*8, 0xbfd2b+8*8, 0xc0407+2*8, 0xc0517+24*8,
+        (first, (0x47e5+20, 0x4b4d+16, 0x488d, 0x4bfd, 0xb8bd3+11*8, 0xb8cd3+40*8,
+                 0xb886f+4*8, 0xb88c3+3*8, 0xb88c3+13*8, 0xace37+121*8, 0x9f29+36,
+                 0xbfd2b+5*8, 0xbfd2b+8*8, 0xc0407+2*8, 0xc0517+24*8,
                  0xc134b+28*8, 0xbed13+113*8, 0xbed13+123*8, 0xbeb27+54*8)),
-        (second, (0xea6c3+4*8, 0xea6c3+16*8, 0xec3c3+161*8, 0xea49f+55*8,
+        (second, (0x4591+36, 0x4c29+42, 0xe8a9f+13*8, 0xea6c3+4*8, 0xea6c3+16*8, 0xec3c3+161*8, 0xea49f+55*8,
                   0xeafd3+61*8, 0xebd73+28*8)),
         (morb, (0x154ad+20, 0x2d8ed+36, 0x14c493+13*8, 0x15b613+28*8, 0x15cde7+4*8, 0x15d5d3+19*8,
                 0x15d4c3+2*8, 0x14c517+12*8, 0x14c517+37*8, 0x14c517+50*8,
@@ -119,7 +121,9 @@ def helpers(work, src):
                                   "fn_vCollSetSetColliderType fn_vCollSetSetColliderVector fn_vCollSetSetColliderReal"),
     ))
     extract(src, work/"coll.inc", (("AI/Procedur.c", "fn_p_stCollideCommunicationProc"),))
-    extract(src, work/"flame.inc", (("oso_sector_union.h", "oso_morb_flame_due oso_sector_controller_due"),))
+    extract(src, work/"door.inc", (("GAM/Objinit.c", "fn_vKillEngineObjectNotAlways"),
+                                   ("oso_entities.h", "oso_replicated_family oso_sync_puzzle")))
+    extract(src, work/"flame.inc", (("oso_sector_union.h", "oso_cask_flame_due oso_sector_controller_due"),))
     proc = (src/"AI/Procedur.c").read_bytes()
     start = proc.index(b"POS_fn_vCopyMatrix(hGLobalMovedMatrix, HIE_fn_hGetSuperObjectGlobalMatrix(hChannelSuperObject));")
     (work/"copy.inc").write_bytes(proc[start:proc.index(b"goto label_UpdateRelativeMatrix;", start)])

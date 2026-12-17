@@ -314,6 +314,8 @@ static const char *oso_sync_name(const char *base)
     install_razor_ending(root)
     from campaign.rodeo_movie_install import install as install_rodeo_movie
     install_rodeo_movie(root)
+    from campaign.shell_interrupt_install import install as install_shell_interrupt
+    install_shell_interrupt(root)
     from world.vent_install import install as install_vents
     install_vents(src)
     from world.plum_expiry_install import install as install_plum_expiry

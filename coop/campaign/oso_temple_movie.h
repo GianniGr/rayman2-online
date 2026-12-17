@@ -1,6 +1,5 @@
 /* PC OLD_THX waypoint departures. Include after the Mine and Clark readers.
- * The controller uses fixed Ray, not a substitute pilot. No distance, input
- * (other than an authorized movie skip), bit, pose or script edge is supplied. */
+ * The controller keeps fixed Ray as the cast, including on a guest visit. */
 #ifndef OSO_TEMPLE_MOVIE_H
 #define OSO_TEMPLE_MOVIE_H
 
@@ -25,7 +24,7 @@ enum { TM_WAIT, TM_NEAR, TM_ACTIVE, TM_PLAY, TM_EVENT, TM_SENT, TM_READ,
        TM_CLEAR, TM_REQUEST, TM_ACCEPTED, TM_INVALID };
 typedef struct {
     const OsoTempleSite *site;
-    HIE_tdstSuperObject *root,*inactive,*world,*ray,*controller,*proxy;
+    HIE_tdstSuperObject *root,*inactive,*world,*ray,*controller,*proxy,*visitor;
     tdstEngineObject *world_object,*proxy_object;
     AI_tdstMind *global,*movie,*receiver;
     AI_tdstIntelligence *ai,*pai;
@@ -34,7 +33,7 @@ typedef struct {
     void *wp;
     uint64_t lease;
     unsigned long frame,owner,token,approved;
-    unsigned phase,from,skip,cleanup,interaction,paired;
+    unsigned phase,from,skip,cleanup,interaction,paired,seat;
 } OsoTempleMovie;
 static OsoTempleMovie oso_tm;
 
@@ -191,29 +190,144 @@ static int oso_tm_ready(OsoTempleMovie *s)
     return p->id!=37 || oso_clark_bit(1158)==1;
 }
 
+/* The Water exit's C78/F43 read a visitor's state and HP. The intervening
+ * d16 handshake, proxy placement and locks belong to the fixed cast. */
+static int oso_tm_water_gate(OsoTempleMovie *s)
+{
+    AI_tdstNodeInterpret *n=s->gate;
+    return s->from==3 && oso_tm_arg(n,0,3) && oso_tm_arg(n+9,2,24) &&
+           oso_tm_ref(n+10,s->ray) && oso_tm_arg(n+11,1,78) && oso_tm_arg(n+12,37,1) &&
+           oso_tm_ref(n+17,s->ray) && oso_tm_arg(n+18,11,16) &&
+           oso_tm_ref(n+23,s->ray) && oso_tm_arg(n+24,11,16) &&
+           oso_tm_arg(n+28,1,6) && oso_tm_arg(n+29,3,43) && oso_tm_ref(n+30,s->ray) &&
+           oso_tm_arg(n+31,13,0x3f800000) && oso_tm_arg(n+33,4,85);
+}
+
+static int oso_tm_visitor(OsoTempleMovie *s,unsigned live)
+{
+    return s->seat && s->seat<=4 && s->visitor && (live&(1u<<(s->seat-1))) &&
+           s->visitor==oso_player_actor(s->seat) && s->owner==oso_owner_id(s->seat-1) &&
+           s->lease==oso_actor_generation(s->seat) &&
+           (s->seat==1 ? s->visitor==s->ray :
+            s->site->id==37 && s->visitor==oso_morb_hero(s->seat,live&~oso_fresh_clones()));
+}
+
 /* Observe F17, including the native origin and the actual waypoint operand.
  * I9's additional Space edge is observed separately, never borrowed from Enter. */
-void oso_tm_range(void *actor,void *origin,void *wp,void *next,float distance)
+float oso_tm_range(void *actor,void *origin,void *wp,void *next,float distance)
 {
     OsoTempleMovie *s=&oso_tm;
     const OsoTempleSite *p=s->site;
-    if (!p || actor!=s->controller || s->token) return;
+    unsigned live;
+    if (!p || actor!=s->controller || s->token) return distance;
     s->phase=TM_WAIT;
     s->interaction=0;
-    if (!(distance>=0 && distance<p->radius) || !origin || origin!=g_stEngineStructure.g_hMainActor ||
-        origin!=oso_player_actor(1) || !(oso_campaign_live(1)&1u) || !(s->owner=oso_owner_id(0)) ||
-        !(s->lease=oso_actor_generation(1)) || oso_cut || oso_movie_actor || oso_scene_id() ||
-        oso_scene_destination || !oso_tm_ready(s)) return;
+    if (!origin || origin!=g_stEngineStructure.g_hMainActor ||
+        (p->id!=37 && !(distance>=0 && distance<p->radius)) ||
+        oso_cut || oso_movie_actor || oso_scene_id() || oso_scene_destination ||
+        !oso_tm_ready(s)) return distance;
+    live=oso_campaign_live(1);
+    if (p->id!=37 && (!(live&1u) || origin!=oso_player_actor(1))) return distance;
     s->wp=wp;
     s->ray=origin;
     s->proxy=oso_ly_find(p->proxy,p->pfamily,p->pmodel,p->dummy);
-    if (!(s->receiver=oso_mine_movie_mind(s->proxy,2,0,0,p->fields,p->bytes))) return;
+    if (!(s->receiver=oso_mine_movie_mind(s->proxy,2,0,0,p->fields,p->bytes))) return distance;
     s->proxy_object=HIE_fn_hGetSuperObjectObject(s->proxy);
     s->pai=s->receiver->p_stIntelligence;
     if (!oso_tm_cast(s,1) || !oso_ly_mind(s->controller,9,120,4147,1,s->from) ||
-        !oso_ly_rule(s->movie,1) || next!=s->gate+(s->from==3 ? 6 : 7)) return;
+        !oso_ly_rule(s->movie,1) || next!=s->gate+(s->from==3 ? 6 : 7)) return distance;
+    s->seat=1;
+    if (p->id==37) {
+        if (!oso_tm_water_gate(s)) return distance;
+        /* An absent/dead template in range must not consume the one-shot
+         * native gate. Prefer P1 if actually present inside the radius. */
+        live&=~oso_fresh_clones();
+        if (!(live&1u) || origin!=oso_player_actor(1) || !oso_owner_id(0) ||
+            !oso_actor_generation(1)) distance=MTH_C_InfinitPlus;
+        if (!(distance>=0 && distance<p->radius)) {
+            distance=MTH_C_InfinitPlus;
+            for (unsigned seat=2;seat<=4;seat++) {
+                HIE_tdstSuperObject *h=oso_morb_hero(seat,live);
+                float d;
+                if (!h || h->hFatherDyn!=gp_stDynamicWorld ||
+                    (oso_std(h)->ulCustomBits&0x12000ul) ||
+                    !oso_mine_movie_mind(h,46,0,0,115,523)) continue;
+                d=fn_xDistanceBetweenPersoAndWP(h,wp);
+                if (d>=0 && d<distance) { distance=d; s->seat=seat; }
+            }
+        }
+    }
+    if (!(distance>=0 && distance<p->radius) || !(s->visitor=oso_player_actor(s->seat)) ||
+        !(s->owner=oso_owner_id(s->seat-1)) || !(s->lease=oso_actor_generation(s->seat)))
+        return distance;
     s->frame=oso_tm_now();
     s->phase=TM_NEAR;
+    return distance;
+}
+
+/* #23 B3r2 moves along the arena rail. Both origins are ultra-operators:
+ * MainActor.DistanceZToPerso(Me) and fixedRay.DistanceToWP(d7).
+ * The existing argument retargeter cannot reach either origin. */
+static HIE_tdstSuperObject *oso_axel_target(HIE_tdstSuperObject *actor)
+{
+    unsigned live;
+    if (!actor || actor!=oso_enemy.actor || !oso_enemy.spatial_only || !oso_enemy.target ||
+        oso_enemy.target==g_stEngineStructure.g_hMainActor ||
+        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Water_20") ||
+        !oso_clark_ready() || oso_entry_actor || oso_cut || oso_scene_id() ||
+        oso_world_preview.active || oso_clark_bit(1158)!=0 ||
+        actor!=oso_ly_find(23,13,16,"STN_ouodeugwod")) return NULL;
+    live=oso_campaign_live(1)&~oso_fresh_clones();
+    for (unsigned i=2;i<=4;i++)
+        if (oso_enemy.target==oso_morb_hero(i,live) &&
+            oso_mine_movie_mind(oso_enemy.target,46,0,0,115,523)) return oso_enemy.target;
+    return NULL;
+}
+
+void *oso_axel_origin(void *actor,void *node,void *origin)
+{
+    HIE_tdstSuperObject *target;
+    AI_tdstMind *m;
+    AI_tdstNodeInterpret *n;
+    if (g_ucNRule!=2 || !origin || origin!=g_stEngineStructure.g_hMainActor ||
+        !(target=oso_axel_target(actor))) return origin;
+    m=oso_ly_mind(actor,9,16,80,8,3);
+    if (!m) m=oso_ly_mind(actor,9,16,80,4,3);
+    if (!(n=oso_clark_nodes(m,2,3)) || (node!=n+11 && node!=n+17) ||
+        !oso_tm_arg(n+7,11,13) || !oso_tm_arg(n+9,2,24) || !oso_tm_arg(n+10,0,12) ||
+        !oso_tm_arg(n+11,3,6) || !oso_tm_arg(n+12,0,11) || !oso_tm_arg(n+15,2,24) ||
+        !oso_tm_ref(n+16,origin) || !oso_tm_arg(n+17,3,17) || !oso_tm_arg(n+18,11,7))
+        return origin;
+    ++oso_enemy.reads;
+    return target;
+}
+
+void *oso_axel_ref(void *actor,void *node,void *original)
+{
+    OsoTempleMovie *s=&oso_tm;
+    HIE_tdstSuperObject *ray=g_stEngineStructure.g_hMainActor,*target;
+    AI_tdstNodeInterpret *n;
+    AI_tdstMind *hero;
+    if (!actor || (actor!=s->controller && actor!=oso_enemy.actor) ||
+        !ray || g_ucNRule!=1 || !original ||
+        original!=HIE_fn_hGetSuperObjectObject(ray)) return original;
+    if (actor==s->controller && s->site && s->site->id==37 && s->phase==TM_NEAR &&
+        s->seat>1 && s->frame==oso_tm_now() && (node==s->gate+10 || node==s->gate+30) &&
+        oso_tm_ready(s) && oso_tm_cast(s,0) && oso_ly_rule(s->movie,1) &&
+        oso_tm_water_gate(s) && oso_tm_visitor(s,oso_campaign_live(1)))
+        return HIE_fn_hGetSuperObjectObject(s->visitor);
+    /* B9 waits for I8 OR ground. A dead Ray can remain airborne forever.
+     * Only the two predicates can follow a survivor, never the setters. */
+    if ((target=oso_axel_target(actor)) && !(oso_campaign_live(1)&1u) &&
+        (n=oso_clark_nodes(oso_ly_mind(actor,9,16,80,3,9),1,1)) &&
+        (node==n+3 || node==n+6) && oso_tm_arg(n+1,1,1) && oso_tm_arg(n+2,1,68) &&
+        oso_tm_ref(n+3,ray) && n[4].eType==28 &&
+        (hero=oso_mine_movie_mind(target,46,0,0,115,523)) &&
+        n[4].uParam.pComport==(AI_tdstComport *)(*hero->p_stIntelligence->p_p_stScriptAI)->p_stComport+7 &&
+        oso_tm_arg(n+5,2,24) &&
+        oso_tm_ref(n+6,ray) && oso_tm_arg(n+7,1,27) && oso_tm_arg(n+8,0,8))
+        return HIE_fn_hGetSuperObjectObject(target);
+    return original;
 }
 
 /* Only the post-call P84(d4) on the d12=1 path. FrozenWait(1) may split
@@ -264,8 +378,7 @@ static int oso_tm_edge(void *actor,OsoRule *r,unsigned long count)
     if (!s->token) {
         if (s->phase!=TM_ACTIVE || r->from!=s->from || r->to!=4 || !oso_ly_rule(m,1) ||
             !s->frame || oso_tm_now()-s->frame>1 || !oso_tm_locked(s) ||
-            !(oso_campaign_survivors()&1u) || s->ray!=oso_player_actor(1) ||
-            s->owner!=oso_owner_id(0) || s->lease!=oso_actor_generation(1) ||
+            !oso_tm_visitor(s,oso_campaign_survivors()) ||
             oso_cut || oso_movie_actor || oso_scene_id() || oso_scene_destination) return 1;
         oso_movie_actor=p->id;
         strcpy(r->event,"SCENE");

@@ -50,6 +50,27 @@ class JumpReplay(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unverified jump"):
             self.verify(self.preview)
 
+    def test_paced_rise_requires_a_burst_and_debits_only_excess(self):
+        # Insert a .0625 step before the last .125 rise. Half the excess
+        # comes out of the usual .0625 lead, including on both passes.
+        self.world.write_text(self.world.read_text().replace(".25 0 .25", ".25 0 .3125")
+                              .replace("STATE 104", "STATE 105")
+                              .replace("STATE 103", "STATE 103 .1875 0 .1875 1 4 5 6\nSTATE 104"))
+        self.keys[105] = self.keys[104]
+        self.keys[104] = self.keys[103]
+        correction = self.logs / "client-1.correction.log"
+        correction.write_text(correction.read_text().replace("2 104 6", "2 105 6")
+                              .replace("2 103 5", "2 104 5")
+                              .replace(".25 0 .25 .25 0 .25\n", ".25 0 .3125 .25 0 .3125\n"))
+        paced = (self.preview.replace("2 103 5", "2 104 5").replace(".09375", ".03125")
+                 .replace("1 .03125 .125", "1 ASCENT .03125 .125"))
+        self.assertEqual(self.verify(paced)["paired"], 2)
+        for invalid in (paced.replace(" ASCENT", ""), paced.replace(".03125", ".0625"),
+                        paced.replace("0 .0625 .125", "0 ASCENT .0625 .125"),
+                        paced.replace("ASCENT", "PACE")):
+            with self.assertRaises(RuntimeError):
+                self.verify(invalid)
+
     def test_descending_burst_cannot_project_past_last_segment(self):
         with self.world.open("a") as out:
             out.write("STATE 105 .25 0 .1875 1 4 5 6\nSTATE 106 .25 0 .0625 1 4 5 6\n"

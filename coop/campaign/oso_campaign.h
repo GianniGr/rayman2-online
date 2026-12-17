@@ -26,6 +26,7 @@ static unsigned long oso_last_campaign_tick;
 static int oso_finale_sent, oso_wipe_sent, oso_forced_exit;
 static unsigned long oso_skip_scene, oso_skip_first, oso_skip_pressed;
 static unsigned long oso_skip_decision, oso_skip_floor, oso_skip_owners[4];
+static unsigned long oso_skip_sockets[4];
 static unsigned oso_skip_audience;
 static unsigned long oso_credits_group;
 static int oso_credits_earned;
@@ -88,6 +89,40 @@ static void oso_track_audience(int new_scene)
     for (i=0;i<4;i++) oso_skip_owners[i]=oso_owner_id(i);
 }
 
+#ifdef RAYMAN2_REGRESS
+#include "oso_driver_binding.h"
+static int oso_ending_vote(void)
+{
+    return !_stricmp(g_stEngineStructure.szLevelName,"End_10") ||
+           !_stricmp(g_stEngineStructure.szLevelName,"Staff_10");
+}
+
+/* Only for native movie page polls. Learn's #51 has its own stricter cast
+   binding; #57/#67 are the first rescue, not the guide or revisit. */
+static int oso_dialogue_vote(void)
+{
+    const char *map=g_stEngineStructure.szLevelName;
+    return !_stricmp(map,"Learn_10") || !_stricmp(map,"Bast_22") ||
+           !_stricmp(map,"GLob_10") || !_stricmp(map,"Mine_10");
+}
+
+/* A short reservation can rotate a socket between two presence polls.
+   At the ending and these dialogue polls only the active voters count:
+   a held P1 can expire between drivers.txt and presence.txt. */
+static int oso_movie_voters(unsigned long *sockets)
+{
+    extern FILE *oso_open_driver_snapshot(void);
+    FILE *f=oso_open_driver_snapshot();
+    unsigned long owners[4];
+    int ok;
+    if (!f) return 0;
+    for (unsigned i=0;i<4;i++) owners[i]=oso_owner_id(i);
+    ok=oso_driver_sample(f,oso_active_roster(),owners,sockets,
+                         !oso_ending_vote() && !oso_dialogue_vote());
+    return !fclose(f) && ok;
+}
+#endif
+
 /* The relay publishes a skip request only after every live lease voted. A seat
    number alone is insufficient after a disconnect or a map restart. */
 static int oso_check_skip_vote(int movie_prompt,int (*binding)(unsigned long *))
@@ -97,10 +132,19 @@ static int oso_check_skip_vote(int movie_prompt,int (*binding)(unsigned long *))
     char level[16], row[128], canonical[128];
     FILE *f;
     int ok;
+    int expired=!movie_prompt && oso_skip_pressed && oso_last_campaign_tick-oso_skip_pressed>=5;
     if (!oso_skip_scene || !oso_skip_first || oso_scene_id()!=oso_skip_scene ||
         !oso_campaign_enabled() || oso_campaign_no_survivor() || !oso_same_audience() ||
-        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
-        (!movie_prompt && oso_skip_pressed && oso_last_campaign_tick-oso_skip_pressed>=5)) return 0;
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return 0;
+#ifdef RAYMAN2_REGRESS
+    if (!binding && (oso_ending_vote() || (movie_prompt && oso_dialogue_vote()) ||
+                     !_stricmp(g_stEngineStructure.szLevelName,"Poloc_10") ||
+                     !_stricmp(g_stEngineStructure.szLevelName,"Poloc_20") ||
+                     !_stricmp(g_stEngineStructure.szLevelName,"Poloc_30") ||
+                     !_stricmp(g_stEngineStructure.szLevelName,"Poloc_40")))
+        binding=oso_movie_voters;
+#endif
+    if (expired && !binding) return 0;
     f=oso_open("/skip.txt","rb");
     if (!f) return 0;
     ok=fgets(row,sizeof row,f)!=NULL && fgetc(f)==EOF && !ferror(f);
@@ -120,7 +164,6 @@ static int oso_check_skip_vote(int movie_prompt,int (*binding)(unsigned long *))
         /* The normal marker contains stable owner IDs, not socket leases.
            Read the decision and proof first, then sample the actual sockets
            before recording a press. Never join two different decisions. */
-        static unsigned long previous[4];
         unsigned long sockets[4];
         char proof[180], expected[180];
         size_t n;
@@ -133,12 +176,14 @@ static int oso_check_skip_vote(int movie_prompt,int (*binding)(unsigned long *))
         sprintf(expected,"%s %lu %lu %lu %lu\n",canonical,sockets[0],sockets[1],sockets[2],sockets[3]);
         if (n!=strlen(expected) || memcmp(proof,expected,n)) return 0;
         /* A socket-only rotation is invisible to oso_same_audience(). */
-        if (oso_skip_decision && memcmp(previous,sockets,sizeof previous)) {
+        if (oso_skip_decision && memcmp(oso_skip_sockets,sockets,sizeof oso_skip_sockets)) {
             if (decision<=oso_skip_decision) return 0;
             oso_skip_floor=oso_skip_decision;
             oso_skip_pressed=0;
+        } else if (expired) {
+            return 0; /* A fresh socket decision alone can reopen the key burst. */
         }
-        memcpy(previous,sockets,sizeof previous);
+        memcpy(oso_skip_sockets,sockets,sizeof oso_skip_sockets);
     }
     oso_skip_decision=decision;
     if (!oso_skip_pressed) {
@@ -355,8 +400,19 @@ static int oso_campaign_publish(void)
     }
     if (oso_finale_sent) return 1;
     if (oso_credits_group && oso_skip_scene && oso_skip_scene==oso_scene_id() &&
-        oso_skip_pressed && oso_same_audience() && oso_last_campaign_tick-oso_skip_pressed<=5 &&
         oso_credits_controller() && !_stricmp(e->szNextLevelName,"Menu")) {
+        int approved=oso_skip_pressed && oso_same_audience() && oso_last_campaign_tick-oso_skip_pressed<=5;
+#ifdef RAYMAN2_REGRESS
+        if (!_stricmp(e->szLevelName,"Staff_10")) {
+            unsigned long sockets[4];
+            /* Compare with the actual Escape, never a later relay decision.
+               Menu is already queued. Stop cleanly without markers on churn:
+               a fresh listener can replay the committed credits visit. */
+            if (!approved || !oso_movie_voters(sockets) ||
+                memcmp(sockets,oso_skip_sockets,sizeof sockets)) return 1;
+        }
+#endif
+        if (!approved) return 0;
         if (!oso_campaign_marker("credits-dismissed",oso_last_campaign_tick,oso_credits_group) ||
             (oso_credits_earned && !oso_campaign_marker("campaign-complete",oso_last_campaign_tick,
                                                        oso_credits_group))) exit(EXIT_FAILURE);

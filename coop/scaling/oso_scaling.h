@@ -114,8 +114,29 @@ int oso_dormant_enemy_pool(long id,const char *family,const char *model,
         !(oso_enemy_permissions(map,id-1,family,model)&OSO_POSE)) return 0;
     base=oso_script_max(map,id-1,family,model);
     if (!base || !oso_scale_valid_replica(base,0,hp,maximum)) return 0;
-    /* A positive-HP departure is a scripted removal, never a kill. */
-    return !hp || (!strcmp(map,"Helic_30") && id==14 && maximum==45 && hp==6);
+    /* Helic_30 I2/3/4 subtract 13 each. The third reaction enters I7
+     * regardless of scaled HP. Accept the exact fixed-tier residue only
+     * on an explicit host deactivation; this is not a kill or progress. */
+    return !hp || (!strcmp(map,"Helic_30") && id==14 && hp==maximum-3*13);
+}
+
+/* During a disconnect #14 keeps the fraction at the last actual hit.
+ * The display can change tier again during I7. Enumerate the four legal
+ * maxima at each hit; intervening changes never feed rounded HP back in.
+ * A possible residue alone is ambiguous: the caller also needs the host
+ * removal and its same-frame CELLS bit. */
+int oso_guardian_rebased_pool(int hp,int maximum)
+{
+    unsigned a,b,c;
+    if (hp<=0 || !oso_scale_valid_replica(30,0,hp,maximum)) return 0;
+    for (a=30;a<=75;a+=15) for (b=30;b<=75;b+=15) {
+        unsigned second=((a-13)*b+a/2)/a-13;
+        for (c=30;c<=75;c+=15) {
+            unsigned before=(second*c+b/2)/b;
+            if (before>13 && ((before-13)*(unsigned)maximum+c/2)/c==(unsigned)hp) return 1;
+        }
+    }
+    return 0;
 }
 
 static OsoScaleEntry *oso_scale_match(HIE_tdstSuperObject *so,char family[16],char model[16])

@@ -11,17 +11,21 @@ from pathlib import Path
 import re
 
 if __package__:
-    from .checkpoints import (MAX_STATE, validate, valid_entry, retains_generation,
-                              retains_progress, local_awards, LOCAL_AWARDS, weighted_items,
-                              read_ledger, retains_ledger,
+    from .fixed_lums import PROFILES as FIXED_LUMS
+    from .checkpoints import (HEADER, MAX_STATE, validate, valid_entry, retains_generation,
+                              retains_progress, local_awards, weighted_items,
+                              read_ledger, retains_ledger, registered_awards, registered_world,
                               bounded as _read, replace_bytes as _replace)
 else:
-    from checkpoints import (MAX_STATE, validate, valid_entry, retains_generation,
-                             retains_progress, local_awards, LOCAL_AWARDS, weighted_items,
-                              read_ledger, retains_ledger,
-                              bounded as _read, replace_bytes as _replace)
+    from fixed_lums import PROFILES as FIXED_LUMS
+    from checkpoints import (HEADER, MAX_STATE, validate, valid_entry, retains_generation,
+                             retains_progress, local_awards, weighted_items,
+                             read_ledger, retains_ledger, registered_awards, registered_world,
+                             bounded as _read, replace_bytes as _replace)
 
 _MAX = 32 + 512 + MAX_STATE
+_CHARGE_KEYS = frozenset((962, 963))
+_CHARGE_TAG = b"CHG1"
 
 
 def _validate(row, state, level):
@@ -44,6 +48,28 @@ def _decode(raw, level):
     row, _, state = body.partition(b"\n")
     row += b"\n"
     return _validate(row, state, level), row, state, raw
+
+
+def _verified_lums(level, state):
+    # validate() checks fixed actor, weight and every key only for a
+    # profiled map with a complete registered World.
+    return bool(FIXED_LUMS.get(level.casefold()) and weighted_items(state) and registered_world(state))
+
+
+def _charge_changed(state, tick, prior, committed_entry):
+    # Compare complete host generations, never a missing cell against zero.
+    # OSC8 and OSP3 validation requires the full registered World.
+    if state[:4] != b"OSC8":
+        return False
+    if prior:
+        source = prior[2]
+        if source[:4] != b"OSC8" or prior[0] >= tick:
+            return False
+    else:
+        source = committed_entry
+        if not source or source[:4] != b"OSP3" or HEADER.unpack_from(source)[2] >= tick:
+            return False
+    return registered_awards(state, _CHARGE_KEYS) != registered_awards(source, _CHARGE_KEYS)
 
 
 class Progress:
@@ -165,15 +191,18 @@ class Progress:
             _replace(Path(scratch) / "checkpoint-state.entry", entry)
 
     def _earned_record(self, level):
-        if level.casefold() not in LOCAL_AWARDS:
-            return None
-        raw = self._reserve(self.earned, _MAX)
+        raw = self._reserve(self.earned, _MAX + len(_CHARGE_TAG))
         if raw:
             try:
-                record = _decode(raw, level)
+                record = _decode(raw, level) if len(raw) <= _MAX else None
+                # Only save() marks a verified transition. A generic OSC8
+                # without awards must not become eligible just for having W42.
+                if not record and raw.startswith(_CHARGE_TAG):
+                    changed = _decode(raw[len(_CHARGE_TAG):], level)
+                    return changed if changed and changed[2][:4] == b"OSC8" else None
             except ValueError:
                 return None
-            if record and local_awards(level, record[2]):
+            if record and (local_awards(level, record[2]) or _verified_lums(level, record[2])):
                 return record
         return None
 
@@ -211,6 +240,22 @@ class Progress:
     def candidate(self, level, boundary, rejected=()):
         return self.choice(level, boundary, rejected)[1]
 
+    def _retry_charge_reserve(self, level, prior, incoming):
+        # A sharing violation can leave the primary visible but its CHG1
+        # reserve unpublished. Verify the transition before rotating away
+        # the previous pair, even if a newer checkpoint is now in scratch.
+        tick, row, state, raw = prior
+        if state[:4] != b"OSC8" or local_awards(level, state) or _verified_lums(level, state):
+            return
+        rescue = self._earned_record(level)
+        if rescue and (rescue[0] >= tick or not retains_generation(
+                rescue, row, state, incoming or self.entry, level)):
+            return
+        older = self.candidate(level, tick-1)
+        if (_charge_changed(state, tick, older, incoming if self.entry_sha256 else None)
+                and retains_generation(older, row, state, incoming or self.entry, level)):
+            _replace(self.earned, self._seal(self.earned, _CHARGE_TAG + raw))
+
     def save(self, scratch, level):
         """Return the committed tick or None if the native publication is incomplete."""
         scratch = Path(scratch)
@@ -236,25 +281,36 @@ class Progress:
         prior = self.candidate(level, 0xffffffff)
         if not retains_generation(prior, row, state, incoming or self.entry, level):
             return None
+        changed = _charge_changed(state, tick, prior, incoming if self.entry_sha256 else None)
+        if prior and not changed:
+            self._retry_charge_reserve(level, prior, incoming)
         if not prior or prior[3] != raw:
             if prior:
                 _replace(self.backup, prior[3])
             _replace(self.path, raw)
         elif not _load(self.path, level):
             _replace(self.path, raw)
-        # Keep a complete rescue, never a manufactured bit or a partial
-        # player snapshot. Installed actors still undergo native validation.
+        # A fixed yellow Lum can precede the first rescue or occur on a
+        # map without cages. Seal the exact pair, including health and charges.
         earned = local_awards(level, state)
-        if earned:
+        if earned or _verified_lums(level, state):
             rescue = self._earned_record(level)
-            # A later checkpoint may collect an outstanding cage drop
-            # without changing the rescue bits. Protect that full snapshot
-            # as well, so damage to the primary cannot roll back the take.
+            # A later checkpoint may collect a drop or spend the last charge
+            # without changing any rescue bits. Preserve the actual new pair,
+            # never merge reversible charge bits into another generation.
             if (not rescue or rescue[3][:32] in self.rejected
                     or not retains_ledger(rescue[2], self.revisit)
                     or earned > local_awards(level, rescue[2])
-                    or weighted_items(state) > weighted_items(rescue[2])):
+                    or weighted_items(state) > weighted_items(rescue[2])
+                    or (tick > rescue[0] and registered_awards(state, _CHARGE_KEYS)
+                        != registered_awards(rescue[2], _CHARGE_KEYS))):
                 _replace(self.earned, self._seal(self.earned, raw))
+        elif changed:
+            # A native rejection is process-local. Do not overwrite an earned
+            # fallback from a different branch just to protect a charge change.
+            rescue = self._earned_record(level)
+            if not rescue or retains_generation(rescue, row, state, incoming or self.entry, level):
+                _replace(self.earned, self._seal(self.earned, _CHARGE_TAG + raw))
         return tick
 
     def resume(self, scratch, level, *, boundary=0xffffffff, rejected=()):

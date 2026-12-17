@@ -53,6 +53,47 @@ static int oso_rf_live(void)
            !oso_party_paused() && !oso_reconnecting() && !oso_encounter_waiting();
 }
 
+#ifdef OSO_DEATH_HEALTH
+/* The pilot is an input lease, never the health template. During play pin
+ * the original adult through the verified mount. Export only after #61's
+ * native request and final WORLD, before the scene is released. */
+static HIE_tdstSuperObject *oso_rf_adult(unsigned long tick,const char *target)
+{
+    OsoRazorRecovery *r=&oso_rr;
+    HIE_tdstSuperObject *main=g_stEngineStructure.g_hMainActor;
+    if (strcmp(g_stEngineStructure.szLevelName,"Rhop_10") || !r->seats || !r->ray ||
+        !r->committed || r->committed!=r->seats->tick || r->loss ||
+        r->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        r->ray!=r->seats->hero ||
+        r->ray!=r->seats->ops.context || r->seats->local!=1 ||
+        r->ray!=oso_mine_movie_find(1,0,0,0)) return NULL;
+    if (target) {
+        if (!tick || oso_rf.phase!=RF_PAIRED || tick!=oso_rf.paired ||
+            oso_rf.frame!=r->step || !oso_rf_visit() || r->phase!=OSO_RR_END ||
+            !oso_director_map_equal(target,"End_10") ||
+            g_stEngineStructure.eEngineMode!=E_EM_ModeChangeLevel ||
+            !oso_director_map_equal(g_stEngineStructure.szNextLevelName,"End_10")) return NULL;
+    } else {
+        if (tick || !oso_rr_bound() || !oso_visit_started) return NULL;
+        /* Life zero runs after #24 queues itself and before promotion.
+         * Only the verified P62 queue bridges those two main actors. */
+        if (g_stEngineStructure.g_hNextMainActor)
+            return r->phase==OSO_RR_HOLD && main==r->ray &&
+                   oso_razor_party.phase==OSO_RP_QUEUED &&
+                   oso_razor_party.vehicle==r->vehicle &&
+                   g_stEngineStructure.g_hNextMainActor==r->vehicle &&
+                   oso_razor_party_active() ? r->ray : NULL;
+        /* A real casualty can predate C2. Never retain the crash handback
+         * or a later on-foot loss as a finale death. */
+        if (r->phase<=OSO_RR_SKIP_CLEAN) return main==r->ray ? r->ray : NULL;
+        if (r->phase!=OSO_RR_FLY && r->phase!=OSO_RR_RIDE &&
+            !(r->phase==OSO_RR_END && oso_rf.phase>=RF_ACTIVATED &&
+              oso_rf.phase<=RF_WAIT)) return NULL;
+    }
+    return main && main==r->vehicle && main==oso_mine_movie_find(24,17,22,0) ? r->ray : NULL;
+}
+#endif
+
 static int oso_rf_riding(void)
 {
     return oso_rhop_second_arena() && oso_razor_vehicle_main() &&
@@ -132,6 +173,9 @@ void oso_rf_change(void *actor,void *next)
     AI_tdstMind *m;
     AI_tdstNodeInterpret *n;
     unsigned cursor,rule=1;
+#if defined(OSO_RAZOR_RECOVERY_H) && defined(OSO_LIFE_H)
+    if (s->phase==RF_IDLE) oso_rr_handback_call(actor,next);
+#endif
     if (!actor || s->phase==RF_INVALID) return;
     if (actor==s->movie) {
         if (s->phase==RF_ACTIVATED) { rule=4; cursor=25; }

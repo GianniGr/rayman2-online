@@ -1,4 +1,4 @@
-/* Isolated interpreter-record fixture. No engine, save system or arrival stub. */
+/* Isolated interpreter-record fixture with mechanical support and link doubles. */
 #include <assert.h>
 #include <float.h>
 #include <math.h>
@@ -36,6 +36,10 @@ typedef struct { AI_tdstIntelligence *p_stIntelligence; AI_tdstDsgMem *p_stDsgMe
 typedef struct { AI_tdstMind *p_stMind; } Brain;
 typedef struct { Brain *h_Brain; } tdstEngineObject;
 typedef struct { float x,y,z; } MTH3D_tdstVector;
+#define xX x
+#define xY y
+#define xZ z
+#define POS_fn_p_stGetTranslationVector(m) (m)
 #define MTH_C_InfinitPlus FLT_MAX
 #define MTH_fn_fSquareRootOpt sqrtf
 #define POS_fn_vGetTranslationVectorReadOnly(m) (m)
@@ -43,6 +47,7 @@ typedef struct { float x,y,z; } MTH3D_tdstVector;
 static void MTH3D_M_vSubVector(MTH3D_tdstVector *v,MTH3D_tdstVector *a,MTH3D_tdstVector *b)
 { *v=(MTH3D_tdstVector){a->x-b->x,a->y-b->y,a->z-b->z}; }
 typedef struct Super HIE_tdstSuperObject;
+typedef struct { HIE_tdstSuperObject *deck; int locked,crash,ground,swim,hanging; } DNM_tdstDynamics;
 typedef struct {
     long otObjectPersonalType,otObjectFamilyType,otObjectModelType;
     unsigned ucHitPoints,ucHitPointsMax,ucMiscFlags,ulCustomBits;
@@ -53,6 +58,10 @@ struct Super {
     MTH3D_tdstVector *hGlobalMatrix;
     Std st;
     tdstEngineObject obj;
+    MTH3D_tdstVector *hLocalMatrix;
+    HIE_tdstSuperObject *sector;
+    DNM_tdstDynamics dyn;
+    unsigned busy;
 };
 #define HIE_fn_hGetSuperObjectObject(so) (&(so)->obj)
 static Std *oso_std(HIE_tdstSuperObject *so) { return so ? &so->st : NULL; }
@@ -97,6 +106,41 @@ static const char *fn_szFindPersonalTypeNameOfPersonalType(long id)
 { assert(id==controller.st.otObjectPersonalType); return name; }
 static void oso_ai_observe(void *actor,unsigned rule,const char *node,int value)
 { assert(actor==&controller && rule==g_ucNRule && node); observed=value; }
+static HIE_tdstSuperObject platform,source_room,room,*found_room;
+static int releases,placements;
+#define GAM_fn_hGetCurrentSector(h) ((h)->sector)
+#define SECT_hFatherSector (&root)
+#define SECT_fn_hResearchInWhatSectorIAm(root,p) (found_room)
+#define oso_life_dyn(h) (&(h)->dyn)
+#define MEC_fn_bIsBaseMechanic(d) 1
+#define DNM_M_bDynamicsIsLockPlatform(d) ((d)->locked)
+#define DNM_M_bDynamicsIsPlatformCrash(d) ((d)->crash)
+#define DNM_M_bDynamicsIsOnGround(d) ((d)->ground)
+#define DNM_M_bDynamicsIsSwim(d) ((d)->swim)
+#define DNM_M_bDynamicsIsHanging(d) ((d)->hanging)
+#define oso_has_interaction(h) ((h)->busy)
+static HIE_tdstSuperObject *oso_live_support(unsigned seat)
+{
+    HIE_tdstSuperObject *h=bound[seat-1];
+    return h && h->hFatherDyn==h->dyn.deck ? h->dyn.deck : NULL;
+}
+static int oso_release_rider(HIE_tdstSuperObject *h,DNM_tdstDynamics *dyn)
+{
+    assert(dyn==&h->dyn && h->hFatherDyn==&platform && dyn->deck==&platform);
+    ++releases;
+    h->hFatherDyn=&root;
+    dyn->deck=NULL;
+    dyn->ground=0;
+    return 1;
+}
+static int oso_view_place(HIE_tdstSuperObject *h,const float xyz[3])
+{
+    assert(!h->dyn.deck && h->hFatherDyn==&root);
+    ++placements;
+    *h->hGlobalMatrix=(MTH3D_tdstVector){xyz[0],xyz[1],xyz[2]};
+    h->sector=found_room;
+    return 1;
+}
 #include "oso_morb_change.h"
 
 static AI_tdstNodeInterpret approach[12],dispatch[8];
@@ -137,6 +181,10 @@ static void setup(unsigned id,unsigned mask)
     g_stEngineStructure.lSubMapNumber=0x10000;
     g_stEngineStructure.stEngineTimer.ulTrameNumber=123;
     gp_stDynamicWorld=&root;
+    root.hGlobalMatrix=&origin;
+    memset(heroes,0,sizeof heroes);
+    releases=placements=0;
+    found_room=&room;
     root.hFirstElementDyn=&controller;
     controller.hFatherDyn=&root;
     controller.hNextBrotherDyn=NULL;
@@ -163,6 +211,9 @@ static void setup(unsigned id,unsigned mask)
     for (i=0;i<4;i++) {
         pos[i]=(MTH3D_tdstVector){20,0,0};
         heroes[i].hGlobalMatrix=pos+i;
+        heroes[i].hLocalMatrix=pos+i;
+        heroes[i].hFatherDyn=&root;
+        heroes[i].sector=&source_room;
         heroes[i].st=(Std){i ? 65535L+i : 0L,0,0,7-i,10,4|(i ? 16 : 0),0,heroes+i};
         bound[i]=mask&(1u<<i) ? heroes+i : NULL;
         owners[i]=101+i;
@@ -196,11 +247,99 @@ static void ready(void)
     change();
 }
 
+static const float arrival[]={-13594.4921875f,5031.49609375f,13347.072265625f};
+
+static void passenger(unsigned id,unsigned trigger,unsigned seat)
+{
+    HIE_tdstSuperObject *h=heroes+seat-1;
+    setup(id,15);
+    platform.st=(Std){21,15,19,0,0,14,0,&platform};
+    platform.hFatherDyn=&root;
+    h->hFatherDyn=h->dyn.deck=&platform;
+    h->dyn.ground=1;
+    pos[trigger-1].x=4;
+    assert(sample()==4 && observed==(int)trigger);
+    change();
+    assert(request() && observed==(int)trigger && !releases && !placements);
+}
+
+static void moved(void)
+{
+    pos[0]=(MTH3D_tdstVector){arrival[0],arrival[1],arrival[2]};
+    heroes[0].sector=&room;
+}
+
+static void resolved(void)
+{
+    passenger(128,1,2);
+    moved();
+    assert(oso_morb_resolved(heroes,literal,pos));
+    g_stEngineStructure.lSubMapNumber=0x20000;
+}
+
+static void riders(void)
+{
+    unsigned seat;
+    char copy[]="morb_10$02$00";
+    for (seat=2;seat<=4;++seat) {
+        passenger(128,seat==2 ? 1 : 2,seat);
+        moved();
+        assert(oso_morb_resolved(heroes,literal,pos));
+        g_stEngineStructure.lSubMapNumber=0x20000;
+        assert(!releases && !placements && oso_morb_air_arrival(arrival));
+        assert(oso_morb_air_rider(seat,heroes+seat-1,arrival));
+        assert(releases==1 && placements==1 && !oso_live_support(seat) &&
+               heroes[seat-1].sector==&room && !memcmp(pos+seat-1,pos,sizeof *pos));
+        assert(!oso_morb_air_rider(seat,heroes+seat-1,arrival));
+    }
+    passenger(128,1,2); moved();
+    assert(!oso_morb_resolved(heroes,copy,pos) && !oso_morb_resolved(heroes,literal,pos));
+    passenger(128,1,2); moved(); ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+    assert(!oso_morb_resolved(heroes,literal,pos));
+    passenger(128,1,2); moved(); oso_morb_reset();
+    assert(!oso_morb_resolved(heroes,literal,pos));
+    passenger(128,1,2); moved(); pos[0].z++;
+    assert(oso_morb_resolved(heroes,literal,pos) && !oso_morb_link.sector);
+    passenger(129,1,2); moved();
+    assert(oso_morb_resolved(heroes,literal,pos) && !oso_morb_link.sector);
+    passenger(130,1,2); moved();
+    assert(oso_morb_resolved(heroes,literal,pos) && !oso_morb_link.sector);
+#define REJECT(change) do { resolved(); change; \
+    assert(!(oso_morb_air_arrival(arrival) && oso_morb_air_rider(2,heroes+1,arrival))); \
+    assert(!releases && !placements); \
+} while (0)
+    REJECT(leases[1]+=UINT64_C(0x100000000));
+    REJECT(++owners[1]);
+    REJECT(fresh=2);
+    REJECT(live=13);
+    REJECT(hold=1);
+    REJECT(paused=1);
+    REJECT(scene=1);
+    REJECT(wiped=1);
+    REJECT(guest=1);
+    REJECT(++g_stEngineStructure.stEngineTimer.ulTrameNumber);
+    REJECT(++g_stEngineStructure.lSubMapNumber);
+    REJECT(++pos[0].z);
+    REJECT(found_room=&source_room);
+    REJECT(heroes[0].sector=&source_room);
+    REJECT(heroes[1].hFatherDyn=&root);
+    REJECT(heroes[1].dyn.deck=NULL);
+    REJECT(heroes[1].dyn.locked=1);
+    REJECT(heroes[1].dyn.ground=0);
+    REJECT(heroes[1].dyn.hanging=1);
+    REJECT(heroes[1].busy=1);
+    REJECT(platform.st.otObjectPersonalType++);
+    REJECT(platform.st.otObjectModelType++);
+    REJECT(oso_morb_reset());
+#undef REJECT
+}
+
 int main(void)
 {
     unsigned id;
     float d=99;
     char copy[]="morb_10$03$01";
+    riders();
     for (id=128;id<=130;id++) {
         setup(id,1); pos[0].x=2;
         assert(sample()==2 && observed==1);

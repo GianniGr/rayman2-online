@@ -86,7 +86,7 @@ def verify():
             for j, pair in enumerate(pairs,index):
                 x,_,depth,k = struct.unpack_from("<IHBB", data, base+8*j)
                 require(depth and (k,x)==pair, f"{level} {base:#x} node {j}")
-                if base in rules and k in (0,1,2,3,4,11,12):
+                if base in rules and k in (0,1,2,3,4,11,12,13,37):
                     cond = ""
                     if rules[base]=="gate":
                         cond = "if (via==3) " if base==s.rule(3) else "if (via==9) "
@@ -101,6 +101,35 @@ def verify():
         nodes(s.rule(1,4),6,(3,248),(2,12),(23,global_ref),(11,42),(11,49),(11,115))
         nodes(s.rule(2),1,(2,12),(23,global_ref),(11,21),(12,1),(2,11),(2,12),(23,global_ref),(11,59))
         nodes(s.rule(2),15,(4,351),(2,12),(23,global_ref),(11,42),(11,49),(12,1))
+        if uid==37:
+            nodes(s.rule(3),0,(0,3))
+            nodes(s.rule(3),9,(2,24),(23,hero),(1,78),(37,1))
+            for i in (17,23):
+                nodes(s.rule(3),i,(23,hero),(11,16))
+            nodes(s.rule(3),28,(1,6),(3,43),(23,hero),(13,0x3f800000),(0,8),(4,85))
+            boss=Script(data,by_id[23])
+            require((len(boss.fields),boss.size)==(16,80),"unexpected Axel DSG")
+            # PC CollSet.hZdeList -> GEO indexed sphere -> game material ->
+            # collide material. #38's single sphere is a normal-shot target;
+            # the first of #25's two spheres carries the grapple mask.
+            def sphere(uid):
+                obj=p(p(by_id[uid].std+12)+4)
+                zones=p(p(obj+20)+4)
+                geo=p(p(zones)+4)
+                require(w(zones+8)==(1 if uid==38 else 2) and w(p(geo+16))==7 and
+                        w(p(p(geo+20))+4)&65535==1,"unexpected ZDE")
+                return p(p(p(geo+20)))
+            ice=sphere(38)
+            require(w(ice)==0x40400000 and w(ice+4)==0x217569c and
+                    struct.unpack_from("<I",fix,0x64138f)[0]==w(ice+4) and
+                    struct.unpack_from("<HH",fix,ptr(ptr(0x64138f)+12))==(2,1) and
+                    w(p(p(sphere(25)+4)+12))==0x80002,"unknown ice/grapple material")
+            rules[boss.rule(3,2)]="rail"
+            rules[boss.rule(9)]="landing"
+            nodes(boss.rule(3,2),7,(11,13),(2,0),(2,24),(0,12),(3,6),(0,11),
+                  (3,32),(2,3),(2,24),(23,hero),(3,17),(11,7),(12,10),(12,2),(12,15))
+            nodes(boss.rule(9),1,(1,1),(1,68),(23,hero),(28,refs[2]+84),
+                  (2,24),(23,hero),(1,27),(0,8))
         for b, idx, activate, ref, lock, at, play in ((3,1,165,180,209,265,283),(9,2,68,83,112,168,186)):
             n = s.rule(b)
             nodes(n,idx,(1,6),(2,24),(11,3),(3,17),(11,1),(11,6))
@@ -191,12 +220,19 @@ def types():
     return text
 
 
+def axel_types():
+    # Other movie fixtures import types() and provide their own seat seams.
+    morb=(SOURCE/"oso_morb_change.h").read_text(encoding="utf-8")
+    return types()+morb[morb.index("static HIE_tdstSuperObject *oso_morb_hero("):
+                        morb.index("static float oso_morb_square(")]
+
+
 def main():
     samples = verify()
     traces()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        (work/"tm_types.h").write_text(types(),encoding="utf-8")
+        (work/"tm_types.h").write_text(axel_types(),encoding="utf-8")
         (work/"tm_nodes.inc").write_text(samples,encoding="ascii")
         subprocess.run(["cl","/nologo","/std:c11","/W3","/WX","/utf-8","/I.",
                         str(HERE/"test_temple_movie.c")],cwd=work,check=True)

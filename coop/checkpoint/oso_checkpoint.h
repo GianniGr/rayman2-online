@@ -461,6 +461,10 @@ static void oso_cp_first_update(void)
         /* Never preview a full checkpoint over a pending actor ledger. A
          * pure World arrival below is independent of the deferred ledger. */
         oso_cp_open_arm("Water_10",oso_cp_flight_status,300);
+        /* Ski_10's opening moves fixed Ray on its second turn, then
+         * launches him across the bridge. Apply CP2 to the whole party
+         * only after the native R14 -> R5 -> R3 -> R1 -> R4 landing. */
+        oso_cp_open_arm("Ski_10",oso_cp_flight_status,300);
         oso_cp_open_arm("Learn_30",oso_cp_flight_status,300);
         oso_cp_open_arm("Learn_10",oso_cp_learn_release,1800);
         if (oso_cp_opening.stage || !oso_cp_absent("collectibles.entry")) return;

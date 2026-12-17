@@ -2,6 +2,7 @@
 
 python -B -m qa.razor_flight FOLDER [FOLDER ...]
 python -B -m qa.razor_flight --require-default-loss FOLDER
+python -B -m qa.razor_flight --require-input-audit FOLDER
 
 Exit 0 requires the native second arena, installed pilot and either physical
 release or a completed shared ride loss. No campaign or victory authority.
@@ -13,6 +14,7 @@ import json
 import math
 from pathlib import Path
 import re
+import struct
 import sys
 from types import SimpleNamespace
 
@@ -26,8 +28,8 @@ from qa import boss_evidence, razor_intermission as ri, razor_live as live, razo
 
 ZERO = [b"0"] * 19
 INTRO = ["PAUSE 3 1 0", "PAUSE 5007 0 0"]
-Frame = namedtuple("Frame", "vehicle xyz guests health limits keys samples dead shell seconds",
-                   defaults=[None])
+Frame = namedtuple("Frame", "vehicle xyz guests health limits keys samples dead shell seconds lava energy",
+                   defaults=[None, None, None])
 ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError)
 
 
@@ -114,10 +116,14 @@ def snapshots(r, stream):
             shell = shells[0] if shells else None
             if shell:
                 require(shell[1:3] == [b"obus", b"MIC_Obus_Comple"], f"wrong WORLD #24 at {t}")
+            # frame_key rejects duplicate WORLD IDs. Retain the exact %.6g row
+            # from the paired stream; a missing plate is never interpolated.
+            lava = next((a for a in w[4:] if a.startswith(b"30,")), None)
+            energy = next((a for a in w[4:] if a.startswith(b"25,")), None)
             r.frames[t] = Frame(rows.get(b"VEHICLE"), tuple(map(float, s[:3])),
                                 tuple(map(float, s[4:]+x[1:4]+x[6:9])), hp, limits,
                                 tuple(map(int, rows[b"KEYS"][:4])), tuple(map(int, rows[b"SAMPLES"])),
-                                int(rows[b"LIFE"][0]), shell, tuple(map(int, rows[b"LIFE"][1:])))
+                                int(rows[b"LIFE"][0]), shell, tuple(map(int, rows[b"LIFE"][1:])), lava, energy)
             rows = {}
         yield raw
     require(not rows, "unfinished WORLD")
@@ -498,11 +504,15 @@ def axis_effects(t, ops, previous, vehicle):
     return pitch, turn
 
 
-def pilot(r, out, phases, flags, rule, *, shared=False):
+def pilot(r, out, phases, flags, rule, *, shared=False, input_audit=False):
     args = main_queue(r, out, phases, flags, rule)
     neutral = applied = None
     first, last = out["installed"], out["last_flight"]
     watched = r.plan.get("pilot") in live.FLIGHT_PILOTS
+    proof = None
+    if input_audit:
+        from qa.razor_pilot import Proof
+        proof = Proof(r, out)
     pitch_ticks = turn_ticks = rotation_ticks = 0
     for t in range(first, last+1):
         f = r.frames[t]
@@ -511,15 +521,22 @@ def pilot(r, out, phases, flags, rule, *, shared=False):
         require(ops.count(analog) == 1,
                 f"missing or duplicate #24 I13r3 analog read at {t}")
         gen, seq = f.samples[:2]
-        require(gen == 1 and 0 < t-r.peers[0].sent[seq][0] <= 15, f"missing or stale pilot sample at {t}")
+        if not proof:
+            require(gen == 1 and 0 < t-r.peers[0].sent[seq][0] <= 15, f"missing or stale pilot sample at {t}")
         i = ops.index(analog)+1
         if watched:
             pitch, turn = axis_effects(t, ops[i:], r.frames[t-1].vehicle, f.vehicle)
             pitch_ticks += pitch
             turn_ticks += turn
             rotation_ticks += pitch or turn
-        if (seq != r.frames[t-1].samples[1] and not f.keys[0] and neutral is None
-                and r.peers[0].sent[seq][0] >= first):
+        if proof:
+            enabled, rearmed = proof.step(t, pitch, turn, ops)
+            if rearmed and neutral is None:
+                neutral = t
+            if not enabled:
+                continue
+        elif (seq != r.frames[t-1].samples[1] and not f.keys[0] and neutral is None
+              and r.peers[0].sent[seq][0] >= first):
             neutral = t
         if f.keys[0]:
             require(neutral and t > neutral, f"pilot command before fresh neutral at {t}")
@@ -543,7 +560,79 @@ def pilot(r, out, phases, flags, rule, *, shared=False):
                    fire_ticks=sum(bool(k & live.FIRE) for k in mounted.values()),
                    **live.mounted_inputs(mounted))
     require(applied, "no applied directional pilot sample corroborated by #24 axis tests")
+    if proof:
+        proof.finish()
     return args
+
+
+def lava_clamp(r, phases, hand):
+    """PC #30 R1r1: a conservative subset of the two P200 writes (nodes 51,64).
+
+    First arrested rise or second rising plate, I15 collision, I12 and
+    a held I20 default loss. No #30 dispatch is logged on old hosts.
+    """
+    stop = phases[0][0]
+    d = r.death
+    require(phases == [(stop, 13, 15), (hand, 15, 12), (hand, 12, 20)]
+            and hand-stop in (2, 53) and d and d > hand+2 and r.visit["boundary"]
+            and not getattr(r, "casualty", None), "unsupported displaced #24 crash")
+    edges = [(t, key[2:]) for _, t, key in r.visit["rows"] if key[1] == 30]
+    moving = hand-stop == 53
+    path = [(1, 2), (2, 3)] + ([(3, 5), (5, 4), (4, 2), (2, 3)] if moving else [])
+    require([key for _, key in edges] == [(19, 26, 0, a, b) for a, b in path]
+            and all(a[0] < b[0] for a, b in zip(edges, edges[1:])) and edges[-1][0] < stop
+            and not any(x["actor"] == 30 for x in r.visit["removed"]+r.visit["retired"]),
+            "missing or wrong #30 I3 rise")
+    rise = edges[1][0]
+    require(r.frames[rise-1].vehicle and r.frames[rise-1].vehicle[:7] == live.MOUNT
+            and r.frames[stop-1].vehicle and r.frames[stop-1].vehicle[:7] == live.MOUNT,
+            "unmounted #30 rise")
+    turn = [op for op in r.ops.get((stop, 24), ()) if op[0] == 2]
+    require(turn == [(2, "eCond_HitByCollider", 1), (2, "eFunc_GetColliderType", -1),
+                     (2, "eCond_Equal", 0), (2, "eCond_Equal", 0), (2, "eFunc_GetTime", -1),
+                     (2, "eProc_ChangeOneCustomBit", -1), (2, "eFunc_RandomReal", -1),
+                     (2, "eProc_SetActionReturn", -1), (2, "eProc_ChangeMyComport", -1)],
+            "missing #24 I13r2 plate stop")
+    crash = r.ops.get((hand, 24), [])
+    queue = (1, "eProc_SetMainActor", -1)
+    require(queue in crash and (1, "eCond_HitByCollider", 1) in crash[:crash.index(queue)]
+            and crash[crash.index(queue)-1:crash.index(queue)+2] ==
+            [(1, "eProc_ActivateObject", -1), queue, (1, "eProc_FixePositionPerso", -1)],
+            "missing #24 collision and Ray placement")
+    wait = (1, "eMetaAction_FrozenWait", -1)
+    require(r.ops.get((hand+1, 24)) == [wait, (1, "RAZOR_LOSS_WAIT", 500)]
+            and all(r.ops.get((t, 24)) == [wait] for t in range(hand+2, d))
+            and r.ops.get((d, 24)) == [wait, (1, "eFunc_GetHitPoints", -1),
+                (1, "eCond_Greater", 1), (1, "eProc_PlayerIsDeadWithPlacement", -1),
+                (1, "RAZOR_NULL_P92", 1)], "missing held #24 I20 lava loss")
+    if moving:
+        from qa.razor_lava import moving_clamp
+        return moving_clamp(r, [t for t, _ in edges], stop, hand)
+
+    def single(x):
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+
+    # #30 I1 starts at WP Z=-464; I3 proposes +4/s at 60 Hz. The stop
+    # tick includes the last increment. Require the complete paired rise.
+    z = -464.
+    for t in range(rise-1, hand+3):
+        if rise <= t <= stop:
+            z = single(z + 4/60)
+        plate = b"30,placlave,FRH_Plaque_lave,46,124,124,-61.2676,224.231,%.6g" % z
+        require(r.frames[t].lava == plate, f"wrong or absent #30 plate at {t}")
+
+    # R1 tests shell.z + .3 + min(0, 2*bank.z) < plate.z. Use only
+    # unambiguous immersion, with a conservative one-unit QA capture bound.
+    prior, ray = r.frames[hand], r.frames[hand+1]
+    require(.301 < z-prior.xyz[2] <= 1 and .301 < z-r.frames[hand-1].xyz[2] <= 1,
+            "unproven #24 lava immersion")
+    shell = b"24,obus,MIC_Obus_Comple,14,%d,%d,%.6g,%.6g,%.6g" % (
+        prior.health[0], prior.limits[0], single(prior.xyz[0]), single(prior.xyz[1]), z)
+    require(ray.shell == shell.split(b",") == r.frames[hand+2].shell
+            and ray.xyz[2] == float("%.9g" % z) and ray.xyz == r.frames[hand+2].xyz
+            and math.dist(prior.xyz[:2], ray.xyz[:2]) < 1,
+            "wrong displaced #24 XY or paired lava heights")
+    return dict(rise=rise, stop=stop, hand=hand, displaced=hand+1, z=z)
 
 
 def exit_path(r, phases, flags):
@@ -561,9 +650,16 @@ def exit_path(r, phases, flags):
             "wrong mounted clear or incomplete handback")
     body = r.frames[hand+1].shell
     require(not any(r.frames[t].shell for t in range(phases[0][0], hand+1)) and
-            body and int(body[3]) & 21 == 4 and
-            math.dist(tuple(map(float, body[6:9])), r.frames[hand].xyz) < .05,
+            body and int(body[3]) & 21 == 4,
             "no displaced #24 at next-step Ray handback")
+    distance = math.dist(tuple(map(float, body[6:9])), r.frames[hand].xyz)
+    # A falsified pre-clamp Z must not let the 53-step climb crash fall
+    # through to the ordinary stationary-body comparison.
+    moving = (r.plan.get("pilot") == live.CLIMB and route[0] == (13, 15)
+              and hand-phases[0][0] == 53)
+    if moving or not distance < .05:
+        require(not landing and math.isfinite(distance), "no displaced #24 at next-step Ray handback")
+        r.lava_clamp = lava_clamp(r, phases, hand)
     release = next((t for t in range(hand+1, r.last+1) if r.frames[t].vehicle == ZERO), None)
     require(all(r.frames[t].vehicle is None for t in range(phases[0][0], release or r.last+1)),
             "publication during automatic turn/crash/hold")
@@ -729,7 +825,7 @@ def recovery_fault(r, phases, flags, out):
                 ray_hp=r.frames[hand+1].health[0], final_hp=list(r.frames[r.last].health))
 
 
-def audit(folder, sidecar=None, *, restart=False, shared_required=False):
+def audit(folder, sidecar=None, *, restart=False, shared_required=False, input_audit=False):
     folder = Path(folder)
     out = dict(capture=folder.name, diagnostic=True, victory=False, campaign_completion=False,
                verified_returns=[], first_arena_verified=False, intermission_verified=False,
@@ -738,7 +834,14 @@ def audit(folder, sidecar=None, *, restart=False, shared_required=False):
                loss_verified=False, flight_verified=False, shared_verified=False,
                partial=True, missing=[], flight={})
     missing = out["missing"]
+    if input_audit:
+        shared_required = True
+        out["input_audit_required"] = True
     try:
+        require(not (restart and input_audit), "input audit requires a single direct visit")
+        if input_audit:
+            for name in ("native.input.log", "relay.input.log"):
+                require((folder/name).is_file(), f"missing {name}")
         r = recording(folder, restart=restart)
         shared_required = shared_required or ri.tagged_movie(r.visit)
         if restart:
@@ -749,6 +852,13 @@ def audit(folder, sidecar=None, *, restart=False, shared_required=False):
         out.update(shared_ticks=r.last, host_sha256=r.plan["host_sha256"], observed=h,
                    phase_change=h["phase24"], vehicle_rows=vehicles,
                    peer_vehicle_rows=[p.vehicles for p in r.peers], ride_edges=r.ride)
+        if input_audit:
+            from qa.razor_pilot import observe
+            timing = out["flight"]["timing"] = observe(r)
+            if timing["passenger_masks"] != [14] or timing["dead_masks"] != [0]:
+                missing.append("P162 requires passenger mask 14 and all four living seats")
+            if not timing["directional_ticks"]:
+                missing.append("no directional P1 input on the mounted interval")
         try:
             native(r, out, sidecar, shared_required=shared_required)
         except ERRORS as exc:
@@ -774,7 +884,7 @@ def audit(folder, sidecar=None, *, restart=False, shared_required=False):
             if not any(actor == 1 for t, actor in r.ops if t >= ride["board"]):
                 missing.append("no #1 AI watch evidence during ride or recovery")
             try:
-                args = pilot(r, ride, phases, flags, rule, shared=shared_required)
+                args = pilot(r, ride, phases, flags, rule, shared=shared_required, input_audit=input_audit)
                 out["mounted_pilot_verified"] = not missing
             except ERRORS as exc:
                 missing.append(str(exc))
@@ -784,6 +894,10 @@ def audit(folder, sidecar=None, *, restart=False, shared_required=False):
             # A missing AI watch or optional peer channel must not obscure
             # a real crash followed by a stuck live party on the host.
             life = out["life"] = ri.check_life(r, h)
+            if getattr(r, "lava_clamp", None):
+                life["lava_clamp"] = r.lava_clamp
+                if not input_audit and not missing:
+                    missing.append("lava-clamped loss requires --require-input-audit")
             party(r, events, ride["last_flight"], life["release"])
             if r.casualty:
                 # The rearm pilot only steers with passenger mask 14. A valid
@@ -815,6 +929,8 @@ def main(argv=None):
     cli.add_argument("folders", type=Path, nargs="+")
     cli.add_argument("--sidecar", type=Path)
     cli.add_argument("--shared-required", action="store_true", help="Require a shared #51 intermission")
+    cli.add_argument("--require-input-audit", action="store_true",
+                     help="Require shared P162 flight with paired relay/native input and #25 evidence")
     cli.add_argument("--require-default-loss", action="store_true",
                      help="Require a verified party WIPE from #24's 500 ms typed-null P92 branch")
     args = cli.parse_args(argv)
@@ -822,7 +938,8 @@ def main(argv=None):
         cli.error("--sidecar requires one recording")
     failed = False
     for folder in args.folders:
-        result = audit(folder, args.sidecar, shared_required=args.shared_required)
+        result = audit(folder, args.sidecar, shared_required=args.shared_required,
+                       input_audit=args.require_input_audit)
         if args.require_default_loss and not (result["loss_verified"] and
                                               result["flight"].get("default_placement")):
             result["missing"].append("no verified piloted flight ending in #24 default-placement party loss"

@@ -1,9 +1,10 @@
-/* Standalone C fixture. Real P40 invalidation and seat reservation; spies
- * count native calls. No interpreter, native reset or socket write simulated. */
+/* Standalone C fixture. Real key hooks, invalidation and seat reservation;
+ * spies count native resets. Water supplies interpreter events explicitly. */
 #include <assert.h>
 #include <stdio.h>
 #include "oso_interaction_policy.h"
-#include "../actors/oso_seats.h"
+#include <math.h>
+#include "../actors/oso_actor_io.h"
 #define RAYMAN2_REGRESS 1
 #define OSO_PLUM_RECOVERY_FIXTURE 1
 #define OSO_COORD_LIMIT 1000000.0
@@ -90,7 +91,7 @@ static unsigned base;
 static OsoSeats oso_native;
 static unsigned long GAM_g_ulEngineTrameNumber=100,owners[4];
 static uint64_t serial;
-static unsigned active,dead,client,oso_new_deaths,oso_presence_seen,fresh,missing_sai,resets,imposes,paused;
+static unsigned active,dead,client,oso_new_deaths,oso_presence_seen,fresh,missing_sai,resets,imposes,paused,sequence;
 static struct { unsigned stage; } oso_cp_opening;
 static OsoModuleHold oso_modules[4];
 static OsoCarried oso_carried;
@@ -109,7 +110,7 @@ static OsoCarried oso_carried;
 #define oso_fresh_clones() fresh
 #define oso_dead_mask() dead
 #define oso_seat() client
-#define oso_control_sequence() 0
+#define oso_control_sequence() sequence
 #define oso_party_paused() paused
 #define oso_scene_active() 0
 #define oso_team_wipe() 0
@@ -123,8 +124,10 @@ static OsoCarried oso_carried;
 #define AI_M_GetRuleN(a,i) (&AI_M_GetRules(a)[i])
 #define AI_M_GetNodeInterpret(r) ((r)->p_stNodeInterpret)
 #define AI_M_GetMacroInitTree(m) ((m)->init)
-#define fn_bThisZdeFromOneVsThisZdeFromTwo(a,b,c,d,e,f) 0
-#define oso_combat_react(a) assert(0)
+static HIE_tdstSuperObject *water_contact;
+#define fn_bThisZdeFromOneVsThisZdeFromTwo(a,b,c,d,e,f) ((d)==water_contact)
+static unsigned reactions;
+static void oso_combat_react(HIE_tdstSuperObject *a);
 static unsigned oso_interaction_seat(HIE_tdstSuperObject *so)
 {
     unsigned s;
@@ -319,6 +322,328 @@ static void finish(unsigned mask)
     assert(resets==mask && imposes==mask);
 }
 
+/* Water_10: Always reads presence before applying any seat changes. A
+ * returned clone deliberately has the old pool address and (on a
+ * reservation) the same lease, but no carry mailbox or input history. */
+static int fail_spawn;
+static void *water_spawn(void *ctx,unsigned seat,uint64_t lease)
+{
+    (void)ctx;
+    assert(lease && seat>=2 && seat<=4);
+    if (fail_spawn) return NULL;
+    fresh|=1u<<(seat-1);
+    memset(oso_clones[seat-1].vars.data,0,sizeof oso_clones[0].vars.data);
+    return heroes+seat-1;
+}
+
+static void water_poll(unsigned mask,const unsigned long ids[4])
+{
+    OsoSeatFrame frame;
+    fresh=0;
+    oso_plum_recovery_presence(mask,ids);
+    for (unsigned i=0;i<4;i++) {
+        oso_host_presence(&oso_native,i,owners[i],ids[i],mask,&serial);
+        owners[i]=ids[i];
+    }
+    active=mask;
+    oso_actor_frame(&frame,&oso_native,mask|1u,0,&serial); /* retain P1 template */
+    assert(oso_seats_apply(&oso_native,&frame)==(fail_spawn ? -2 : 1));
+    dead&=mask&~fresh;
+    oso_new_deaths&=mask&~fresh;
+    oso_plum_key_tick();
+    oso_plum_recovery_tick();
+}
+
+static void water_frame(unsigned seat,int ready,unsigned long owner)
+{
+    unsigned long ids[4];
+    memcpy(ids,owners,sizeof ids);
+    ids[seat-1]=owner;
+    water_poll(ready ? 15u : 15u^(1u<<(seat-1)),ids);
+}
+
+/* Supply the engine side of the audited Water_10 M5, I29, R2 and I3
+ * boundaries. Only this fixture writes d59, d22 and receiver bit 28. */
+static OsoClone receivers[2];
+static AI_tdstDsgVarInfo rx_fields[3]={{2,2},{1,2},{0,0}};
+static AI_tdstDsgVar rx_schema={3,3,rx_fields},*rx_vars=&rx_schema;
+static AI_tdstNodeInterpret search[12],body[27];
+static Rule rest={search},pickup={body};
+static AI_tdstMacro m5={&pickup};
+enum { IDLE, CONTACT, GRAB, COPY_MODULE, THROW, AIM, HIT };
+static int event;
+
+static void oso_combat_react(HIE_tdstSuperObject *a)
+{
+    AI_tdstNodeInterpret *n=body+15;
+    AI_tdstNodeInterpret cmd[]={N(2,2,24),N(3,11,59),N(3,4,174),N(4,12,8),N(4,12,0)};
+    long result;
+    ++reactions;
+    if (event==IDLE) return;
+    assert(a==oso_plum_key_running);
+    if (event==CONTACT) {
+        OsoClone *c=oso_clones+(water_contact-heroes);
+        assert(oso_plum_key_zde(a,n,a,heroes,1,1,&result) && result);
+        assert(!oso_plum_key_skip(a,n+1));
+        assert(oso_plum_key_ref(a,n+3,&heroes->object)==&water_contact->object);
+        c->vars.data[1]=2;
+        assert(!oso_plum_key_skip(a,n+6));
+        assert(oso_plum_key_ref(a,n+8,&heroes->object)==&water_contact->object);
+        memcpy(c->vars.data+8,&a,sizeof a);
+    } else if (event==GRAB || event==THROW) {
+        HIE_tdstSuperObject *item=oso_key_item(oso_key_mind(a));
+        assert(item);
+        cmd[4].uParam.lValue=event==THROW;
+        assert(!oso_plum_key_skip(a,cmd));
+        if (event==THROW) item->st.ulCustomBits|=128;
+        else item->st.ulCustomBits&=~128u;
+    } else if (event==COPY_MODULE) {
+        assert(!oso_plum_key_skip(a,carry));
+        assert(oso_plum_key_ref(a,carry+1,&heroes->object)==&water_contact->object);
+        oso_plum_key_copy(a,water_contact);
+    } else {
+        unsigned i=(unsigned)(a-balls);
+        HIE_tdstSuperObject *dest=sockets+i;
+        if (event==AIM) {
+            assert(!oso_key_reject_candidate(a,dest,1ul<<5));
+            assert(oso_key_reject_candidate(a,sockets+!i,1ul<<5));
+            keys[i].ai[0].p_stCurrentComport=it+2;
+            keys[i].ai[1].p_stCurrentComport=rt;
+        } else {
+            assert(event==HIT && !oso_plum_keys[base+i].phase);
+            assert(!oso_key_reject_candidate(a,dest,1ul<<30));
+            assert(oso_key_byte(oso_key_mind(a),29,1)==oso_key_byte(oso_key_mind(dest),3,0));
+            assert(!(dest->st.ulCustomBits&GAM_C_CustBitAIUser1));
+            memcpy(keys[i].vars.data+116,&dest,sizeof dest);
+            dest->st.ulCustomBits|=GAM_C_CustBitAIUser1;
+            assert(oso_key_reject_candidate(a,dest,1ul<<30));
+        }
+    }
+}
+
+static void water_event(HIE_tdstSuperObject *a,int op)
+{
+    unsigned before=reactions;
+    event=op;
+    oso_plum_key_react(a);
+    event=IDLE;
+    assert(reactions==before+1 && !oso_key_turn && !oso_plum_key_running);
+}
+
+static void water_retake(unsigned i,unsigned survivor)
+{
+    AI_tdstNodeInterpret *n=body+15;
+    OsoClone *c=oso_clones+survivor-1;
+    assert((resets&(1u<<i)) && (imposes&(1u<<i)));
+    /* Post-init I5/R1 rest and an eligible grounded survivor. */
+    keys[i].ai[0].p_stCurrentComport=it+4;
+    keys[i].ai[1].p_stCurrentComport=rt;
+    keys[i].vars.data[153]=0;
+    memset(entries[i],0,sizeof entries[i]);
+    tables[i][1].ucNbEntriesUsed=0;
+    balls[i].st.ulCustomBits|=128;
+    it[4]=(AI_tdstComport){&rest,NULL,1};
+    search[10]=N(3,39,0); search[10].uParam.p_stMacro=&m5;
+    n[-5]=N(4,1,15); n[-4]=N(5,0,11); n[-3]=n[-1]=N(5,12,1);
+    n[-2]=n[3]=n[8]=N(5,23,0);
+    n[-2].uParam.p_stEngObjValue=n[3].uParam.p_stEngObjValue=n[8].uParam.p_stEngObjValue=&heroes->object;
+    n[0]=N(2,0,8); n[1]=n[6]=N(3,2,11); n[2]=n[7]=N(4,2,12);
+    n[4]=N(5,11,80); n[5]=N(4,12,2); n[9]=N(5,11,59); n[10]=N(4,0,11); n[11]=N(0,8,0);
+    water_contact=heroes+survivor-1;
+    c->ai[0].p_stCurrentComport=hi+1;
+    c->ai[1].p_stCurrentComport=hr+3;
+    water_event(balls+i,CONTACT);
+    assert(oso_plum_keys[base+i].phase==OSO_KEY_TAKE && oso_plum_keys[base+i].seat==survivor);
+    c->ai[0].p_stCurrentComport=hi+28;
+    c->ai[1].p_stCurrentComport=hr+12;
+    c->vars.data[1]=0;
+    water_event(water_contact,GRAB);
+    keys[i].ai[0].p_stCurrentComport=it+3;
+    keys[i].ai[1].p_stCurrentComport=rt+1;
+    keys[i].vars.data[153]=1;
+    water_event(balls+i,COPY_MODULE);
+    assert(oso_modules[survivor-1].id==94+i);
+}
+
+static void water_receiver(unsigned i)
+{
+    OsoClone *r=receivers+i;
+    r->brain.p_stMind=&r->mind;
+    r->mind.p_stDsgMem=&r->dsg;
+    r->dsg=(AI_tdstDsgMem){r->vars.data,NULL,&rx_vars};
+    r->vars.data[0]=r->vars.data[1]=1;
+    r->vars.data[2]=(char)(i*2);
+    sockets[i].object.h_Brain=&r->brain;
+}
+
+static void water_place(unsigned i,unsigned seat)
+{
+    assert(oso_plum_keys[base+i].seat==seat && oso_modules[seat-1].id==94+i);
+    water_event(heroes+seat-1,THROW);
+    assert(!oso_modules[seat-1].id && oso_plum_keys[base+i].phase==OSO_KEY_RELEASE);
+    water_event(balls+i,AIM);
+    water_event(balls+i,HIT);
+}
+
+/* P2 dies then leaves while P3 loses transport during the release Wait.
+ * P1 may be an unoccupied template. The sole survivor takes both via M5. */
+static void water_pair(unsigned survivor,unsigned first)
+{
+    const unsigned long ids[]={survivor==1 ? 10 : 0,0,12,survivor==4 ? 13 : 0};
+    base=2;
+    setup();
+    oso_native.localLease=oso_native.slot[0].lease;
+    oso_native.ops.spawn=water_spawn;
+    water_receiver(0);
+    water_receiver(1);
+    bind_key(0,2,OSO_KEY_HELD);
+    bind_key(1,3,OSO_KEY_RELEASE);
+    oso_plum_recovery_capture(0,NULL,heroes+1);
+    oso_plum_key_forget(heroes+1);
+    oso_new_deaths=2;
+    water_poll(1u<<(survivor-1),ids);
+    finish(3);
+    assert(!oso_modules[1].id && !oso_modules[2].id);
+    water_retake(first,survivor);
+    water_place(first,survivor);
+    assert(!sockets[!first].st.ulCustomBits);
+    memset(oso_clones[survivor-1].vars.data+8,0,sizeof(void *));
+    ++GAM_g_ulEngineTrameNumber;
+    water_retake(!first,survivor);
+    water_place(!first,survivor);
+    assert((sockets[0].st.ulCustomBits&sockets[1].st.ulCustomBits&GAM_C_CustBitAIUser1)!=0);
+    finish(3);
+}
+
+enum { LEAVE, DEATH, DEATH_LEAVE, DEATH_REPLACE, RESUME, EXPIRE, RETRY };
+static int water_loss(unsigned i,unsigned s,unsigned phase,int path)
+{
+    const unsigned bit=1u<<i;
+    const unsigned long owner=9+s;
+    const unsigned peer=s==4 ? 2 : s+1, survivor=s==2 ? 4 : s-1;
+    base=2;
+    setup();
+    oso_native.localLease=oso_native.slot[0].lease;
+    oso_native.ops.spawn=water_spawn;
+    water_receiver(0);
+    water_receiver(1);
+    bind_key(i,s,phase);
+    bind_key(!i,peer,OSO_KEY_HELD);
+    if (path>=DEATH && path<=DEATH_REPLACE) {
+        oso_plum_recovery_capture(0,NULL,heroes+s-1);
+        oso_plum_key_forget(heroes+s-1);
+        dead=1u<<(s-1);
+        assert(oso_plum_losses[base+i].session);
+    }
+    if (path>=RESUME) {
+        sequence=1; /* roster continues, reset deferred until control returns */
+        water_frame(s,0,owner);
+        assert(!resets && oso_plum_losses[base+i].session && !oso_player_actor(s));
+        sequence=0;
+        fail_spawn=path==RETRY;
+        water_frame(s,path!=EXPIRE,path!=EXPIRE ? owner : 0);
+        fail_spawn=0;
+        if (path==RETRY) {
+            assert(!oso_player_actor(s));
+            water_frame(s,1,owner);
+            assert(oso_player_actor(s)==heroes+s-1 && !oso_key_item(oso_key_mind(heroes+s-1)));
+        }
+    } else {
+        water_frame(s,path==DEATH || path==DEATH_REPLACE,
+                    path==DEATH ? owner : path==DEATH_REPLACE ? 77 : 0);
+    }
+    assert(!oso_plum_keys[base+i].seat && !oso_modules[s-1].id);
+    oso_plum_recovery_tick();
+    if (resets!=bit || imposes!=bit) {
+        /* No receipt to retry. I4/R2 with no carrier cannot run the
+         * native reaction, including the suspended placement Wait. */
+        assert(!oso_plum_losses[base+i].session);
+        reactions=0;
+        for (int n=0;n<3;n++) {
+            oso_plum_key_tick();
+            oso_plum_recovery_tick();
+            oso_plum_key_react(balls+i);
+        }
+        assert(!reactions && !resets && !imposes);
+        return 1;
+    }
+    assert(!sockets[0].st.ulCustomBits && !sockets[1].st.ulCustomBits);
+    water_retake(i,survivor);
+    water_place(!i,peer);
+    assert(!sockets[i].st.ulCustomBits && sockets[!i].st.ulCustomBits==GAM_C_CustBitAIUser1);
+    water_place(i,survivor);
+    assert(sockets[0].st.ulCustomBits==GAM_C_CustBitAIUser1 &&
+           sockets[1].st.ulCustomBits==GAM_C_CustBitAIUser1);
+    finish(bit);
+    return 0;
+}
+
+static void water_vetoes(void)
+{
+    base=2;
+    for (unsigned fault=0;fault<11;fault++) {
+        setup();
+        oso_native.localLease=oso_native.slot[0].lease;
+        oso_native.ops.spawn=water_spawn;
+        bind_key(0,2,OSO_KEY_RELEASE);
+        if (fault<2) {
+            oso_plum_recovery_capture(0,NULL,heroes+1);
+            oso_plum_key_forget(heroes+1);
+            if (fault==1) {
+                oso_new_deaths=2;
+                oso_native.slot[1].lease^=UINT64_C(1)<<32;
+            }
+            water_frame(2,0,0); /* missing death or wrong dying lease */
+        } else {
+            sequence=1;
+            water_frame(2,0,11);
+            if (fault==2) oso_native.reserved[1]^=UINT64_C(1)<<32;
+            if (fault==3) ++oso_native.session;
+            if (fault==4) oso_native.reserved[1]=0;
+            if (fault==5) {
+                /* Returning without the validated pre-mutation edge. */
+                active=15;
+                oso_native.slot[1]=(OsoSeat){heroes+1,oso_native.reserved[1]};
+            } else water_frame(2,1,11);
+            if (fault==6) oso_native.slot[1].lease^=UINT64_C(1)<<32;
+            if (fault==7) keys[0].vars.data[116]=1; /* d22 already set */
+            if (fault==8) sockets[0].st.ulCustomBits=GAM_C_CustBitAIUser1;
+            if (fault==9) bind_key(0,4,OSO_KEY_HELD);
+            if (fault==10) entries[0][1][0].p_stNode=release+23;
+            sequence=0;
+        }
+        finish(0);
+    }
+    puts("PASS Water_10 stale death, rejoin proof, lease/session, committed destination, rebind, cursor vetoes");
+}
+
+static int water_cases(void)
+{
+    static const char *names[]={"leave","death","death+leave","death+replace",
+                                "reserve+resume","reserve+expire","reserve+retry"};
+    int total=0;
+    water_vetoes();
+    for (int path=LEAVE;path<=RETRY;path++) {
+        int failures=0;
+        for (unsigned i=0;i<2;i++)
+            for (unsigned s=2;s<=4;s++)
+                for (unsigned phase=OSO_KEY_HELD;phase<=OSO_KEY_RELEASE;phase++)
+                    failures+=water_loss(i,s,phase,path);
+        printf("%s Water_10 %s: %d/12 stuck I4/R2 (94/95, P2-P4, held/Wait)\n",
+               failures ? "FAIL" : "PASS",names[path],failures);
+        total+=failures;
+    }
+    if (!total) {
+        puts("PASS Water_10 84 survivor retakes, independent peer carries, both socket orders");
+        for (unsigned first=0;first<2;first++) {
+            water_pair(1,first);
+            water_pair(4,first);
+        }
+        puts("PASS Water_10 simultaneous losses: P1 or sparse P4 alone retakes both in either order");
+    }
+    return total!=0;
+}
+
 int main(void)
 {
     unsigned fault,s;
@@ -430,5 +755,5 @@ int main(void)
     setup(); bind_key(0,2,OSO_KEY_HELD); presence(13,11);
     sockets[2].st.ulCustomBits=1ul<<27; finish(1);
     puts("PASS Plum/Water/Vulca loss: per-key resets, dormant mode, model fallback, Wait, paused and recycled seats");
-    return 0;
+    return water_cases();
 }

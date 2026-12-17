@@ -1,6 +1,6 @@
 /* GameEng.c after the director. PC GLob_10. Evaluate the original trees:
- * Wait/WaitAction retain their real continuation pointers. Only replace
- * resolved hero operands in the executing rule, never stored DSG or scripts. */
+ * Wait/WaitAction retain their real continuation pointers. Filter hero
+ * operands and flower contact in the executing rule, never stored DSG or scripts. */
 #ifndef OSO_GLOB_RESCUE_H
 #define OSO_GLOB_RESCUE_H
 #include <stdint.h>
@@ -32,7 +32,7 @@ typedef struct {
     AI_tdstNodeInterpret *nodes;
     const OsoGlobSite *site;
     OsoGlobHero body;
-    unsigned reads,raised,saved;
+    unsigned reads,raised,saved,ignore_main;
 } OsoGlobRun;
 static OsoGlobRun *oso_glob_run;
 void *oso_glob_running;
@@ -256,6 +256,52 @@ static int oso_glob_shape(const OsoGlobSite *s,AI_tdstNodeInterpret *n)
     return !n[i].ucDepth && n[i].eType==8 && sig==s->signature;
 }
 
+/* DotOperator, after the literal Ray has resolved, before GetDsgVar.
+ * Both guards share the I2r2 beam and I6r1 melee predicates. MainActor
+ * already follows the current enemy reaction. Read that same body's
+ * recovery flag, without choosing again or retaining a target over Wait. */
+void *oso_glob_attack_target(void *actor,void *origin,AI_tdstNodeInterpret *field)
+{
+    HIE_tdstSuperObject *so=actor,*target=oso_enemy.target;
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    const OsoGlobSite *s;
+    const char *recovery,*main_recovery;
+    OsoGlobHero body;
+    unsigned seat;
+    int id;
+    if (!so || so!=oso_enemy.actor || !oso_enemy.pirate || oso_enemy.spatial_only ||
+        !origin || origin!=g_stEngineStructure.g_hMainActor || !target || target==origin ||
+        (g_ucNRule!=1 && g_ucNRule!=2) || !oso_glob_ready() || oso_cut ||
+        !(st=oso_std(so)) || ((id=st->otObjectPersonalType+1)!=31 && id!=32) ||
+        so->hFatherDyn!=gp_stDynamicWorld || so!=oso_glob_find(id) ||
+        !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
+        (st->ulCustomBits&GAM_C_CustBitNoAI) || !st->ucHitPoints ||
+        st->ucHitPoints>st->ucHitPointsMax) return origin;
+    s=oso_glob_attacks+(g_ucNRule==1);
+    if (!(m=oso_mine_movie_mind(so,6,0,s->phase,6,29)) || !oso_ly_rule(m,s->rule) ||
+        g_p_stIntelligence->p_stCurrentSchedule ||
+        !(c=g_p_stIntelligence->p_stCurrentComport) || c->ucNbRules!=s->count || !c->p_stRules ||
+        !(n=c->p_stRules[s->rule-1].p_stNodeInterpret) || field!=n+(s->phase==2 ? 8 : 9) ||
+        !oso_glob_shape(s,n)) return origin;
+    for (seat=2;seat<=4;seat++) if (oso_player_actor(seat)==target) {
+        if (!oso_glob_body(&body,seat,oso_campaign_live(1)&~oso_fresh_clones(),1) ||
+            body.so!=target) return origin;
+        recovery=oso_poloc_field(body.object->h_Brain->p_stMind,78,eDsgVarType_Boolean,1);
+        if (recovery!=body.vars+502) return origin;
+        /* Diagnostic only: label the old and selected values in that order. */
+        m=oso_mine_movie_mind(origin,46,0,0,115,523);
+        main_recovery=m ? oso_poloc_field(m,78,eDsgVarType_Boolean,1) : NULL;
+        if (main_recovery) oso_ai_observe(so,s->rule,
+            *main_recovery ? (*recovery ? "SBIRE_D78_11" : "SBIRE_D78_10") :
+                             (*recovery ? "SBIRE_D78_01" : "SBIRE_D78_00"),(int)seat);
+        return target;
+    }
+    return origin;
+}
+
 static void *oso_flower_point(AI_tdstMind *m,unsigned i)
 {
     const char *f=oso_poloc_field(m,i,eDsgVarType_WayPoint,sizeof(void *));
@@ -363,8 +409,8 @@ static int oso_flower_wait(OsoGlobFlower *f,AI_tdstNodeInterpret *tree)
         oso_flower_point(m,1)==f->point[1];
 }
 
-/* Only n25 of the original I3r1. Keep P1's native path. For a new rider,
- * let native C104 fail on the unattached Ray once: n59..61 must refresh
+/* Only n25 of the original I3r1. Keep live P1's native path. For a new rider,
+ * let native C104 fail on the unoccupied Ray once: n59..61 must refresh
  * d8 to this sample's engine time before a guest can own the next read.
  * Neither elapsed time nor the angle nor the outgoing phase is emulated. */
 static void *oso_flower_operand(OsoGlobRun *r)
@@ -374,10 +420,13 @@ static void *oso_flower_operand(OsoGlobRun *r)
     unsigned seat,live;
     unsigned long connection;
     if (r->actor!=f->child || !oso_flower_wait(f,r->nodes)) goto clear;
+    live=oso_campaign_live(1)&~oso_fresh_clones();
     dyn=oso_life_dyn(f->main);
     if (f->main->hFatherDyn==f->child || (dyn && DNM_M_bDynamicsIsComplexSize(dyn) &&
-        DNM_M_hDynamicsGetPlatformSO(dyn)==f->child)) goto clear;
-    live=oso_campaign_live(1)&~oso_fresh_clones();
+        DNM_M_hDynamicsGetPlatformSO(dyn)==f->child)) {
+        if (live&1u) goto clear;
+        r->ignore_main=1;
+    }
     if (oso_flower_attached(f,live) && f->connection==oso_direct_connection(f->rider.seat) &&
         GAM_g_ulAccumulatedTime>=f->stamp &&
         !memcmp(f->mind->p_stDsgMem->p_cDsgMemBuffer+56,&f->stamp,4)) return f->rider.object;
@@ -394,6 +443,20 @@ static void *oso_flower_operand(OsoGlobRun *r)
 clear:
     f->rider=(OsoGlobHero){0};
     return NULL;
+}
+
+/* P1's native template survives a disconnect. A death can also precede
+ * mechanical detach. C104 accepts that stale link even when n25 correctly
+ * returns literal Ray for an empty poll or a new guest's first sample.
+ * Veto only that Ray, after resolving Me; a selected guest still needs
+ * the engine's own contact test. The mark lives for this evaluation only. */
+int oso_glob_flower_ignore_main(void *actor,void *subject,void *next)
+{
+    OsoGlobRun *r=oso_glob_run;
+    return r && r->ignore_main && r->site==oso_glob_flowers+1 && r->reads==1 &&
+        actor==r->actor && actor==oso_flower.child && subject==oso_flower.main &&
+        next==r->nodes+28 && r->ai==g_p_stIntelligence && g_ucNRule==1 &&
+        !g_ucIsInMacro && !ucIsInSchedule && oso_flower_current(&oso_flower);
 }
 
 /* Route diagnostics only. A retired guard can also have been restored
@@ -596,9 +659,20 @@ long oso_glob_button(void *actor,void *entry,void *next,int just,long native)
     return 1;
 }
 
-/* Only the plant and first guard have UnseenFrozen in this route's
- * initial bits. Permit ordinary AI near a live guest, not mechanics,
- * animation, activation, collider creation or retirement. */
+/* #25 sets UnseenFrozen in I1r2, not in its initial bits. I4 must poll
+ * the native collider itself. I4 clears the freeze for the fall; I2
+ * freezes again before I3r1 restores the arc.
+ * d6 excludes the unlinked variant; I3r1 sets d10 on completion. */
+static int oso_glob_mast_due(HIE_tdstSuperObject *so)
+{
+    AI_tdstMind *m=oso_ly_mind(so,4,11,35,1,4);
+    if (!m) m=oso_ly_mind(so,4,11,35,2,3);
+    return m && oso_ly_value(m,6,34,eDsgVarType_Boolean,0) &&
+           oso_ly_value(m,10,32,eDsgVarType_Boolean,0);
+}
+
+/* Permit ordinary AI near a live guest, not mechanics, animation,
+ * activation, collider creation or retirement. */
 int oso_glob_due(void *actor)
 {
     HIE_tdstSuperObject *so=actor;
@@ -606,13 +680,14 @@ int oso_glob_due(void *actor)
     OsoGlobHero body;
     int id;
     if (!oso_glob_level() || !(st=oso_std(so)) ||
-        ((id=st->otObjectPersonalType+1)!=27 && id!=31) ||
+        ((id=st->otObjectPersonalType+1)!=25 && id!=27 && id!=31) ||
         (st->ucMiscFlags&(GAM_C_Active|GAM_C_TooFar|GAM_C_Always|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
         (st->ulCustomBits&(GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility|GAM_C_CustBitNoAI))!=
         (GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility) ||
         !oso_glob_ready() || oso_cut || so!=oso_glob_find(id) || !so->hGlobalMatrix ||
-        !oso_glob_choose(so,&body,0,1)) return 0;
-    return body.seat>1 && oso_glob_square(so,body.so,1)<(id==27 ? 36.0f : 900.0f);
+        !oso_glob_choose(so,&body,0,id!=25) || body.seat==1) return 0;
+    if (id==25) return oso_glob_square(so,body.so,0)<400.0f && oso_glob_mast_due(so);
+    return oso_glob_square(so,body.so,1)<(id==27 ? 36.0f : 900.0f);
 }
 
 static void oso_glob_evaluate(OsoGlobRun *run,AI_tdstNodeInterpret *tree,AI_tdstGetSetParam *value)

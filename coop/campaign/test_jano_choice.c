@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../world/oso_respawn.h"
 
 enum { GAM_C_Active=4, GAM_C_Always=16, GAM_C_DesactivateAtAll=1,
        GAM_C_TooFar=128, GAM_C_CustBitUnseenFrozen=4096,
@@ -89,7 +90,9 @@ static int oso_reflex(void *actor,unsigned n) { (void)actor; (void)n; return 0; 
 static int oso_party_paused(void) { return paused; }
 static int oso_reconnecting(void) { return reconnecting; }
 static int oso_life_wiped(void) { return wiped; }
-static unsigned oso_campaign_live(unsigned playing) { (void)playing; return active&live; }
+static OsoLife life;
+static int oso_dead_mask(void) { return (int)life.dead; }
+static unsigned oso_campaign_live(unsigned playing) { (void)playing; return active&live&~life.dead; }
 static unsigned oso_active_roster(void) { return active; }
 static void *oso_player_actor(unsigned seat) { return active&(1u<<(seat-1)) ? &a[seat] : NULL; }
 static unsigned long oso_owner_id(unsigned i) { return owner[i]; }
@@ -344,6 +347,81 @@ static void delegation(void)
     seats(11); step(32); step(32); assert(opened==1 && !press());
     live&=~1u; step(0); assert(!oso_jano.driver.seat);
 }
+static void casualty(unsigned deaths)
+{
+    OsoLifeFrame frame={active,deaths,0,0,0};
+    life.clock_paused=!!scene;
+    OsoDecision d=oso_life_step(&life,frame,(OsoCheckpoint){0});
+    assert(d.action==OSO_SPECTATE && (life.dead&deaths)==deaths);
+}
+static int survivors(void)
+{
+    for (int drop=0;drop<=1;drop++) {
+        OsoReturn slots[4]={0};
+        life=(OsoLife){0};
+        setup(11); local=drop; cell=0;
+        oso_life_presence(&life,slots,owner,active);
+        step(0); step(0); step(32);
+        assert(oso_jano.driver.seat==1 && oso_jano.driver.confirm);
+        unsigned long start=oso_jano.start;
+        casualty(1); assert(!press());
+        for (unsigned i=0;i<=OSO_RESPAWN_TICKS;i++) {
+            casualty(0);
+            step(32);
+            assert(!press());
+        }
+        assert(life.dead==1 && life.ticks[0]==OSO_RESPAWN_TICKS && oso_jano_open());
+        if (!oso_jano.driver.seat) {
+            puts("BLOCKED: #76 open, P1 dead for 601 scene ticks, P2/P4 alive, no driver");
+            return 0;
+        }
+        assert(oso_jano.driver.seat==2 && !oso_jano.driver.armed);
+        step(0); step(2); rule(76,1);
+        assert(oso_jano_axis(a+76,down+21,0)==100);
+        number(76,3,44,1); /* native menu moved to No treasure */
+        step(0); step(32); assert(oso_jano.driver.confirm);
+        if (drop) {
+            active&=~2u; generation[1]=0; /* P2 socket held */
+            oso_life_presence(&life,slots,owner,active);
+        } else casualty(2);
+        assert(!press());
+        step(32); step(32);
+        assert(oso_jano.driver.seat==4 && !press() && oso_jano.start==start);
+        assert(oso_jano_row()==14 && !oso_jano.selection && !oso_jano.written);
+        step(0); step(32); finish(14);
+        assert(!cell && oso_jano.plan==20207 && !oso_jano.written && !oso_jano.requested);
+        number(65,96,2520,97); a[62].st.ucHitPointsMax=97;
+        oso_jano_signal(a+65,a+62,film+813,97);
+        rule(62,1); number(62,0,0,97); cell=0x80000000u;
+        oso_jano_written(a+62,receive+154,&world.mind,42,1119,1);
+        oso_jano_request(a+62,receive+171,"ski_10");
+        assert(oso_jano.requested);
+        edge(65,4,2,3); assert(!scene);
+    }
+    OsoReturn slots[4]={0};
+    local=0; life=(OsoLife){0}; cell=0;
+    setup(3);
+    oso_life_presence(&life,slots,owner,active);
+    casualty(1);
+    active=2; generation[0]=0;
+    oso_life_presence(&life,slots,owner,active);
+    step(0); assert(!oso_jano.driver.seat && slots[0].dead);
+    active=3; generation[0]=5; /* same owner returns dead */
+    oso_life_presence(&life,slots,owner,active);
+    assert(life.dead==1);
+    lease[0]=0; step(0); assert(!oso_jano.driver.seat);
+    lease[0]=UINT64_C(0x100000005);
+    step(0); step(0); assert(oso_jano.driver.seat==2);
+    step(32);
+    owner[0]=generation[0]=6; ++lease[0]; /* replacement comes in alive */
+    oso_life_presence(&life,slots,owner,active);
+    assert(!life.dead && !press());
+    step(32); step(32); assert(oso_jano.driver.seat==1 && !press());
+    step(0); step(32); finish(12);
+    assert(!oso_jano.signal && !oso_jano.written && !oso_jano.requested);
+    puts("PASS Jano: paused death, guest death/drop, survivor choice, P1 return");
+    return 1;
+}
 static void reject(void)
 {
     setup(1);
@@ -409,6 +487,7 @@ int main(void)
     delegation();
     reject();
     activation();
+    if (!survivors()) return 1;
     puts("PASS Jano choice: menu sites, both native branches, receiver, driver churn and rearm");
     return 0;
 }

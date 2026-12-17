@@ -186,6 +186,27 @@ static void opening(void)
     oso_cp_opening.stage=OSO_CP_OPEN_OFF;
     oso_cp_open_arm("Learn_10",test_status,1800);
     assert(!oso_cp_opening.stage);
+    /* Cold Ski_10 #50: a first-frame restore was overwritten on turn 2. */
+    strcpy(g_stEngineStructure.szLevelName,"Ski_10");
+    for (mask=1;mask<=15;mask++) {
+        arm_flight("Ski_10");
+        if (!(mask&1)) { assert(!oso_cp_opening.stage); continue; }
+        for (n=1;n<=220;n++) {
+            if (n==1) oso_cp_open_edge(actors,1,0,0,1,1,14);
+            if (n==184) {
+                oso_cp_open_edge(actors,1,0,0,1,14,5);
+                oso_cp_open_edge(actors,1,0,0,1,5,3);
+            }
+            if (n==220) {
+                oso_cp_open_edge(actors,1,0,0,1,3,1);
+                oso_cp_open_edge(actors,1,0,0,1,1,4);
+                hero_reflex=4;
+                assert(!oso_cp_open_wait() && oso_cp_opening.stage==OSO_CP_OPEN_READY);
+            } else assert(oso_cp_open_wait() && oso_cp_open_hold());
+        }
+    }
+    mask=1;
+    oso_cp_opening.stage=OSO_CP_OPEN_OFF;
     learn30_opening();
 }
 

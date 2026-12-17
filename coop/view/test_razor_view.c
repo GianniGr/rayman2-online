@@ -191,7 +191,9 @@ static void HIE_fn_vSendCharacterModulesToViewPort(void *vp,HIE_tdstSuperObject 
 }
 static unsigned oso_camera_living(void){return 0;}
 static unsigned oso_host_camera_targets(HIE_tdstSuperObject *so){(void)so;return 0;}
-static void oso_send(unsigned mask,int acquired){(void)mask;(void)acquired;}
+static unsigned submitted;
+static int acquired_input;
+static void oso_send(unsigned mask,int acquired){submitted=mask;acquired_input=acquired;}
 static void CAM_fn_vUpdateTargetPosition(Info *i)
 {
     assert(i==&mock_info && work.hSuperObjectTargeted==hero+local-1);
@@ -334,7 +336,16 @@ static void flight(unsigned seat,unsigned mask)
     vehicle.pilot=seat; vehicle.passengers=mask&~(1u<<(seat-1)); vehicle.owner=76;
     assert(oso_razor_view_apply() && oso_razor_view_axis(&owner) && owner==76);
     assert(!oso_razor_view.following);
-    stalled=1; assert(!oso_razor_view_axis(&owner) && !owner); stalled=0;
+    stalled=1; assert(!oso_razor_view_axis(&owner) && !owner);
+    oso_camera_submit(20,1);
+    assert(submitted==20 && acquired_input);
+    oso_camera_submit(0,1);
+    assert(!submitted && acquired_input);
+    stalled=0;
+    GAM_g_bEngineFrozen=1;
+    oso_camera_submit(20,1);
+    assert(!submitted && !acquired_input);
+    GAM_g_bEngineFrozen=0;
     scene=1; assert(!oso_razor_view_hide(&ship) && !oso_razor_view_subject(1)); scene=0;
     sequence=1; assert(!oso_razor_view_axis(&owner)); sequence=0;
     paused=1; assert(!oso_razor_view_subject(1)); paused=0;

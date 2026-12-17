@@ -11,8 +11,10 @@ void *oso_shell_main(OsoSeats *native,void *main);
 int oso_shell_prepare(OsoSeats *native,const OsoSeatFrame *frame);
 void oso_shell_inputs(OsoSeatFrame *frame,const OsoInputAge *primary,const OsoInputAge inputs[4]);
 int oso_shell_route(void *actor,unsigned extra,const OsoInputAge applied[4]);
+int oso_shell_primary_rearm(void *actor,int route);
 int oso_shell_active(void);
 int oso_shell_staged(void *actor);
+void oso_shell_landing_clones(OsoSeats *native,const OsoSeatFrame *frame,unsigned fresh);
 void *oso_shell_vehicle(void);
 unsigned oso_shell_pilot(void);
 int oso_shell_connection(unsigned seat,unsigned long owner,unsigned long generation);
@@ -32,7 +34,7 @@ typedef struct {
     OsoSeats *native;
     HIE_tdstSuperObject *world,*hero,*shell;
     uint64_t session,revision,ticket,lease[4];
-    unsigned long owner[4],generation[4],sequence[4],edge,handback;
+    unsigned long owner[4],generation[4],sequence[4],edge,handback,primary_pad;
     const OsoShellProfile *profile;
     unsigned phase,pilot,authorized,boarding,crash,awaiting_loss,stable,vacant,keys[4];
     OsoStand floor;
@@ -238,6 +240,7 @@ static void oso_shell_edge(void *actor,const OsoRule *r)
         }
         s->generation[i]=s->owner[i];
     }
+    s->primary_pad=s->generation[0];
 }
 
 /* Host only, before reading presence or comparing native.hero with main.
@@ -324,6 +327,49 @@ unsafe:
     s->stable=0;
     return 0;
 }
+
+#ifdef OSO_DIRECTOR_H
+/* Always copies complex dynamics, including platform and lock, but parents
+ * new heroes to the world. Staged guests cannot run mechanics to correct
+ * that mismatch. Only discard a proven copy in the successful spawn batch,
+ * before any guest step. Check the pinned template directly: P1 can be vacant. */
+static void oso_landing_clones(OsoSeats *native,const OsoSeatFrame *frame,unsigned fresh)
+{
+    HIE_tdstSuperObject *hero=native->hero,*support;
+    DNM_tdstDynamics *source;
+    if (!frame || frame->tick!=native->tick || frame->session!=native->session ||
+        frame->revision!=native->revision || g_stEngineStructure.g_hMainActor!=hero ||
+        g_stEngineStructure.g_hNextMainActor || HIE_fn_SO_bIsSuperimposed(hero) ||
+        !(support=hero->hFatherDyn) || support==gp_stDynamicWorld ||
+        support->ulTypeOfLinkedObject!=HIE_C_ulActor ||
+        !(source=oso_life_dyn(hero)) || !DNM_M_bDynamicsIsComplexSize(source) ||
+        DNM_M_hDynamicsGetPlatformSO(source)!=support) return;
+    fresh&=frame->occupied & oso_active_roster() & ~(frame->dead|oso_campaign_deaths());
+    for (unsigned i=1;i<4;i++) {
+        HIE_tdstSuperObject *so=native->slot[i].actor;
+        DNM_tdstDynamics *copy;
+        MS_tdxHandleToStandardGame st;
+        if (!(fresh&(1u<<i)) || !so || so==hero || so!=oso_player_actor(i+1) ||
+            !oso_owner_id(i) || !frame->lease[i] || frame->lease[i]!=oso_actor_generation(i+1) ||
+            so->hFatherDyn!=gp_stDynamicWorld || HIE_fn_SO_bIsSuperimposed(so) || oso_has_interaction(so) ||
+            !(st=oso_std(so)) || st->h_SuperObject!=so || !(st->ucMiscFlags&GAM_C_Always) ||
+            st->otObjectFamilyType || st->otObjectModelType ||
+            !(copy=oso_life_dyn(so)) || copy==source || !DNM_M_bDynamicsIsComplexSize(copy) ||
+            DNM_M_hDynamicsGetPlatformSO(copy)!=support ||
+            DNM_M_bDynamicsIsLockPlatform(copy)!=DNM_M_bDynamicsIsLockPlatform(source)) continue;
+        DNM_M_vDynamicsSetPlatformSO(copy,NULL);
+        DNM_M_bDynamicsSetLockPlatform(copy,0);
+    }
+}
+
+void oso_shell_landing_clones(OsoSeats *native,const OsoSeatFrame *frame,unsigned fresh)
+{
+    OsoShellRide *s=&oso_ride;
+    if (s->phase==OSO_SHELL_LANDING && s->handback && !s->crash &&
+        native==s->native && oso_shell_bound() && oso_director_host())
+        oso_landing_clones(native,frame,fresh);
+}
+#endif
 
 /* Refresh only living private heroes on the same lease. Validate the whole
  * batch before dropping anything. seats_apply retains HP on pool failure. */
@@ -492,6 +538,26 @@ int oso_shell_route(void *actor,unsigned extra,const OsoInputAge applied[4])
         applied[i].seq!=s->sequence[i] || applied[i].raw!=s->keys[i] ||
         s->native->slot[i].current!=s->keys[i]) return 1;
     return (int)s->authorized;
+}
+
+/* Always calls this only on actor entry, never from an exit proof's route
+ * query. A neutral or delegated step swaps its pad back out, leaving the
+ * native keyboard's previous turn frozen until P1 next steers. */
+int oso_shell_primary_rearm(void *actor,int route)
+{
+    OsoShellRide *s=&oso_ride;
+    unsigned behavior;
+    if (!actor || actor!=s->shell || actor!=oso_shell_vehicle() ||
+        !oso_shell_tuple(s->profile,14,11,13) || s->boarding || s->crash ||
+        s->handback || route<0) return 0;
+    behavior=oso_shell_behavior(actor,s->profile,1);
+    if (behavior!=6 && behavior!=13) return 0;
+    if (route) s->primary_pad=0;
+    else if (s->authorized==1 && s->primary_pad!=s->generation[0]) {
+        s->primary_pad=s->generation[0];
+        return 1;
+    }
+    return 0;
 }
 
 /* Query only inside an actual native PlayerIsDead callback. A crash

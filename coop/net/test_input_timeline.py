@@ -67,11 +67,12 @@ class MeasuredInputs(unittest.IsolatedAsyncioTestCase):
         self.peers = {}
         self.previous = {}
 
-    def connect(self, *, measured=True, token=None, audit=None):
+    def connect(self, *, measured=True, token=None, audit=None, lock=None):
         link = Mock()
         link.is_closing.return_value = False
         link.get_write_buffer_size.return_value = 0
-        peer = server.Peer(self.peers, self.seats, self.baseline, self.stream, audit=audit)
+        peer = server.Peer(self.peers, self.seats, self.baseline, self.stream, audit=audit,
+                           input_lock=lock, input_wakeup=asyncio.Event() if lock else None)
         peer.connection_made(link)
         peer.data_received(b"RESUME " + token + b"\n" if token else b"JOIN\n")
         if measured:
@@ -401,6 +402,145 @@ class MeasuredInputs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(path.read_bytes(), b"0 0\n")
         self.assertNotIn(1, self.peers)
 
+    async def test_stalled_staging_never_publishes_or_acknowledges_expired_command(self):
+        clock = SimpleNamespace(now=30.)
+        path = self.root / "input1.txt"
+        audit = StringIO()
+        write = Path.write_bytes
+
+        def delayed(tmp, data):
+            result = write(tmp, data)
+            if data == b"7290 1 1\n":
+                clock.now += .4407516
+            return result
+
+        with patch.object(server, "time", SimpleNamespace(monotonic=lambda: clock.now)):
+            peer = self.connect(audit=audit)
+            self.host(21774, {})
+            peer.data_received(b"INPUTT 7289 1 21774\n")
+            await self.mailbox(peer, b"7289 1 1")
+            peer.data_received(b"INPUTT 7290 1 21774\n")
+            with patch.object(Path, "write_bytes", delayed):
+                await server.poll_inputs(self.seats, self.peers, {1: path}, self.previous)
+            self.assertEqual(path.read_bytes(), b"0 0\n")
+            self.assertTrue(peer.released)
+            self.assertNotIn(7290, peer.published_inputs)
+            self.assertEqual([r.split()[4] for r in audit.getvalue().splitlines()
+                              if r.startswith("COMMIT ")], ["7289", "0"])
+            self.host(21777, {1: (1, 7290)})
+            peer.data_received(b"INPUTT 7291 1 21777\n")
+            await self.mailbox(peer, b"7291 1 1")
+            self.host(21779, {1: (1, 7291)})
+            self.samples(peer, (21774, 0), (21777, 0), (21779, 7291))
+
+    @unittest.skipUnless(os.name == "nt", "Windows mailbox byte locks")
+    async def test_recovery_hint_ends_on_stale_close_or_timeout_before_seat_reuse(self):
+        import msvcrt
+        clock = SimpleNamespace(now=30.)
+        path = self.root / "input1.txt"
+
+        async def poll():
+            return await server.poll_inputs(self.seats, self.peers, {1: path}, self.previous)
+
+        def hint(expected):
+            probe.seek(5)
+            if expected:
+                with self.assertRaises(PermissionError):
+                    msvcrt.locking(probe.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                msvcrt.locking(probe.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(probe.fileno(), msvcrt.LK_UNLCK, 1)
+
+        with patch.object(server, "time", SimpleNamespace(monotonic=lambda: clock.now)), \
+                (self.root/"input.sync").open("w+b", buffering=0) as lock, \
+                (self.root/"input.sync").open("r+b", buffering=0) as probe:
+            peer = self.connect(lock=lock)
+            self.host(1, {})
+            peer.data_received(b"INPUTT 2 4 1\n")
+            await self.mailbox(peer, b"2 4 1")
+            clock.now += .4
+            await poll()
+            peer.data_received(b"INPUTT 3 4 1\n")
+            hint(True)
+            peer.data_received(b"INPUTT 4 0 0\n")
+            hint(False)
+            peer.data_received(b"INPUTT 5 4 1\n")
+            hint(True)
+            peer.link.is_closing.return_value = True
+            peer.connection_lost(None)
+            hint(False)
+            await poll()
+            resumed = self.connect(token=peer.token, lock=lock)
+            self.host(2, {})
+            resumed.data_received(b"INPUTT 2 4 2\n")
+            hint(False)
+            await self.mailbox(resumed, b"2 4 2")
+            clock.now += .4
+            await poll()
+            resumed.data_received(b"INPUTT 3 4 2\n")
+            peer.connection_lost(None)  # A late old callback cannot unlock the new lease.
+            hint(True)
+            resumed.link.abort.side_effect = lambda: setattr(resumed.link.is_closing, "return_value", True)
+            clock.now += server.DROP_AFTER
+            await poll()
+            hint(False)
+            self.assertNotIn(1, self.peers)
+            clock.now += server.HOLD_SECONDS
+            fresh = self.connect(lock=lock)
+            self.assertEqual(fresh.slot, 1)
+            self.assertGreater(fresh.lease.generation, resumed.lease.generation)
+            self.assertFalse(fresh.published_inputs or fresh.fence.pending)
+            self.assertEqual(path.read_bytes(), b"0 0\n")
+            self.host(3, {1: (2, 2)})
+            # Even its own idle startup release cannot turn the previous
+            # occupant's last native read into this socket's recovery.
+            clock.now += .4
+            await poll()
+            self.assertTrue(fresh.released)
+            fresh.data_received(b"INPUTT 2 4 3\n")
+            hint(False)
+            self.samples(fresh, (3, 0))
+            await poll()
+            self.assertEqual(self.previous[1], (2, 4, fresh.lease.generation))
+
+    async def test_stalled_rename_clears_on_same_pass_and_cannot_supply_a_receipt(self):
+        peer, clock = self.edge_peer()
+        path = self.root / "input1.txt"
+        await self.mailbox(peer, b"1 0")
+        peer.data_received(b"INPUTT 2 4 1\n")
+        replace = Path.replace
+        writes = []
+
+        def delayed(tmp, dest):
+            writes.append(tmp.read_bytes())
+            if len(writes) == 1:
+                clock.now += .441
+            return replace(tmp, dest)
+
+        with patch.object(Path, "replace", delayed):
+            await server.poll_inputs(self.seats, self.peers, {1: path}, self.previous)
+        self.assertEqual(writes, [b"2 4 1\n", b"0 0\n"])
+        self.assertNotIn(2, peer.published_inputs)
+        self.host(2, {1: (1, 2)})
+        self.samples(peer, (1, 0), (2, 0))
+
+    async def test_clock_tag_follows_retained_press_and_safety_zero_has_no_receipt(self):
+        peer, clock = self.edge_peer()
+        peer.fence = Mock(pending=False)
+        peer.fence.supports_clock.return_value = True
+        with patch.object(server, "audit_ns", side_effect=[1000, 2000, 3000, 4000]):
+            peer.data_received(b"INPUTT 2 20 1\nINPUTT 3 4 1\n")
+            await self.mailbox(peer, b"2 20 1@1000")
+            clock.now += .051
+            await self.mailbox(peer, b"3 4 1@2000")
+            peer.data_received(b"INPUTT 4 0 0\n")
+            await self.mailbox(peer, b"4 0")
+            self.host(2, {1: (1, 4)})
+            peer.data_received(b"INPUTT 5 0 2\n")
+            await self.mailbox(peer, b"5 0 1@4000")
+            self.host(3, {1: (1, 5)})
+            self.samples(peer, (1, 0), (2, 0), (3, 5))
+
     async def test_whale_world_stall_releases_both_seats_until_new_heartbeat(self):
         # hho_7cnw: the relay saw sequence 263 at WORLD 318, then no
         # heartbeat for 1043 ms. Few simulated frames do not extend a lease.
@@ -436,6 +576,66 @@ class MeasuredInputs(unittest.IsolatedAsyncioTestCase):
             self.host(337, {2: (2, 264)})
             self.samples(second, (337, 264))
             self.assertEqual(audit.getvalue().count(" EXPIRED\n"), 2)
+
+    async def test_loopback_timed_recovery_wakes_writer_without_a_jump_or_mask_change(self):
+        # Morb_10 4621: a host stall expired P2's 1584. The next valid
+        # command reached the parser before the poll, but not the mailbox.
+        clock = SimpleNamespace(now=30.)
+        timer = patch.object(server, "time", SimpleNamespace(monotonic=lambda: clock.now))
+        timer.start()
+        self.addCleanup(timer.stop)
+        self.connect(measured=False)
+        wake = asyncio.Event()
+        listener = await asyncio.get_running_loop().create_server(
+            lambda: server.Peer(self.peers, self.seats, self.baseline, self.stream, wake),
+            "127.0.0.1", 0)
+        self.addAsyncCleanup(listener.wait_closed)
+        self.addCleanup(listener.close)
+        reader, writer = await asyncio.open_connection(*listener.sockets[0].getsockname())
+        self.addAsyncCleanup(writer.wait_closed)
+        self.addCleanup(writer.close)
+
+        async def exchange(data, marker):
+            writer.write(data)
+            await writer.drain()
+            return await asyncio.wait_for(reader.readuntil(marker), 2)
+
+        await exchange(b"JOIN\n", b"ID 2\n")
+        await exchange(b"TIMED\nSAMPLES\nHEADING\nINPUTT 1 0 0\nROSTER\n", b"NAME 2 Player 2\n")
+        paths = {i: self.root / f"input{i}.txt" for i in self.peers}
+        written = {i: (0, 0) for i in paths}
+
+        async def poll(expected):
+            await server.poll_inputs(self.seats, self.peers, paths, written)
+            self.assertEqual(paths[2].read_bytes(), expected)
+
+        self.host(4614, {}, extra=b"HEADING 4614 1\n")
+        await exchange(b"INPUTT 1584 1 4614 16385\nNAME First\n", b"NAME 2 First\n")
+        await poll(b"1584 1 2 16385\n")
+        self.assertFalse(wake.is_set())
+        self.host(4617, {2: (2, 1584)}, extra=b"HEADING 4617 1\n")
+        clock.now += 1.004
+        await poll(b"0 0\n")
+        self.host(4620, {}, extra=b"HEADING 4620 1\n")
+        reply = await exchange(b"INPUTT 1584 1 4617 16385\nNAME Repeat\n", b"NAME 2 Repeat\n")
+        self.assertIn(b"SAMPLE 4620 0\n", reply)
+        self.assertFalse(wake.is_set())
+        await poll(b"0 0\n")
+        clock.now += .020
+        await exchange(b"INPUTT 1585 1 4617 16385\nNAME Fresh\n", b"NAME 2 Fresh\n")
+        self.assertTrue(wake.is_set())
+        self.assertNotIn(1585, self.peers[2].published_inputs)
+        wake.clear()
+        await poll(b"1585 1 2 16385\n")
+        self.host(4621, {2: (2, 1585)}, extra=b"HEADING 4621 1\n")
+        reply = await exchange(b"INPUTT 1586 1 4620 16385\nNAME Next\n", b"NAME 2 Next\n")
+        self.assertIn(b"SAMPLE 4621 1585\n", reply)
+        self.assertFalse(wake.is_set())
+        clock.now += .351
+        await poll(b"0 0\n")
+        await exchange(b"INPUTT 1587 1 4617 16385\nNAME Stale\n", b"NAME 2 Stale\n")
+        self.assertFalse(wake.is_set())
+        await poll(b"1587 0\n")
 
     async def test_permanent_mailbox_failure_is_bounded_even_with_fresh_input(self):
         peer = self.connect(measured=False)

@@ -112,6 +112,20 @@ static const OsoStagedNode oso_staged_tail[]={
     {1,0,0},{2,1,4},{3,11,5},{3,12,0},{1,0,8},{2,4,139},{3,0,11},{0,8,0}
 };
 
+#ifdef RAYMAN2_REGRESS
+/* Ile #59 and the two Earth exits, only before the native I2 prefix. Never keep a second
+ * copy of the owner's actor, child, map request or saved-HP receipt. */
+typedef struct {
+    AI_tdstIntelligence *ai;
+    AI_tdstActionTable *actions;
+    AI_tdstActionTableEntry *entries;
+    AI_tdstDsgMem *mem;
+    char *vars;
+    AI_tdstNodeInterpret *init;
+    int lost;
+} OsoPrisonEntry;
+#endif
+
 typedef struct {
     const OsoStagedProfile *profile;
     HIE_tdstSuperObject *world,*controller,*primary,*hero,*child;
@@ -124,8 +138,28 @@ typedef struct {
     long submap;
     unsigned long owner,frame,connection;
     int seat,phase,prefix,consumed,reused,hp;
+#ifdef RAYMAN2_REGRESS
+    OsoPrisonEntry prison;
+#endif
 } OsoStaged;
 static OsoStaged oso_staged;
+
+#ifdef RAYMAN2_REGRESS
+/* Only the unspawned Whale wait has a cancellation witness. Cleared with
+ * the ordinary pin, never reconstructed from a controller's current AI. */
+static struct {
+    AI_tdstIntelligence *ai;
+    AI_tdstActionTable *actions;
+    AI_tdstActionTableEntry *entries;
+    char *vars,*world,*camera;
+    unsigned char camera0,closing;
+    unsigned long deadline;
+} oso_whale_wait;
+static void oso_whale_wait_begin(OsoStaged *);
+static void oso_whale_wait_confirm(OsoStaged *);
+static int oso_whale_wait_cancel(OsoStaged *);
+static int oso_whale_wait_closing(OsoStaged *);
+#endif
 
 /* The four copied rules contain no actions, macros, schedules or gotos.
  * This short-lived record exists only on their interpreter call stack. */
@@ -140,6 +174,9 @@ int oso_staged_running;
 void oso_staged_reset(void)
 {
     if (oso_staged_run) oso_staged_run->failed=1;
+#ifdef RAYMAN2_REGRESS
+    memset(&oso_whale_wait,0,sizeof oso_whale_wait);
+#endif
     memset(&oso_staged,0,sizeof oso_staged);
 }
 
@@ -430,15 +467,149 @@ static int oso_staged_owned(OsoStaged *s,HIE_tdstSuperObject *link)
     return 1;
 }
 
+#ifdef RAYMAN2_REGRESS
+#include "AI/StrIntel.h"
+/* Shared, read-only driver and idle-table checks defined later in GameEng. */
+static int oso_fr_snapshot(unsigned long generations[4]);
+static int oso_fr_idle(AI_tdstIntelligence *ai);
+static int oso_fr_permitted(void);
+
+static int oso_staged_earth(const OsoStagedProfile *p)
+{
+    return (p->uid==30 && !strcmp(p->level,"Earth_10")) ||
+           (p->uid==64 && !strcmp(p->level,"Earth_20"));
+}
+
+/* I3[6] is reached only on an actual native range hit. Capture before it
+ * sets bit 28. I1 doesn't clear this bit or the I5-generated DSG12 link. */
+static void oso_prison_entry(OsoStaged *s)
+{
+    AI_tdstIntelligence *ai=s->mind->p_stIntelligence;
+    AI_tdstDsgMem *mem=s->mind->p_stDsgMem;
+    if (s->seat<2 || s->seat>4 || (!oso_staged_earth(s->profile) &&
+        (s->profile->uid!=59 || strcmp(s->profile->level,"Ile_10"))) ||
+        (oso_std(s->controller)->ulCustomBits&GAM_C_CustBitAIUser1) ||
+        (uintptr_t)ai->ulNoComportInit!=(uintptr_t)s->table || !oso_fr_idle(ai) ||
+        (*ai->p_p_stScriptAI)->ucActionTableNbEntry!=3 ||
+        mem->p_cDsgMemBuffer==mem->p_cDsgMemBufferInit) return;
+    s->prison=(OsoPrisonEntry){ai,ai->p_stActionTable,ai->p_stActionTable->p_stEntry,
+        mem,mem->p_cDsgMemBuffer,oso_staged_tree(s->table,1,1),0};
+}
+
+static int oso_prison_pending(OsoStaged *s)
+{
+    return s->prison.ai && (s->phase==5 || s->phase==4 ||
+        (s->phase==2 && oso_staged_earth(s->profile))) && !s->prefix && !s->consumed &&
+        !s->hp && !s->reused && s->connection && s->lease && s->owner &&
+        s->world==gp_stDynamicWorld && s->submap==g_stEngineStructure.lSubMapNumber &&
+        s->primary==g_stEngineStructure.g_hMainActor && !g_stEngineStructure.g_hNextMainActor &&
+        oso_director_map_equal(g_stEngineStructure.szLevelName,s->profile->level) &&
+        !oso_seat() && !oso_life_wiped();
+}
+
+/* ReinitComport resets every entry. Reject aliases, including an overlapping
+ * action array or a shared mutable link buffer. */
+static int oso_prison_separate(OsoStaged *s,HIE_tdstSuperObject *so)
+{
+    AI_tdstMind *m;
+    if (!so || so==s->controller || !oso_std(so) ||
+        !(m=oso_staged_mind(HIE_fn_hGetSuperObjectObject(so)))) return 1;
+    if (m==s->mind || (m->p_stDsgMem && m->p_stDsgMem->p_cDsgMemBuffer==s->prison.vars)) return 0;
+    for (int i=0;i<2;i++) {
+        AI_tdstIntelligence *ai=i ? m->p_stReflex : m->p_stIntelligence;
+        AI_tdstActionTable *a;
+        uintptr_t x,y;
+        if (!ai || !(a=ai->p_stActionTable)) continue;
+        if (ai==s->prison.ai || a==s->prison.actions) return 0;
+        if (!a->p_stEntry || !a->ucNbEntries) continue;
+        x=(uintptr_t)s->prison.entries;
+        y=(uintptr_t)a->p_stEntry;
+        if (x<=y ? y-x<3*sizeof *a->p_stEntry : x-y<a->ucNbEntries*sizeof *a->p_stEntry) return 0;
+    }
+    return 1;
+}
+
+/* Poll is outside hierarchy traversal. Presence can lag drivers by one
+ * poll; an incomplete binding proves neither ownership nor departure.
+ * A detached clone may already have been freed. Never follow s->hero. */
+static void oso_prison_poll(OsoStaged *s)
+{
+    unsigned long gen[4];
+    unsigned bit=1u<<(s->seat-1);
+    OsoPrisonEntry *p=&s->prison;
+    AI_tdstIntelligence *ai=p->ai;
+    HIE_tdstSuperObject *link=NULL,*other,*seed=NULL;
+    MS_tdxHandleToStandardGame st;
+    int owned=0;
+    if (oso_staged_run || oso_staged_running || oso_party_paused() || oso_reconnecting() ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu) return;
+    /* A respawn must not erase a witnessed death while the relay file is
+     * unavailable. Still require a complete binding before any mutation. */
+    if (oso_campaign_deaths()&bit) p->lost=1;
+    if (!oso_fr_snapshot(gen)) return;
+    if (!(oso_active_roster()&bit) || gen[s->seat-1]!=s->connection ||
+        oso_owner_id(s->seat-1)!=s->owner ||
+        (oso_actor_generation(s->seat) && oso_actor_generation(s->seat)!=s->lease)) p->lost=1;
+    if (!p->lost || !(oso_campaign_live(1)&~oso_fresh_clones()&~bit)) return;
+    if (!oso_fr_permitted() || !oso_staged_controller(s) ||
+        oso_staged_profile(s->controller)!=s->profile || s->mind->p_stIntelligence!=ai ||
+        s->mind->p_stDsgMem!=p->mem || p->mem->p_cDsgMemBuffer!=p->vars ||
+        p->mem->p_cDsgMemBufferInit==p->vars ||
+        (uintptr_t)ai->ulNoComportInit!=(uintptr_t)s->table ||
+        ai->p_stCurrentComport!=s->table+s->phase-1 ||
+        ai->p_stPrevComport!=s->table+(s->phase==5 ? 2 : s->phase==4 ? 4 : 3) ||
+        ai->p_stActionTable!=p->actions || p->actions->p_stEntry!=p->entries ||
+        (*ai->p_p_stScriptAI)->ucActionTableNbEntry!=3 || !oso_fr_idle(ai) ||
+        !oso_staged_script(s) || oso_staged_tree(s->table,1,1)!=p->init ||
+        !oso_staged_fields(s,&link) || !(st=oso_std(s->controller)) ||
+        !(st->ulCustomBits&GAM_C_CustBitAIUser1)) goto reject;
+    for (other=s->world->hFirstElementDyn;other;other=other->hNextBrotherDyn)
+        if (!oso_prison_separate(s,other)) goto reject;
+    if (!oso_prison_separate(s,s->primary)) goto reject;
+    for (int i=1;i<=4;i++) if (!oso_prison_separate(s,oso_player_actor(i))) goto reject;
+    /* #64 I5 can still hold Me, or NULL after a failed allocation.
+     * Restore the validated cold value even if F66 cleared the link. */
+    memcpy(&seed,p->mem->p_cDsgMemBufferInit+76,sizeof seed);
+    if (s->phase==5) {
+        if ((link && link!=seed) || s->child) goto reject;
+    } else {
+        owned=oso_staged_owned(s,link);
+        if (owned<0) goto reject;
+    }
+    if (owned) fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(link));
+    if (link!=seed) memcpy(p->vars+76,&seed,sizeof seed);
+    fn_vStandardGameSetCustomBits(st,st->ulCustomBits&~GAM_C_CustBitAIUser1);
+    fn_vReinitComport(ai); /* I1 -> I3; only the real If2 may choose another entrant */
+reject:
+    oso_staged_reset();
+}
+#endif
+
 /* Called after polling, including reconnect frames when actor AI is skipped.
  * Never reelect in I5/I4/I2. A new run needs a fresh native I3 entry. */
 static void oso_staged_tick(void)
 {
     OsoStaged *s=&oso_staged;
+#ifdef RAYMAN2_REGRESS
+    if (oso_prison_pending(s)) { oso_prison_poll(s); return; }
+#endif
     if (s->phase && (oso_reconnecting() || oso_life_wiped() || s->consumed ||
         s->submap!=g_stEngineStructure.lSubMapNumber ||
         gp_stDynamicWorld!=s->world || s->primary!=g_stEngineStructure.g_hMainActor ||
-        g_stEngineStructure.g_hNextMainActor || !oso_staged_live(s))) oso_staged_reset();
+        g_stEngineStructure.g_hNextMainActor)) oso_staged_reset();
+#ifdef RAYMAN2_REGRESS
+    /* A prospective departure cannot be confirmed until actor sync. */
+    else if (oso_whale_wait.closing) {
+        if (oso_whale_wait.deadline!=g_stEngineStructure.stEngineTimer.ulTrameNumber)
+            oso_staged_reset();
+    }
+#endif
+    else if (s->phase && !oso_staged_live(s)) {
+#ifdef RAYMAN2_REGRESS
+        if (s->phase==5 && oso_whale_wait.ai && oso_whale_wait_cancel(s)) return;
+#endif
+        oso_staged_reset();
+    }
 }
 
 /* Observe the actual native setter, including its recipient. A skipped
@@ -471,12 +642,21 @@ int oso_staged_step(void *actor,AI_tdstNodeInterpret *node)
     switch (s->phase) {
     case 3:
         if (node==r->copy+6 && !(s->connection=oso_staged_connection(s->seat))) goto fail;
+#ifdef RAYMAN2_REGRESS
+        if (node==r->copy+6) oso_whale_wait_begin(s);
+        if (node==r->copy+6) oso_prison_entry(s);
+        if (node==r->copy+34 && oso_whale_wait.ai) oso_whale_wait_confirm(s);
+#endif
         if (node==r->copy+34 && s->connection &&
             (oso_std(actor)->ulCustomBits&(1ul<<27))) r->next=5;
         if (node==r->copy+37) goto fail;
         break;
     case 5:
         if (node==r->copy+8) goto fail; /* Unless DSG0: direct exit */
+#ifdef RAYMAN2_REGRESS
+        /* Even an unsuccessful F66 attempt is outside the rollback. */
+        if (node==r->copy+22) oso_whale_wait.ai=NULL;
+#endif
         if (node==r->copy+22) r->generated=1;
         if (node==r->copy+29 && (!r->generated || link!=r->spawn)) goto fail;
         if (node==r->copy+33) {
@@ -606,6 +786,16 @@ int oso_staged_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
         tree!=oso_staged_tree(c,s->phase,g_ucNRule)) goto reject;
     from=s->phase==3 ? 1 : s->phase==5 ? 3 : s->phase==4 ? 5 : 4;
     if (ai->p_stPrevComport!=c+from-1) goto reject;
+#ifdef RAYMAN2_REGRESS
+    /* Actor/roster sync runs after polling. A departure can first become
+     * visible here. I5 has one immediate rule, so stop this turn on reset. */
+    if (s->phase==5 && oso_whale_wait.ai && !oso_staged_live(s) &&
+        oso_whale_wait_cancel(s)) return -1;
+    if (oso_whale_wait.closing) goto reject;
+    /* A rejected I2 r1 finishes only one rule. If the driver disappeared
+     * between poll and r1, drain r2..34 without losing the pre-prefix pin. */
+    if (s->phase==2 && g_ucNRule>1 && oso_prison_pending(s)) return -1;
+#endif
     if (s->phase==2 && g_ucNRule>1) {
         /* Other selectors and the unconditional World59 tail stay native,
          * including after ChangeMap leaves ModePlaying in this traversal. */
@@ -615,9 +805,29 @@ int oso_staged_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
         return 0;
     }
     if (s->consumed || s->prefix || !oso_staged_controller(s) ||
-        !oso_staged_fields(s,&link) || !oso_staged_script(s) ||
-        (s->phase==3 ? !oso_staged_choose(s) :
-         (!oso_staged_live(s) || !s->connection || s->connection!=oso_staged_connection(s->seat)))) goto reject;
+        !oso_staged_fields(s,&link) || !oso_staged_script(s)) goto reject;
+#ifdef RAYMAN2_REGRESS
+    if (oso_prison_pending(s) && s->prison.lost) return -1;
+#endif
+    if (s->phase==3) {
+        if (!oso_staged_choose(s)) goto reject;
+    } else {
+        unsigned long connection=0;
+        if (oso_staged_live(s) && s->connection) {
+            connection=oso_staged_connection(s->seat);
+#ifdef RAYMAN2_REGRESS
+            if (!connection && s->phase==5 && oso_whale_wait.ai && !link &&
+                oso_whale_wait_closing(s)) return -1;
+#endif
+        }
+        if (!connection || s->connection!=connection) {
+#ifdef RAYMAN2_REGRESS
+            /* Keep the entry witness until the next poll outside traversal. */
+            if (oso_prison_pending(s)) return -1;
+#endif
+            goto reject;
+        }
+    }
     return oso_staged_eval(s,tree,value);
 reject:
     oso_staged_reset();

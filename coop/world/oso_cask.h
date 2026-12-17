@@ -144,8 +144,12 @@ static void oso_cask_abandon(OsoCask *b)
     if (oso_cask_same(b)) {
         MS_tdxHandleToStandardGame s=oso_std(b->item);
         int i=oso_barrel_rule(b->mind->p_stIntelligence);
-        /* I29 can clear bit 8 one tick before R6 observes the take. */
-        if ((i==4 || i==3 || (i==6 && oso_barrel_rule(b->mind->p_stReflex)==6)) &&
+        int r=oso_barrel_rule(b->mind->p_stReflex);
+        /* I29 can clear bit 8 before R6 (ground) or R1 (catch) observes
+         * the take. Losing a guest here would strand I4/R2 without a pin.
+         * An ordinary I2 projectile still has bit 8 or no new request. */
+        int catch_lost=b->phase==CASK_REQUEST && b->seat>1 && b->id!=CASK_MORB && i==2 && r==1;
+        if ((i==4 || i==3 || (i==6 && r==6) || catch_lost) &&
             !(s->ulCustomBits&GAM_C_CustBitCollectable)) {
             oso_carry_status(&oso_carried,b->id,b->seat);
             if ((s->ucMiscFlags&7u)==6 && b->item->hFatherDyn==gp_stDynamicWorld)

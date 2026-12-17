@@ -1,10 +1,10 @@
-/* Optional Learn_10 host diagnostic. Include in GameEng.c after the director.
- * Bind for just one dynamic hierarchy pass. Never force a matrix refresh,
- * run an AI operand, ask for a collision, or retain an actor across steps. */
+/* Learn_10 #82 host stride recovery and optional diagnostic. Bind for just
+ * one hierarchy pass. Never run an AI operand or issue a collision query. */
 #ifndef OSO_GUIDE_WATCH_H
 #define OSO_GUIDE_WATCH_H
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include "AI/DsgMem.h"
 #include "AI/StrIntel.h"
@@ -22,14 +22,23 @@ typedef struct {
     unsigned count;
 } OsoGwActor;
 
-static struct {
+enum {
+    STRIDE_NONE, STRIDE_WP, STRIDE_GROUND, STRIDE_TIME, STRIDE_DISPATCH,
+    STRIDE_WALK, STRIDE_ATTEMPT, STRIDE_CONTACT, STRIDE_RESOLVE,
+    STRIDE_RETURN, STRIDE_HANDOFF, STRIDE_BLOCKED
+};
+
+typedef struct {
     OsoGwActor controller,walker;
     AI_tdstNodeInterpret *handoff,*wp,*timer,*retry;
     tdxHandleToState walk,fall,back;
     WP_tdhWayPoint points[3];
     unsigned long frame;
     HIE_tdstSuperObject *world;
-} oso_gw;
+    int logging,shortened;
+    unsigned leg;
+} OsoGwPass;
+static OsoGwPass oso_gw;
 static FILE *oso_gw_output;
 
 static unsigned oso_gw_state(const OsoGwActor *a)
@@ -213,6 +222,137 @@ static OsoGwActor *oso_gw_match(void *actor)
     return a;
 }
 
+/* #80 I6 mirrors the walker to the disabled hero. A wall report or a
+ * stationary hero alone is not a rejected stride. In particular the
+ * successful walks contain runs of up to 17 unchanged dispatches. */
+static struct {
+    uintptr_t hero,walker,controller,dynamics;
+    unsigned long frame,owner,clock;
+    uint64_t lease;
+    unsigned blocked;
+    MTH3D_tdstVector pos;
+} oso_stride;
+
+static int oso_stride_near(void)
+{
+#ifdef OSO_DIRECTOR_H
+    HIE_tdstSuperObject *ray=g_stEngineStructure.g_hMainActor;
+    const MTH3D_tdstVector *p;
+    if (!oso_visit_started || oso_cut ||
+        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Learn_10") ||
+        !ray || ray!=oso_player_actor(1) || !ray->hGlobalMatrix) return 0;
+    p=POS_fn_vGetTranslationVectorReadOnly(ray->hGlobalMatrix);
+    /* Only the bank seam observed in all six failed walks. */
+    return p->xX>-.24f && p->xX<-.16f && p->xY>301.68f && p->xY<301.75f &&
+           p->xZ>-8.11f && p->xZ<-8.02f;
+#else
+    return 0; /* standalone passive probe */
+#endif
+}
+
+static int oso_stride_same(const MTH3D_tdstVector *p)
+{
+    return p && p->xX==oso_stride.pos.xX && p->xY==oso_stride.pos.xY && p->xZ==oso_stride.pos.xZ;
+}
+
+static int oso_stride_ready(int recheck)
+{
+#ifdef OSO_DIRECTOR_H
+    HIE_tdstSuperObject *ray=g_stEngineStructure.g_hMainActor;
+    OsoGwActor *w=&oso_gw.walker;
+    WP_tdhWayPoint wp;
+    DNM_tdstDynamics *d;
+    DNM_tdstReport *r;
+    DNM_tdstMecBaseIdCard *card;
+    const MTH3D_tdstVector *p;
+    unsigned long owner=oso_owner_id(0);
+    uint64_t lease=oso_actor_generation(1);
+    memcpy(&wp,w->mem->p_cDsgMemBuffer+8,sizeof wp);
+    if (!owner || !lease || !(oso_campaign_live(1)&1u) || oso_cut ||
+        !(oso_std(ray)->ulCustomBits&GAM_C_CustBitNoAI) ||
+        oso_std(w->so)->ulCustomBits || oso_std(oso_gw.controller.so)->ulCustomBits ||
+        oso_gw_state(&oso_gw.controller)!=6 || oso_gw_state(w)!=4 ||
+        wp!=oso_gw.points[1] || w->mem->p_cDsgMemBuffer[84] ||
+        oso_gw_int(w,16)!=1 || oso_gw_int(w,80)!=1 ||
+        !w->obj->h_3dData || fn_h3dDataGetCurrentState(w->obj->h_3dData)!=oso_gw.walk ||
+        !w->obj->h_Dynam || !(d=w->obj->h_Dynam->p_stDynamics) ||
+        !(card=DNM_M_pDynamicsGetCurrentIdCard(d)) || card!=oso_gw.walk->h_LinkedMechanicsIdCard ||
+        card->m_eIdentity!=DNM_eBase || card->ulFlags!=0x2825 ||
+        !(r=DNM_M_p_stDynamicsGetReport(d)) || DNM_M_ulReportGetSurfaceState(r)!=5) return 0;
+    p=POS_fn_vGetTranslationVectorReadOnly(w->so->hGlobalMatrix);
+    if (recheck)
+        return oso_stride.hero==(uintptr_t)ray && oso_stride.walker==(uintptr_t)w->so &&
+               oso_stride.controller==(uintptr_t)oso_gw.controller.so && oso_stride.dynamics==(uintptr_t)d &&
+               oso_stride.owner==owner && oso_stride.lease==lease && oso_stride_same(p) &&
+               oso_stride_same(POS_fn_vGetTranslationVectorReadOnly(ray->hGlobalMatrix));
+    if (oso_stride.hero!=(uintptr_t)ray || oso_stride.walker!=(uintptr_t)w->so ||
+        oso_stride.controller!=(uintptr_t)oso_gw.controller.so || oso_stride.dynamics!=(uintptr_t)d ||
+        oso_stride.owner!=owner || oso_stride.lease!=lease || !oso_stride_same(p) ||
+        oso_stride.frame+1!=oso_gw.frame || GAM_g_ulAccumulatedTime<=oso_stride.clock ||
+        (unsigned long)oso_gw_int(w,24)!=oso_stride.clock) oso_stride.blocked=0;
+    oso_stride.pos=*p;
+    if (!oso_stride_same(POS_fn_vGetTranslationVectorReadOnly(ray->hGlobalMatrix))) return 0;
+    oso_stride.hero=(uintptr_t)ray;
+    oso_stride.walker=(uintptr_t)w->so;
+    oso_stride.controller=(uintptr_t)oso_gw.controller.so;
+    oso_stride.dynamics=(uintptr_t)d;
+    oso_stride.owner=owner;
+    oso_stride.lease=lease;
+    oso_stride.frame=oso_gw.frame;
+    oso_stride.clock=GAM_g_ulAccumulatedTime;
+    return 1;
+#else
+    (void)recheck;
+    return 0;
+#endif
+}
+
+static int oso_stride_recheck(void)
+{
+    /* A failed second lookup must not disturb the diagnostic's actors. */
+    OsoGwPass saved=oso_gw;
+    int ok=oso_gw_bind() && oso_stride_ready(1);
+    oso_gw=saved;
+    return ok;
+}
+
+static void oso_stride_stage(OsoGwActor *w,const char *event)
+{
+    DNM_tdstDynamics *d=w->obj->h_Dynam ? w->obj->h_Dynam->p_stDynamics : NULL;
+    DNM_tdstReport *r=d ? DNM_M_p_stDynamicsGetReport(d) : NULL;
+    MTH3D_tdstVector *v;
+    if (!r || (uintptr_t)d!=oso_stride.dynamics || oso_gw_state(w)!=4 || !w->so->hGlobalMatrix ||
+        DNM_M_ulReportGetSurfaceState(r)!=5 ||
+        !oso_stride_same(POS_fn_vGetTranslationVectorReadOnly(w->so->hGlobalMatrix))) {
+        oso_gw.leg=0;
+        return;
+    }
+    if (!strcmp(event,"dispatch")) {
+        v=DNM_M_p_stDynamicsGetSpeedAnim(d);
+        if (oso_gw.leg!=STRIDE_DISPATCH || (unsigned long)oso_gw_int(w,24)!=oso_stride.clock ||
+            DNM_M_pDynamicsGetCurrentIdCard(d)!=oso_gw.walk->h_LinkedMechanicsIdCard ||
+            !w->obj->h_3dData || fn_h3dDataGetCurrentState(w->obj->h_3dData)!=oso_gw.walk ||
+            DNM_M_pstGetBaseBlock(d)->ulFlags!=0xa25 || v->xX!=0 || v->xZ!=0 ||
+            !(v->xY< -2.f && v->xY>= -2.47f)) {
+            oso_gw.leg=0;
+            return;
+        }
+        oso_gw.leg=STRIDE_WALK;
+        /* One shorter animation stride, before normal transformation and
+         * collision. Saturate even if the native solver rejects it too. */
+        if (oso_stride.blocked==32) {
+            if (!oso_stride_recheck()) {
+                oso_gw.leg=0;
+                return;
+            }
+            v->xY*=.5f;
+            oso_gw.shortened=1;
+        }
+    } else if (!strcmp(event,"returned")) {
+        oso_gw.leg=oso_gw.leg==STRIDE_RETURN ? STRIDE_HANDOFF : 0;
+    }
+}
+
 static void oso_gw_vec(const char *name,const MTH3D_tdstVector *v)
 {
     if (v) fprintf(oso_gw_output," %s=%.9g,%.9g,%.9g",name,v->xX,v->xY,v->xZ);
@@ -244,9 +384,13 @@ void oso_guide_watch_stage(void *actor,const char *event)
     WP_tdhWayPoint wp;
     unsigned i;
     if (!a) return;
+    if (oso_gw.leg && a==&oso_gw.walker) oso_stride_stage(a,event);
+    if (!oso_gw.logging) return;
     st=a->obj->h_StandardGame;
     anim=a->obj->h_3dData;
     oso_gw_row(a,event);
+    if (oso_gw.shortened && a==&oso_gw.walker && !strcmp(event,"dispatch"))
+        fprintf(oso_gw_output," short_stride=1");
     fprintf(oso_gw_output," misc=%u bits=%lu last=%lu",(unsigned)st->ucMiscFlags,
             st->ulCustomBits,st->ulLastTrame);
     if (anim) fprintf(oso_gw_output," brain=%d,%u,%u",(int)anim->cBrainCounter,
@@ -294,7 +438,7 @@ void oso_guide_watch_ai(void *actor,void *cursor,int id,int result)
     if (!a || a->ai!=g_p_stIntelligence || g_ucIsInMacro || ucIsInSchedule) return;
     state=oso_gw_state(a);
     if (id==-1) {
-        if (!state || !cursor) return;
+        if (!oso_gw.logging || !state || !cursor) return;
         oso_gw_row(a,"rule");
         fprintf(oso_gw_output," rule=%u resumed=%d\n",rule,result);
         return;
@@ -313,6 +457,14 @@ void oso_guide_watch_ai(void *actor,void *cursor,int id,int result)
         if (cursor==oso_gw.retry+9 && id==eCond_CollisionWP) event="wp";
     }
     if (!event) return;
+    if (oso_gw.leg) {
+        if ((oso_gw.leg==STRIDE_WP && !strcmp(event,"wp") && !result) ||
+            (oso_gw.leg==STRIDE_GROUND && !strcmp(event,"ground") && result==1) ||
+            (oso_gw.leg==STRIDE_TIME && !strcmp(event,"time")) ||
+            (oso_gw.leg==STRIDE_HANDOFF && !strcmp(event,"handoff") && !result)) oso_gw.leg++;
+        else oso_gw.leg=0;
+    }
+    if (!oso_gw.logging) return;
     oso_gw_row(a,event);
     fprintf(oso_gw_output," rule=%u result=%d d8=%u",rule,result,(unsigned)oso_gw_int(&oso_gw.walker,24));
     oso_gw_report(&oso_gw.walker);
@@ -328,6 +480,19 @@ void oso_guide_watch_path(void *actor,void *dynamics,const char *event,long dept
     DNM_tdstDynamics *d=dynamics;
     const DNM_tdstMecObstacle *g=ground,*w=wall;
     if (a!=&oso_gw.walker || !d || !a->obj->h_Dynam || d!=a->obj->h_Dynam->p_stDynamics) return;
+    if (oso_gw.leg) {
+        const MTH3D_tdstVector *step=move;
+        if (oso_gw.leg==STRIDE_WALK && !strcmp(event,"walk")) oso_gw.leg=STRIDE_ATTEMPT;
+        else if (oso_gw.leg==STRIDE_ATTEMPT && !strcmp(event,"attempt") && depth==1 &&
+                 oso_stride_same(safe) && step && step->xX<-.01f && step->xY<-.01f)
+            oso_gw.leg=STRIDE_CONTACT;
+        else if (oso_gw.leg==STRIDE_CONTACT && !strcmp(event,"contacts") && depth==1 && g && w)
+            oso_gw.leg=STRIDE_RESOLVE;
+        else if (!strcmp(event,"resolved"))
+            oso_gw.leg=oso_gw.leg==STRIDE_RESOLVE && oso_stride_same(POS_fn_vGetTranslationVectorReadOnly(
+                         DNM_M_p_stDynamicsGetCurrentMatrix(d))) ? STRIDE_RETURN : 0;
+    }
+    if (!oso_gw.logging) return;
     oso_gw_row(a,event);
     fprintf(oso_gw_output," depth=%ld detail=%ld",depth,detail);
     oso_gw_vec("work",POS_fn_vGetTranslationVectorReadOnly(DNM_M_p_stDynamicsGetCurrentMatrix(d)));
@@ -349,9 +514,12 @@ void oso_guide_watch_path(void *actor,void *dynamics,const char *event,long dept
 static void oso_guide_watch_begin(void)
 {
     const char *path=getenv("OSO_GUIDE_WATCH");
-    if (!path || !*path || !oso_gw_bind()) return;
-    if (!oso_gw_output && !(oso_gw_output=fopen(path,"a"))) return;
+    int near_bank=oso_stride_near();
+    if ((!near_bank && (!path || !*path)) || !oso_gw_bind()) return;
     oso_gw.frame=GAM_g_ulEngineTrameNumber;
+    if (near_bank && oso_stride_ready(0)) oso_gw.leg=STRIDE_WP;
+    oso_gw.logging=path && *path && (oso_gw_output || (oso_gw_output=fopen(path,"a")));
+    if (!oso_gw.leg && !oso_gw.logging) return;
     oso_gw.world=gp_stDynamicWorld;
     oso_guide_watch_stage(oso_gw.controller.so,"begin");
     oso_guide_watch_stage(oso_gw.walker.so,"begin");
@@ -359,7 +527,9 @@ static void oso_guide_watch_begin(void)
 
 static void oso_guide_watch_end(void)
 {
-    if (oso_gw.world) {
+    if (oso_gw.leg!=STRIDE_BLOCKED) memset(&oso_stride,0,sizeof oso_stride);
+    else if (oso_stride.blocked<33) oso_stride.blocked++;
+    if (oso_gw.logging) {
         fprintf(oso_gw_output,"GW %lu 0 end\n",oso_gw.frame);
         fflush(oso_gw_output);
     }

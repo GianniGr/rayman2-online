@@ -159,8 +159,25 @@ static inline unsigned oso_remote_resume_lag(const OsoRemoteTrail *trail,unsigne
     return lag;
 }
 
+/* Three short, consecutive drops with an accelerating approach. The
+ * newest drop can be shorter at contact. A flat still cuts the trail. */
+static inline int oso_remote_falling(const OsoRemoteTrail *trail)
+{
+    const OsoRemotePoint *p=trail->point;
+    if (trail->count<4) return 0;
+    float drop[3];
+    for (unsigned i=0;i<3;i++) {
+        drop[i]=p[i+1].xyz[2]-p[i].xyz[2];
+        if (p[i].tick-p[i+1].tick!=1 || drop[i]<.1f || drop[i]>OSO_REMOTE_HEIGHT_LIMIT ||
+            oso_remote_distance2(p[i].xyz,p[i+1].xyz)>.25f) return 0;
+    }
+    return drop[1]>drop[2]+.001f;
+}
+
 /* Use the one-tick buffer during irregular delivery. Three consecutive
  * regular host updates allow a half-tick target, approached gradually.
+ * On a confirmed fall use that same target on single updates rather
+ * than rebuilding delay just before a possible landing snap.
  * Cover bursts at up to 1.5x. During silence drain and hold. */
 static inline void oso_remote_present(OsoRemoteClock *clock, const OsoRemoteTrail *trail,
                                       uint32_t tick, uint32_t now, int continuous,
@@ -179,7 +196,8 @@ static inline void oso_remote_present(OsoRemoteClock *clock, const OsoRemoteTrai
     if (!lag || lag>8000u) return;
     advance=elapsed>2000u ? 2000u : elapsed;
     if (lag>3000u) advance+=advance/2u;
-    else if (tick!=old.tick && trail->steady>=3) {
+    else if (tick!=old.tick && (trail->steady>=3 ||
+             (tick-old.tick==1 && oso_remote_falling(trail)))) {
         /* Reserve enough of this segment for the remaining renders
          * before the next 60 Hz update. A fixed half-tick target at
          * 240 Hz rushes the first step and shortens the fourth. */

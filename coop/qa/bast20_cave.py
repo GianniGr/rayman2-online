@@ -57,8 +57,8 @@ R21 = "bast20-cave-66n1xaeb"
 SAVE76 = ("b6b9b137f0744ccc5bc41b0ff1f575b9bb97915144bb61b04152ff12718945e3",
           "92a124b8769ec5b2aa2135cc63af13865ff831a31890d1b5c2013636123337bd",
           "caa71fe02dd172b4316aaf9ee600919b5e5ee1d70d480724795cc003ce4db453")
-REVISION = 15
-REVISIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, REVISION)
+REVISION = 16
+REVISIONS = tuple(range(1, REVISION+1))
 # R19 entered range at 761 and first steered off #110 at 867. A CP2
 # starts inside range; use the beginning of the uninterrupted release.
 RANGE_HOLD = 106
@@ -245,6 +245,8 @@ class Pilot(wall.Pilot):
         self.well_run = revision >= 13 and origin == 76
         self.clearance = revision >= 14 and origin == 76
         self.recover81 = revision >= 15 and origin == 76
+        self.recover27 = revision >= 16 and origin == 76
+        self.recoil27 = self.walk27 = self.first_retired27 = None
         self.seen_retired81 = self.recoil81 = self.walk81 = None
         self.live27 = self.down27 = self.retired27 = None
         self.glide58 = None
@@ -336,11 +338,13 @@ class Pilot(wall.Pilot):
                       "Changed #27 identity")
                 flags, hp = int(a[3]) & 0x17, int(a[4])
                 if flags == 6 and 0 < hp <= 3:
+                    self.first_retired27 = None
                     self.live27, self.down27, self.retired27 = t, None, None
                 elif flags == 6 and self.live27 and hp == 0:
                     self.down27 = self.down27 or t
                     self.retired27 = None
                 elif flags == 3 and self.down27 and hp == 0:
+                    self.first_retired27 = self.first_retired27 or t
                     self.retired27 = t
         if self.origin == 110 and "rim" not in self.approach.reached:
             self.visible[t] = bast.actors(world)
@@ -705,7 +709,11 @@ class Pilot(wall.Pilot):
             if name not in self.firing and (d > .68 or not grounded):
                 return direction | (FIRE if name in ("guard", "guard81", "gunner") and age % 30 < 7 else 0)
             elapsed = t-self.firing.setdefault(name, t)
-            if self.clearance and name == "gunner" and self.down27:
+            if self.recover27 and name == "gunner" and (self.down27 or self.walk27):
+                mask = self.leave_gunner(frame, pos, clip, grounded)
+                if mask is not None:
+                    return mask
+            elif self.clearance and name == "gunner" and self.down27:
                 if self.retired27 != t or not grounded or frame.held != IDLE:
                     return 0
             elif self.clearance and name == "gunner" and elapsed >= 125:
@@ -738,6 +746,32 @@ class Pilot(wall.Pilot):
         self.advance(t)
         return self.navigate(frame, pos, pose)
 
+    def leave_gunner(self, frame, pos, clip, grounded):
+        """Recover from the last gallery hit with a short westward walk."""
+        t = frame.tick
+        ready = self.down27 and self.retired27 == t
+        x, y, z = pos
+        lane = 78 < x < 85 and -64 < y < -59 and abs(z-5.61) < .1
+        settled = frame.held == IDLE and math.dist(pos, self.previous) < .005
+        if not self.walk27:
+            if ready and grounded and frame.held == IDLE:
+                return None
+            # R15: the final shot and recoil overlap. I19 -> I2 at 10991
+            # leaves clip 135 stationary, even after #27 retires at 11031.
+            if clip == 128:
+                self.recoil27 = t
+            if not (self.recoil27 and clip == 135 and settled and lane
+                    and t == self.recoil27+self.still+1):
+                self.still = 0
+                return 0
+            self.still += 1
+            if not ready or self.still < 8:
+                return 0
+            self.walk27 = dict(rest=self.recoil27+1, request=t, x=x)
+            return RIGHT
+        return self.recovery_step(frame, clip, grounded, ready, lane, settled, self.walk27,
+                                  RIGHT, "gunner", "x", x, self.previous[0])
+
     def leave_guard(self, frame, pos, clip, elapsed, grounded):
         """Recover from the last hit without counting clip 135 as a landing."""
         t = frame.tick
@@ -762,29 +796,33 @@ class Pilot(wall.Pilot):
             self.walk81 = dict(rest=self.recoil81+1, request=t, y=y)
             return UP
 
-        walk = self.walk81
+        return self.recovery_step(frame, clip, grounded, ready, lane, settled, self.walk81,
+                                  UP, "guard81", "y", y, self.previous[1])
+
+    def recovery_step(self, frame, clip, grounded, ready, lane, settled, walk, direction, name, axis, at, previous):
+        # Both routes decrease a world coordinate. Require a real directional
+        # echo, normal running clip and neutral coast, never a timer alone.
+        t = frame.tick
         age = t-walk["request"]
-        if not ready or not lane or age > 45 or frame.held not in (IDLE, (UP, 0, 0, 0)):
-            return self.halt("lost_guard81_recovery")
+        if not ready or not lane or age > 45 or frame.held not in (IDLE, (direction, 0, 0, 0)):
+            return self.halt("lost_"+name+"_recovery")
         if "brake" in walk:
             if frame.held == IDLE:
                 walk.setdefault("release", t)
             elif "release" in walk or t-walk["brake"] >= 12:
-                return self.halt("held_guard81_recovery")
+                return self.halt("held_"+name+"_recovery")
             return None if settled and grounded and t > walk["release"] else 0
         if frame.held == IDLE:
             if "echo" in walk or age >= 12 or clip != 135 or not settled:
-                return self.halt("unapplied_guard81_recovery")
-            return UP
+                return self.halt("unapplied_"+name+"_recovery")
+            return direction
         walk.setdefault("echo", t)
-        # A short south walk on 0x502ac, then coast to an ordinary idle
-        # before starting line79. No FIRE or JUMP in this transition.
-        if clip not in (135, 12, 159, 2) or t-walk["echo"] > 24 or y > walk["y"]+.05:
-            return self.halt("blocked_guard81_recovery")
-        if clip == 2 and y < walk["y"]-.4 and self.previous[1]-y > .04:
+        if clip not in (135, 12, 159, 2) or t-walk["echo"] > 24 or at > walk[axis]+.05:
+            return self.halt("blocked_"+name+"_recovery")
+        if clip == 2 and at < walk[axis]-.4 and previous-at > .04:
             walk["brake"] = t
             return 0
-        return UP
+        return direction
 
     def cross_ceiling(self, frame, pos, pose, age, grounded, d, dz):
         """One wall jump, a west traverse on 0x50614, then a separate drop."""
@@ -945,9 +983,9 @@ def first_frame(row, record):
           and row["flags"]+row["cells"] == bast.inventory(record[2]), "Wrong CP2 roster, credits or World")
 
 
-def state_lines(state, *, captured=False):
+def state_lines(state, *, captured=False, level=MAP):
     # oso_saved_log emits the same layout/CRC and item IDs for both operations.
-    lines = [line.replace("Learn_31", MAP) for line in lake.applied_lines(state)]
+    lines = [line.replace("Learn_31", level) for line in lake.applied_lines(state)]
     if captured:
         lines = [line.replace("RESTORE ", "CAPTURE ").replace("APPLIED ", "SAVED ").replace("ITEM ", "SAVED_ITEM ")
                  for line in lines]
@@ -976,6 +1014,20 @@ def restored(folder, before, boundary):
     for path in (folder, folder/"final"):
         if boundary and path != folder:
             expected.append("ENTRY Bast_22 PLAYER")
+            # The first overlap can commit a new primary after #51 releases
+            # Ray. Only accept the exact sealed pair of the destination visit.
+            game, entry, _, candidate = hub.saved(folder)
+            if candidate:
+                stamp, dest_row, dest_state, _ = candidate
+                check(game.level == "Bast_22" and stamp > boundary
+                      and host.recovery_report(folder/"campaign.json", game)["selected"] == "primary"
+                      and cp.validate(dest_row, dest_state, game.level, stamp)
+                      and (path/"checkpoint.txt").read_bytes() == dest_row
+                      and (path/"checkpoint-state.bin").read_bytes() == dest_state
+                      and (path/"checkpoint-state.entry").read_bytes() == entry,
+                      "Unbound Bast_22 primary")
+                expected.append("CAPTURE "+dest_row.decode("ascii").strip()+" OVERLAP")
+                applied.extend(state_lines(dest_state, captured=True, level=game.level))
         else:
             check(current == ((path/"checkpoint.txt").read_bytes(), (path/"checkpoint-state.bin").read_bytes())
                   and (path/"checkpoint-state.entry").read_bytes() == incoming,
@@ -1178,7 +1230,17 @@ def committed(folder, before, tick, rows):
     game, entry, carried, candidate = hub.saved(folder)
     check(game.level.lower() == TARGET and game.previous == MAP and game.campaign_id == prior.campaign_id
           and game.revision == prior.revision+1 == 8 and game.visited == prior.visited+(game.level,)
-          and ledger == carried and not candidate, "Not the next committed Bast_22 visit")
+          and ledger == carried, "Not the next committed Bast_22 visit")
+    if candidate:
+        stamp, row, state, _ = candidate
+        positions = tuple(map(float, row.split()[3:]))
+        check(stamp > tick and stamp in rows and rows[stamp]["level"] == TARGET
+              and len(positions) == 12 and positions == positions[:3]*4
+              and math.dist(positions[:3], rows[stamp]["xyz"][0]) < .001
+              and tuple(rows[stamp]["held"]) == IDLE
+              and cp.retains_progress(game.level, state, entry)
+              and bast.inventory(state) == rows[stamp]["flags"]+rows[stamp]["cells"],
+              "Unbound Bast_22 checkpoint overlap")
     check((folder/"transition.txt").read_text().lower().split() == [str(tick), TARGET]
           and (folder/"exit-proof.txt").read_text().lower().split() == [str(tick), LEVEL, TARGET, "0"]
           and list(map(int, (folder/"transition-entry.txt").read_text().split())) == [tick, *game.entry]
@@ -1283,23 +1345,26 @@ def approach_proof(pilot, frames, axes, grounded, clock, events, result):
     result.update(trapdoor=proof["trapdoor"], driven=proof["driven"])
 
 
-def recovery_proof(pilot, frames, axes, grounded, edges, clock):
-    walk = pilot.walk81
+def recovery_proof(pilot, frames, axes, grounded, edges, clock, *, gallery=False):
+    walk = pilot.walk27 if gallery else pilot.walk81
+    axis, direction, name, uid = (0, RIGHT, "gunner", 27) if gallery else (1, UP, "guard81", 81)
     rest, request, echo, brake, release = (walk[k] for k in ("rest", "request", "echo", "brake", "release"))
-    end = pilot.reached["guard81"]
-    check(pilot.guard_down < rest <= request-7 and pilot.retired81 <= request < echo <= brake < release <= end
+    end = pilot.reached[name]
+    down = pilot.down27 if gallery else pilot.guard_down
+    retired = pilot.first_retired27 if gallery else pilot.retired81
+    check(down < rest <= request-7 and retired <= request < echo <= brake < release <= end
           and all(t in grounded for t in range(rest, end+1))
           and all(frames[t].held == IDLE for t in range(rest, echo))
-          and all(frames[t].held == (UP, 0, 0, 0) for t in range(echo, release))
+          and all(frames[t].held == (direction, 0, 0, 0) for t in range(echo, release))
           and all(frames[t].held == IDLE for t in range(release, end+1))
-          and brake in axes and frames[request].xyz[0][1]-frames[brake].xyz[0][1] > .4
-          and sum(t in axes and frames[t-1].xyz[0][1]-frames[t].xyz[0][1] > .02
+          and brake in axes and frames[request].xyz[0][axis]-frames[brake].xyz[0][axis] > .4
+          and sum(t in axes and frames[t-1].xyz[0][axis]-frames[t].xyz[0][axis] > .02
                   for t in range(echo, brake+1)) >= 3,
-          "Missing supported #81 recovery walk")
+          f"Missing supported #{uid} recovery walk")
     ray = [(t, k[4:]) for t, k in edges if k[:4] == (1, 0, 0, 0) and clock[rest] <= t <= clock[end]]
     check([edge for _, edge in ray] == [(19, 2), (2, 37), (37, 2)] and ray[0][0] == clock[rest]
           and clock[echo] <= ray[1][0] <= clock[brake] and clock[release] <= ray[2][0],
-          "Missing native #81 recovery")
+          f"Missing native #{uid} recovery")
     return walk
 
 
@@ -1460,7 +1525,11 @@ def gallery_proof(pilot, frames, axes, grounded, visit, clock, hit):
                   for t in range(fire, aim))
           and hit < clock[aim] and any(hit <= t < clock[run] and key[1:] == (21, 14, 20, 0, 4, 3)
                                       for _, t, key in visit["rows"]), "Unbound #43 shot or #21 opening")
-    return dict(defeat=pilot.down27, retired=gunner, fire=fire, runup=run)
+    proof = dict(defeat=pilot.down27, retired=gunner, fire=fire, runup=run)
+    if pilot.walk27:
+        edges = [(t, k[1:]) for _, t, k in visit["rows"]]
+        proof["recovery"] = recovery_proof(pilot, frames, axes, grounded, edges, clock, gallery=True)
+    return proof
 
 
 def traversal(pilot, frames, rows, axes, grounded, path, visit, clock, result):
@@ -1668,6 +1737,12 @@ def analyze(folder, start, before, result=None):
                   and 0 < begin < finish <= clock[pilot.destination.release]
                   and all(tuple(r["sent"]) == IDLE for t, r in rows.items()
                           if t > boundary and clock[t] <= finish), "Missing native #51 release")
+            arrival_save = hub.saved(folder)[3]
+            if arrival_save:
+                stamp = arrival_save[0]
+                check(clock[stamp] > finish and all(tuple(rows[t]["sent"]) == IDLE
+                      for t in range(boundary+1, stamp+1)), "Unexpected Bast_22 opening save")
+                result["arrival_checkpoint"] = stamp
             exit30.destination_control(dest, pilot.destination.moves, axes,
                                        primary_pulse=pilot.destination.primary_pulse)
             result.update(complete=True, opening=dict(entry_begin=begin, entry_end=finish))

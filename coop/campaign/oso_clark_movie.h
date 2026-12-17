@@ -891,6 +891,42 @@ void *oso_clark_movie_target(void *actor,void *origin,void *target,void *next)
     return target;
 }
 
+/* Mine #38 shares OLD_THX's I3r1 F17 site. Only replace the distance
+ * when there is no live P1. Native C6, the fixed cast and M4 stay native. */
+static int oso_mine_board_waypoint(void *actor,void *origin,void *wp,void *next,float *out)
+{
+    OsoMineMovie *s=&oso_mine_movie;
+    AI_tdstMind *m;
+    AI_tdstNodeInterpret *n;
+    unsigned seat=0;
+    unsigned long gen[4];
+    if (actor!=s->board || origin!=s->ray || !oso_mine_movie_visit() || s->token ||
+        !(m=oso_ly_mind(actor,9,120,4147,1,3)) || !(n=oso_clark_nodes(m,1,1)) ||
+        next!=n+6 || n[0].eType!=0 || n[0].uParam.lValue!=3 ||
+        n[1].eType!=1 || n[1].uParam.lValue!=6 || n[2].eType!=2 || n[2].uParam.lValue!=24 ||
+        n[3].eType!=11 || n[3].uParam.lValue!=3 || n[4].eType!=3 || n[4].uParam.lValue!=17 ||
+        n[5].eType!=11 || n[5].uParam.lValue!=1 || n[6].eType!=11 || n[6].uParam.lValue!=6)
+        return 0;
+    s->seat=0;
+    if (oso_campaign_live(0)&1u) return 0;
+    *out=MTH_C_InfinitPlus;
+    if (!oso_mine_movie_playing() || oso_cut || oso_movie_actor || oso_scene_id() ||
+        oso_scene_destination || oso_cut_group || actor!=oso_mine_movie_find(38,20,28,1) ||
+        !oso_clark_wp(m,1,88,wp) || !oso_clark_radius(m,6,108,15.f) ||
+        !oso_mine_movie_cast_ready(m,0,0)) return 1;
+    float d=oso_clark_nearest_wp(wp,&seat);
+    if (seat>=2 && seat<=4 && d<15.f && oso_mine_movie_bindings(gen)) {
+        s->seat=seat;
+        s->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
+        s->owner=oso_owner_id(seat-1);
+        s->lease=oso_actor_generation(seat);
+        s->connection=gen[seat-1];
+        s->contact=oso_player_actor(seat);
+        *out=d;
+    }
+    return 1;
+}
+
 int oso_clark_movie_waypoint(void *actor,void *origin,void *wp,void *next,float *out)
 {
     MS_tdxHandleToStandardGame st;
@@ -902,6 +938,8 @@ int oso_clark_movie_waypoint(void *actor,void *origin,void *wp,void *next,float 
     int gate,route;
     if (!actor || !wp || !out || !next || !origin || origin!=g_stEngineStructure.g_hMainActor ||
         !(st=oso_std(actor)) || g_ucNRule!=1) return 0;
+    if (st->otObjectPersonalType==37)
+        return oso_mine_board_waypoint(actor,origin,wp,next,out);
     if (st->otObjectPersonalType==52) {
         HIE_tdstSuperObject *hero=oso_clark_escort(actor,next,wp);
         if (!hero) return 0;

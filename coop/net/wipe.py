@@ -57,6 +57,7 @@ class Safe(NamedTuple):
     digest: bytes
     word: int
     health: hp.HealthBlock
+    saved_level: bytes = b""  # exact OWE1 prefix from the selected generation
 
 
 def selected(checks, incoming, wipe):
@@ -91,7 +92,7 @@ def selected(checks, incoming, wipe):
              if (uid, index, width, kind, flags, memory, element) ==
                 (3, 42, 4, 21, 0x5084, 1, 31)]
     require(len(cells) == 1, "ambiguous W42[30]")
-    return Safe(state[:4], tick, digest, cells[0], hp.decode(state[-4-hp.SIZE:-4]))
+    return Safe(state[:4], tick, digest, cells[0], hp.decode(state[-4-hp.SIZE:-4]), state[4:20])
 
 
 def optional(path, limit):
@@ -101,13 +102,19 @@ def optional(path, limit):
         return None
 
 
-def verify(raw, run, epoch, level, tick, safe, presence):
+def verify(raw, run, epoch, level, tick, safe, presence, *, life=None, actors=None):
     """Validate OWE1 against independent supervisor inputs. Return scratch values only."""
     require(len(raw) == SIZE and seal(raw[:-4]) == raw, "evidence length/checksum")
     (tag, source, listener, name, key, boundary, kind, digest,
      active, zero, bits, n, steps) = HEADER.unpack_from(raw)
-    require((tag, source, listener, name, key, boundary, kind, digest) ==
-            (b"OWE1", run, epoch, level.encode("ascii").ljust(16, b"\0"),
+    # The native same-map link can change Plum_10 to plum_10. Match
+    # the route ignoring ASCII case, but bind the ticket, including its
+    # padding and original spelling, to the actual selected OSC8/OSP3.
+    expected = level.encode("ascii").ljust(16, b"\0")
+    saved = safe.saved_level or expected
+    require(saved.lower() == expected.lower() and
+            (tag, source, listener, name, key, boundary, kind, digest) ==
+            (b"OWE1", run, epoch, saved,
              safe.tick, tick, safe.kind, safe.digest), "wrong launch, generation or boundary")
     block = safe.health
     require(block.epoch == epoch and 0 < active <= 15 and not zero & ~active
@@ -121,8 +128,14 @@ def verify(raw, run, epoch, level, tick, safe, presence):
     rows = list(block.rows)
     require(re.fullmatch(rb"[0-9]{1,2}( [0-9]{1,10}){4}\n", presence), "bad presence")
     mask, *owners = map(int, presence.split())
-    require(mask == active and all(x <= 0xffffffff for x in owners)
+    require(mask and not mask & ~active and all(x <= 0xffffffff for x in owners)
             and len(set(owners) - {0}) == sum(bool(x) for x in owners), "changed roster")
+    if mask != active:
+        # A dropped socket can be held after the last death frame. Require
+        # that frame to independently identify every victim; the loop below
+        # still checks every owner (including held seats) against the save.
+        expected = tuple(owner if active & (1 << i) else 0 for i, owner in enumerate(owners))
+        require(life == (tick, active) and actors == (tick, expected), "changed roster")
     for i, row in enumerate(ROW.iter_unpack(raw[HEADER.size:-4])):
         if not active & (1 << i):
             require(not any(row), "inactive death row")
@@ -250,7 +263,8 @@ class Supervisor:
         require(safe.tick == route.first - 1 if safe.kind == ENTRY else safe.tick >= route.first,
                 "generation outside this visit")
         verify(evidence, run, self.epoch, self.level, tick, safe,
-               cp.bounded(self.root / "presence.txt", 64))
+               cp.bounded(self.root / "presence.txt", 64),
+               life=route.last_life, actors=route.last_owners)
         # No previous candidate can inherit this authority, even after a native rejection.
         checks.previous.unlink(missing_ok=True)
         checks.previous_state.unlink(missing_ok=True)

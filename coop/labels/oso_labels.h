@@ -119,6 +119,9 @@ static void oso_draw_name(int slot)
     float x,y,cell,step;
     double px,py,pz;
     if (!oso_labels()) return;
+#ifdef OSO_SKI_VIEW_H
+    if (oso_ski_local_hold()) return;
+#endif
     if (slot==oso_seat() || oso_razor_view_rider(slot) || !(oso_roster() & (1u << (slot-1))) ||
         (oso_dead() & (1u << (slot-1))) || !oso_player_position(slot,&px,&py,&pz)) return;
     name = oso_name(slot);

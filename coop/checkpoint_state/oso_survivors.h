@@ -15,11 +15,12 @@ typedef struct {
 
 typedef struct {
     HIE_tdstSuperObject *world,*main;
-    MS_tdxHandleToStandardGame fixed;
+    MS_tdxHandleToStandardGame fixed,razor;
     uint64_t epoch;
     unsigned active,dead,held;
     unsigned long step,tick;
     OsoExitSeat seat[4];
+    OsoDeathProof poloc;
     char source[16];
     char next[sizeof g_stEngineStructure.szNextLevelName];
 } OsoExitParty;
@@ -44,6 +45,28 @@ static unsigned oso_exit_held(unsigned active)
     return mask;
 }
 
+/* P1's fixed template stays registered while its owner is held. A Poloc
+ * movie pauses respawn until Raycap. Keep only the witnessed life zero
+ * for that handoff, never a wipe proof, a guest, or a new owner. */
+static void oso_poloc_reservation(OsoExitParty *next,const OsoExitParty *old)
+{
+    const OsoDeathProof *d=old->poloc.captured ? &old->poloc : &oso_deaths[0];
+    int held=(next->held&1u)!=0;
+    if (!d->captured || !oso_returns[0].dead || oso_life.token ||
+        (!held && (!(next->dead&1u) || !old->poloc.captured)) ||
+        (_stricmp(next->source,"Poloc_10") && _stricmp(next->source,"Poloc_20") &&
+         _stricmp(next->source,"Poloc_30") && _stricmp(next->source,"Poloc_40")) ||
+        d->epoch!=next->epoch || d->world!=next->world || d->actor!=next->main ||
+        d->st!=next->fixed || !d->row.owner || d->row.owner!=oso_owner_id(0) ||
+        !d->lease || (!held && (oso_actor_generation(1)!=d->lease ||
+                                oso_player_actor(1)!=d->actor)) ||
+        (old->poloc.captured && (old->next[0] || next->step-old->step>1ul ||
+                                 strcmp(next->source,old->source))) ||
+        !oso_death_unchanged(d)) return;
+    next->poloc=*d;
+    if (!held) next->seat[0].recovery=d->row;
+}
+
 /* Only an authenticated arrival into an already locked scene is a new
  * spectator. The dead bit alone proves nothing, even with a zero timer.
  * Keep that classification across the terminal callback until placement. */
@@ -63,6 +86,9 @@ static void oso_survivor_sync(unsigned changed)
         oso_survivor_reset();
         return;
     }
+#ifdef OSO_DEATH_HEALTH
+    next.razor=oso_std(oso_rf_adult(0,NULL));
+#endif
     next.world=gp_stDynamicWorld;
     next.step=oso_sim;
     strcpy(next.source,g_stEngineStructure.szLevelName);
@@ -76,7 +102,7 @@ static void oso_survivor_sync(unsigned changed)
         s->lease=oso_actor_generation(i+1);
         s->st=oso_std(s->actor);
         if (!(next.dead & bit) || !s->st || !s->lease) continue;
-        if (oso_death_row(i,&s->recovery,&zero)) continue;
+        if (oso_death_project(i,&s->recovery,&zero,!!next.razor)) continue;
         if (!(changed & bit)) {
             if (prev->spectator && !strcmp(next.source,old->source) &&
                 next.epoch==old->epoch && next.world==old->world &&
@@ -87,6 +113,7 @@ static void oso_survivor_sync(unsigned changed)
             s->spectator=1;
         }
     }
+    oso_poloc_reservation(&next,old);
     oso_exit_party=next;
 }
 
@@ -141,6 +168,7 @@ static int oso_survivor_capture(OsoHealthTransfer *out,const char *target,unsign
     unsigned char *table[3];
     unsigned i,alive;
     MS_tdxHandleToStandardGame fixed;
+    HIE_tdstSuperObject *adult;
     size_t n;
     if (!p->next[0] && !oso_life.dead && !oso_exit_held(oso_active_roster())) {
 #ifdef OSO_DEATH_HEALTH
@@ -160,14 +188,27 @@ static int oso_survivor_capture(OsoHealthTransfer *out,const char *target,unsign
         p->dead!=oso_life.dead || oso_new_deaths || oso_life.pending!=OSO_CONTINUE ||
         oso_life.recovery.id || oso_life_waiting(&oso_life) ||
         oso_health_hub() || oso_health_bonus() || g_stEngineStructure.g_hNextMainActor ||
-        p->main!=g_stEngineStructure.g_hMainActor ||
-        !(fixed=oso_health_registered(table)) || fixed!=p->fixed ||
-        fixed->h_SuperObject!=p->main) return 0;
+        p->main!=g_stEngineStructure.g_hMainActor || !(fixed=oso_health_registered(table))) return 0;
+    adult=fixed->h_SuperObject;
+#ifdef OSO_DEATH_HEALTH
+    if (p->razor) {
+        if (fixed!=p->razor || adult!=oso_rf_adult(tick,target) || oso_std(p->main)!=p->fixed ||
+            oso_life.token ||
+            (fixed->ucMiscFlags&GAM_C_DesactivateAtAll)) return 0;
+    } else
+#endif
+    if (fixed!=p->fixed || adult!=p->main) return 0;
     alive=p->active & ~p->dead;
     if (!alive || alive!=oso_life_participants(&oso_life,alive)) return 0;
     data.epoch=p->epoch;
     data.fixed=oso_health_read(fixed);
-    if (!(p->dead&1u) && !oso_health_adult(p->main,fixed,NULL)) return 0;
+    if (p->poloc.captured) {
+        if (_stricmp(target,"Raycap") || p->poloc.row.owner!=oso_owner_id(0) ||
+            !oso_returns[0].dead || oso_life.token) return 0;
+        /* Keep the native final cap, limit and restart byte. No seat row
+           for a held P1. A resumed P1 still passes the actor checks below. */
+        if ((p->held&1u) && !data.fixed.h) data.fixed.h=p->poloc.row.health.h;
+    } else if (!(p->dead&1u) && !oso_health_adult(adult,fixed,NULL)) return 0;
     for (i=0;i<4;i++) {
         unsigned bit=1u<<i;
         const OsoExitSeat *s=p->seat+i;
@@ -184,13 +225,19 @@ static int oso_survivor_capture(OsoHealthTransfer *out,const char *target,unsign
             if (!s->actor || !s->st || !s->lease || (!i && s->st!=fixed) ||
                 oso_life_slot(s->actor)!=bit) return 0;
             if (p->dead & bit) {
-                const OsoDeathProof *d=oso_deaths+i;
+                const OsoDeathProof *d=!i && p->poloc.captured ? &p->poloc : oso_deaths+i;
                 if (!oso_health_shape(s->actor,s->st)) return 0;
                 if (s->spectator && i) {
-                    if (oso_health_clone_shape(i,p->main)!=s->st) return 0;
+                    if (p->razor || oso_health_clone_shape(i,adult)!=s->st) return 0;
                     continue;
                 }
-                if (oso_death_target(i,s->actor)!=s->st) return 0;
+#ifdef OSO_DEATH_HEALTH
+                if (p->razor) {
+                    if (s->spectator || d->finale!=adult ||
+                        oso_death_finale(i,s->actor,adult)!=s->st) return 0;
+                } else
+#endif
+                if (d->finale || oso_death_target(i,s->actor)!=s->st) return 0;
                 /* P81 stays play-only. Match the exact still-captured
                  * proof to the row it returned in the last playing sync. */
                 if (!s->spectator && (!d->captured || d->epoch!=p->epoch ||
@@ -211,7 +258,7 @@ static int oso_survivor_capture(OsoHealthTransfer *out,const char *target,unsign
                 }
             } else {
                 if ((oso_fresh_clones() & bit) || (s->st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
-                    (i && (oso_health_clone(i,p->main,NULL)!=s->st ||
+                    (i && (oso_health_clone(i,adult,NULL)!=s->st ||
                            (guest->row.owner==s->owner && guest->lease!=s->lease)))) return 0;
                 row->health=oso_health_read(s->st);
             }

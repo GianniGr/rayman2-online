@@ -244,12 +244,22 @@ def hub(path, end):
                ("eCond_Et", 1), setter)
     require(sorted((t, uid) for uid, ops in calls.items() for t, _, op, _ in ops if op == setter)
             == [(2, 12), (3, 15)], "Unexpected hub World writer")
+    # This one-cage route takes the direct 1 -> 3 -> 4 branch. #83 isn't
+    # AI-watched: use its native edges and the LEVEL clock verified by visit().
+    counter = [(line, t, key[2:]) for line, t, key in item["rows"] if key[1] == 83]
+    require(len(counter) == 2, "Missing or extra hub counter edge")
+    line, local, _ = counter[0]
+    require(4 < local < duration and counter == [
+        (line, local, (3, 32, 0, 1, 3)), (line+1, local, (3, 32, 0, 3, 4))],
+        "Wrong native hub counter initialization")
+    return end+local
 
 
-def party(frames, source, end):
+def party(frames, source, end, counter):
     expected = list(ly.world_values(source.entry))
     require(len(frames) == TICKS and not expected[7+29] & (1 << 31) and not expected[7+30] & 8,
             "Short timeline or pre-owned hub marker")
+    require((expected[0], expected[2], expected[3]) == (0, 255, 1), "Wrong entry counter or cage count")
     for t, f in frames.items():
         full = SHARED | {"OWNERS", "SAMPLES", "CREDIT", "HEADING", "FLAGS", "CELLS"}
         if t == end and "FLAGS" not in f:
@@ -269,12 +279,20 @@ def party(frames, source, end):
                     and any(a.startswith("12,World,LevelMapmonde,") for a in actors)
                     and any(a.startswith("15,pastille,YAM_Pastille,") for a in actors),
                     f"Wrong hub hero, cursor or marker at {t}")
-            # Compare observations only. These two writes happen AFTER the
-            # revision-4 entry; neither is an unlock in the durable save.
+            # Live observations only, after the revision-4 entry.
             if t == end+2:
                 expected[7+29] |= 1 << 31  # World #12, key 960
             if t == end+3:
                 expected[7+30] |= 8        # pastille #15, 960+4
+            # From the pastille write onward, require a single continuous
+            # counter actor with the flag change exactly on the native edge.
+            if t >= end+3:
+                status = "46" if t < counter else "43"
+                actor = [a.split(",")[1:4] for a in actors if a.startswith("83,")]
+                require(actor == [["Gen_YAM", "YAM_GenCompteur", status]], f"Wrong hub counter actor at {t}")
+            if t == counter:
+                # World[6] and [45] change together; [46] and the award words stay fixed.
+                expected[0], expected[2] = 1, 0
         if "FLAGS" in f:
             require(route.world(f) == tuple(expected), f"Wrong World progression at {t}")
 
@@ -402,17 +420,18 @@ def audit(run):
     require(CONFIRM < end <= CONFIRM+astro_route.INPUT_LIFETIME, "Exit outside P1 control window")
     epoch, saved = save(run, source, (src, dst), recovery, end)
     frames = host_frames(run)
-    party(frames, source, end)
+    counter = hub(dst, end)
+    party(frames, source, end, counter)
     peers = controls(run, frames, end)
     movement(src, frames, 0, end, LEVEL)
     movement(dst, frames, end, TICKS, HUB)
     feedback(src, dst, frames, peers[2]["action"])
     tally(src, end)
-    hub(dst, end)
     return dict(passed=True, diagnostic=True, earned=False, campaign_credit=False, lineage=source.lineage,
                 host=binary, same_build=binary == source.lineage["host"], campaign=source.lineage["ly"]["campaign"],
                 epoch=epoch, owners=list(SEATS), unmatched=[2, 3, 4], peers=peers, shared_ticks=TICKS,
-                driver=1, exit=end, arrival=end+1, save=saved, live_only={"960": end+2, "964": end+3})
+                driver=1, exit=end, arrival=end+1, save=saved, live_only={"960": end+2, "964": end+3},
+                hub_counter=dict(actor=83, tick=counter, local=counter-end, world6=[0, 1], world45=[255, 0]))
 
 
 def main(argv=None):

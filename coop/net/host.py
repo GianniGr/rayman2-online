@@ -19,14 +19,14 @@ from typing import NamedTuple, Optional
 
 if __package__:
     from . import wipe as recovery
-    from .server import PORT, serve, drain_world, SessionStatus, local_server_tag, LauncherLobby
+    from .server import PORT, serve, drain_world, drivers_ready, SessionStatus, local_server_tag, LauncherLobby
     from .campaign import Campaign, campaign_writer, installed_levels, validated_entry
     from .campaign import _digest, _optional, _unique_keys
     from .checkpoints import Checkpoints, bounded as read_bounded, replace_bytes, valid_entry
     from .progress import Progress
 else:
     import wipe as recovery
-    from server import PORT, serve, drain_world, SessionStatus, local_server_tag, LauncherLobby
+    from server import PORT, serve, drain_world, drivers_ready, SessionStatus, local_server_tag, LauncherLobby
     from campaign import Campaign, campaign_writer, installed_levels, validated_entry
     from campaign import _digest, _optional, _unique_keys
     from checkpoints import Checkpoints, bounded as read_bounded, replace_bytes, valid_entry
@@ -220,13 +220,32 @@ class StoryEnding(NamedTuple):
         return (STORY_ORIGIN in history and type(self.departure) is int
                 and 0 < self.departure < self.credits)
 
-    def pending(self, progress):
+    def pending(self, progress, *, snapshot=None):
         """Bind to the exact committed visit, including entry and transfer digest."""
         if not self.valid(progress) or self.departure is None:
             raise ValueError("Invalid Story ending route")
-        snapshot = hashlib.sha256(progress.snapshot).hexdigest()
-        digest = _digest((snapshot, STORY_CREDITS, STORY_ORIGIN, self))
+        raw = progress.snapshot if snapshot is None else snapshot
+        digest = _digest((hashlib.sha256(raw).hexdigest(), STORY_CREDITS, STORY_ORIGIN, self))
         return f"OSE2 {self.departure} {self.credits or 0} {digest}\n".encode("ascii")
+
+    @staticmethod
+    def journal(before, after):
+        # The JSON replacement selects the visit. Keep both independently
+        # snapshot-bound stamps until that replacement has succeeded.
+        pair = before + after
+        return b"OSET1 " + hashlib.sha256(pair).hexdigest().encode("ascii") + b"\n" + pair
+
+    @classmethod
+    def select_stamp(cls, progress, raw):
+        match = re.fullmatch(rb"OSET1 [0-9a-f]{64}\n"
+                             rb"(OSE2 ([1-9][0-9]{0,9}) 0 [0-9a-f]{64}\n)"
+                             rb"(OSE2 \2 ([1-9][0-9]{0,9}) [0-9a-f]{64}\n)", raw)
+        if (not match or not int(match[2]) < int(match[4]) < 0xffffffff
+                or raw != cls.journal(match[1], match[3])):
+            return None
+        # Never use the journal checksum itself as a credential.
+        stamp = match[1] if progress.level.lower() == STORY_CREDITS[0] else match[3]
+        return stamp if cls.restore(progress, stamp, 0) else None
 
     @classmethod
     def restore(cls, progress, raw, legacy_tick):
@@ -291,15 +310,22 @@ class Route:
         self.permission = permission
         self.stage(checkpoint + 1, self.progress.level, self.progress.entry)
         try:
-            raw = _optional(self.ending_path, 96)
+            raw = _optional(self.ending_path, 256)
         except ValueError:
             raw = b""
         if raw is None:
             return checkpoint
-        if not raw.startswith((b"OSE1 ", b"OSE2 ")):
-            # A pre-existing unrelated file or redirected path is never ours
-            # to replace. This session can still use live evidence.
+        if permission == STORY_CREDITS and raw.startswith(b"OSET1 "):
+            raw = StoryEnding.select_stamp(self.progress, raw)
+            if raw and not inspect:
+                # Discard the other candidate before a retry (which could
+                # produce identical JSON without a reviewed exit).
+                self.compact_ending(raw)
+        if not raw or len(raw) > 96 or not raw.startswith((b"OSE1 ", b"OSE2 ")):
+            # Never replace an unrelated file, redirected path or unselected journal.
             self.ending_path = None
+            if not inspect:
+                self.check_ending_storage()
             return checkpoint
         match = re.fullmatch(rb"OSE1 ([1-9][0-9]{0,9}) [0-9a-f]{64}\n", raw)
         tick = int(match[1]) if match else 0
@@ -333,14 +359,54 @@ class Route:
             self.credits = CreditsEntry(base, previous, self.level, permission[2], int(earned))
         return base
 
+    def check_ending_storage(self):
+        # A saved route can reach the boss long after resume. Without a usable
+        # companion, a live victory would survive only until the next restart.
+        if (self.permission == STORY_CREDITS and self.ending_path is None
+                and (self.ending or (self.story and self.level.lower() == STORY_ORIGIN))):
+            raise ValueError("Cannot save the Story ending. Check the .ending companion before continuing.")
+
+    def prepare_ending(self):
+        """Publish earned handoff evidence before Campaign swaps the JSON."""
+        self.check_ending_storage()
+        entry = self.prepare_entry
+        if not (self.ending_path and self.permission == STORY_CREDITS and self.ending):
+            return entry
+
+        def prepare(path, state, raw):
+            if entry is not None:
+                entry(path, state, raw)
+            stamp = self.ending.pending(state, snapshot=raw)
+            if self.ending.credits:
+                before = StoryEnding(self.ending.departure).pending(self.progress)
+                stamp = StoryEnding.journal(before, stamp)
+            replace_bytes(self.ending_path, stamp)
+
+        # Campaign uses this attribute *before* invoking the callback.
+        prepare.entry_sha256 = getattr(entry, "entry_sha256", None)
+        return prepare
+
+    def compact_ending(self, stamp):
+        try:
+            replace_bytes(self.ending_path, stamp)
+        except PermissionError:
+            # A reader can block replacement after the campaign swap. Only
+            # Staff can proceed on the exact journal-selected stamp; End_10
+            # must discard the other candidate before any retry.
+            if self.progress.level.lower() != STORY_CREDITS[1]:
+                raise
+            journal = _optional(self.ending_path, 256)
+            if not journal or StoryEnding.select_stamp(self.progress, journal) != stamp:
+                raise
+
     def commit_ending(self):
         if not self.ending_path:
             return
         if self.permission == STORY_CREDITS:
-            if self.ending:
-                replace_bytes(self.ending_path, self.ending.pending(self.progress))
-            else:
+            if not self.ending:
                 self.ending_path.unlink(missing_ok=True)
+            elif self.ending.credits:
+                self.compact_ending(self.ending.pending(self.progress))
             return
         if (self.permission and self.natural_from and self.natural_from == self.progress.previous
                 and (self.level.lower() == self.permission[0] or
@@ -357,6 +423,8 @@ class Route:
         self.pair = None
         self.confirmed = False
         self.last_state = self.last_world = 0
+        self.last_life = self.last_owners = None
+        self.last_yellow = None
         self.razor = None
         self.last_flags = self.last_cells = 0
         self.registered_world = False
@@ -374,7 +442,15 @@ class Route:
                     or (kind == b"WORLD" and tick != self.last_state)
                     or (kind == b"STATE" and self.last_state != self.last_world)):
                 self.razor = None
-        if kind == b"STATE":
+        # Keep the native death roster independent of socket changes while
+        # the supervisor drains this engine. Only same-tick rows can attest it.
+        if kind == b"LIFE":
+            self.last_life = tick, int(line.split()[2])
+        elif kind == b"OWNERS":
+            self.last_owners = tick, tuple(map(int, line.split()[2:]))
+        elif kind == b"CREDIT":
+            self.last_yellow = tick, int(line.split()[4])
+        elif kind == b"STATE":
             self.last_state = tick
         elif kind == b"WORLD" and tick == self.last_state:
             self.last_world = tick
@@ -392,7 +468,7 @@ class Route:
             if kind == b"STATE":
                 self.pair = tick if line.split()[5] == b"1" else None
             if kind == b"WORLD" and tick == self.pair:
-                if self.progress.advance(self.level, entry=self.entry, prepare=self.prepare_entry):
+                if self.progress.advance(self.level, entry=self.entry, prepare=self.prepare_ending()):
                     self.commit_ending()
                 self.confirmed = True
                 print("CAMPAIGN", self.progress.revision, self.level, tick, flush=True)
@@ -470,7 +546,13 @@ def finish_credits(folder, route, permission, campaign_path=None):
             return True
     # Other reviewed FINALE events do not pass through a credits process.
     complete_campaign(finale, route, campaign_path, dismissal=frame)
-    route.forget_ending()
+    try:
+        route.forget_ending()
+    except PermissionError:
+        # A committed Story receipt supersedes .ending, just as on a crash
+        # between replace and unlink. Keep the relay up for the final HUD.
+        if not campaign_path or permission != STORY_CREDITS or not route.completion:
+            raise
     return True
 
 
@@ -774,7 +856,8 @@ async def session(folder, args, closed):
         while not closed.is_set():
             if relay.done():
                 return relay.result()
-            if (lobby is None or lobby.started) and active(folder, capacity) >= args.players:
+            if ((lobby is None or lobby.started) and drivers_ready(relay)
+                    and active(folder, capacity) >= args.players):
                 break
             await asyncio.sleep(.05)
         if closed.is_set():
@@ -871,6 +954,10 @@ async def session(folder, args, closed):
                     raise RuntimeError(f"Game launcher exited with code {code}")
                 if (campaign_path or ticketed) and not invalid_rules.exists():
                     checkpoint_ready(final=True)
+                    # The destination may have published its first pair just
+                    # before an orderly stop, ahead of the relay's next poll.
+                    if not code and campaign_path and route.prepare_entry and not route.confirmed:
+                        await drain_world(folder, relay, timeout=1, stopping=True)
                     persist_checkpoint()
                 return
             check_campaign_rules(invalid_rules)
@@ -894,6 +981,7 @@ async def session(folder, args, closed):
                 switching = route and transition.exists() and not wipe.exists()
                 if switching:
                     require_world = route.registered_world
+                    last_yellow = route.last_yellow
                     tick = next_map(folder, route, permission)
             except ValueError:
                 if route:
@@ -901,12 +989,24 @@ async def session(folder, args, closed):
                 raise
             if switching:
                 transfer = checkpoints.change_map(route.level, tick, fallback=slot,
-                                                  require_world=require_world,
+                                                  require_world=require_world, last_yellow=last_yellow,
                                                   health_epoch=int(env["OSO_HEALTH_EPOCH"]))
                 route.prepare_entry = Progress.prepare_transfer(transfer, checkpoints=checkpoints)
                 transition.unlink()
                 env.pop("OSO_TEST_LEVEL_NEXT", None)
                 print("Changing level", level, "->", route.level, flush=True)
+                # drain_world advanced the clock. Let the sole mailbox writer
+                # retire old timed controls and publish drops/resumes before
+                # the child reads presence for its one-shot health entry.
+                deadline = asyncio.get_running_loop().time() + 5
+                while not drivers_ready(relay):
+                    if relay.done():
+                        return relay.result()
+                    if asyncio.get_running_loop().time() >= deadline:
+                        raise RuntimeError("Timed out publishing seats for the next map")
+                    await asyncio.sleep(.01)
+                if closed.is_set():
+                    return
             elif wipe.exists():
                 tick = int(read_bounded(wipe, 12).strip())
                 if route and (tick != route.last_state or tick != route.last_world):

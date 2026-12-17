@@ -36,6 +36,16 @@ def install(src):
     splice("GAM/Always.c", anchor, anchor + b"""
 #ifdef RAYMAN2_REGRESS
 unsigned long oso_vent_tick(void) { return oso_steps; }
+/* TIMED sample actually applied to this guest. Neutral is valid; a
+ * missing/expired mail record or a previous socket is not. */
+unsigned long oso_vent_sample(unsigned seat)
+{
+    const OsoInputAge *a;
+    if (seat<2 || seat>4) return 0;
+    a=&oso_applied[seat-1];
+    return a->valid && a->seen && a->sampled && a->seq && a->age<15 &&
+        a->raw==oso_actor_keys((int)seat) ? a->generation : 0;
+}
 int oso_vent_clone(unsigned seat,HIE_tdstSuperObject *so)
 {
     unsigned long rank;

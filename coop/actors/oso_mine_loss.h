@@ -16,6 +16,8 @@ typedef struct {
     AI_tdstNodeInterpret *wait_rule;
     uint64_t session,revision,lease;
     unsigned long owner,connection,frame,swap;
+    HIE_tdstSuperObject *passenger[4];
+    unsigned long socket[4];
     uint32_t clock;
     unsigned state,seat,hp,inventory;
 } OsoMineLoss;
@@ -84,20 +86,52 @@ static HIE_tdstSuperObject *oso_mine_loss_checkpoint(void)
     return NULL;
 }
 
+/* Only an original rider present at the verified impact can corroborate
+ * the delayed callback. Never promote a passenger or follow a freed clone. */
+static int oso_mine_loss_witness(void)
+{
+    OsoMineLoss *p=&oso_mine_loss;
+    OsoMineRide *s=&oso_mine;
+    unsigned live=oso_campaign_live(0)&~(s->vacant|s->loss_departures);
+    for (unsigned j=0;j<4;j++) {
+        if (!p->socket[j] || p->socket[j]!=s->connection[j] ||
+            !oso_mine_alive(j,live) || p->passenger[j]!=oso_player_actor(j+1)) continue;
+        if (oso_mine_loss_member(p->passenger[j])) return 1;
+    }
+    return 0;
+}
+
 /* P5 can legitimately take the fixed template to zero before P79, even
  * with no connected P1. Only a P1 pilot may use that exception to the
- * live-HP test. The pilot must still own the same occupied, nondead seat. */
+ * live-HP test. All pilots must own the live seat at impact. */
 static int oso_mine_loss_pilot(void)
 {
     OsoMineLoss *p=&oso_mine_loss;
     OsoMineRide *s=&oso_mine;
     unsigned i=p->seat-1,bit=oso_seat_bit(p->seat);
-    if (i>=4 || s->pilot!=p->seat || !p->owner || !p->lease ||
-        !(oso_active_roster()&oso_combat_roster()&bit) || (oso_campaign_deaths()&bit) ||
-        (s->vacant&bit) || p->owner!=s->owner[i] || p->owner!=oso_owner_id(i) ||
-        p->connection!=s->connection[i] || p->lease!=s->lease[i] ||
+    if (i>=4 || s->pilot!=p->seat || !p->owner || !p->lease || p->lease!=s->lease[i] ||
+        p->owner!=s->owner[i] || p->owner!=oso_owner_id(i)) return 0;
+    /* A guest pilot may disconnect after impact. Require a proven
+     * reservation or a newer applied binding. Only a verified removal
+     * permits a different clone; never inspect a released holder. */
+    if (i && p->state && ((s->loss_departures&bit) || s->connection[i]!=p->connection)) {
+        if (!p->connection || s->connection[i]<p->connection ||
+            (s->connection[i]!=p->connection && s->connection[i]!=s->loss_connection)) return 0;
+        if (!(oso_active_roster()&bit)) {
+            if (!(s->loss_departures&s->vacant&bit) || s->native->reserved[i]!=p->lease ||
+                s->native->slot[i].actor) return 0;
+        } else if ((s->vacant&bit) || s->connection[i]==p->connection ||
+                   (!(s->loss_departures&bit) && p->holder!=oso_player_actor(p->seat)) ||
+                   !oso_mine_alive(i,oso_campaign_live(0)) ||
+                   !oso_mine_loss_member(oso_player_actor(p->seat))) return 0;
+        return oso_mine_loss_witness();
+    }
+    if (!(oso_active_roster()&oso_combat_roster()&bit) || (s->vacant&bit) ||
+        p->connection!=s->connection[i] ||
         p->lease!=oso_actor_generation(p->seat) || p->holder!=oso_player_actor(p->seat) ||
         p->holder!=s->native->slot[i].actor || !oso_mine_loss_member(p->holder)) return 0;
+    if (oso_campaign_deaths()&bit)
+        return i && p->state && p->connection && oso_mine_loss_witness();
     if (!i && p->state>=OSO_ML_SWAP && !p->hp)
         return p->holder==p->hero && !oso_std(p->hero)->ucHitPoints;
     return oso_mine_alive(i,oso_campaign_live(0));
@@ -219,6 +253,14 @@ static void oso_mine_loss_edge(void *actor,const OsoRule *r)
         if (!oso_mine_loss_current(5,2,1) || !oso_mine_loss_macro(10)) goto invalid;
         memcpy(&hit,p->mind->p_stDsgMem->p_cDsgMemBuffer+72,sizeof hit);
         if (hit!=g_stEngineStructure.stEngineTimer.ulCurrentTimerCount) goto invalid;
+        if (i) {
+            unsigned live=oso_campaign_live(0)&~s->vacant;
+            for (unsigned j=0;j<4;j++) if (j!=i && s->connection[j] &&
+                oso_mine_alive(j,live) && oso_mine_loss_member(oso_player_actor(j+1))) {
+                p->passenger[j]=oso_player_actor(j+1);
+                p->socket[j]=s->connection[j];
+            }
+        }
         oso_mine_loss_advance(OSO_ML_CRASH);
         oso_ai_observe(actor,2,"MINE_LOSS_CRASH",(int)p->seat);
         return;

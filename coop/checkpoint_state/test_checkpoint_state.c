@@ -191,7 +191,9 @@ int main(void)
     assert(!oso_checkpoint_restore(920));
     cage.otObjectModelType=7;
     assert(!credit.lums && !credit.cages && lum.ucMiscFlags==1 && cage.ucMiscFlags==1);
-    assert(oso_checkpoint_restore(920));
+    g_stEngineStructure.szLevelName[0]='w';
+    if (!oso_checkpoint_restore(920)) return 73;
+    g_stEngineStructure.szLevelName[0]='W';
     assert(credit.lums==1 && credit.cages==1 && credit.yellow==-1);
     assert(!oso_credit_add(&credit,44,1) && !oso_credit_add(&credit,45,2));
     assert(lum.ucMiscFlags==2 && cage.ucMiscFlags==2);
@@ -795,6 +797,63 @@ int main(void)
         assert(oso_checkpoint_restore(931));
         assert(live[13]==40 && live[5]==10 && lum.ucMiscFlags==2 && credit.yellow==5);
         assert(cells->d_ArrayElement[44]==0x8000002cu);
+        /* An OSL1 from before per-actor weights can meet a modern early
+         * World on a return trip. Bast_10 #57 and Bast_09 #14 are owned. */
+        {
+            static OsoSaved old;
+            uint32_t hash;
+            Std original=lum;
+            unsigned prev13=cells->d_ArrayElement[13],prev14=cells->d_ArrayElement[14];
+            lum=(Std){56,9,12,1,OI_WhenMapJustLoaded};
+            memcpy(old.h.magic,"OSL1",4);
+            strcpy(old.h.level,"Bast_10");
+            old.h.key=932; old.h.lums=old.h.count=1; old.h.yellow=5;
+            old.items[0]=(OsoSavedItem){57,9,12};
+            hash=oso_saved_hash(&old);
+            f=tmpfile();
+            assert(f && fwrite(&old.h,sizeof old.h,1,f)==1 &&
+                   fwrite(old.items,sizeof old.items[0],1,f)==1 && fwrite(&hash,4,1,f)==1);
+            cells->d_ArrayElement[12]=0xfc000000u;
+            cells->d_ArrayElement[13]=15;
+            cells->d_ArrayElement[14]=0;
+            memset(&credit,0,sizeof credit);
+            credit.yellow=-1;
+            mock_total=mock_award=0;
+            live[13]=40;
+            rewind(f);
+            assert(oso_saved_ledger_mode(f,0,1));
+            assert(live[13]==40 && mock_total==45 && credit.yellow==5 && credit.lums==1);
+            rewind(f);
+            assert(oso_saved_ledger_mode(f,0,1) && live[13]==40 && mock_total==45);
+            assert(!oso_credit_add(&credit,57,1));
+            rewind(f);
+            live[13]=39;
+            lum.ucMiscFlags=1;
+            assert(!oso_saved_ledger_mode(f,0,1) && live[13]==39 && lum.ucMiscFlags==1);
+            rewind(f);
+            cells->d_ArrayElement[12]^=1u<<26;
+            live[13]=41;
+            assert(!oso_saved_ledger_mode(f,0,1) && live[13]==41 && lum.ucMiscFlags==1);
+            assert(cells->d_ArrayElement[12]==0xf8000000u);
+            rewind(f);
+            cells->d_ArrayElement[12]=0xffff0000u;
+            cells->d_ArrayElement[13]=0xffffffffu;
+            cells->d_ArrayElement[14]=3;
+            live[13]=0;
+            assert(oso_saved_ledger_mode(f,0,1) && !live[13] && mock_total==5);
+            rewind(f);
+            cells->d_ArrayElement[12]=0;
+            cells->d_ArrayElement[13]=cells->d_ArrayElement[14]=0;
+            live[13]=50;
+            lum.ucMiscFlags=1;
+            assert(oso_saved_ledger_mode(f,0,0) && live[13]==45 && mock_total==50);
+            assert(cells->d_ArrayElement[12]==0x7c000000u);
+            fclose(f);
+            live[13]=40; mock_total=45;
+            cells->d_ArrayElement[12]=0xfc000000u;
+            cells->d_ArrayElement[13]=prev13; cells->d_ArrayElement[14]=prev14;
+            lum=original;
+        }
         /* Two Bast_10 contacts: #57 has the legacy 50 hint, #58 has
          * either none or a configured entry hint. Then collect #14 on
          * Bast_09. A fresh return already counts all 15, not just 10. */

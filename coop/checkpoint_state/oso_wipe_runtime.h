@@ -77,7 +77,7 @@ static int oso_wipe_resolve(OsoHealthPlan *result,uint32_t *word,int pair)
     uint64_t base=oso_health_epoch(getenv("OSO_TICK_BASE"));
     if (!base || base>UINT32_MAX || !restart || strcmp(restart,"1") ||
         !oso_wipe_candidate.valid || oso_health_hub() || oso_health_bonus() ||
-        strcmp((const char *)oso_wipe_candidate.base.level,g_stEngineStructure.szLevelName) ||
+        _stricmp((const char *)oso_wipe_candidate.base.level,g_stEngineStructure.szLevelName) ||
         (!!getenv("OSO_HEALTH_ENTRY")==pair)) return 0;
     for (i=0;i<4;i++) owners[i]=oso_owner_id(i);
     if (!oso_wipe_claim(&oso_wipe_attempted,&recovery,&oso_wipe_candidate,

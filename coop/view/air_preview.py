@@ -39,7 +39,8 @@ def audit_air(world, logs, row, keys, *, require_jump=True):
         if kind == "PRESENT":
             check(offset is None and fields[-1] == "1", "Unexpected ground pass")
             continue
-        if kind == "AIR_PREVIEW" and len(fields) == 14:
+        paced = len(fields) == 15 and fields[12] == "ASCENT"
+        if kind == "AIR_PREVIEW" and (len(fields) == 14 or paced):
             epoch, tick, step, seat, seq, ack, mask, count, first = map(int, fields[:9])
             x, y = map(float, fields[9:11])
             z, rise = map(float, fields[-2:])
@@ -89,6 +90,11 @@ def audit_air(world, logs, row, keys, *, require_jump=True):
                         heights[t] > heights[t-1] for t in range(prior[1]+1, tick+1)):
                     carry = max(0., previous_z+native-host)
                 expected = min(cap, (cap+carry)*.5)
+            if paced:
+                excess = host - max(native, rise)
+                check(rise > 0 and tick >= prior[1]+2 and expected > .00799 and excess > .00199,
+                      f"Unconfirmed ascent burst at step {step}")
+                expected = max(expected*.25, expected-excess*.5)
             check(0 <= z <= cap+.0001 and abs(z-expected) < .0001,
                   f"Height correction disagrees at step {step}")
             last_step, previous_z, offset = step, z, (x, y, z)

@@ -26,7 +26,7 @@ world/oso_air.h
 actors/oso_actor_io.h actors/oso_seats.h actors/oso_controls.h actors/oso_actors.h actors/oso_join_placement.h
 actors/oso_cinematic_hold.h actors/oso_chair_arrival.h
 actors/oso_shell_ride.h actors/oso_ski_ride.h actors/oso_vehicle_publish.h actors/oso_driver_pad.h actors/oso_driver_binding.h actors/oso_bonus_race.h
-net/oso_vehicle.h campaign/oso_shell_exit.h campaign/oso_guardian_fight.h campaign/oso_guardian_outro.h campaign/oso_hub_delegate.h view/oso_shell_proxy.h view/oso_bonus_view.h
+net/oso_vehicle.h campaign/oso_shell_exit.h campaign/oso_shell_interrupt.h campaign/oso_guardian_fight.h campaign/oso_guardian_outro.h campaign/oso_hub_delegate.h view/oso_shell_proxy.h view/oso_bonus_view.h
 abilities/oso_grapple_progress.h campaign/oso_razor_victory.h campaign/oso_razor_intermission.h
 actors/oso_razor_driver.h campaign/oso_razor_party.h campaign/oso_razor_recovery.h
 combat/oso_razor_charge.h view/oso_razor_view.h

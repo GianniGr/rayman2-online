@@ -1,15 +1,32 @@
 #ifndef OSO_VENT_H
 #define OSO_VENT_H
 #ifdef RAYMAN2_REGRESS
-/* GameEng.c. PC Learn_60 only. The fixed actors retain their own AI,
+/* GameEng.c. PC Learn_60 and Helic_10/20. The fixed actors retain their own AI,
  * Wait, activation, sound and P1 path. See world.vent_profiles. */
 extern int oso_vent_clone(unsigned,HIE_tdstSuperObject *);
+extern unsigned long oso_vent_sample(unsigned);
+extern int oso_g20_supported(void *);
 
 static const struct { unsigned uid,percent; float speed,height; const char *name; } oso_vents[]={
     {24,43,1.5f,29,"OLP_Vent_1"}, {26,40,1,48,"OLP_Vent_2"},
     {27,40,1,30,"OLP_Vent_3"}, {33,42,1,32,"OLP_Vent_4"},
     {38,45,1,42,"OLP_Vent_5"}, {39,40,1,44,"OLP_Vent_6"},
     {40,42,1,20,"OLP_Vent_7"}, {41,48,1,45,"OLP_Vent_8"}
+};
+
+/* Mode 2: horizontal streams, no OLP controller or helicopter d14.
+ * The native I1 cut is a percentage of the local Y dimension. */
+typedef struct {
+    const char *level,*name;
+    long uid,family,model;
+    unsigned percent;
+    float width,depth,height,config[5];
+} OsoCrosswind;
+static const OsoCrosswind oso_crosswinds[]={
+    {"Helic_10","JEZ_GenWind_Mod_01",23,16,21,99,380,65,45,{5,1,0,0,50}},
+    {"Helic_10","JEZ_GenWind_Mod_03",33,16,21,80,201.20349f,36.201835f,100,{9,1,0,0,50}},
+    {"Helic_10","JEZ_GenWind_transition",38,16,21,99,111,90,50,{7,1,0,0,50}},
+    {"Helic_20","JEZ_GenWind_Mod_01",17,14,16,99,51.69918f,1230.0296f,452.79417f,{18,0,-1,0,90}}
 };
 
 typedef struct {
@@ -26,6 +43,7 @@ typedef struct {
     AI_tdstMind *mind,*gate;
     AI_tdstNodeInterpret *enter,*leave,*apply,*test;
     char *vars,*links;
+    const OsoCrosswind *cross;
     long submap;
     unsigned index;
 } OsoVentSource;
@@ -164,11 +182,11 @@ void oso_vent_reset(void)
     memset(oso_vent_open,0,sizeof oso_vent_open);
 }
 
-static int oso_vent_playing(void)
+static int oso_vent_playing(const OsoCrosswind *cross)
 {
     const char *dir;
     return sizeof(void *)==4 && !oso_seat() &&
-        !_stricmp(g_stEngineStructure.szLevelName,"Learn_60") &&
+        !_stricmp(g_stEngineStructure.szLevelName,cross ? cross->level : "Learn_60") &&
         (dir=getenv("OSO_DIR")) && *dir && gp_stDynamicWorld &&
         g_stEngineStructure.g_hMainActor && !g_stEngineStructure.g_hNextMainActor &&
         g_stEngineStructure.eEngineMode==E_EM_ModePlaying && !g_stEngineStructure.xDemoMode &&
@@ -176,7 +194,7 @@ static int oso_vent_playing(void)
         !oso_scene_active() && !oso_life_wiped() && !oso_reconnecting() && !oso_encounter_waiting();
 }
 
-static int oso_vent_hero(unsigned seat,OsoVentHero *p)
+static int oso_vent_hero(unsigned seat,OsoVentHero *p,const OsoCrosswind *cross)
 {
     HIE_tdstSuperObject *main=g_stEngineStructure.g_hMainActor,*peer;
     MS_tdxHandleToStandardGame st=oso_std(main);
@@ -193,9 +211,13 @@ static int oso_vent_hero(unsigned seat,OsoVentHero *p)
         !(m=oso_mushroom_mind(p->obj)) || !(v=oso_bast_fields(m,523,115)) ||
         v[9].ulOffsetInDsgMem!=519 || v[9].eDsgVarTypeId!=2 || v[9].eSaveType ||
         v[14].ulOffsetInDsgMem!=516 || v[14].eDsgVarTypeId || v[14].eSaveType ||
-        !(p->vars=m->p_stDsgMem->p_cDsgMemBuffer) || p->vars[519]!=15 ||
+        !(p->vars=m->p_stDsgMem->p_cDsgMemBuffer) ||
         p->vars==m->p_stDsgMem->p_cDsgMemBufferInit ||
         !(p->dyn=oso_life_dyn(p->so)) || !DNM_M_bDynamicsIsAdvancedSize(p->dyn)) return 0;
+    if (cross) {
+        unsigned state=(unsigned char)p->vars[519];
+        if (seat==1 || ((state<11 || state>18) && state!=25) || oso_g20_supported(p->so)) return 0;
+    } else if (p->vars[519]!=15) return 0;
     if (seat==1) return 1;
     if (!oso_vent_clone(seat,p->so) || !m->p_stIntelligence || !m->p_stReflex ||
         m->p_stIntelligence->p_p_stScriptAI!=&m->p_stAIModel->p_stScriptAIIntell ||
@@ -288,7 +310,7 @@ static AI_tdstNodeInterpret *oso_vent_controller(OsoVentSource *s)
     return oso_vent_rule_at(c,2,2,1,1,56,0x1d89ab64u);
 }
 
-static int oso_vent_source(OsoVentSource *s,unsigned index)
+static int oso_vent_source(OsoVentSource *s,unsigned index,const OsoCrosswind *cross)
 {
     static const unsigned char fields[][2]={{98,2},{97,2},{0,7},{4,11},{16,7},{20,9},
         {24,9},{96,2},{28,11},{40,11},{52,11},{64,7},{68,7},{72,7},{76,7},{80,7},
@@ -300,35 +322,47 @@ static int oso_vent_source(OsoVentSource *s,unsigned index)
     char *a,*b;
     float config[5]={0,0,0,1,90},box[3],cut;
     s->index=index;
+    s->cross=cross;
     s->world=gp_stDynamicWorld;
     s->main=g_stEngineStructure.g_hMainActor;
     s->submap=g_stEngineStructure.lSubMapNumber;
-    if (index>=8 || !(s->test=oso_vent_controller(s)) ||
-        !(oso_std(s->controller)->ulCustomBits&GAM_C_CustBitAIUser1) ||
-        !(s->mind=oso_mushroom_mind(HIE_fn_hGetSuperObjectObject(s->fan))) ||
+    if (cross) {
+        s->fan=oso_ly_find(cross->uid,cross->family,cross->model,cross->name);
+        if (!s->fan || s->fan->ulTypeOfLinkedObject!=HIE_C_ulActor) return 0;
+    } else if (index>=8 || !(s->test=oso_vent_controller(s)) ||
+        !(oso_std(s->controller)->ulCustomBits&GAM_C_CustBitAIUser1)) return 0;
+    if (!(s->mind=oso_mushroom_mind(HIE_fn_hGetSuperObjectObject(s->fan))) ||
         !(c=oso_vent_table(s->fan,s->mind,8)) || !(v=oso_bast_fields(s->mind,99,19))) return 0;
     ai=s->mind->p_stIntelligence;
-    if (ai->p_stCurrentComport!=c+1 && ai->p_stCurrentComport!=c+5) return 0;
+    if (ai->p_stCurrentComport!=c+1 && ai->p_stCurrentComport!=c+(cross ? 4 : 5)) return 0;
     for (i=0;i<19;i++)
         if (v[i].ulOffsetInDsgMem!=fields[i][0] || v[i].eDsgVarTypeId!=fields[i][1] ||
             v[i].eSaveType) return 0;
     a=s->mind->p_stDsgMem->p_cDsgMemBufferInit;
     b=s->vars=s->mind->p_stDsgMem->p_cDsgMemBuffer;
-    config[0]=oso_vents[index].speed;
-    if (!a || a==b || memcmp(a,b,28) || memcmp(a,config,20) ||
+    if (!cross) config[0]=oso_vents[index].speed;
+    if (!a || !b || a==b || memcmp(a,b,28) || memcmp(a,cross ? cross->config : config,20) ||
         memcmp(a+20,&s->main,4) || memcmp(a+24,&s->main,4) ||
-        a[98]!=3 || a[97]!=oso_vents[index].percent || memcmp(a+97,b+97,2)) return 0;
-    /* I1's real F177 measurements and vertical cutoff, not just a
+        a[98]!=(cross ? 2 : 3) || a[97]!=(cross ? cross->percent : oso_vents[index].percent) ||
+        memcmp(a+97,b+97,2)) return 0;
+    /* I1's real F177 measurements and local cutoff, not just a
      * matching actor name or a box estimated from world coordinates. */
     memcpy(box,b+52,12);
     memcpy(&cut,b+68,4);
-    if (!(fabsf(box[0]-15)<.001f && fabsf(box[1]-15)<.001f &&
-          fabsf(box[2]-oso_vents[index].height)<.001f &&
-          fabsf(cut-box[2]*(a[97]/100.f))<.001f)) return 0;
-    return oso_vent_rule_at(c,8,1,2,1,74,0x4dd6e5b0u) &&
-        oso_vent_rule_at(c,8,1,2,2,3,0x6a8ddc53u) &&
-        (s->enter=oso_vent_rule_at(c,8,2,1,1,47,0x3bd42546u)) &&
-        (s->leave=oso_vent_rule_at(c,8,6,2,1,20,0xbc6583bbu)) &&
+    if (!(fabsf(box[0]-(cross ? cross->width : 15))<.001f &&
+          fabsf(box[1]-(cross ? cross->depth : 15))<.001f &&
+          fabsf(box[2]-(cross ? cross->height : oso_vents[index].height))<.001f &&
+          fabsf(cut-box[cross ? 1 : 2]*(a[97]/100.f))<.001f)) return 0;
+    if (!oso_vent_rule_at(c,8,1,2,1,74,0x4dd6e5b0u) ||
+        !oso_vent_rule_at(c,8,1,2,2,3,0x6a8ddc53u) ||
+        !(s->enter=oso_vent_rule_at(c,8,2,1,1,47,0x3bd42546u))) return 0;
+    if (cross) {
+        float tail;
+        memcpy(&tail,b+76,4);
+        s->apply=oso_vent_rule_at(c,8,5,1,1,166,0x19333637u);
+        return s->apply && fabsf(tail-(box[1]-cut))<.001f && tail>0;
+    }
+    return (s->leave=oso_vent_rule_at(c,8,6,2,1,20,0xbc6583bbu)) &&
         (s->apply=oso_vent_rule_at(c,8,6,2,2,123,0x0908943eu));
 }
 
@@ -352,8 +386,8 @@ static void oso_vent_write(DNM_tdstDynamics *d,const OsoVentFlow *f)
 
 /* Execute the non-suspending guest arm in the real generator dispatch.
  * The native C10 must itself succeed: C75 alone cannot confer contact.
- * d5/d6 are SuperObjects; the six relocated I6 literals are EngineObjects.
- * I2's d8 assignment and I6 scratch go to a private 99-byte buffer.
+ * d5/d6 are SuperObjects; the I5/I6 literals are EngineObjects.
+ * I2's d8 assignment and force scratch go to a private 99-byte buffer.
  * Do not change the fan's comport/action table or leave force on a body
  * between turns (including if the fan is deactivated before its next AI). */
 static const char *oso_vent_project(OsoVentGrant *g)
@@ -361,21 +395,27 @@ static const char *oso_vent_project(OsoVentGrant *g)
     OsoVentSource *s=&g->source;
     OsoVentHero *p=&g->hero;
     AI_tdstDsgMem *mem=s->mind->p_stDsgMem;
-    AI_tdstNodeInterpret tree[123];
+    AI_tdstNodeInterpret tree[166];
     AI_tdstGetSetParam result={0};
     union { double align; char data[99]; } scratch;
     char *original=mem->p_cDsgMemBuffer;
     unsigned char rule=g_ucNRule,done=bSomethingDone,proc=AI_g_ucProcedureActionReturn;
     unsigned char policy=g_ucUseDefaultActionReturn,action=g_ucNewActionReturn;
-    unsigned i;
+    unsigned i,count=s->cross ? 166 : 123;
     const char *reject="c10";
     if (g_hCurrentSuperObjPerso || AI_g_iNumLoop) return "busy";
     if (!MTH3D_M_bIsNullVector(DNM_M_pDynamicsGetStreamSpeed(p->dyn))) return "prior-stream";
     memcpy(scratch.data,original,99);
     memcpy(scratch.data+20,&p->so,4);
     memcpy(scratch.data+24,&p->so,4);
-    memcpy(tree,s->apply,sizeof tree);
-    for (i=0;i<123;i++) {
+    memcpy(tree,s->apply,count*sizeof *tree);
+    if (s->cross) {
+        /* Only I5's contact arm. End before the P88/P69 exit, even if
+         * contact fails during evaluation. Never change P1's behavior. */
+        tree[160]=tree[165];
+        count=161;
+    }
+    for (i=0;i<count;i++) {
         tree[i].uwNodeToSkip=0;
         if (tree[i].eType==23) tree[i].uParam.p_stEngObjValue=p->obj;
     }
@@ -388,13 +428,20 @@ static const char *oso_vent_project(OsoVentGrant *g)
         goto restore;
     reject="f51";
     if (fn_p_stEvalTree(s->fan,s->enter+27,&result)==s->enter+31) {
-        g_ucNRule=2;
+        g_ucNRule=s->cross ? 1 : 2;
         AI_tdstNodeInterpret *end=fn_p_stIntelligenceEvalTreeEngine(s->fan,tree,&result);
         oso_vent_read(p->dyn,&g->flow);
         g->flag=p->vars[516];
-        reject="i6";
-        if (end!=tree+122 || result.uParam.lValue!=C_TREE_FINISHED || g_hCurrentSuperObjPerso)
+        reject=s->cross ? "i5" : "i6";
+        if (end!=tree+count-1 || result.uParam.lValue!=C_TREE_FINISHED || g_hCurrentSuperObjPerso)
             goto restore;
+        if (s->cross) {
+            const float *cfg=s->cross->config;
+            if (g->flow.stream && g->flow.priority==1 && g->flow.factor>0 && g->flow.factor<=1 &&
+                g->flow.speed.xX==cfg[0]*cfg[1] && g->flow.speed.xY==cfg[0]*cfg[2] &&
+                !g->flow.speed.xZ) reject=NULL;
+            goto restore;
+        }
         /* Signed F7 else arm clears d18, disables stream and sets d14. */
         if (!g->flow.stream && g->flag && !memcmp(scratch.data+92,"\0\0\0\0",4)) reject="f7";
         if (g->flow.stream && !g->flow.ground && !g->flag && g->flow.priority==1 &&
@@ -409,9 +456,40 @@ restore:
     AI_g_ucProcedureActionReturn=proc;
     g_ucUseDefaultActionReturn=policy;
     g_ucNewActionReturn=action;
-    p->vars[516]=g->before;
+    if (!s->cross) p->vars[516]=g->before;
     oso_vent_write(p->dyn,&g->prior);
     return reject;
+}
+
+/* I2 is sufficient even if P1 never enters. I5 is also observed when
+ * the native generator is already serving P1. Overlapping streams set
+ * (not add) speed; the last successful native turn wins for that body. */
+static void oso_crosswind_rule(HIE_tdstSuperObject *actor,MS_tdxHandleToStandardGame st,
+    AI_tdstIntelligence *ai,AI_tdstNodeInterpret *root)
+{
+    unsigned i,seat;
+    OsoVentSource s={0};
+    AI_tdstComport *c;
+    const OsoCrosswind *cross;
+    if (g_ucNRule!=1 || ai!=g_p_stIntelligence || g_ucIsInMacro || ucIsInSchedule) return;
+    for (i=0;i<sizeof oso_crosswinds/sizeof *oso_crosswinds;i++) {
+        cross=oso_crosswinds+i;
+        if (st->otObjectPersonalType==cross->uid-1 && st->otObjectModelType==cross->model &&
+            st->otObjectFamilyType==cross->family && oso_vent_playing(cross)) break;
+    }
+    if (i==sizeof oso_crosswinds/sizeof *oso_crosswinds ||
+        !oso_vent_source(&s,i,cross) || actor!=s.fan || ai!=s.mind->p_stIntelligence ||
+        !(c=oso_mushroom_table(ai,8)) || root!=(ai->p_stCurrentComport==c+1 ? s.enter : s.apply)) return;
+    for (seat=2;seat<=4;seat++) {
+        OsoVentGrant g={0};
+        if (!oso_vent_hero(seat,&g.hero,cross) ||
+            !(g.hero.connection=oso_vent_sample(seat)) ||
+            !fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(actor,0,1,g.hero.so) ||
+            g.hero.connection!=oso_direct_connection(seat)) continue;
+        g.frame=GAM_g_ulEngineTrameNumber;
+        g.source=s;
+        if (!oso_vent_project(&g)) oso_vent_grants[seat-1]=g;
+    }
 }
 
 int oso_vent_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
@@ -423,9 +501,11 @@ int oso_vent_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
     unsigned seat,index;
     unsigned guests=oso_active_roster()&14u;
     if (oso_vent_tracing && actor) oso_vent_seen(actor,3);
-    if ((!guests && !oso_vent_open[0]) || !actor || !root || !ai || !(st=oso_std(actor)) ||
-        (st->otObjectModelType!=19 && st->otObjectModelType!=20)) return 0;
-    if (ai!=g_p_stIntelligence || g_ucIsInMacro || ucIsInSchedule || !oso_vent_playing()) {
+    if ((!guests && !oso_vent_open[0]) || !actor || !root || !ai || !(st=oso_std(actor))) return 0;
+    if (guests && (st->otObjectModelType==21 || st->otObjectModelType==16))
+        oso_crosswind_rule(actor,st,ai,root);
+    if (st->otObjectModelType!=19 && st->otObjectModelType!=20) return 0;
+    if (ai!=g_p_stIntelligence || g_ucIsInMacro || ucIsInSchedule || !oso_vent_playing(NULL)) {
         if (oso_vent_tracing)
             oso_vent_event(ai!=g_p_stIntelligence || g_ucIsInMacro || ucIsInSchedule ?
                            "rule-context" : "play-state",(unsigned)st->otObjectPersonalType+1,0,NULL);
@@ -440,11 +520,11 @@ int oso_vent_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
             return 0;
         }
         memset(oso_vent_open,0,sizeof oso_vent_open);
-        if (!guests || oso_vent_hero(1,&p)) {
+        if (!guests || oso_vent_hero(1,&p,NULL)) {
             oso_vent_event("gate-native",25,1,NULL);
             return 0;
         }
-        for (seat=2;seat<=4;seat++) if (oso_vent_hero(seat,&p) && oso_direct_connection(seat)) {
+        for (seat=2;seat<=4;seat++) if (oso_vent_hero(seat,&p,NULL) && oso_direct_connection(seat)) {
             extern AI_tdstNodeInterpret *AI_g_a_p_stLoopInit[50],*AI_g_a_p_stLoopTree[50];
             extern long AI_g_a_lLoopCpt[50];
             AI_tdstNodeInterpret *init=AI_g_a_p_stLoopInit[0],*body=AI_g_a_p_stLoopTree[0];
@@ -466,7 +546,7 @@ int oso_vent_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
     }
     for (index=0;index<8;index++) if (st->otObjectPersonalType==(long)oso_vents[index].uid-1) break;
     if (index==8 || st->otObjectFamilyType!=15 || st->otObjectModelType!=19) return 0;
-    if (!guests || !oso_vent_source(&s,index) || actor!=s.fan || ai!=s.mind->p_stIntelligence) {
+    if (!guests || !oso_vent_source(&s,index,NULL) || actor!=s.fan || ai!=s.mind->p_stIntelligence) {
         /* Don't leak guest activation into P1 on disconnect or invalidation.
          * Only suppress the linked fan's contact/force turns, never I1. */
         AI_tdstComport *c;
@@ -479,7 +559,7 @@ int oso_vent_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
         }
         if (oso_vent_open[index]!=actor || !(c=oso_mushroom_table(ai,8)) ||
             (ai->p_stCurrentComport!=c+1 && ai->p_stCurrentComport!=c+5)) return 0;
-        return oso_vent_hero(1,&p) ? 0 : -1;
+        return oso_vent_hero(1,&p,NULL) ? 0 : -1;
     }
     if (root==s.enter && ai->p_stCurrentComport!=oso_mushroom_table(ai,8)+1) return 0;
     if ((root==s.leave || root==s.apply) && ai->p_stCurrentComport!=oso_mushroom_table(ai,8)+5) return 0;
@@ -493,7 +573,7 @@ int oso_vent_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
                 oso_vent_event("duplicate",uid,seat,slot);
                 continue;
             }
-            if (!oso_vent_hero(seat,&g.hero))
+            if (!oso_vent_hero(seat,&g.hero,NULL))
                 reject=g.hero.vars && g.hero.vars[519]!=15 ? "d9" : "ineligible";
             else if (!fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(actor,0,1,g.hero.so))
                 reject="zdd";
@@ -518,7 +598,7 @@ int oso_vent_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
     } else if (g_ucNRule!=2 || root!=s.apply) return 0;
     /* A guest opening the shared gate must not turn a stationary P1
      * inside another box into a passenger. I1 and solo play are stock. */
-    return oso_vent_hero(1,&p) ? 0 : -1;
+    return oso_vent_hero(1,&p,NULL) ? 0 : -1;
 }
 
 static const char *oso_vent_revoke(unsigned seat,OsoVentGrant *g)
@@ -526,11 +606,12 @@ static const char *oso_vent_revoke(unsigned seat,OsoVentGrant *g)
     OsoVentHero p={0};
     OsoVentSource s={0};
     if (GAM_g_ulEngineTrameNumber-g->frame>1) return "expired";
-    if (!oso_vent_playing()) return "play-state";
-    if (!oso_vent_hero(seat,&p)) return p.vars && p.vars[519]!=15 ? "lost-d9" : "lost-hero";
+    if (!oso_vent_playing(g->source.cross)) return "play-state";
+    if (!oso_vent_hero(seat,&p,g->source.cross)) return p.vars && p.vars[519]!=15 ? "lost-d9" : "lost-hero";
     if (p.so!=g->hero.so || p.obj!=g->hero.obj || p.dyn!=g->hero.dyn || p.vars!=g->hero.vars ||
         p.owner!=g->hero.owner || p.lease!=g->hero.lease) return "identity";
-    if (!oso_vent_source(&s,g->source.index)) return "lost-source";
+    if (g->source.cross && oso_vent_sample(seat)!=g->hero.connection) return "lost-input";
+    if (!oso_vent_source(&s,g->source.index,g->source.cross)) return "lost-source";
     if (!(s.controller==g->source.controller && s.fan==g->source.fan &&
         s.world==g->source.world && s.main==g->source.main && s.submap==g->source.submap &&
         s.mind==g->source.mind && s.apply==g->source.apply && s.enter==g->source.enter &&
@@ -562,11 +643,12 @@ void oso_vent_stage(HIE_tdstSuperObject *so,unsigned stage)
             if (stage==1) {
                 g->turn=GAM_g_ulEngineTrameNumber;
                 g->before=p->vars[516];
-                p->vars[516]=g->flag;
+                if (!g->source.cross) p->vars[516]=g->flag;
             } else {
                 oso_vent_read(p->dyn,&g->prior);
                 event="conflict";
                 if (!MTH3D_M_bIsNullVector(&g->prior.speed)) goto discard;
+                if (g->source.cross) g->flow.ground=g->prior.ground;
                 oso_vent_write(p->dyn,&g->flow);
             }
         } else {
@@ -575,7 +657,7 @@ void oso_vent_stage(HIE_tdstSuperObject *so,unsigned stage)
                 oso_owner_id(seat-1)!=p->owner || !oso_vent_clone(seat,so) ||
                 HIE_fn_hGetSuperObjectObject(so)!=p->obj || oso_life_dyn(so)!=p->dyn) goto discard;
             if (stage==2) {
-                if (p->vars[516]==g->flag) p->vars[516]=g->before;
+                if (!g->source.cross && p->vars[516]==g->flag) p->vars[516]=g->before;
             } else {
                 /* The real MECBase consumes stream speed and produces
                  * support. Don't replay stale velocity or erase a landing. */
@@ -586,11 +668,12 @@ void oso_vent_stage(HIE_tdstSuperObject *so,unsigned stage)
             }
         }
         g->stage=stage;
-        oso_vent_event(stage==1 ? "think" : stage==2 ? "thought" : "dispatch",
-                       oso_vents[g->source.index].uid,seat,g);
+        if (!g->source.cross)
+            oso_vent_event(stage==1 ? "think" : stage==2 ? "thought" : "dispatch",
+                           oso_vents[g->source.index].uid,seat,g);
         return;
 discard:
-        oso_vent_event(event,oso_vents[g->source.index].uid,seat,g);
+        if (!g->source.cross) oso_vent_event(event,oso_vents[g->source.index].uid,seat,g);
         memset(g,0,sizeof *g);
         return;
     }

@@ -201,16 +201,20 @@ static int oso_wipe_export(uint8_t out[OSO_WIPE_BYTES],const OsoWipeTrace *t,
  * owners are fresh, authenticated destination identities, not the evidence. */
 static int oso_wipe_claim(int *attempted,OsoWipePlan *out,const OsoWipeTrace *safe,
                           const char *delta,const char *run,uint64_t epoch,uint32_t tick_base,
-                          unsigned active,const uint32_t owners[4])
+                          unsigned ready,const uint32_t owners[4])
 {
     uint8_t raw[OSO_WIPE_BYTES],prefix[89]={0};
     OsoWipePlan plan={0};
-    unsigned i;
+    unsigned i,active;
     if (!attempted || *attempted) return 0;
     *attempted=1;
     memcpy(prefix,"OWD1",4);
     if (!out || !owners || !safe || !safe->valid || safe->n ||
-        !oso_wipe_hex(raw,sizeof raw,delta) ||
+        !oso_wipe_hex(raw,sizeof raw,delta)) return 0;
+    /* A socket may drop even after ticket issuance. Validate all victims,
+     * including held owners, before health resolution stages any late bind. */
+    active=raw[88];
+    if (!ready || (ready & ~active) ||
         !oso_wipe_prefix(prefix,run,epoch,&safe->base,tick_base,active) ||
         memcmp(raw,prefix,sizeof prefix) || oso_wipe_u32(raw+128)!=oso_wipe_fnv(raw,128) ||
         (raw[89] & ~active) || raw[90]!=(safe->base.word&6u) || raw[91]>3) return 0;

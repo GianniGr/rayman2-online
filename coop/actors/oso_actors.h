@@ -2,6 +2,7 @@
 #define OSO_ACTORS_H
 #include <stdint.h>
 uint64_t oso_actor_generation(int seat);
+uint64_t oso_reserved_main_generation(void *actor);
 void *oso_player_actor(int seat);
 unsigned oso_active_roster(void);
 unsigned oso_fresh_clones(void);
@@ -18,6 +19,7 @@ int oso_reflex(void *main, unsigned ordinal);
 void oso_lead_edge(void *actor,const char *level,long id,long family,long model,
                    int reflex,unsigned long from,unsigned long to,unsigned long count);
 int oso_seed_swimmer(void *recipient,void *source_actor,int remote);
+char *oso_bank_swim_grant(void *actor);
 void oso_actor_tick(void *main);
 void oso_actor_recovered(unsigned seat,void *actor);
 int oso_actor_enter(void *actor);
@@ -47,6 +49,7 @@ int oso_bonus_replay(void *source);
 #include "oso_net.h"
 #include "oso_actor_io.h"
 #include "IPT/IPT.h"
+#include "AI/AI_Struc.h"
 #include "AI/DsgMem.h"
 #include <stdlib.h>
 #include <math.h>
@@ -167,11 +170,12 @@ void oso_actor_recovered(unsigned seat,void *actor)
 }
 static unsigned long oso_actor_epoch;
 static OsoHandoff oso_handoff[4];
-static OsoSwimArrival oso_swim_arrivals[4];
+static OsoIdleArrival oso_idle_arrivals[4];
 static int oso_entering;
 static int oso_locked;
 extern int oso_control_sequence(void);
 extern int oso_scripted_entry(void);
+extern long oso_entry_controller(void);
 extern unsigned oso_arrival_input_hold(void);
 extern unsigned oso_campaign_deaths(void);
 
@@ -243,6 +247,16 @@ uint64_t oso_actor_generation(int seat)
 {
     if (!oso_player_actor(seat)) return 0;
     return oso_native.slot[seat - 1].lease;
+}
+
+/* Identity only. During a relay reservation P1's native template keeps
+ * its lease but is neither a player nor a survivor until ready again. */
+uint64_t oso_reserved_main_generation(void *actor)
+{
+    if (!actor || oso_seat() || (oso_connected&1u) || !oso_owners[0] ||
+        oso_native.local!=1 || oso_native.hero!=actor || oso_native.slot[0].actor!=actor ||
+        oso_native.slot[0].lease!=oso_native.localLease) return 0;
+    return oso_native.localLease;
 }
 
 unsigned oso_actor_keys(int seat)
@@ -515,6 +529,12 @@ int oso_actor_enter(void *actor)
     route=oso_ski_route(actor,route);
     route=oso_mine_route(actor,route);
     route=oso_razor_driver_route(actor,route,&mode);
+    if (!oso_stepping && !hub && !extra && oso_shell_primary_rearm(actor,route))
+        AI_PAD_xPrevX=AI_PAD_xPrevY=0.0f;
+    /* A #24 rearm swallows neutral on a borrowed pad. Native P1 bypasses
+       borrow below, so its first P346 would blend in the old pilot epoch. */
+    if (!route && mode==OSO_RD_REARM && !oso_stepping)
+        AI_PAD_xPrevX=AI_PAD_xPrevY=0.0f;
     chair=route ? 0 : oso_departure_route(actor,&keys,&press,&reset);
     if (chair) route=(int)chair;
     if (route<=0) return route;
@@ -588,7 +608,7 @@ static void oso_clear_handoff(void)
 {
     oso_locked = 0;
     oso_entering = 0;
-    memset(oso_swim_arrivals,0,sizeof oso_swim_arrivals);
+    memset(oso_idle_arrivals,0,sizeof oso_idle_arrivals);
     memset(oso_handoff, 0, sizeof oso_handoff);
 }
 
@@ -625,7 +645,38 @@ static void oso_drop_clone(void *context, unsigned seat, void *actor)
     }
 }
 
-/* Whale_05 World 18 sets the linked hero's bank entry permission after
+/* Whale_00 World 23 and Whale_05 World 18 grant d85 once in I1. */
+static int oso_bank_level(const char *level)
+{
+    return !_stricmp(level,"Whale_00") || !_stricmp(level,"Whale_05");
+}
+
+/* Borrow only across the synchronous designer reset of the fixed hero.
+   The guest path below reads this same grant even when P1 is vacant. */
+char *oso_bank_swim_grant(void *actor)
+{
+    HIE_tdstSuperObject *so=actor;
+    struct tdstEngineObject_ *obj;
+    AI_tdstMind *mind;
+    AI_tdstDsgMem *mem;
+    AI_tdstDsgVar *vars;
+    AI_tdstDsgVarInfo *field;
+    if (!so || oso_seat() || !oso_bank_level(g_stEngineStructure.szLevelName) ||
+        so!=g_stEngineStructure.g_hMainActor || so!=oso_player_actor(1) ||
+        !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_StandardGame ||
+        obj->h_StandardGame->otObjectPersonalType || (obj->h_StandardGame->ucMiscFlags&GAM_C_Always) ||
+        !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) || !mind->p_stAIModel ||
+        !(mem=mind->p_stDsgMem) || !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar ||
+        !(vars=*mem->p_p_stDsgVar) || vars!=mind->p_stAIModel->p_stDsgVar ||
+        !vars->p_stDsgVarInfo || vars->ucNbDsgVar!=115 || vars->ulSize!=523) return NULL;
+    field=&vars->p_stDsgVarInfo[OSO_BANK_SWIM_VAR];
+    if (field->ulOffsetInDsgMem!=498 || field->eDsgVarTypeId!=eDsgVarType_Boolean ||
+        field->eSaveType || field->eInitType!=OTI_PlayerDead || mem->p_cDsgMemBuffer[498]!=1)
+        return NULL;
+    return mem->p_cDsgMemBuffer+498;
+}
+
+/* World sets the linked hero's bank entry permission after
    startup clones have private DSG buffers. Reflex 4 needs it; the airborne
    branch does not. Leave water detection and the transition to the AI. */
 static void oso_share_bank_swim(HIE_tdstSuperObject *hero,HIE_tdstSuperObject *actor,OsoClone *c)
@@ -860,22 +911,31 @@ void oso_actor_tick(void *main)
             }
             int entry=sequence && oso_scripted_entry();
             int begin=entry && !oso_entering && frame.tick<=30;
+            double pilot[3]={0};
+            int tunnel=(entry || oso_entering) && !_stricmp(level,"Bast_22");
+            /* #51 drives only the native hero. At its first grounded R4
+               return use the same live template as a locked late joiner. */
+            int valid=!tunnel || (hero==g_stEngineStructure.g_hMainActor &&
+                !(blocked&1u) && !oso_scene_active() && model->ucHitPoints &&
+                oso_player_position(1,pilot,pilot+1,pilot+2) &&
+                (entry ? oso_entry_controller()==51 && oso_reflex(hero,2) :
+                 control && !swimming && oso_movement_flags(hero)==1u));
             oso_entering=entry;
             for (unsigned i=1;i<4;i++) {
                 HIE_tdstSuperObject *so = oso_native.slot[i].actor;
                 OsoHandoff *watch = &oso_handoff[i];
-                OsoSwimArrival *arrival=&oso_swim_arrivals[i];
+                OsoIdleArrival *arrival=&oso_idle_arrivals[i];
                 unsigned bit = 1u<<i, pose = 0;
                 double xyz[3] = {0};
                 int stranded=0;
                 if (!sequence && so && (oso_connected & bit) && !(blocked & bit) &&
-                    !_stricmp(level,"Whale_05") && oso_reflex(so,4))
+                    oso_bank_level(level) && oso_reflex(so,4))
                     oso_share_bank_swim(hero,so,&oso_clones[i]);
                 if (!oso_locked && !watch->lease && !arrival->actor) continue;
                 if ((blocked & bit) || (!oso_locked && !control) ||
                     (so && (oso_busy(so) || !oso_player_position(i+1,xyz,xyz+1,xyz+2)))) {
                     *watch = (OsoHandoff){0};
-                    *arrival=(OsoSwimArrival){0};
+                    *arrival=(OsoIdleArrival){0};
                     continue;
                 }
                 if (so) {
@@ -883,9 +943,10 @@ void oso_actor_tick(void *main)
                     if (pose != held && !oso_reflex(so,14)) pose = 0;
                 }
                 if (begin || arrival->actor)
-                    stranded=oso_swim_arrival(arrival,begin,entry,swimming && control,
-                        frame.lease[0],frame.lease[i],so,oso_native.slot[i].current,
-                        so && !pose && oso_movement_flags(so)==1u && oso_reflex(so,4),xyz);
+                    stranded=oso_idle_arrival(arrival,begin,entry,control && (swimming || tunnel),
+                        valid ? frame.lease[0] : 0,frame.lease[i],so,oso_native.slot[i].current,
+                        so && !pose && oso_movement_flags(so)==1u && oso_reflex(so,4),xyz,
+                        tunnel ? pilot : NULL);
                 if (!oso_handoff_step(watch, frame.lease[i], oso_locked, pose, xyz) && !stranded)
                     continue;
                 MS_tdxHandleToStandardGame st = M_GetMSHandle(so,StandardGame);
@@ -941,6 +1002,10 @@ void oso_actor_tick(void *main)
                               applied,oso_allocated,0);
 #endif
     if (applied!=1) return;
+    if (oso_allocated) {
+        oso_shell_landing_clones(&oso_native,&frame,oso_allocated);
+        oso_ski_landing_clones(&oso_native,&frame,oso_allocated);
+    }
     oso_departure_inputs(&frame,oso_inputs);
     oso_joined = oso_joined_now(&oso_native,oso_allocated);
     for (unsigned i=1;i<4;i++) {

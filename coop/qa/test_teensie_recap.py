@@ -14,6 +14,7 @@ from net.checkpoints import Checkpoints
 from net.progress import Progress
 from qa import teensie_recap as recap, test_teensie_cold as fixture
 from qa import test_teensie_from_ly as saves
+from qa.test_bonus_finish import application
 
 
 EXIT = 723
@@ -22,12 +23,24 @@ GUEST = "-0.145 5.261 2.304"
 CURSOR = "-18.252 -18.284 -8.219"
 
 
+def snapshot(*args, **kwargs):
+    """Keep the one-cage route's pre-counter sentinel in both disposable OSP3 entries."""
+    raw = test_progress.world_snapshot(*args, **kwargs, field_50=1)
+    field = recap.checkpoints.SCRIPT.pack(3, 0, 0, 45, 1, 2, 0x5084, 1, 0, bytes(4))
+    return saves.seal(raw[:-4].replace(field, field[:-4]+b"\xff\0\0\0", 1))
+
+
+def applied(level, raw):
+    return application(level, raw).replace("FLAGS 2 0 0 0 0 0 0 0", "FLAGS 2 0 0 255 1 0 1 0")
+
+
 def traces(src, dst):
     src.write_text("VISIT 1 Raycap\nEDGE 1 Raycap 12 10 11 0 1 2\nEDGE 2 Raycap 12 10 11 0 2 3\n"
                    "EDGE 52 Raycap 12 10 11 0 3 4\nEDGE 184 Raycap 65540 7 7 0 1 4\n"
                    "EDGE 607 Raycap 65541 5 5 0 1 2\nBOUNDARY 723 EXIT mapmonde 0\n")
     dst.write_text("VISIT 1 Mapmonde\nEDGE 2 Mapmonde 12 2 11 0 1 2\n"
-                   "EDGE 4 Mapmonde 13 11 12 0 1 2\nEDGE 4 Mapmonde 15 11 12 0 1 2\n")
+                   "EDGE 4 Mapmonde 13 11 12 0 1 2\nEDGE 4 Mapmonde 15 11 12 0 1 2\n"
+                   "EDGE 93 Mapmonde 83 3 32 0 1 3\nEDGE 93 Mapmonde 83 3 32 0 3 4\n")
     calls = []
     for t in range(2, EXIT+1):
         calls.append(f"Raycap {t} 12 1 eProc_LaunchAGO -1")
@@ -95,13 +108,19 @@ async def journals(run, src, dst, world):
         if not local % 60:
             logs[trace.stem+".life.log"].append(f"LIFE {local} 0 0 0 0 0")
         xyz, h, cap = (CURSOR, 0, 0) if hub else (GUEST, 12, 30)
-        actors = ("3 0 1,rayman,YLT_RaymanModel,40,12,30,1,1,1 12,World,LevelMapmonde,78,0,0,0,0,0 "
-                  "15,pastille,YAM_Pastille,78,0,0,1,1,1" if hub else
-                  "1 0 12,Gen_NIK,NIK_Gen_Raycap,78,3,3,0,1,1")
+        actors = "1 0 12,Gen_NIK,NIK_Gen_Raycap,78,3,3,0,1,1"
+        if hub:
+            actors = (f"{3 if local == 1 else 4} 0 1,rayman,YLT_RaymanModel,40,12,30,1,1,1 "
+                      "12,World,LevelMapmonde,78,0,0,0,0,0 15,pastille,YAM_Pastille,78,0,0,1,1,1")
+            if local >= 2:
+                status = 14 if local == 2 else 46 if local < 93 else 43
+                actors += f" 83,Gen_YAM,YAM_GenCompteur,{status},3,3,1,1,1"
         if t == 725:
             world[36] |= 2147483648
         if t == 726:
             world[37] |= 8
+        if hub and local == 93:
+            world[0], world[2] = 1, 0
         if t in (721, 722):  # confirmation reaches the native mailbox on frame 723
             seq -= 1
             keys[0] = 0
@@ -171,8 +190,7 @@ async def offline(work, run, ticks, restart):
         (work/"game.log").write_text(f"# level {level}\n"+"".join(
             f"{t} hash mode={6 if t == EXIT else 9} lvl={level}\n" for t in range(count+1)))
         for name, text in (("maps.txt", f"{base+1} {level}\n"), ("checkpoint.log", f"ENTRY {level} PLAYER\n"),
-                           ("entry-update.log", saves.application(level, raw).replace(
-                               "FLAGS 2 0 0 0 0", "FLAGS 2 0 0 0 1"))):
+                           ("entry-update.log", applied(level, raw))):
             with (work/name).open("a") as out:
                 out.write(text)
         return path
@@ -213,7 +231,8 @@ class Recap(unittest.TestCase):
         cls.source = root/recap.SOURCE
         binary = root/"dummy.bin"
         binary.write_bytes(b"fixture")
-        with patch.object(recap.live, "HOST", binary), patch.object(test_progress, "world_padding", return_value=[0]*45):
+        with patch.object(recap.live, "HOST", binary), patch.object(test_progress, "world_padding", return_value=[0]*45), \
+                patch.object(saves, "world_snapshot", snapshot), patch.object(saves, "application", applied):
             report = fixture.save(cls.source)
             for mock in (patch.object(recap.cold, "MANIFEST", recap.digest(cls.source/"handoff.json")),
                          patch.object(recap.route, "audit", return_value=report)):
@@ -245,6 +264,9 @@ class Recap(unittest.TestCase):
         self.assertEqual(report["save"]["revision"], 4)
         self.assertEqual(report["save"]["awards"], [848, 1095])
         self.assertEqual(report["live_only"], {"960": 725, "964": 726})
+        self.assertEqual(report["hub_counter"], dict(actor=83, tick=816, local=93, world6=[0, 1], world45=[255, 0]))
+        raw = (self.folder/"final/checkpoint-state.entry").read_bytes()
+        self.assertEqual(recap.ly.world_values(raw)[:7], (0, 0, 255, 1, 0, 1, 0))
         self.assertEqual(report["peers"][1]["action"], [723, 723])
         self.assertEqual(report["peers"][2]["action"], [601, 660])
         self.assertEqual(recap.inventory(self.source), recap.route.read(self.source/"handoff.json"))
@@ -301,6 +323,30 @@ class Recap(unittest.TestCase):
         self.reject(self.dst.with_suffix(".trace.ai"), b"3 15 1 eProc_SetBooleanInArray",
                     b"3 15 1 eFunc_GetBooleanInArray", "r1")
         self.reject(self.dst, b"4 Mapmonde 15", b"4 Mapmonde 14", "marker")
+
+    def test_counter_needs_the_native_branch_and_actor(self):
+        self.reject(self.dst, b"93 Mapmonde 83 3 32 0 1 3", b"92 Mapmonde 83 3 32 0 1 3", "counter")
+        self.reject(self.dst, b"83 3 32 0 3 4", b"83 3 32 0 3 2", "counter")
+        self.reject(self.dst, b"83 3 32 0 3 4", b"84 3 32 0 3 4", "counter")
+        self.reject(self.dst, b"EDGE 93 Mapmonde 83 3 32 0 3 4",
+                    b"EDGE 93 Mapmonde 84 28 33 0 1 2\nEDGE 93 Mapmonde 83 3 32 0 3 4", "counter")
+        self.reject(self.dst.with_suffix(".interaction.log"), b"LEVEL 816 93", b"LEVEL 816 94", "clock")
+        self.reject("session.world.log", b"YAM_GenCompteur,43", b"YAM_GenCompteur,46", "counter actor")
+        self.reject("session.world.log", b"YAM_GenCompteur,46", b"YAM_GenCompteur,43", "counter actor")
+        world = self.folder/"session.world.log"
+        last = next(r for r in world.read_bytes().splitlines() if r.startswith(b"WORLD 840 "))
+        self.reject(world, last, last.replace(b"GenCompteur,43", b"GenCompteur,46"), "counter actor")
+
+    def test_counter_is_atomic_and_peer_visible(self):
+        for old, new in ((b"815 0 0 255 1", b"815 1 0 0 1"),   # early
+                         (b"816 1 0 0 1", b"816 0 0 255 1"),   # late
+                         (b"816 1 0 0 1", b"816 1 0 255 1"),   # partial
+                         (b"816 1 0 0 1", b"816 2 0 0 1"),     # wrong total
+                         (b"816 1 0 0 1", b"816 1 0 0 0"),     # lost cage
+                         (b"840 1 0 0 1", b"840 0 0 255 1")):  # reverted
+            with self.subTest(change=new):
+                self.reject("session.world.log", b"FLAGS "+old, b"FLAGS "+new, "progression")
+        self.reject("p4.log", b"FLAGS 816 1 0 0 1", b"FLAGS 816 0 0 255 1", "divergent FLAGS")
 
     def test_inventory(self):
         for name in ("restore.txt", "final/transition.txt", "failure.txt", "campaign.json.extra"):

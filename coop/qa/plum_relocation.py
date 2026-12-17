@@ -1,6 +1,11 @@
 """Cold Plum_10: P2 leads #223, the first XAP crossing to #247 and (v3+) #46.
 
 python -B -m qa.plum_relocation --record
+python -B -m qa.plum_relocation --record --revision 7
+python -B -m qa.plum_relocation --record --revision 8 --ticks 7800
+python -B -m qa.plum_relocation --record --revision 9 --ticks 7800
+python -B -m qa.plum_relocation --record --revision 10 --ticks 7800
+python -B -m qa.plum_relocation --record --revision 11 --ticks 7800
 python -B -m qa.plum_relocation --audit PATH
 
 Only --record starts a private host. The pilots see their own socket, never
@@ -23,7 +28,7 @@ from unittest.mock import patch
 from campaign import eco_profiles, plum_relocation_profiles as retail
 from qa import boat_exit, mask_profiles, temple_route as wire
 from qa.astro_route import mailboxes, relay_inputs
-from qa.first_cage import cage_readers
+from qa.first_cage import cage_readers, verify_cage_rules
 from qa.grapple_script import ROOT, read_level, require
 from qa.morb_submap import digest
 from qa.parallel_live import HOST, host_hash
@@ -35,6 +40,7 @@ from qa.shell_flight import SEATS, changes, host_frames, hp, pose, rows
 
 WATCH = "119,143,223,247,250,251,253,254"
 REVISION = 6
+REVISIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 TICKS = 7200
 HOLD = (0, 2, 3)  # zero-based teammates
 ECO = (21.40859, -99.19922, -487.63916)
@@ -43,6 +49,7 @@ SOURCE = {250: (127.30555, -212.29504, -169.33177), 251: (127.57607, -212.30957,
 TARGET = (217.67838, -236.72449, -63.92884)
 PAD = (223.5, -238.4, -69.81)
 BALL = (261.23257, -238.41118, -74.70158)
+CAGE = (167.614, -208.811, -110.02)
 # Rest can retain OSO_SCRIPT_ACTION (96): #46 publishes 101 from tick 3.
 REST, P2_HELD = (5, 96 | 5), (2 << 4) | 13
 GUARDS = ("PLUM_DISTANCE_SEAT", "PLUM_FADE_SEAT")
@@ -51,6 +58,11 @@ RUN = 4*PERIOD + 36  # let all four release probes settle before the run-up
 # Stay off the -X ramp. Separate along the long axis and across the flat.
 D = math.sqrt(.5)
 PROBES = ((RIGHT, 1, 0), (RIGHT | DOWN, D, -D), (UP, 0, 1), (DOWN, 0, -1))
+# Let literal Ray finish #247 and the camera return before his trial. P4
+# faces north, so turn 45 degrees rather than reversing during a short pulse.
+TRIALS = ((2, UP, 0, 1), (1, RIGHT | DOWN, D, -D),
+          (3, LEFT | UP, -D, D), (0, RIGHT, 1, 0))
+EAST = (272.6, -238.46, -78.006)
 POSITION = "PLUM_POSITION_SEAT"
 MOVE = "eProc_FixePositionPerso"
 ERRORS = (ValueError, KeyError, TypeError, IndexError, OSError, StopIteration, RuntimeError,
@@ -70,7 +82,16 @@ def layout():
     require(w(0x115) == 0x20000 and math.dist(struct.unpack_from("<3f", data, p(0x119)+4), LINK) < .001
             and all(math.dist(xyz[u], pt) < .001 for u, pt in {**SOURCE, 247: TARGET}.items()),
             "Changed link or relocation geometry")
-    for uid, offset, pt in ((46, 0xa825, BALL), (223, 0x27ccd, ECO), (119, 0x19509, ROLL),
+    from world.lum_inventory import Script, actors
+    from world import plum_key_profiles as keys
+    cage, = (a for a in actors(data)[0] if a.uid == 51)
+    script = Script(data, cage)
+    script.layout("ARG_CageLums")
+    require((cage.std, cage.family, cage.model, data[cage.std+51], w(script.buf)) ==
+            (0xbf0d, 25, 30, 70, 886), "Changed cage or sight range")
+    verify_cage_rules(data, w, p, script.table, world_ref=0x1b5ad0)
+    keys.pair(data, keys.fixed(fix), *keys.PAIRS[0])
+    for uid, offset, pt in ((46, 0xa825, BALL), (51, cage.std, CAGE), (223, 0x27ccd, ECO), (119, 0x19509, ROLL),
                             (143, 0x1cf39, (126.401, -133.993, -104.714))):
         require(w(offset+8) == uid-1 and math.dist(
             struct.unpack_from("<3f", data, p(p(offset+12)+36)+4), pt) < .01, f"Changed #{uid}")
@@ -128,6 +149,21 @@ def fruit(frame, uid):
             a = item.split(",")
             if a[1:3] == ["prune", "BNT_ThePrune"] and int(a[3]) & 0x17 == 6:
                 return tuple(map(float, a[6:9]))
+
+
+def patrol(frame):
+    rows = [x.split(",") for x in frame["WORLD"][4:] if x.startswith("55,")]
+    if len(rows) == 1 and rows[0][1:5] == ["uhnam", "ARG_Chenille_Re", "14", "2"]:
+        return tuple(map(float, rows[0][6:9]))
+
+
+def trials(revision):
+    return TRIALS if revision >= 8 else tuple((i, *p) for i, p in enumerate(PROBES))
+
+
+def projected(a, b, dx, dy):
+    x, y = b[0]-a[0], b[1]-a[1]
+    return x*dx+y*dy, y*dx-x*dy
 
 
 def aim(point, target, tolerance=.24):
@@ -241,6 +277,70 @@ def chuteaim(leg, q, previous, yaw, *, high_bank=False):
     return k, trim(0, 1, target, q, previous, yaw, turn=5)
 
 
+def thorn_aim(k, q, previous, yaw, direction):
+    """P1 reverse aim on #119. The two passes run in opposite directions."""
+    if not previous or math.dist(q, previous) > 2.5:
+        return direction
+    x, y, z = q
+    vx, vy = ((a-b)/3 for a, b in zip(q[:2], previous))
+    # #129 (53.805, -19.645). 24wwl0jt turned before X42; the next
+    # 12 proposals built +.177/tick across the lane, versus +.140 on
+    # r5gl5bsn. Keep the west aim until within 48 ticks of the wall.
+    # Only delay the initial +Y kick on the flat approach.
+    if (k == 26 and direction == LEFT | DOWN and -220 < z < -205
+            and 39 <= x < 46 and -34 < y < -30 and .18 < vx < .26
+            and abs(vy) < .02 and x+48*vx < 53.805):
+        return LEFT
+    # #135 (27.678, 106.574). After the bounce at X42 the high
+    # line was still drifting north. Turn before the next proposal
+    # burst; on a southbound rebound leave the existing aim alone.
+    if (k == 32 and -341 < z < -328 and 31 < x < 41 and y > 98.5
+            and -.26 < vx < -.18 and vy >= -.04
+            and trim(0, -1, 96.5, q, previous, yaw, turn=3) == RIGHT | UP):
+        return RIGHT | UP
+    return direction
+
+
+def rebound119(k, q, previous, yaw, health, direction):
+    """P1 reverse aim: anticipate the high bank, then protect the last descent."""
+    if not previous or math.dist(q, previous) > 2.5:
+        return direction
+    x, y, z = q
+    vx, vy, vz = ((a-b)/3 for a, b in zip(q, previous))
+    # A fast approach to the outside of 79c28 can reflect east BEFORE
+    # Y -62. Don't add an east kick: it costs almost a whole proposal
+    # burst to turn back toward the west brake after the rebound.
+    if (k == 18 and direction == DOWN | LEFT and -66 < y < -62
+            and -95 < z < -90 and -.26 < vx < -.05 and .15 < vy < .26
+            and vz < 0 and x+min(9, (-62-y)/vy)*vx < -157):
+        return DOWN
+    # #141 is on the west half at (18.07, -82.37). On low HP the
+    # counteraim turn at X19 is too late. Catch a westbound reflection
+    # while there is still a proposal burst left. Keep the good deep
+    # line when we have a reserve, and don't steer through the coast.
+    if (k in (39, 40) and health <= 6 and -80 < y < -63 and -464 < z < -450
+            and -.26 < vx < -.04 and -.26 < vy < -.14
+            and trim(1, -1, 25, q, previous, yaw, turn=3) == UP | LEFT):
+        return UP | LEFT
+    return direction
+
+
+def launch119(q, previous, riders):
+    """Prefer the deep line, but do not ride through the radial cutoff.
+
+    3z82jist crossed Y=-98 and radius 16 in the same socket sample.
+    Look two polls ahead using the observed cap displacement. Prediction
+    can advance the jump only over the dry pocket, never across the lip.
+    """
+    if not previous or not 0 < previous[2]-q[2] < 2 or math.dist(q, previous) > 2.5:
+        return False
+    if not all(15.5 <= x <= 27.75 and -102.5 <= y <= -95 for x, y, _ in riders):
+        return False
+    drift = tuple(a-b for a, b in zip(q, previous))
+    return q[1] <= -98 or any(
+        math.dist(tuple(x+2*d for x, d in zip(p, drift)), ECO) <= 16 for p in riders)
+
+
 class Pilot:
     def __init__(self, seat, *, skew=0, revision=REVISION):
         self.i, self.skew, self.revision = seat-1, skew, revision
@@ -313,9 +413,31 @@ class Pilot:
 
     def key_run(self, t, p, f):
         e = self.events
-        if self.i != 1 or "held46" in e:
+        if self.i != 1:
             return 0
         item = ball(f)
+        if "held46" in e:
+            if self.revision < 8 or "brake46" in e:
+                return 0
+            enemy = patrol(f)
+            if (not item or item[0] != P2_HELD or math.dist(item[1], p) >= 4
+                    or not enemy or abs(p[1]-EAST[1]) > 1.15 or p[0] > 274
+                    or t-e["held46"] > 570):
+                e["stop"] = t
+                return 0
+            # #55 crosses the east ramp. Wait on the high stone until it
+            # passes to the south. Abort rather than walk into a new contact.
+            if "carry46" not in e:
+                if t-e["held46"] < 36 or enemy[1] > -243 or enemy[0] > 266.5:
+                    return 0
+                e["carry46"] = t
+            if math.dist(p[:2], enemy[:2]) < 3 or t-e["carry46"] > 330:
+                e["stop"] = t
+                return 0
+            if p[0] >= EAST[0]-.45:
+                e["brake46"] = t
+                return 0
+            return aim(p, (p[0]+1, EAST[1]), .45)
         if item and item[0] == P2_HELD:
             e["held46"] = t
             return 0
@@ -343,7 +465,31 @@ class Pilot:
                 or int(f["LIFE"][0]) or min(hp(f)[:4]) <= 0 or f["WORLD"][3] != "0"):
             e.setdefault("stop", t)
             return 0
+        if self.revision >= 9 and "exit119" in e and "link" not in e:
+            # A supported #223 exit can strand a passenger on #119.
+            # Require a separate, observed release BEFORE a full arrival.
+            mask = rider_mask(f, 119)
+            if any(math.dist(x, LINK) < 4 for x in points):
+                if ("free119" not in e or mask or
+                        not all(math.dist(x, LINK) < .05 for x in points)):
+                    e["stop"] = t
+                    return 0
+            elif mask == 0:
+                e.setdefault("free119", t)
+            elif "free119" in e or t-e["exit119"] >= 12:
+                e["stop"] = t
+                return 0
+        if self.revision >= 9 and "exit143" in e and "warp" not in e:
+            mask = rider_mask(f, 143)
+            if mask == 13:
+                e.setdefault("free143", t)
+            elif mask != 15 or "free143" in e or t-e["exit143"] >= 12:
+                e["stop"] = t
+                return 0
         if "link" in e and math.dist(p, TARGET) < 10:
+            if self.revision >= 9 and "free143" not in e:
+                e["stop"] = t
+                return 0
             e.setdefault("warp", t)
         if "warp" in e:
             if "release" not in e:
@@ -358,8 +504,22 @@ class Pilot:
                 elif i == 1 and math.dist(p, TARGET) < 10 and math.dist(p, PAD) > .85:
                     return aim(p, PAD, .45)
                 return 0
-            if self.revision >= 3 and t-e["release"] >= RUN:
+            elapsed = t-e["release"]
+            if self.revision >= 8 and elapsed == RUN:
+                # Socket-only check before leaving the pad. Native evidence
+                # for each isolated pulse is still mandatory in the audit.
+                for j, _, dx, dy in TRIALS:
+                    forward, side = projected(self.last[j], points[j], dx, dy)
+                    if forward <= .45 or abs(side) >= .4*forward:
+                        e["stop"] = t
+                        return 0
+            if self.revision >= 3 and elapsed >= RUN:
                 return self.key_run(t, p, f)
+            if self.revision >= 8:
+                if elapsed >= 4*PERIOD:
+                    return 0
+                j, mask, _, _ = TRIALS[elapsed//PERIOD]
+                return mask if i == j and 6 <= elapsed % PERIOD < (24 if i in (0, 3) else 21) else 0
             age = t-e["release"]-i*PERIOD
             return PROBES[i][0] if 6 <= age < 21 else 0
         if "exit119" in e and math.dist(p, LINK) < 4:
@@ -387,13 +547,31 @@ class Pilot:
         if off not in e:
             if not q or mask is None or mask & 3 != 3:
                 e.setdefault("lost", t)
+            elif self.revision >= 11 and uid == 119 and (
+                    mask != 3 or not all(math.dist(x, q) < 2.5 for x in points[:2])
+                    or math.dist(q, self.previous_fruit.get(uid, q)) > 2.5):
+                # Do not keep turning on stale support after a drop/reset.
+                e.setdefault("lost", t)
             if "lost" in e:
                 return 0
+            if self.revision >= 9 and uid == 143 and mask != 15:
+                # P3/P4 can board one poll later. Keep the original burst
+                # phase but never start driving with a passenger missing.
+                if "full143" in e or t-e[aboard] >= 9:
+                    e["stop"] = t
+                return 0
+            if self.revision >= 9 and uid == 143:
+                e.setdefault("full143", t)
             if self.revision >= 3:
                 previous = self.previous_fruit.get(uid)
                 if self.revision >= 5 and uid == 119:
                     k, direction = chuteaim(self.legs[uid], q, previous, int(f["KEYS"][4]),
                                             high_bank=self.revision >= 6)
+                    if self.revision >= 10 and i == 0:
+                        direction = thorn_aim(k, q, previous, int(f["KEYS"][4]), direction)
+                        if self.revision >= 11:
+                            direction = rebound119(k, q, previous, int(f["KEYS"][4]),
+                                                   hp(f)[0], direction)
                 elif self.revision >= 4:
                     k, direction = bankaim(uid, self.legs[uid], q, previous, int(f["KEYS"][4]))
                 else:
@@ -403,7 +581,36 @@ class Pilot:
                 k, target = ahead(course, self.legs[uid], q)
                 direction = aim(target, q)
             self.legs[uid] = k
-            if (uid == 119 and -92 < q[1] < -83 and q[2] < -455 or
+            if uid == 119 and self.revision >= 7 and (
+                    "coast119" in e or -92 < q[1] < -83 and q[2] < -455):
+                # xlybj1ni: end recoil here as in v6, but stay aboard until
+                # beyond 50848's Y=-93.83 lip, over the dry 4f720 floor.
+                # Leave room for #223 to wake (L1 < 26) and for both riders
+                # to detach before either enters the 13.7 radial trigger.
+                coast = e.setdefault("coast119", t)
+                nearest = min(math.dist(x, ECO) for x in points[:2])
+                if t-coast > 120 or nearest < 16:
+                    e["stop"] = t
+                    return 0
+                ready = q[1] <= -98
+                if self.revision >= 9:
+                    if mask != 3 or not all(math.dist(x, q) < 2.5 for x in points[:2]):
+                        e["stop"] = t
+                        return 0
+                    ready = launch119(q, previous, points[:2])
+                # o8v6h33j: the six-tick radial deadline came at L1 24.73.
+                # Keep a full unit inside the 26 wake limit on both bodies.
+                # Never advance a launch over the lip or on a rising cap.
+                wake = 25 if self.revision >= 11 and q[1] > -98 else 24.5
+                if not ready or q[2] > -469 or any(
+                        sum(abs(a-b) for a, b in zip(x, ECO)) >= wake for x in points[:2]):
+                    return 0
+                e[off] = t
+                if self.revision >= 9 and math.dist(p[:2], ECO[:2]) < 4.5:
+                    # The short line can otherwise exhaust the horizontal
+                    # approach on ascent. Start steering nearer the apex.
+                    e["short119"] = t
+            elif (uid == 119 and -92 < q[1] < -83 and q[2] < -455 or
                     uid == 143 and 138 < q[0] < 145 and abs(q[1]+212.2) < 3):
                 e[off] = t
             else:
@@ -416,6 +623,16 @@ class Pilot:
         age = t-e[off]
         if age > 270:
             e["stop"] = t
+            return 0
+        if uid == 119 and self.revision >= 7:
+            # Glide in place above the pocket, away from #141. Give P2
+            # the shorter jump and an uninterrupted descent to the gate.
+            if i == 0:
+                return JUMP if age < 15 or age >= 36 else 0
+            if i == 1:
+                if "short119" in e and age < 18:
+                    return JUMP if age < 9 else 0
+                return aim(p, ECO, .7) | (JUMP if age < 9 else 0)
             return 0
         if i != 1:
             # Do not let the fast rolling carrier win #223 for P1. Break
@@ -436,11 +653,14 @@ class Pilot:
 
 
 def manifest(ticks, skew, host, revision=REVISION):
-    require(type(revision) is int and revision in (1, 2, 3, 4, 5, 6)
+    require(type(revision) is int and revision in REVISIONS
             and type(ticks) is int and 300 <= ticks <= 12000 and type(skew) is int
             and skew in (0, 3, 6, 9) and re.fullmatch("[a-f0-9]{64}", host), "Invalid plan")
-    return dict(diagnostic="plum-relocation", revision=revision, mode="direct", level=MAP, players=4,
+    plan = dict(diagnostic="plum-relocation", revision=revision, mode="direct", level=MAP, players=4,
                 axis=AXIS, watch=WATCH, ticks=ticks, skew=skew, sna=mask_profiles.DIGESTS[MAP], host=host)
+    if revision >= 8:
+        plan["goal"] = "carry46-east"
+    return plan
 
 
 def record(ticks=TICKS, skew=0, *, revision=REVISION):
@@ -527,7 +747,7 @@ def peers(folder, frames, plan, report):
     report.update(peer_agreement=True, owners=owners)
 
 
-def engine(path, clock, link):
+def engine(path, clock, link, restart):
     """regress hashes the next timer after WORLD. Ignore menu/loading prefix."""
     tail, levels = deque(maxlen=len(clock)), []
     for r in rows(path):
@@ -540,16 +760,90 @@ def engine(path, clock, link):
     require(levels == [["level", MAP]] and len(tail) == len(clock), "Missing bounded engine visit")
     cold = tail[0][1]["eng.submap"]
     require(cold in (digest(0), digest(0x10000)), "Not a cold Plum start")
+    # fn_vSetLevelName preserves zero on an unnumbered cold visit. In that
+    # case require the independent level-name transition on the ECO tick.
+    after = tail[link-1][1]["eng.submap"]
+    require(after == digest(0x20000) or (restart == link and after == cold == digest(0)),
+            "Unproven cold submap link")
     for local, (step, f) in zip(clock, tail):
         t = clock[local]
         require(step == tail[0][0]+t-1 and f["tmr.trame"] == digest(local+1)
-                and f["mode"] == "9" and f["lvl"].lower() == MAP.lower()
-                and f["eng.submap"] == (cold if t < link else digest(0x20000)),
+                and f["mode"] == "9" and f["lvl"] == (MAP.lower() if restart and t >= restart else MAP)
+                and f["eng.submap"] == (cold if t < link else after),
                 f"Wrong engine clock or unexpected submap at {t}")
+
+
+def instant_link(ops, edges, link, frames):
+    """#223 can restart I2 inside I3's reaction, already within both radii."""
+    init, _, _ = edges
+    first = init[0]
+    require(1 < first < link and edges == [(first, 223, 16, 54, 0, 1, 3),
+            (link, 223, 16, 54, 0, 3, 2), (link, 223, 16, 54, 0, 2, 4)], "Wrong instant ECO edges")
+    # FrozenWait resumes each tick, then the retail I3 poll runs every four.
+    freq, change = "eProc_SetBrainComputeFrequency", "eProc_ChangeMyComport"
+    distance, lesser = "eFunc_DistanceToPerso", "eCond_Lesser"
+    expected = [(t, 1, "eMetaAction_FrozenWait", -1) for t in range(ops[0][0], first+1)]
+    require(expected and not (link-first) % 4, "Missing instant ECO wait or cadence")
+    expected += [(first, 1, op, -1) for op in (freq, change)]
+    for t in range(first, link, 4):
+        expected.extend([(t, 1, distance, -1), (t, 1, lesser, 0)])
+    expected += [(link, 1, op, value) for op, value in (
+        (distance, -1), (lesser, 1), (freq, -1), ("eProc_TransparentDisplay", -1),
+        ("eCond_IsCustomBitSet", 0), (change, -1), ("ECO_OWNER_SEAT", 2),
+        (distance, -1), ("eProc_SetTransparency", -1), (lesser, 1), (change, -1),
+        ("eProc_SetHitPointsInit", -1), ("eFunc_GetHitPoints", -1))]
+    expected += [(link, r, "eCond_Equal", int(r == 3)) for r in (1, 2, 3)]
+    expected += [(link, 3, "eProc_ChangeMap", -1), (link, 3, "ECO_EXIT_SEAT", 2)]
+    gate, = (x.split(",") for x in frames[link-1]["WORLD"][4:] if x.startswith("223,"))
+    distances = [math.dist(pt, ECO) for pt in pose(frames[link-1])]
+    require(ops == expected and gate[1:4] == ["Gen_YAL", "ECO_au_revoir_r", "14"]
+            and math.dist(tuple(map(float, gate[6:9])), ECO) < .002
+            and distances[1] < 13 and min(distances[i] for i in HOLD) > 13.7
+            and math.dist(pose(frames[link-5])[1], ECO) >= 13.7,
+            "Unbound same-step ECO decision")
+    return dict(owner=2, guest=2, pins=[link], retreats=[], radial_steps=1, selector=3,
+                literal=eco_profiles.ROUTES[3][1], exit=link, before=distances)
+
+
+def cage_proof(rules, edges, frames, link, events, strict):
+    """A rule row brackets a reaction, not each intermediate edge."""
+    require(len(rules) == 2 if strict else len(rules) <= 1, "Unexpected cage interaction")
+    if not rules:
+        require(not edges, "Unbound cage edges")
+        return
+    wake = rules[0][0]
+    expected = [(wake, 25, 30, 0, 1, 2), (wake, 25, 30, 0, 2, 6)]
+    require(wake > link and rules[0][1:] == ("1", "6", "0", "0"), "Unbound cage initialization")
+    if not strict:
+        require(edges == expected, "Unbound cage initialization")
+        return
+    sight = rules[1][0]
+    require(events["ride143"] <= wake < sight < events["exit143"]
+            and rules[1][1:] == ("6", "2", "0", "1")
+            and edges == expected + [(sight, 25, 30, 0, 6, 2)], "Unbound cage sight or hit")
+    for t, f in frames.items():
+        require(f["FLAGS"][3] == f["CREDIT"][1] == "0" and not int(f["CELLS"][27]) & (1 << (886-865)),
+                f"Unexpected cage rescue at {t}")
+        items = [x.split(",") for x in f["WORLD"][4:] if x.startswith("51,")]
+        if wake <= t <= sight or items:
+            a, = items
+            require(t >= wake and a[1:3] == ["Cage", "ARG_CageLums"]
+                    and a[3] in ("14", "142") and a[4:6] == ["2", "0"]
+                    and math.dist(tuple(map(float, a[6:9])), CAGE) < .002
+                    and (t not in (wake, sight) or a[3] == "14"), f"Changed cage body at {t}")
+
+    def nearest(t):
+        return min(sum(abs(x-y) for x, y in zip(q, CAGE)) for q in pose(frames[t])[1:])
+
+    require(nearest(wake-1) >= 70 and nearest(sight-1) < 70, "No remote sight crossing")
+    return dict(actor=51, initialization=wake, sight=sight, nearest_l1=nearest(sight-1),
+                shooter=0, rescue=False)
 
 
 def native(trace, frames, report):
     clock = {}
+    levels, cage_edges, cages, key_bits = [], [], [], []
+    strict = report["revision"] >= 7
     latches = []
     for r in rows(trace.with_suffix(".interaction.log")):
         if r[0] == "LEVEL":
@@ -557,16 +851,24 @@ def native(trace, frames, report):
             require(level.lower() == MAP.lower() and int(wire_tick) == len(clock)+1
                     and int(local) not in clock, "Foreign or duplicate native frame")
             clock[int(local)] = int(wire_tick)
+            levels.append(level)
+        elif r[0] == "CAGE_RULE":
+            require(len(r) == 8 and r[1] == MAP and r[3] == "51"
+                    and (not strict or int(r[2]) == next(reversed(clock))+1),
+                    "Unexpected cage interaction")
+            cages.append((int(r[2]), *r[4:]))
         else:
             require(r[0] == "BOOL" and len(r) == 7 and r[2].split(":")[0].lower() == MAP.lower(),
                     "Unexpected probe or foreign interaction")
             if r[2].split(":")[1] in ("250", "251") and r[3] == "0":
                 latches.append((int(r[1]), r[2].split(":")[1], *r[4:6]))
+            if strict and r[2].split(":")[1] == "46":
+                key_bits.append((int(r[1]), *r[2:]))
     require(len(clock) == len(frames) and list(clock) == list(range(min(clock), max(clock)+1)),
             "Incomplete native clock")
     log = rows(trace)
     require(next(log) == ["VISIT", str(min(clock)), MAP], "Wrong visit")
-    edges, takes = [], []
+    edges, takes, key_edges, main_edges = [], [], [], []
     placements = report["placements"] = []
     last = 0
     for kind, stamp, *args in log:
@@ -579,6 +881,12 @@ def native(trace, frames, report):
             if edge[0] == 223:
                 require(not placements, "ECO edge after placement")
                 edges.append((t, *edge))
+            if edge[0] == 51:
+                cage_edges.append((t, *edge[1:]))
+            if edge[0] == 1:
+                main_edges.append((t, *edge[1:]))
+            if edge[0] == 46:
+                key_edges.append((t, *edge[1:]))
             if report["revision"] >= 3 and edge[0] == 46 and edge[3:] in ((0, 5, 4), (1, 1, 2)):
                 require(edge[1:3] == (23, 28), "Wrong #46 identity")
                 takes.append((t, *edge[3:]))
@@ -628,11 +936,24 @@ def native(trace, frames, report):
             and placements[0][2:] == (15, 15), "Missing full native ECO placement")
     link = placements[0][1]
     profile, = (p for p in eco_profiles.PROFILES if p[2] == 223)
-    with patch.dict(boat_exit.PROFILE, {MAP: profile}):
-        proof = report["eco"] = boat_exit.controller(MAP, 2, False, link, eco, edges)
-    engine(trace.parent/"game.log", clock, link)
+    if strict and any(t == link and op == "ECO_OWNER_SEAT" for t, _, op, _ in eco):
+        proof = instant_link(eco, edges, link, frames)
+    else:
+        with patch.dict(boat_exit.PROFILE, {MAP: profile}):
+            proof = boat_exit.controller(MAP, 2, False, link, eco, edges)
+    report["eco"] = proof
+    events = report["pilot"]["events"]
+    report["cage"] = cage_proof([(clock[t], *args) for t, *args in cages],
+                                cage_edges, frames, link, events, strict)
     maps = list(rows(trace.parent/"maps.txt"))
     require(maps in ([["1", MAP]], [["1", MAP], [str(link), MAP.lower()]]), "Mixed map journal")
+    # 2xait2es: fn_vSetLevelName changes Plum_10 to plum_10 on the
+    # accepted $02 link. oso_life_enabled compares case-sensitively and
+    # resets oso_sim *before* WATER1 on that frame. Other clocks continue.
+    restart = report["life_clock_restart"] = link if len(maps) == 2 else None
+    require(all(level == (MAP.lower() if restart and t >= restart else MAP)
+                for t, level in enumerate(levels, 1)), "Mixed interaction levels")
+    engine(trace.parent/"game.log", clock, link, restart)
     require(len(calls) == 4 and calls[:3] == [(proof["pins"][0], 223, 1, "ECO_OWNER_SEAT", 2),
             (link, 223, 3, "eProc_ChangeMap", -1), (link, 223, 3, "ECO_EXIT_SEAT", 2)],
             "Missing unique ECO and relocation receipts")
@@ -647,24 +968,51 @@ def native(trace, frames, report):
     radial = [("eFunc_DistanceToPerso", -1), ("eCond_Lesser", 1)]
     # BOOL observes the reacting object's storage only. #250 writes the
     # other actor's storage, so its successful branch need not log a BOOL.
-    require([r for t, u, r in branches if (t, u) == (warp, uid)] == [1]*3+[2]*7
+    sighting = [("eProc_ChangePersoSighting", -1)] if strict else []
+    require([r for t, u, r in branches if (t, u) == (warp, uid)] == [1]*3+[2]*(7+len(sighting))
             and all(link < t <= warp and u == uid for t, u, _ in branches)
             and [(clock[t], u, a, b) for t, u, a, b in latches] in ([], [(warp, "251", "0", "1")])
             and ops.get((warp, uid, 1)) == radial + [("eCond_Et", 0)]
             and ops.get((warp, uid, 2)) == radial + [("eCond_Not", 1), ("eCond_Et", 1),
-            (MOVE, -1), ("eProc_ChangeOneCustomBit", -1), (POSITION, 2)],
+            (MOVE, -1), *sighting, ("eProc_ChangeOneCustomBit", -1), (POSITION, 2)],
             "Unbound P200 or missing shared-latch branch")
     appearances = [key for key, seq in ops.items() if key[1] == 247 and ("eProc_KillPerso", -1) in seq]
     require(activation == [(uid, MOVE), (uid, POSITION), (247, "eProc_ChangeComport"),
                            (247, "eProc_ChangeComportReflex"), (247, "eProc_KillPerso")]
-            and len(appearances) == 1 and warp <= appearances[0][0] < placed and appearances[0][2] == 1
+            and len(appearances) == 1 and warp <= appearances[0][0] < (events["release"] if strict else placed)
+            and appearances[0][2] == 1
             and ops[appearances[0]] == radial + [("eProc_ChangeComport", -1),
                 ("eProc_ChangeComportReflex", -1), ("eProc_KillPerso", -1)],
             "Missing native #247 apparition")
-    report["relocation"] = dict(controller=uid, warp=warp, apparition=appearances[0][0],
+    appear = appearances[0][0]
+    if strict:
+        # A standalone apparition after flush runs on literal Ray. It must
+        # not be used as evidence that the remote owner triggered the move.
+        require(placed < appear <= placed+60 and set(ops) == {(warp, uid, 1), (warp, uid, 2), (appear, 247, 1)}
+                and [e[1:] for e in main_edges if e[0] == appear] == [
+                    (0, 0, mode, a, b) for mode, a, b in ((0, 2, 10), (1, 4, 14), (0, 10, 3),
+                    (1, 14, 3), (0, 3, 41), (1, 3, 1), (0, 41, 2), (1, 1, 4))],
+                "Unbound post-gather #247 apparition")
+        for t in range(warp+1, appear+1):
+            actor, = (x.split(",") for x in frames[t]["WORLD"][4:] if x.startswith("247,"))
+            require(actor[1:4] == ["Gen_Xap", "XAP_Apparition", "43" if t == appear else "14"]
+                    and math.dist(tuple(map(float, actor[6:9])), TARGET) < .002
+                    and (math.dist(pose(frames[t])[0], TARGET) < 10) == (t >= placed),
+                    f"Wrong #247 lifetime or P1 range at {t}")
+        report["key_lifetime"] = dict(edges=key_edges, bits=[(clock[t], *v) for t, *v in key_bits])
+        drop = report["drop_observations"]
+        descent, *guests = drop["descent"]
+        require(drop["link"] == link and link < descent <= link+180 and not any(drop["damage"])
+                and all(descent < t <= descent+3 for t in guests)
+                and [(t, *e) for t, *e in main_edges if link <= t <= descent] ==
+                [(link, 0, 0, 1, 1, 14), (link+6, 0, 0, 0, 1, 46),
+                 (descent, 0, 0, 0, 46, 3), (descent, 0, 0, 1, 14, 3)]
+                and all(math.dist(pose(frames[t])[i], LINK) < .001 for i in range(1, 4)
+                        for t in range(link, descent+1)), "Unbound #143 link wait")
+    report["relocation"] = dict(controller=uid, warp=warp, apparition=appear,
                                 placed=placed, target=247, owner=seat)
     if report["revision"] >= 2:
-        supports(trace.parent/"support.log", clock, report["pilot"]["events"], report)
+        supports(trace.parent/"support.log", clock, events, report, frames)
 
 
 def inputs(trace, frames, keys, report):
@@ -695,13 +1043,16 @@ def inputs(trace, frames, keys, report):
                 axes.add((t, seat))
     require(len(set(leases.values())) == 4 and len(steps) == 3*len(frames), "Missing lease or guest steps")
     report["leases"] = leases
+    restart = report["life_clock_restart"]
     for r in rows(trace.with_suffix(".life.log")):
-        require(r[0] not in ("DEATH", "DEATH_VIEW", "DETACH", "WIPE", "PAUSE", "UNOWNED", "RECOVER",
+        require(r[0] not in ("DEATH", "DEATH_VIEW", "DETACH", "WIPE", "PAUSE", "UNOWNED", "RECOVER", "RESCUE_SAVE",
                              "VACANT", "JOINPLACE") and not (r[0] == "LIFE" and int(r[2])),
                 f"Native life interrupted: {r[0]}")
         if r[0] == "WATER1":
-            t, seat = map(int, r[1:3])
-            require(t in frames and seat in SEATS and (t, seat) not in floor and len(r) == 10
+            local, seat = map(int, r[1:3])
+            t = len(floor)//4+1
+            expected = t-restart+1 if restart and t >= restart else t
+            require(local == expected and t in frames and seat in SEATS and (t, seat) not in floor and len(r) == 10
                     and all(v in ("0", "1") for v in r[3:]), "Bad ground journal")
             floor[t, seat] = r[3:] == ["0", "0", "0", "1", "1", "1", "1"]
             # A key take uses R13, not walking R4. Still require dry
@@ -710,6 +1061,29 @@ def inputs(trace, frames, keys, report):
                 carry_ground.add(t)
     require(len(floor) == 4*len(frames), "Missing native floor observations")
     return steps, axes, floor, carry_ground
+
+
+def joint_exit(frames, points, keys, events, floor, pin, link):
+    """Bind the two actual jump edges to the supported departure, not just
+    P2's approach or a placement mask. Native SUPPORT is checked in supports().
+    """
+    off, free = events["exit119"], events["free119"]
+    require(off < free <= off+12 and free < pin <= link
+            and all(rider_mask(frames[t], 119) == 0 for t in range(free, link))
+            and all(math.dist(points[pin-1][i], ECO) > 13.7 for i in HOLD),
+            "Late or contested #119 release")
+    presses = []
+    for i in (0, 1):
+        hits = [t for t in range(off+1, pin)
+                if keys[t][i] & JUMP and not keys[t-1][i] & JUMP]
+        require(len(hits) == 2-i and hits[0] <= free
+                and (rider_mask(frames[hits[0]-1], 119) or 0) & (1 << i)
+                and (i or 24 <= hits[1]-hits[0] <= 48)
+                and all(not floor[t, i+1] for t in range(free, link))
+                and max(points[t][i][2] for t in range(free, pin)) > points[off][i][2]+.5,
+                f"Missing P{i+1} #119 jump or flight")
+        presses.append(hits)
+    return dict(presses=presses, both_free=free, pin=pin, link=link)
 
 
 def crossing(frames, points, keys, events, steps, axes, floor, carry_ground, report):
@@ -787,6 +1161,26 @@ def crossing(frames, points, keys, events, steps, axes, floor, carry_ground, rep
                 and math.dist(points[off][1], gate) > 8,
                 f"No bound P2 approach after #{actor}")
         report["approaches"][actor] = dict(jump=jump, driven=spans(driven), before=points[end-1][1])
+    if report["revision"] >= 7:
+        boarding = report["drop_observations"]["boarding"]
+        jump = report["approaches"][143]["jump"]
+        if report["revision"] >= 9:
+            report["joint_exit"] = joint_exit(frames, points, keys, events, floor, pin, link)
+            require(max(boarding) <= events["full143"] < events["exit143"]
+                    and jump <= events["free143"] <= events["exit143"]+12,
+                    "Unconfirmed #143 boarding or release")
+        require(all(link < t < events["exit143"] for t in boarding)
+                and not report["fruit_kills"] and math.dist(points[warp-1][1], source) < 3
+                and math.dist(steps[warp, 2][1], TARGET) < .002, "Missing #143 ride or exact P200")
+        for t in range(min(boarding), placed):
+            expected = sum(1 << i for i, start in enumerate(boarding)
+                           if start <= t and (i != 1 or t < jump))
+            q = fruit(frames[t], 143)
+            require(q and rider_mask(frames[t], 143) == expected
+                    and all(math.dist(points[t][i], q) < 2.5 for i in range(4) if expected & (1 << i)),
+                    f"Broken #143 passenger chain at {t}")
+        report["ride143"] = dict(all_four=[max(boarding), jump-1], remaining=[jump, placed-1],
+                                 guards=sum(u == 143 and op in GUARDS for _, u, _, op, _ in report["calls"]))
     require(all(floor[t, 2] and math.dist(points[t][1], PAD) < 2.75
                 for t in range(placed-3, placed+1)) and placed-3 > warp
             and all(math.dist(points[placed][i], points[placed][1]) < .02 for i in HOLD)
@@ -800,16 +1194,20 @@ def crossing(frames, points, keys, events, steps, axes, floor, carry_ground, rep
             and all(not keys[t][i] for i in HOLD for t in range(events["exit143"]+13, release+1))
             and all(not any(keys[t]) and all(floor[t, s] for s in SEATS)
                     for t in range(release-9, release+1)), "No held team and settled release")
-    probes(points, keys, release, steps, axes, floor, report)
-    if report["revision"] >= 3:
+    failures = probes(points, keys, release, steps, axes, floor, report)
+    # Revision 7 continued to the key even when a walk failed. Report
+    # that independent observation, then reject the incomplete route.
+    if report["revision"] >= 3 and (not failures or report["revision"] == 7):
         key_contact(frames, points, keys, events, steps, axes, floor, carry_ground, report)
+    require(not failures, "; ".join(failures))
 
 
 def probes(points, keys, release, steps, axes, floor, report):
-    trials = report["controls"] = {}
-    for i, (mask, dx, dy) in enumerate(PROBES):
+    results = report["controls"] = {}
+    failures = []
+    for window_id, (i, mask, dx, dy) in enumerate(trials(report["revision"])):
         seat = i+1
-        start = release+i*PERIOD
+        start = release+window_id*PERIOD
         window = range(start+1, start+PERIOD+1)
         active = [t for t in window if keys[t][i]]
         require(10 <= len(active) <= 23 and active == list(range(active[0], active[-1]+1))
@@ -819,9 +1217,10 @@ def probes(points, keys, release, steps, axes, floor, report):
                 f"P{seat} missing isolated press/release")
         base = points[active[0]-1]
         end = points[active[-1]]
-        travel = sum((b-a)*d for a, b, d in zip(base[i], end[i], (dx, dy)))
-        across = sum((b-a)*d for a, b, d in zip(base[i], end[i], (-dy, dx)))
-        require(travel > .45 and abs(across) < .4*travel
+        travel, across = projected(base[i], end[i], dx, dy)
+        walking = sum((t, seat) in axes and math.dist(points[t][i], points[t-1][i]) > .01
+                      for t in active)
+        ok = (travel > .45 and abs(across) < .4*travel
                 and math.dist(points[start+PERIOD][i], points[start+PERIOD-6][i]) < .08
                 and all(math.dist(points[t][j], base[j]) < .28
                 for j in range(4) if j != i for t in window)
@@ -829,19 +1228,22 @@ def probes(points, keys, release, steps, axes, floor, report):
                         for t in window for s in SEATS)
                 and all(steps[t, s][0] == 1 and math.dist(steps[t, s][1], points[t-1][s-1]) < .02
                         for t in window for s in (2, 3, 4))
-                and sum((t, seat) in axes and math.dist(points[t][i], points[t-1][i]) > .01
-                        for t in active) >= 6, f"P{seat} did not independently walk")
-        trials[seat] = dict(press=active[0], release=active[-1]+1, forward=travel, mask=mask)
+                and walking >= 6)
+        results[seat] = dict(press=active[0], release=active[-1]+1, forward=travel, across=across,
+                             mask=mask, heading_steps=walking, passed=ok)
+        if not ok:
+            failures.append(f"P{seat} did not independently walk")
     stop = release+4*PERIOD
     end = release+RUN if report["revision"] >= 3 else len(points)
     require(end <= len(points), "Short probe tail")
     require(all(not any(keys[t]) and all(floor[t, s] and math.dist(points[t][s-1], points[stop][s-1]) < .28
                                          for s in SEATS)
                 for t in range(stop, end+1)), "Unsettled tail")
+    return failures
 
 
 def key_contact(frames, points, keys, events, steps, axes, floor, carry_ground, report):
-    """Only after relocation, landing, four independent walks and a neutral hold."""
+    """Measure the take even on a failed walk trial; both checks gate passage."""
     start, end = events["release"]+RUN, len(frames)
 
     def body(t):
@@ -851,6 +1253,15 @@ def key_contact(frames, points, keys, events, steps, axes, floor, carry_ground, 
     require(len(take) == 2 and take == [(take[0][0], 0, 5, 4), (take[0][0], 1, 1, 2)]
             and start < take[0][0] <= end-18, "Missing native #46 I5/R1 take")
     t = take[0][0]
+    if report["revision"] >= 7:
+        level = MAP.lower() if report["life_clock_restart"] else MAP
+        lifetime = report["key_lifetime"]
+        require(lifetime["edges"] == [(2, 23, 28, 0, 1, 3), (2, 23, 28, 1, 3, 1),
+                (3, 23, 28, 0, 3, 5), (t, 23, 28, 0, 5, 4), (t, 23, 28, 1, 1, 2)]
+                and lifetime["bits"] == [
+                    (3, "Plum_10:46:boule_magique:SUN_magic_key", "6", "1", "0", "0"),
+                    (t, level+":46:boule_magique:SUN_magic_key", "7", "0", "1", "0")],
+                "Wrong native #46 lifetime")
     require(all(all(not keys[u][i] and math.dist(points[u][i], points[start][i]) < .28
                     and floor[u, i+1] for i in HOLD)
                 and math.dist(steps[u, 2][1], body(u-1)) < .02 and steps[u, 2][0] in (0, 1)
@@ -867,11 +1278,51 @@ def key_contact(frames, points, keys, events, steps, axes, floor, carry_ground, 
                 and math.dist(item[1], body(u)) < 2 and floor[u, 2] for u in range(max(start, t-24), t)),
             "Missing grounded #46 approach")
     held = events.get("held46", end+1)
-    require(t <= held <= min(t+30, end-18) and all(
+    onward = report["revision"] >= 8
+    until = events.get("carry46", end) if onward else end
+    require(t <= held <= min(t+30, until-18) and all(
         (item := ball(frames[u])) and item[0] == P2_HELD and math.dist(item[1], body(u)) < 4
         and math.dist(body(u), BALL) < 2.5 and u in carry_ground
-        and (u < held+4 or not any(keys[u])) for u in range(held, end+1)), "No settled P2 #46 hold")
-    report["key"] = dict(actor=46, owner=2, presses=presses, take=t, held=held)
+        and (u < held+4 or not any(keys[u])) for u in range(held, until+1)), "No settled P2 #46 hold")
+    if report["revision"] >= 7:
+        require(all((item := ball(frames[u])) and item[0] in REST and math.dist(item[1], BALL) < .005
+                    for u in range(start, t-1)) and (item := ball(frames[t-1])) and item[0] == 96
+                and math.dist(item[1], BALL) < .005
+                and all(math.dist(body(u), body(t)) < .1 for u in range(t, until+1))
+                and all((item := ball(frames[u])) and item[0] == P2_HELD and u in carry_ground
+                        and math.dist(item[1], body(u)) < 4 for u in range(t, held+1)),
+                "Unbound #46 rest-to-carry transition")
+    report["key"] = dict(actor=46, owner=2, presses=presses, take=t, held=held, stationary_through=until)
+    if onward:
+        carry_east(frames, points, keys, events, steps, axes, carry_ground, report)
+
+
+def carry_east(frames, points, keys, events, steps, axes, ground, report):
+    """A walk down the actual east ramp with the ball, ending before the gap."""
+    start, stop, end = events.get("carry46"), events.get("brake46"), len(frames)
+    require(start and stop and "stop" not in events and start >= events["held46"]+36
+            and start < stop <= min(start+330, end-36), "Incomplete #46 east walk")
+    enemy = patrol(frames[start])
+    require(enemy and enemy[1] <= -243 and enemy[0] <= 266.5, "Unclear #55 crossing")
+    first = ball(frames[start])[1]
+    driven = []
+    for t in range(start+1, end+1):
+        body, prev = points[t][1], points[t-1][1]
+        item, mask = ball(frames[t]), keys[t][1]
+        require(item and item[0] == P2_HELD and math.dist(item[1], body) < 4
+                and t in ground and steps[t, 2][0] == 1 and math.dist(body, prev) < .25
+                and abs(body[1]-EAST[1]) <= 1.15 and 260 < body[0] < 274
+                and -78.15 < body[2] < -75.25
+                and hp(frames[t])[1] == hp(frames[start])[1]
+                and mask in (0, RIGHT, RIGHT | UP, RIGHT | DOWN), f"Invalid #46 carry at {t}")
+        if mask and (t, 2) in axes and body[0]-prev[0] > .01:
+            driven.append(t)
+    require(len(driven) >= 60 and driven[0] <= start+16 and driven[-1] >= stop-6
+            and ball(frames[end])[1][0]-first[0] > 9
+            and all(not any(keys[t]) and math.dist(points[t][1], EAST) < 1
+                    and math.dist(points[t][1], points[end][1]) < .08
+                    for t in range(end-20, end+1)), "No earned #46 east stop")
+    report["east"] = dict(start=start, brake=stop, driven=spans(driven), end=points[end][1])
 
 
 def boarding(frames, points, keys):
@@ -893,7 +1344,7 @@ def boarding(frames, points, keys):
     return samples
 
 
-def supports(path, clock, events, report):
+def supports(path, clock, events, report, frames):
     """Cross-check a joint ride against native pre-step support and fruit AI."""
     linked = {}
     for row in rows(path):
@@ -901,21 +1352,43 @@ def supports(path, clock, events, report):
             continue
         require(row[0] == "SUPPORT" and len(row) == 7 and row[2] == "0", "Bad host support")
         t, uid, seat = clock[int(row[1])], int(row[3]), int(row[4])
-        if uid in (119, 143) and seat in (1, 2):
+        if uid in (119, 143) and report["revision"] >= 7:
+            require(seat in SEATS and seat not in linked.get((uid, t), set())
+                    and row[5] == "0" and row[6] in ("10", "11"), "Duplicate or invalid native rider")
+        if uid in (119, 143) and seat in SEATS:
             linked.setdefault((uid, t), set()).add(seat)
     for uid in (119, 143):
         start, end = events[f"ride{uid}"], events[f"exit{uid}"]
         # R is post-step. The hierarchy is observed before the next step.
         ai = report["fruit_ai"][f"{uid}:eCond_HierIsSonOfActor"]
-        require(any(linked.get((uid, t)) == {1, 2} and any(a <= t <= b for a, b in ai)
+        require(any({1, 2} <= linked.get((uid, t), set()) and any(a <= t <= b for a, b in ai)
                     for t in range(start+1, end+1))
                 and not any(u == uid and start <= t <= end for t, u, _ in report["fruit_kills"]),
                 f"Missing joint native rider link or reset on #{uid}")
         if report["revision"] >= 3:
             require(any(u == uid and start < t <= end and node in GUARDS and seat == 2
-                        and linked.get((uid, t)) == {1, 2}
+                        and {1, 2} <= linked.get((uid, t), set())
                         for t, u, _, node, seat in report["calls"]),
-                    f"No protected P2 ride on #{uid}")
+                     f"No protected P2 ride on #{uid}")
+        if report["revision"] >= 7:
+            for t in frames:
+                mask = sum(1 << (s-1) for s in linked.get((uid, t), ()))
+                previous = rider_mask(frames[t-1], uid) if t > 1 else None
+                require(mask == (previous or 0),
+                        f"Unbound pre-step support on #{uid} at {t}")
+
+
+def drop_observations(frames, points, link):
+    """WORLD-only observations, including rejected or wiped attempts."""
+    window = range(link, min(link+211, len(frames)+1))
+    return dict(link=link,
+                descent=[next((t for t in window if points[t][i][2] < LINK[2]-.001), None)
+                         for i in range(4)],
+                active143=spans(t for t in window if fruit(frames[t], 143)),
+                boarding=[next((t for t in window if (rider_mask(frames[t], 143) or 0) & (1 << i)), None)
+                          for i in range(4)],
+                damage=[next((t for t in window if hp(frames[t])[i] < hp(frames[link])[i]), None)
+                        for i in range(4)])
 
 
 def inspect(folder):
@@ -925,7 +1398,7 @@ def inspect(folder):
         plan = json.loads((folder/"route.json").read_bytes())
         revision = plan["revision"]
         require(plan == manifest(plan["ticks"], plan["skew"], plan["host"], revision)
-                and (folder/MARKER).is_file(), "Invalid diagnostic manifest")
+                and (folder/MARKER).is_file(), "Invalid plan or diagnostic manifest")
         frames = host_frames(folder)
         points = {t: pose(f) for t, f in frames.items()}
         keys = {t: tuple(map(int, f["KEYS"][:4])) for t, f in frames.items()}
@@ -945,13 +1418,29 @@ def inspect(folder):
                               if t > 1 and math.dist(points[t-1][1], x[1]) > 4])
         if revision >= 3:
             report["scope"] = "direct Plum_10 P2 relocation and #46 take"
+            if revision >= 8:
+                report["scope"] += " and carry to east shelf"
             report["closest"][46] = min((math.dist(x[1], BALL), t) for t, x in points.items())
             report["key_tags"] = changes((t, item[0] if (item := ball(f)) else None)
                                          for t, f in frames.items())
+        # A partial link can leave the very guest who triggered it behind.
+        # Preserve this WORLD observation even on a later rejected wipe.
+        for t, group in points.items():
+            arrived = sum(1 << i for i, x in enumerate(group) if math.dist(x, LINK) < .05)
+            if arrived:
+                report["link_observation"] = dict(tick=t, arrived=arrived,
+                                                  still119=rider_mask(frames[t], 119))
+                break
+        for t, _, dest in report["jumps"]:
+            if math.dist(dest, LINK) < .05:
+                report["drop_observations"] = drop_observations(frames, points, t)
+                break
         require(len(frames) == plan["ticks"] and not any((folder/name).exists() for name in
                 ("checkpoint-state.entry", "entry-update.log", "transition.txt", "wipe.txt",
                  "campaign.json", "campaign-rules-error.txt", "failure.txt")), "Short, failed or restored capture")
         cp = folder/"checkpoint.log"
+        require(not cp.exists() or not any(r.startswith("RESTORE ") and r.endswith(" WIPE")
+                                           for r in cp.read_text().splitlines()), "Party wipe and checkpoint restore")
         require(not cp.exists() or not any(r.startswith(("RESTORE", "ENTRY", "REVISIT")) or r.endswith(" TEST")
                                            for r in cp.read_text().splitlines()), "Forced entry or restore")
         trace, = folder.glob("*.trace")
@@ -984,9 +1473,13 @@ if __name__ == "__main__":
     mode.add_argument("--audit", "--capture", type=Path)
     cli.add_argument("--ticks", type=int)
     cli.add_argument("--skew", type=int, choices=(0, 3, 6, 9), help="delay both launch jumps, in ticks")
-    cli.add_argument("--revision", type=int, choices=(1, 2, 3, 4, 5, 6),
-                     help="1 staggered, 2 joint, 3 joint then #46, 4 bank steering, "
-                          "5 early #119 setup, 6 high bank before falls (default)")
+    cli.add_argument("--revision", type=int, choices=REVISIONS,
+                      help="1 staggered, 2 joint, 3 joint then #46, 4 bank steering, "
+                           "5 early #119 setup, 6 high bank before falls (default), "
+                           "7 coast over the last lip before jumping, 8 phased walks and #46 east carry, "
+                           "9 adaptive #119 dismount and full-party link, "
+                           "10 protect P1 before the joint jump at #223, "
+                           "11 anticipate #119 rebounds and the #223 deadline")
     args = cli.parse_args()
     if args.audit and any(v is not None for v in (args.ticks, args.skew, args.revision)):
         cli.error("Use --ticks, --skew and --revision only with --record")

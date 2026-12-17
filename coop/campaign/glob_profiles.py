@@ -16,6 +16,7 @@ NAME = "GLob_10/GLob_10.sna"
 # StandardGame, family, model, name, I count, DSG count and bytes.
 CAST = {
     23: (0x5335,16,22,"ZOR_InterrupteurLibereGolmon",7,8,23),
+    25: (0x5edd,17,24,"ZOR_Mat",4,11,35),
     27: (0x6765,19,26,"CCC_PlantePlatfVersMat",4,5,17),
     28: (0x70bd,20,27,"CCC_FlammeGlobboxEteind",4,4,16),
     29: (0x76e5,18,28,"CCC_PeurPontEnFlammes",3,4,16),
@@ -50,6 +51,8 @@ SITES = {
 # Separate from fixed-actor dispatch: a template's personal type is not
 # the generated actor's identity. Only the I4 rain path is in scope.
 FLOWER = (0xe40eb, 0xd76ef)
+# Shared #31/#32 attack predicates, outside the puzzle dispatch table.
+ATTACK = ((2,2,0xe5d0b),(6,1,0xe6c17))
 
 
 def flower(data, plant):
@@ -88,6 +91,9 @@ def verify(base, emit=False):
     fw, fp = cage_readers(fix)
     refs = staged.fixed(fix)
     hero = Script(fix,(0x2e4,1,0,0,"Rayman"),46,523,115)
+    hero.field(78,502,0)
+    nodes(fix,0x6c51ad,(0,2),(1,66),(0,8),(0,1),(1,0),(11,78),(1,6),
+          (3,205),(12,50),(0,8),(2,11),(11,78),(12,1))
     r4 = fw(fp(hero.model+4))+36
     require(r4 == 0x22901c4 and refs["ST_HERO"] == 0x1a22d8 and
             fw(0x2e4+12) == 0x21515a0, "Ray wrapper or R4")
@@ -139,6 +145,26 @@ def verify(base, emit=False):
                 w(buf(31,slot))==0x41f00000 and
                 struct.unpack_from("<ff",data,buf(30,slot))==(5.5,5.5) and
                 data[buf(30,slot)+28]==1 and w(0x15ec9+36)&65536, "switch mode/NoAI")
+    # Scheduling only: do not put the mast in the operand dispatch table.
+    # I1r2 freezes unseen AI. I4 clears the freeze on a native hit. At
+    # the end of I2 it is set again *before* I3 can restore the link.
+    s[25].field(6,34,0)
+    s[25].field(10,32,0)
+    for slot in (4,8):
+        b=buf(25,slot)
+        require(not data[b+34] and not data[b+32] and
+                p(b+20)==p(buf(35,slot))==0x118d4f and
+                (p(b+12),p(b+16))==(0x11880f,0x118af7), "mast escort link")
+    link=((3,141),(11,5),(11,3),(11,4))
+    at(25,1,2,8,(4,174),(12,13),(12,1))
+    at(25,1,3,0,(0,1),(11,10),(0,8),(0,1),(11,6),(0,8),(2,11),(11,9),*link,(37,0),(12,1))
+    at(25,1,3,21,(4,69),(28,s[25].target(4)))
+    at(25,4,1,0,(0,0),(1,1),(1,66),(1,75),(12,28),(0,8))
+    at(25,4,1,24,(4,174),(12,13),(12,0))
+    at(25,4,1,33,(4,69),(28,s[25].target(2)))
+    at(25,2,1,132,(4,174),(12,13),(12,1),(4,88),(12,1),(4,69),(28,s[25].target(3)))
+    at(25,3,1,0,(2,11),(11,10),(12,1))
+    at(25,3,1,12,(0,1),(11,6),(0,8),(2,11),(11,9),*link,(37,16),(12,1))
     at(30,2,1,0,(0,1),(1,49),(11,4),(0,8),(0,0),(1,6),(3,3),(0,12),(11,0))
     at(30,2,1,19,(2,24),(11,2),(4,174),(12,15),(12,1),(2,24),(11,2),(4,174),(12,6),(12,1))
     at(23,5,1,0,(0,0),(1,66),(0,8))
@@ -151,6 +177,13 @@ def verify(base, emit=False):
     nodes(data,s[32].macro(2),(0,0),(1,66),(0,8))
     nodes(data,s[32].macro(2)+37*8,(4,71),(28,s[32].target(5)))
     for uid in (31,32):
+        for phase,rule,start in ATTACK:
+            require(s[uid].rule(phase,rule)==start and data[s[uid].table+12*(phase-1)+8]==3,
+                    "guard attack rule")
+            at(uid,phase,rule,5 if phase==2 else 6,
+               (1,4),(2,12),(23,0x1a22d8),(11,78),(12,0),(0,8))
+        at(uid,2,2,75,(11,1),(0,12))
+        at(uid,6,1,12,(4,70),(28,w(p(s[uid].model+4))+12))
         require(s[uid].rule(5,3)==0xe6beb,"guard retirement site")
         at(uid,5,3,0,(4,139),(0,11))
     at(46,1,1,1,(3,248),(2,12),(23,0x1b5ad8),(11,42),(12,1143),(0,8),(4,139),(11,1),
@@ -173,9 +206,11 @@ def verify(base, emit=False):
     at(75,2,1,107,(4,1),(23,0x1a22d8),(3,43),(23,0x1a22d8),(4,86))
     destination(data,p,0x10a60b+112*8,"glob_20")
     flower(data,s[27])
-    for uid,sites in [*SITES.items(), (0,[(4,1,FLOWER[0]),(3,1,FLOWER[1])])]:
+    for uid,sites in [*SITES.items(), (0,[(4,1,FLOWER[0]),(3,1,FLOWER[1])]), (31,ATTACK)]:
         if not uid:
             out += ["};","static const OsoGlobSite oso_glob_flowers[]={"]
+        elif sites is ATTACK:
+            out += ["};","static const OsoGlobSite oso_glob_attacks[]={"]
         for phase,rule,start in sites:
             count=1
             if uid:
@@ -214,7 +249,7 @@ def verify(base, emit=False):
             "conflicting replay profile")
     staged.verify(base,row,staged.shapes((ROOT/"campaign/oso_staged_teleport.h").read_text()),refs)
     print("PASS PC GLob_10",DIGESTS[NAME],sum(map(len,SITES.values())),
-          "fixed rules + plant I4/flower I3; Fix R4, holds and shot")
+          "fixed rules + plant I4/flower I3 + both guard d78 sites; Fix R4, holds and shot")
 
 
 if __name__=="__main__":

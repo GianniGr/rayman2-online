@@ -92,6 +92,49 @@ still along native travel. The jitter audit reconstructs these `LIMIT`
 suffixes on ground `PREVIEW` records. The first response, expiry and
 release rules still use the same receipt and measured path.
 
+On the last eligible step (age 12), the host can be stationary or
+moving against the lead while multiple steering commands are in flight.
+For a continuous walk on clips 0–3, 12 or 159, the guest can shorten
+that lead by replaying the commands' **measured** movement. Require
+at least two contiguous completed writes of the held mask. Each camera
+axis must have been transmitted on the capture step and be within 30°
+of the current local camera, including across angle wrap.
+
+A send at step S covers the native steps after S through the next send
+or the present step. Skip intervals that start before the retained path.
+Each covered command contributes its mean native XY step plus half the
+preceding replay result. Reject an empty result, blocked travel, a turn
+over 30° from the latest native step or a result outside the lead's 30°
+cone. Blend a shorter result halfway into the existing correction and
+reapply the 0.5 combined-axis bound. The `REPLAY` journal suffix follows
+`LIMIT` when both apply. Expiry still requires a new receipt. The replay
+does not run native controls, collision, scripts or physics.
+
+On confirmed walks, a two- to four-tick burst can overtake the last
+visible point plus the current native step. Dropping the carry then
+adds half the pending path on top of the burst. `PACE` shortens an
+already accepted ground lead after `LIMIT` and `REPLAY`. It requires
+a previous preview, two retained steps, compatible nonzero steering
+and receipt, no partial write, and a known walk clip. New host travel
+must advance along the lead. On the same WORLD, only continuous
+running (clip 2) qualifies. Each WORLD must still be processed in
+order: a missing tick in the stream breaks the anchor.
+
+Project the last visible point relative to the new host onto the lead.
+Budget one native step along it (half on a repeated WORLD), targeting
+between half and 2.5 native steps without going behind that projection.
+On a continuous path keep a quarter of the excess. Preserve lateral
+carry toward a turn up to half the measured lateral step, half the
+target radius and the amount removed. Retain enough lead to avoid
+backwards travel along the native step, or reject the correction.
+The result must be shorter, within 27 degrees and within the original
+0.5 combined-axis limit. No extra path or expiry state survives release.
+The jitter audit reconstructs `PACE` from consecutive corrections.
+
+At placement and both display passes, walking also requires clear
+ground. Wall contact, sliding, platform crash and the existing support
+hazard checks (including mobile ground) suppress the preview.
+
 On release, the client can split a backward correction across two
 displays. The host must still be sampling the same held direction.
 After subtracting host travel, the remaining correction must be shorter

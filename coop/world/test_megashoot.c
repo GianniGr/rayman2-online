@@ -30,7 +30,16 @@ typedef struct {
     unsigned ucMiscFlags,ucHitPoints,ulCustomBits,eInitFlagWhenOutOfZone,eInitFlagWhenDeadOrTaken;
     HIE_tdstSuperObject *self;
 } Standard,*MS_tdxHandleToStandardGame;
-typedef struct { Standard *h_StandardGame; Brain *h_Brain; int h_3dData; } tdstEngineObject;
+enum { HIE_C_ulSuperObject=1, HIE_C_ulActor=2, HIE_C_ulPO=8 };
+typedef struct Channel {
+    HIE_tdstSuperObject *hSupObject,*hZoomSupObject;
+    struct Channel *p_stNextActiveChannel;
+} Channel,*CHN_tdxHandleToChannel;
+typedef struct { unsigned count; Channel *array,*first; } Visual;
+#define fn_ul3dDataGetNumberOfChannels(v) ((v)->count)
+#define fn_h3dDataGetChannelSOList(v) ((v)->array)
+#define fn_h3dDataGetFirstActiveChannel(v) ((v)->first)
+typedef struct { Standard *h_StandardGame; Brain *h_Brain; Visual *h_3dData; } tdstEngineObject;
 typedef struct { float x,y,z; } MTH3D_tdstVector;
 struct Actor {
     HIE_tdstSuperObject *hFatherDyn,*hFirstElementDyn,*hNextBrotherDyn;
@@ -38,6 +47,7 @@ struct Actor {
     Standard st;
     tdstEngineObject obj;
     int hidden,staged,superimposed;
+    unsigned long ulTypeOfLinkedObject;
 };
 typedef struct { long id; char family[16],model[16]; int flags,interaction; } OsoEntity;
 static HIE_tdstSuperObject item,heroes[4],*players[4],active,culled_root;
@@ -58,6 +68,7 @@ static char data[20];
 static AI_tdstDsgMem storage;
 static AI_tdstMind item_mind={&storage};
 static Brain brain={&item_mind};
+static Visual visual;
 
 #define HIE_fn_hGetSuperObjectObject(so) (&(so)->obj)
 #define HIE_fn_hGetSuperObjectGlobalMatrix(so) ((so)->hGlobalMatrix)
@@ -176,7 +187,8 @@ static void setup(const OsoMegaProfile *p)
     item.hFatherDyn=&active;
     item.hGlobalMatrix=&item.pos;
     item.st=(Standard){p->id-1,p->family,p->model,14,0,GAM_C_CustBitNoAIWhenTooFar,5,3,&item};
-    item.obj=(tdstEngineObject){&item.st,&brain,1};
+    visual=(Visual){0};
+    item.obj=(tdstEngineObject){&item.st,&brain,&visual};
     for (unsigned i=0;i<5;i++) fields[i]=(AI_tdstDsgVarInfo){4*i,i ? 7 : 9,0,4};
     layout=(AI_tdstDsgVar){fields,20,5}; schema=&layout;
     storage=(AI_tdstDsgMem){&schema,data};
@@ -227,6 +239,55 @@ static void contacts(const OsoMegaProfile *p)
     heroes[0].pos.z=0; heroes[2].pos.z=NAN; heroes[3].pos.z=1;
     roster=12;
     CHECK(react()==OSO_MEGA_CONTACT && chosen==4);
+}
+
+static void displayed(void)
+{
+    HIE_tdstSuperObject mesh={0},zoom={0};
+    Channel channel={0};
+    const OsoMegaProfile *morb=oso_mega_profiles+3;
+    CHECK(morb->id==163);
+    setup(morb);
+    heroes[1].pos.z=18;
+    heroes[0].pos.z=5.74f;
+    CHECK(react()==OSO_MEGA_HANDLED && calls==1);
+    item.st.ucMiscFlags=46;
+    item.st.ulCustomBits=0x202001;
+    mesh.hFatherDyn=&item;
+    mesh.ulTypeOfLinkedObject=HIE_C_ulPO;
+    item.hFirstElementDyn=&mesh;
+    channel.hSupObject=&mesh;
+    visual=(Visual){1,&channel,&channel};
+    CHECK(react()==OSO_MEGA_HANDLED && calls==2 && !due);
+    heroes[0].pos.z=0.41f;
+    fault=SKIP_IF4;
+    CHECK(react()==OSO_MEGA_HANDLED && calls==3 && !due && word==0x80000001u);
+    fault=OK;
+    CHECK(react()==OSO_MEGA_CONTACT && calls==4 && chosen==1 && !due && word==0x80000007u);
+    setup(morb);
+    mesh.ulTypeOfLinkedObject=HIE_C_ulSuperObject;
+    zoom.ulTypeOfLinkedObject=HIE_C_ulPO;
+    zoom.hFatherDyn=&mesh;
+    mesh.hFirstElementDyn=channel.hZoomSupObject=&zoom;
+    item.hFirstElementDyn=&mesh;
+    visual=(Visual){1,&channel,&channel};
+    guest=2;
+    CHECK(oso_mega_mirror(&row,frame) && kills==1 && !calls);
+#define BLOCK_VISUAL(change) do { setup(morb); item.hFirstElementDyn=&mesh; \
+    visual=(Visual){1,&channel,&channel}; change; \
+    CHECK(react()==OSO_MEGA_HANDLED && !calls); guest=2; \
+    CHECK(!oso_mega_mirror(&row,frame) && !kills); } while (0)
+    BLOCK_VISUAL(visual.count=2);
+    BLOCK_VISUAL(visual.first=NULL);
+    BLOCK_VISUAL(visual.array=NULL);
+    BLOCK_VISUAL(item.hFirstElementDyn=heroes);
+    BLOCK_VISUAL(zoom.hNextBrotherDyn=heroes); zoom.hNextBrotherDyn=NULL;
+    BLOCK_VISUAL(zoom.ulTypeOfLinkedObject=HIE_C_ulActor); zoom.ulTypeOfLinkedObject=HIE_C_ulPO;
+    BLOCK_VISUAL(mesh.hFirstElementDyn=NULL); mesh.hFirstElementDyn=&zoom;
+    BLOCK_VISUAL(mesh.hFatherDyn=heroes); mesh.hFatherDyn=&item;
+    BLOCK_VISUAL(mesh.hNextBrotherDyn=heroes); mesh.hNextBrotherDyn=NULL;
+    BLOCK_VISUAL(mesh.ulTypeOfLinkedObject=HIE_C_ulActor);
+#undef BLOCK_VISUAL
 }
 
 static void host_negatives(void)
@@ -317,6 +378,7 @@ int main(void)
         contacts(oso_mega_profiles+i);
         mirror(oso_mega_profiles+i);
     }
+    displayed();
     host_negatives();
     mirror_negatives();
     puts("PASS MegaShoot: eight profiles, P1-4, native reaction/loss, guest suppression and WORLD retirement");

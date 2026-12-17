@@ -142,7 +142,8 @@ static int oso_grapple_report(void *actor,void *collider,int owner,unsigned last
 #define oso_rhop_amount(actor,p) 0
 #define oso_grapple_read(actor,owner) 0
 #define oso_drop_index(actor) (-1)
-#define oso_drop_consume(a,b,c,d) ((void)0)
+#define oso_drop_consume(a,b,c,d) 1
+#define oso_player_effect_source(a) 0
 #define oso_cage_impact_target(actor) 0
 #define oso_cage_shooter(actor) 0
 #define oso_incoming_write(a,b,c,d,e,f) (!(f))

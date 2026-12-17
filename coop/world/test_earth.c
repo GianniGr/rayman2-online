@@ -9,6 +9,7 @@
 #include <string.h>
 
 enum { GAM_C_Active=1, GAM_C_Always=2, GAM_C_DesactivateAtAll=4, GAM_C_CustBitNoAI=8,
+       GAM_C_Activable=16, GAM_C_AlwaysActive=32, GAM_C_TooFar=64,
        C_ACTION_ENGINE_CONTINUE=0, E_vt_Perso=9, E_EM_ModePlaying=2 };
 typedef struct Actor HIE_tdstSuperObject;
 typedef struct { unsigned ulOffsetInDsgMem,eDsgVarTypeId,eSaveType; } AI_tdstDsgVarInfo;
@@ -39,11 +40,16 @@ typedef struct {
     AI_tdstIntelligence *p_stIntelligence,*p_stReflex;
     AI_tdstDsgMem *p_stDsgMem;
 } AI_tdstMind;
-typedef struct Engine { AI_tdstMind *mind; struct Actor *so; } tdstEngineObject;
+typedef struct Engine {
+    AI_tdstMind *mind;
+    struct Actor *so;
+    int h_CollSet,h_Dynam,h_3dData;
+} tdstEngineObject;
 typedef struct {
     int otObjectPersonalType,otObjectFamilyType,otObjectModelType,platform;
     unsigned ucMiscFlags,ulCustomBits;
     struct Actor *h_SuperObject;
+    unsigned ulLastTrame,ucTransparencyZoneMin,ucTransparencyZoneMax;
 } Std,*MS_tdxHandleToStandardGame;
 typedef struct { struct Actor *support; int locked; } DNM_tdstDynamics;
 typedef struct Actor {
@@ -58,6 +64,7 @@ typedef struct Actor {
     char vars[523],initial[523];
     int moves,releases,writes,waits,falls;
     AI_tdstNodeInterpret *cursor;
+    float x;
 } Actor;
 typedef struct { int type,num; tdstEngineObject *obj; } AI_tdstGetSetParam;
 #define M_Full_GetSetParam_ActionReturn(v,x) ((v)->type=1,(v)->num=(x))
@@ -76,6 +83,7 @@ static struct {
 static struct { int active; } oso_world_preview;
 static AI_tdstIntelligence *g_p_stIntelligence;
 static unsigned g_ucNRule,live,fresh;
+static unsigned GAM_g_ulEngineTrameNumber=4457;
 static int g_ucIsInMacro,ucIsInSchedule,GAM_g_bEngineFrozen,GAM_g_bInGameMenu,client,lost;
 AI_tdstNodeInterpret *g_p_stTreeMacro;
 static unsigned long owners[4],connections[4];
@@ -104,6 +112,12 @@ static Actor *oso_live_support(unsigned seat)
     return h->dyn.support==h->hFatherDyn ? h->dyn.support : NULL;
 }
 static AI_tdstMind *oso_fade_mind(tdstEngineObject *o) { return o->mind; }
+static int oso_ly_link(AI_tdstMind *m,unsigned i,unsigned offset,Actor *expected)
+{
+    assert(i==14 && offset==60);
+    return !memcmp(m->p_stDsgMem->p_cDsgMemBuffer+offset,&expected,sizeof expected);
+}
+static float oso_morb_square(Actor *a,Actor *b) { return (a->x-b->x)*(a->x-b->x); }
 static AI_tdstComport *oso_col_table(AI_tdstIntelligence *a,unsigned count)
 {
     AI_tdstScriptAI *s;
@@ -538,6 +552,67 @@ static void pillars(void)
     run(a,sun+5,1);
     assert(a->ai.p_stCurrentComport==sun+4);
 }
+static void wall(void)
+{
+    Actor w={0},*target=&w,*a=pads,*p=heroes+1;
+    AI_tdstComport states[5]={0};
+    AI_tdstScriptAI script={states,5},*table=&script;
+    unsigned i;
+    setup();
+    w.hFatherDyn=&world;
+    w.hGlobalMatrix=&w;
+    w.st=(Std){47,15,25,1,GAM_C_Active|GAM_C_Activable,0x11802,&w,4457,70,80};
+    w.obj=(tdstEngineObject){&w.mind,&w,1,0,1};
+    w.mind.p_stIntelligence=&w.ai;
+    w.ai.p_p_stScriptAI=&table;
+    w.ai.p_stCurrentComport=states;
+    memcpy(a->vars+60,&target,sizeof target);
+    support(p,a);
+    p->x=27.f;
+#define DUE() oso_earth_wall_due(&w,&w.st,live)
+    run(a,iv+5,1);
+    assert(!DUE()); /* #94 has not cleared NoAI */
+    w.st.ulCustomBits=0x1802;
+    Actor before=w;
+    assert(DUE() && !memcmp(&w,&before,sizeof w));
+#define VETO(type,field,value) do { type old=(field); (field)=(value); \
+    assert(!DUE()); (field)=old; assert(DUE()); } while (0)
+    VETO(int,client,2);
+    VETO(const char *,g_stEngineStructure.szLevelName,"Earth_30");
+    VETO(int,w.st.otObjectPersonalType,50); /* sibling wall */
+    VETO(int,w.st.otObjectModelType,26);
+    VETO(int,w.obj.h_CollSet,0);
+    VETO(int,w.obj.h_Dynam,1);
+    VETO(unsigned,w.st.ulLastTrame,4456);
+    VETO(unsigned,w.st.ucMiscFlags,w.st.ucMiscFlags|GAM_C_TooFar);
+    VETO(unsigned,w.st.ulCustomBits,0x1002); /* already visible */
+    VETO(unsigned,w.st.ulCustomBits,0x9842);
+    VETO(float,p->x,70.f);
+    VETO(Actor *,p->dyn.support,pads+1);
+    VETO(Actor *,p->hFatherDyn,&world);
+    VETO(unsigned,live,13);
+    VETO(unsigned,fresh,2);
+    VETO(unsigned long,connections[1],1);
+    VETO(uint64_t,leases[1],leases[1]+(1ull<<32));
+    VETO(char,a->vars[60],a->vars[60]^1);
+    VETO(AI_tdstComport *,a->ai.p_stCurrentComport,iv+7);
+    w.st.ulCustomBits=0x9842;
+    for (i=1;i<=3;i++) {
+        w.ai.p_stCurrentComport=states+i;
+        assert(DUE());
+        VETO(unsigned,w.st.ulCustomBits,0x19842);
+        VETO(AI_tdstComport *,w.ai.p_stCurrentComport,states+4);
+        a->ai.p_stCurrentComport=iv+8; /* I9 continues to wait on #48 */
+        assert(DUE());
+    }
+    support(p,NULL);
+    support(heroes,a);
+    assert(!DUE());
+    run(a,iv+5,1);
+    assert(!DUE()); /* P1 rides under native visibility */
+#undef VETO
+#undef DUE
+}
 static void reject(void)
 {
     AI_tdstGetSetParam v={0};
@@ -570,6 +645,8 @@ int main(void)
     ride();
     loss();
     pillars();
+    wall();
+    puts("PASS x86 Earth #22 guest-only unseen #48 startup, poll, I9 and vetoes");
     reject();
     puts("PASS x86 Earth IVP journey, lease loss, SUN Wait / release / sink and site guards");
     return 0;

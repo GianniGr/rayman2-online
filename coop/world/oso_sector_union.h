@@ -290,11 +290,60 @@ static int oso_morb_deck_reflex_ok(AI_tdstMind *mind,int idle)
     return 0;
 #endif
 }
+
+/* Return the simulation radius for a fixed, unseen Sanctuary puzzle.
+ * The timed interrupteurs poll C66 in I3 and refresh/expire in I2.
+ * PFMurale reads its own d1 (bit 28); I1 sets bits 14 and 16, travel
+ * toggles 16. Earth_30 #70 has no transparency range: bound relevance
+ * by its linked #69's inner range, after native activation clears NoAI. */
+static int oso_earth_puzzle_radius(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st)
+{
+    static const struct {
+        const char *level;
+        int uid,family,model,inner,outer,radius,idle,travel;
+        unsigned long switch_bits;
+    } sites[]={
+        {"Earth_20",47,15,24,70,80,70, 2,3,0},         /* PFMurale */
+        {"Earth_20",49,15,26,70,80,70, 3,0,0x1822},    /* ZOR_InterrupteurPFMurale */
+        {"Earth_30",68,19,35,70,80,70, 3,0,0x6c1822},  /* Interrupt_PorteRonce */
+        {"Earth_30",70,19,37, 0, 0,30,10,8,0}          /* PFMurale */
+    };
+    unsigned i;
+    int platform,rule;
+    unsigned long bits;
+    tdstEngineObject *obj;
+    AI_tdstMind *mind;
+    if (!st || st->otObjectPersonalType<46 || st->otObjectPersonalType>69) return 0;
+    for (i=0;i<sizeof sites/sizeof *sites;i++)
+        if (st->otObjectPersonalType==sites[i].uid-1 &&
+            st->otObjectFamilyType==sites[i].family && st->otObjectModelType==sites[i].model &&
+            st->ucTransparencyZoneMin==sites[i].inner && st->ucTransparencyZoneMax==sites[i].outer &&
+            !_stricmp(g_stEngineStructure.szLevelName,sites[i].level)) break;
+    if (i==sizeof sites/sizeof *sites || oso_seat() || fn_h_StandardGameGetSuperObject(st)!=so ||
+        st->ulLastTrame!=GAM_g_ulEngineTrameNumber) return 0;
+    platform=sites[i].travel!=0;
+    if (fn_ucStandardGameGetPlatFormType(st)!=platform ||
+        !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_3dData || !obj->h_CollSet ||
+        !!obj->h_Dynam!=platform || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
+        mind->p_stReflex) return 0;
+    rule=oso_barrel_rule(mind->p_stIntelligence);
+    bits=st->ulCustomBits;
+    if (!platform) {
+        if (rule<1 || rule>4 || (bits&~0x08000000ul)!=sites[i].switch_bits) return 0;
+    } else if (rule==1) {
+        if (bits!=0x1a12) return 0;
+    } else if (rule==sites[i].idle) {
+        if (bits!=0xba12) return 0;
+    } else if (rule==sites[i].travel || rule==sites[i].travel+1) {
+        if ((bits&~0x8000ul)!=0x3a12) return 0;
+    } else return 0;
+    return sites[i].radius;
+}
 #endif
 
-/* These Morb_10 decks have no actor CollSet: their physical modules need the
- * ordinary animation pass as well as I1's ChangeAction. Share simulation
- * relevance only for startup and the idle poll. Never report a camera draw. */
+/* Shared animation and reaction hook. Morb_10 decks have no actor CollSet
+ * and qualify only for startup and the idle poll. The Earth profiles also
+ * need ordinary mechanics during travel. Never report a camera draw. */
 int oso_morb_deck_near(void *actor)
 {
 #ifdef RAYMAN2_REGRESS
@@ -302,27 +351,32 @@ int oso_morb_deck_near(void *actor)
     MS_tdxHandleToStandardGame st=oso_std(so);
     tdstEngineObject *obj;
     unsigned live;
-    int rule, idle=oso_morb_deck_idle(st);
+    int rule, idle=oso_morb_deck_idle(st), earth=0;
     float radius;
-    if (!idle || _stricmp(g_stEngineStructure.szLevelName,"Morb_10") ||
-        oso_seat() || !oso_impact_online() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
+    if (idle) {
+        if (_stricmp(g_stEngineStructure.szLevelName,"Morb_10")) return 0;
+    } else if (!(earth=oso_earth_puzzle_radius(so,st))) return 0;
+    if (oso_seat() || !oso_impact_online() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
         oso_party_paused() || oso_scene_active() || oso_scripted_entry() ||
         oso_encounter_kind()!=OSO_FREE_PLAY || oso_team_wipe() || oso_reconnecting()) return 0;
     /* Reject TooFar, hidden actors and calls outside this platform's turn. */
     if ((st->ucMiscFlags&(GAM_C_Active|GAM_C_Activable|GAM_C_DesactivateAtAll|GAM_C_Always|
                           GAM_C_AlwaysActive|GAM_C_TooFar))!=(GAM_C_Active|GAM_C_Activable) ||
-        st->ulLastTrame!=GAM_g_ulEngineTrameNumber || fn_ucStandardGameGetPlatFormType(st)!=1 ||
+        st->ulLastTrame!=GAM_g_ulEngineTrameNumber || (!earth && fn_ucStandardGameGetPlatFormType(st)!=1) ||
         fn_h_StandardGameGetSuperObject(st)!=so || !gp_stDynamicWorld ||
         so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix ||
         HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so) ||
         !g_hSOCurrentMainSector || !oso_sectors.count || oso_sectors.root[0]!=g_hSOCurrentMainSector ||
         !(sector=GAM_fn_hGetCurrentSector(so))) return 0;
-    obj=HIE_fn_hGetSuperObjectObject(so);
-    if (!obj->h_3dData || !obj->h_Dynam || obj->h_CollSet || !obj->h_Brain ||
-        !obj->h_Brain->p_stMind || !oso_morb_deck_reflex_ok(obj->h_Brain->p_stMind,idle)) return 0;
-    rule=oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
-    if (rule!=1 && rule!=idle) return 0;
-    radius=(float)st->ucTransparencyZoneMin;
+    if (earth) radius=(float)earth;
+    else {
+        obj=HIE_fn_hGetSuperObjectObject(so);
+        if (!obj->h_3dData || !obj->h_Dynam || obj->h_CollSet || !obj->h_Brain ||
+            !obj->h_Brain->p_stMind || !oso_morb_deck_reflex_ok(obj->h_Brain->p_stMind,idle)) return 0;
+        rule=oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
+        if (rule!=1 && rule!=idle) return 0;
+        radius=(float)st->ucTransparencyZoneMin;
+    }
     live=oso_sector_live(0) & oso_combat_roster() & ~oso_fresh_clones() & 14u;
     for (int i=1;i<4;i++) {
         HIE_tdstSuperObject *hero=oso_sector_hero(i,0,live), *root;
@@ -394,22 +448,20 @@ static int oso_learn_anchor_due(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGa
 #endif
 
 #if defined(RAYMAN2_REGRESS) && defined(OSO_CASK_H)
-/* #200 has a CollSet and freezes unseen. Admit its normal I1/I2 only
- * inside a held #71 turn. Its own distance, list and collider tests
- * decide ignition. Never awaken a sibling flame or the whole sector. */
-static int oso_morb_flame_due(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st,unsigned live)
+/* These fixed flames have a CollSet and freeze unseen. Admit only the
+ * normal I1/I2 for a selected guest carry. The native list and collider
+ * tests still decide ignition. Cask_30 lacks UsesTransparencyZone. */
+static int oso_cask_flame_due(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st,unsigned live)
 {
     OsoCaskTurn *t=oso_cask_turn;
     OsoCask *b;
     HIE_tdstSuperObject *root,*sector;
     tdstEngineObject *obj;
-    int rule;
+    int rule,map,id,radius;
     float d;
     if (!t || t->actor!=so || t->role!=CASK_FIRE || !(b=t->barrel) ||
-        b->id!=71 || b->seat<2 || b->seat>4 || t->recipient!=b->player ||
-        st->otObjectPersonalType!=199 || st->otObjectFamilyType!=20 || st->otObjectModelType!=25 ||
-        st->ulLastTrame!=GAM_g_ulEngineTrameNumber || st->ucTransparencyZoneMin!=50 ||
-        st->ucTransparencyZoneMax!=60 || oso_scripted_entry() ||
+        b->seat<2 || b->seat>4 || t->recipient!=b->player ||
+        st->ulLastTrame!=GAM_g_ulEngineTrameNumber || oso_scripted_entry() ||
         (st->ucMiscFlags&(7u|GAM_C_Always|GAM_C_AlwaysActive|GAM_C_TooFar))!=6u ||
         !(obj=HIE_fn_hGetSuperObjectObject(so)) || obj->h_Dynam || !obj->h_CollSet ||
         !obj->h_3dData || !obj->h_SectInfo || !t->mind || t->mind->p_stReflex ||
@@ -419,6 +471,22 @@ static int oso_morb_flame_due(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame
         oso_skip_character_collision(so,b->hero) || HIE_fn_SO_bIsSuperimposed(b->hero) ||
         !g_hSOCurrentMainSector || !oso_sectors.count || oso_sectors.root[0]!=g_hSOCurrentMainSector ||
         !(sector=GAM_fn_hGetCurrentSector(so)) || !(root=GAM_fn_hGetCurrentSector(b->hero))) return 0;
+    map=oso_cask_map();
+    id=st->otObjectPersonalType+1;
+    if (map==CASK_MORB) {
+        if (b->id!=71 || id!=200 || st->otObjectFamilyType!=20 || st->otObjectModelType!=25) return 0;
+        radius=50;
+    } else {
+        int first=map==10;
+        if ((first ? id<43 || id>45 : id<20 || id>22) ||
+            st->otObjectFamilyType!=(first ? 20 : 14) || st->otObjectModelType!=(first ? 29 : 19))
+            return 0;
+        radius=id==45 ? 40 : 70;
+        d=fn_xExtendedDistanceBetweenPerso(so,b->item,C_DISTANCE_XYZ);
+        if (!(d>=0 && d<1.8f)) return 0; /* I2 compares the keg, not Ray */
+    }
+    if (!!(st->ulCustomBits&GAM_C_CustBitUsesTransparencyZone)!=(map!=30) ||
+        st->ucTransparencyZoneMin!=radius || st->ucTransparencyZoneMax!=radius+10) return 0;
     rule=oso_barrel_rule(t->mind->p_stIntelligence);
     if (rule!=1 && rule!=2) return 0;
     d=fn_xExtendedDistanceBetweenPerso(so,b->hero,C_DISTANCE_XYZ);
@@ -455,9 +523,14 @@ int oso_sector_controller_due(void *actor)
     if (!live || so->hFatherDyn != gp_stDynamicWorld || !so->hGlobalMatrix ||
         HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so)) return 0;
     st = oso_std(so);
+#ifdef OSO_EARTH_H
+    if (st && oso_earth_wall_due(so,st,live)) return 1;
+#endif
 #ifdef OSO_CASK_H
-    if (st && (st->ulCustomBits&required)==required && !(st->ulCustomBits&blocked) &&
-        oso_morb_flame_due(so,st,live)) return 1;
+    if (st && !(st->ulCustomBits&blocked) &&
+        (st->ulCustomBits&(GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility))==
+            (GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility) &&
+        oso_cask_flame_due(so,st,live)) return 1;
 #endif
 #ifdef OSO_MEGASHOOT_H
     if (st && oso_mega_due(so) &&

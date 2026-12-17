@@ -33,9 +33,26 @@ typedef struct {
 } OsoMorbContact;
 static OsoMorbContact oso_morb_contacts[3];
 
+/* A request is not an arrival. Basic consumes this ticket only after the
+ * native link lookup and main-character move, in the same interpreter turn. */
+typedef struct {
+    HIE_tdstSuperObject *hero,*deck;
+    unsigned long owner;
+    uint64_t lease;
+} OsoMorbRider;
+typedef struct {
+    const char *literal;
+    HIE_tdstSuperObject *world,*primary,*sector;
+    unsigned long frame;
+    unsigned index;
+    OsoMorbRider rider[3];
+} OsoMorbLink;
+static OsoMorbLink oso_morb_link;
+
 static void oso_morb_reset(void)
 {
     memset(oso_morb_contacts,0,sizeof oso_morb_contacts);
+    oso_morb_link=(OsoMorbLink){0};
 }
 
 /* Reserve only these personal IDs on the campaign host. A malformed record
@@ -262,6 +279,106 @@ static void oso_morb_edge(void *actor,const OsoRule *r)
     else *s=(OsoMorbContact){0};
 }
 
+/* Only ordinary #22 passengers. A scripted parent, a lock without ground,
+ * or a passenger carrying another actor is not a free barrel rider. */
+static HIE_tdstSuperObject *oso_morb_deck(unsigned seat,HIE_tdstSuperObject *hero)
+{
+    HIE_tdstSuperObject *deck=oso_live_support(seat);
+    MS_tdxHandleToStandardGame st;
+    DNM_tdstDynamics *dyn;
+    if (!deck || deck->hFatherDyn!=gp_stDynamicWorld || !(st=oso_std(deck)) ||
+        st->h_SuperObject!=deck || st->otObjectPersonalType!=21 ||
+        st->otObjectFamilyType!=15 || st->otObjectModelType!=19 ||
+        !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) ||
+        !hero->hLocalMatrix || !GAM_fn_hGetCurrentSector(hero) || oso_has_interaction(hero) ||
+        !(dyn=oso_life_dyn(hero)) || !MEC_fn_bIsBaseMechanic(dyn) ||
+        DNM_M_bDynamicsIsLockPlatform(dyn) || DNM_M_bDynamicsIsPlatformCrash(dyn) ||
+        !DNM_M_bDynamicsIsOnGround(dyn) || DNM_M_bDynamicsIsSwim(dyn) ||
+        DNM_M_bDynamicsIsHanging(dyn)) return NULL;
+    return deck;
+}
+
+static void oso_morb_pending(OsoMorbContact *s,unsigned index,const char *literal)
+{
+    unsigned seat,live;
+    oso_morb_link=(OsoMorbLink){literal,s->world,s->primary,NULL,s->frame,index};
+    if (index) return;
+    /* Basic already reparents and reinitializes the fixed main actor. */
+    live=oso_campaign_live(1)&~oso_fresh_clones();
+    for (seat=2;seat<=4;seat++) {
+        HIE_tdstSuperObject *hero=oso_morb_hero(seat,live),*deck;
+        if (hero && seat!=s->seat && (deck=oso_morb_deck(seat,hero)))
+            oso_morb_link.rider[seat-2]=(OsoMorbRider){hero,deck,oso_owner_id(seat-1),
+                                                     oso_actor_generation(seat)};
+    }
+}
+
+static int oso_morb_same_turn(const OsoMorbLink *link)
+{
+    return link->frame==g_stEngineStructure.stEngineTimer.ulTrameNumber &&
+           link->world==gp_stDynamicWorld && link->primary==g_stEngineStructure.g_hMainActor &&
+           oso_director_host() && oso_director_map_equal(g_stEngineStructure.szLevelName,"Morb_10");
+}
+
+/* Validation only: #128's retail $02$00 is ~30 units above support.
+ * Never supply this point as a destination or as a grounded stand. */
+static int oso_morb_air_point(const MTH3D_tdstVector *point)
+{
+    return point && point->xX==-13594.4921875f && point->xY==5031.49609375f &&
+           point->xZ==13347.072265625f;
+}
+
+int oso_morb_resolved(void *source,const char *literal,const MTH3D_tdstVector *target)
+{
+    OsoMorbLink *link=&oso_morb_link;
+    const char *expected=link->literal;
+    MTH3D_tdstVector point;
+    HIE_tdstSuperObject *sector;
+    link->literal=NULL;
+    link->sector=NULL;
+    if (!expected || expected!=literal || !target || !source || source!=link->primary ||
+        !oso_morb_same_turn(link) || strcmp(literal,oso_morb_profiles[link->index].literal)) return 0;
+    point=*target;
+    if (!link->index && oso_morb_air_point(&point) &&
+        (sector=GAM_fn_hGetCurrentSector(link->primary)) &&
+        SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&point)==sector)
+        link->sector=sector;
+    return 1;
+}
+
+/* Sample before the ordinary P1 placement can overwrite a displaced main. */
+static int oso_morb_air_arrival(const float xyz[3])
+{
+    OsoMorbLink *link=&oso_morb_link;
+    MTH3D_tdstVector *point;
+    if (!link->sector || !oso_morb_same_turn(link) ||
+        g_stEngineStructure.lSubMapNumber!=0x20000 || oso_reconnecting() || oso_party_paused() ||
+        oso_life_wiped() || oso_scene_active() || oso_control_sequence() ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || !link->primary->hGlobalMatrix ||
+        !gp_stDynamicWorld->hGlobalMatrix || link->primary->hFatherDyn!=gp_stDynamicWorld ||
+        GAM_fn_hGetCurrentSector(link->primary)!=link->sector) return 0;
+    point=POS_fn_p_stGetTranslationVector(link->primary->hGlobalMatrix);
+    return oso_morb_air_point(point) && point->xX==xyz[0] && point->xY==xyz[1] && point->xZ==xyz[2] &&
+           SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,point)==link->sector;
+}
+
+/* Director flush only, after traversal and the death update. Recheck the
+ * rider, full lease and support before detaching. */
+static int oso_morb_air_rider(unsigned seat,HIE_tdstSuperObject *hero,const float xyz[3])
+{
+    OsoMorbLink *link=&oso_morb_link;
+    OsoMorbRider r;
+    if (seat<2 || seat>4 || !link->sector) return 0;
+    r=link->rider[seat-2];
+    link->rider[seat-2]=(OsoMorbRider){0};
+    if (!r.hero || hero!=r.hero ||
+        oso_morb_hero(seat,oso_campaign_live(1)&~oso_fresh_clones())!=hero ||
+        oso_owner_id(seat-1)!=r.owner || oso_actor_generation(seat)!=r.lease ||
+        oso_morb_deck(seat,hero)!=r.deck) return 0;
+    return oso_release_rider(hero,oso_life_dyn(hero)) && oso_view_place(hero,xyz) &&
+           GAM_fn_hGetCurrentSector(hero)==link->sector;
+}
+
 /* Additional veto at oso_script_exit_map, before the existing authorization
  * and online save lock. I2 can repeat: consume even a rejected proof once.
  * Only Basic.c may resolve a link, move the main body and announce arrival. */
@@ -269,6 +386,7 @@ static int oso_morb_request(void *actor,void *next,int autosave,const char *lite
 {
     int index=oso_morb_index(actor),ok,i;
     OsoMorbContact *s;
+    oso_morb_link.literal=NULL;
     for (i=0;i<3;i++) if (actor && actor==oso_morb_contacts[i].actor && i!=index) {
         oso_morb_contacts[i]=(OsoMorbContact){0};
         return 0;
@@ -279,6 +397,7 @@ static int oso_morb_request(void *actor,void *next,int autosave,const char *lite
        oso_morb_current(actor,index) && next==s->dispatch+7 &&
        literal==s->dispatch[6].uParam.szString;
     oso_ai_observe(actor,g_ucNRule,"MORB_REQUEST_SEAT",ok ? (int)s->seat : 0);
+    if (ok) oso_morb_pending(s,index,literal);
     *s=(OsoMorbContact){0};
     return ok;
 }
