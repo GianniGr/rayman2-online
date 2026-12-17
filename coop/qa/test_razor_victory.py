@@ -51,7 +51,8 @@ EDGE 17 Rhop_10 20 16 19 0 6 8
                                f"REBOUND {t} 20 {owner} 42 {t+100} {t+99} {written} {written} "
                                f"{delivered} {phase} {hp} {hp-amount}"])
             else:
-                for kind in ("READ", "SHELL"):
+                calls.append(prefix+"eFunc_GetColliderVector -1")
+                for kind in ("WRITE", "READ", "SHELL"):
                     impact.append(f"IMPACT Rhop_10 {t} 20 16 19 {kind} 10 {owner} 1")
         if t < 16:
             calls.extend([prefix+"eProc_SubHitPoints -1", prefix+f"eCond_Greater {int(t == 13)}"])
@@ -91,7 +92,6 @@ EDGE 17 Rhop_10 20 16 19 0 6 8
                      f"WORLD {tick} 12 12 {len(entities)} 0 {' '.join(entities)}\n")
     trace += f"""EDGE {49 if contact else 51} Rhop_10 20 16 19 0 {15 if contact else 9} 12
 EDGE 53 Rhop_10 55 15 39 0 1 6
-EDGE 53 Rhop_10 1 0 0 1 4 14
 EDGE 55 Rhop_10 55 15 39 0 6 4
 AUTO 55 SCENE 55 2
 EDGE 57 Rhop_10 61 35 44 0 1 2
@@ -115,6 +115,60 @@ def check(trace, world, **rest):
 
 
 class RazorVictory(unittest.TestCase):
+    def test_isolated_beam_requires_native_delivery_and_live_owner(self):
+        combat = ["COMBAT Rhop_10 60 20 Rhop 1 4 3 1 0 3"]
+        write = "IMPACT Rhop_10 58 20 16 19 WRITE 100 0 1"
+        read = "IMPACT Rhop_10 60 20 16 19 READ 100 0 1"
+        beam = "BEAM Rhop_10 60 20 3 33 42 43 7 110 50 58 4 3"
+        impact = [write]*4+[read, beam]
+        shots = ["SHOT Rhop_10 50 ALLOC 7 110 0 0 0 1 faisceau SUN_basic",
+                 "SHOT Rhop_10 58 RELEASE 7 110 0 0 0 0 _ _"]
+        living = {k: {3: 33} for k in range(50, 61)}
+        scenes = dict.fromkeys(living, 0)
+
+        def fragment(events=impact, pool=shots, losses=combat):
+            return razor.damage_rows(losses, events, 60, 10, 20, pool)[1][60]
+
+        rows = fragment()
+        b = razor.beam_contact(rows)
+        razor.verify_beam_life(b, 60, living, scenes)
+        ops = [("eCond_HitByCollider", 1), ("eFunc_GetColliderType", -1),
+               ("eFunc_GetColliderVector", -1), ("eFunc_SubAndGetHitPoints", -1),
+               ("eCond_Lesser", 0)]
+        hit = (1, 4, 3, 1, 0, 3)
+        self.assertEqual(razor.arena_site(60, hit, rows, ops, [], living[60]), (15, 4, 100, 1))
+        with self.assertRaises(ValueError):
+            razor.arena_site(60, hit, rows, ops, [], {3: 34})
+        with self.assertRaises(ValueError):
+            razor.verify_beam_life(b, 60, {**living, 55: {3: 34}}, scenes)
+        with self.assertRaises(ValueError):
+            razor.verify_beam_life(b, 60, living, {**scenes, 59: 1})
+        for bad in (impact[:-1], impact[1:], [write]+impact, impact+[beam], impact[:-2]+[beam],
+                    impact[:-2]+[read.replace("100", "10"), beam],
+                    impact[:-1]+[beam.replace(" 58 ", " 57 ")],
+                    impact[:-1]+[beam.replace(" 33 42 ", " 33 0 ")]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                fragment(bad)
+        for bad in (None, [], shots[:1], [shots[0].replace("SUN_basic", "other"), shots[1]],
+                    [shots[0], shots[1].replace("58", "57")],
+                    [shots[0], shots[0].replace("110", "111"), shots[1]]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                fragment(pool=bad)
+        with self.assertRaises(ValueError):
+            fragment(losses=[combat[0][:-1]+"0"])
+
+    def test_outro_shutdown_requires_defeated_phase12_and_playing_controller(self):
+        from qa.razor_intermission import Event, event_check
+        phases = {(20, 0): 12, (55, 0): 4}
+        off = Event("DEACTIVATE", 55, 20, 3, 110, 104, 0, 60, 1, 1, 4, 0, 891, 1501, 0)
+        event_check(56, off, phases.copy())
+        for bad in (off._replace(hp=1), off._replace(cursor=903), off._replace(signal=1502)):
+            with self.assertRaises(ValueError):
+                event_check(56, bad, phases.copy())
+        for key, value in (((20, 0), 24), ((55, 0), 6)):
+            with self.assertRaises(ValueError):
+                event_check(56, off, {**phases, key: value})
+
     def test_old_flat_fixture_cannot_certify_a_native_roundtrip(self):
         f = fixture()
         visit = razor.encounter(f.pop("trace").encode())
@@ -241,6 +295,9 @@ class RazorVictory(unittest.TestCase):
     def test_controller_initialization_is_not_playback(self):
         f = fixture()
         for key, old, new in (("trace", "55 15 39 0 1 6", "55 15 39 0 1 3"),
+                              ("trace", "EDGE 57", "EDGE 56 Rhop_10 55 15 39 0 4 8\nEDGE 57"),
+                              ("world", "SCENE 60 2", "SCENE 60 3"),
+                              ("world", "SCENE 61 2", "SCENE 61 0"),
                               ("trace", "AUTO 55 SCENE 55 2\n", ""),
                               ("trace", "61 35 44", "62 35 44"),
                               ("world", "SCENE 56 2", "SCENE 56 0"),

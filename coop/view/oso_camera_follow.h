@@ -243,6 +243,49 @@ static unsigned oso_host_camera_targets(HIE_tdstSuperObject *main)
 }
 #endif
 
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
+#include "MEC/dnmcame.h"
+/* Scope the missing #36 M16 work settings to the ordinary pilot
+ * viewport. The camera script can still select a cut or another target. */
+static MS_tdxHandleToCineinfo oso_ski_lens;
+
+static MS_tdxHandleToCineinfo oso_ski_lens_begin(HIE_tdstSuperObject *camera,
+    MS_tdxHandleToCineinfo info,HIE_tdstSuperObject *hero,HIE_tdstSuperObject *subject)
+{
+    static const OsoSkiType standard={2,1,1};
+    OsoSkiView *s=&oso_ski_view;
+    if (!info || !info->hCurrent || !info->hWork || info->hWork==info->hCurrent ||
+        info->hWork==info->hInit || info->hWork==info->hVisibility ||
+        info->hCurrent->hSuperObjectTargeted!=hero || info->hCurrent->hSecondSuperObjectTargeted ||
+        s->pair!=oso_ski_view_60 || !hero || !subject || hero!=GAM_g_hMainCharacterSO ||
+        oso_watch.mode!=OSO_CAM_LOCAL || oso_watch.target!=s->local ||
+        s->local!=s->frame.pilot || !s->frame.hp || oso_link_stalled() ||
+        subject!=oso_ski_view_subject(s->local) || !oso_ski_view_match(camera,&standard)) return NULL;
+    return info;
+}
+
+float oso_ski_lens_work(MS_tdxHandleToCineinfo info)
+{
+    MS_tdxHandleToInternalCineinfo w;
+    if (!info || info!=oso_ski_lens || !(w=info->hWork) ||
+        w==info->hCurrent || w==info->hInit || w==info->hVisibility ||
+        !info->hCurrent || info->hCurrent->hSuperObjectTargeted!=w->hSuperObjectTargeted ||
+        w->hSuperObjectTargeted!=oso_ski_view.body[0].actor ||
+        w->hSuperObjectTargeted!=GAM_g_hMainCharacterSO || w->hSecondSuperObjectTargeted ||
+        (info->ucPerIAFlags&(C_PerIAFlags_VisibilityCopied|C_PerIAFlags_PosIsForced)) ||
+        (w->uwIAFlags&(C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_TargetIsAlreadyComputed)))
+        return 0;
+    /* M16 n48..85, n100..119 are type-1 (Work only). Leave Z bounds
+     * to native code: the skier's runtime d4 isn't sent on the wire. */
+    w->stShiftPos=(MTH3D_tdstVector){0,0,2};
+    w->xDistMin=w->xDistMax=10;
+    w->xAngularIncreaseSpeed=w->xAngularDecreaseSpeed=30;
+    w->uwIAFlags|=C_IAFlags_NoAverageMoveTgtPerso|C_IAFlags_NoVisibility;
+    w->uwDNMFlags|=DNM_CAM_C_NoObstacle|DNM_CAM_C_NoTargetInertia|DNM_CAM_C_NoTargetParsing;
+    return oso_ski_view.camera_step;
+}
+#endif
+
 /* Camera scripts read their own target handles as well as the main player.
  * Borrow only fields that reference this client's hero. Never redirect a
  * scripted NPC or a second target. The engine can copy current into work
@@ -254,9 +297,13 @@ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *su
         g_stEngineStructure.a_hViewportArray;
     MS_tdxHandleToInternalCineinfo binding[3]={0};
     HIE_tdstSuperObject *original[3]={0}, *old_target=CAM_g_hOldTargetedPerso;
+    MS_tdxHandleToCineinfo info=NULL;
+#ifdef OSO_SKI_VIEW_H
+    int ski_save=0;
+#endif
     int i;
     if (view && view->bValid && view->hCamera && HIE_fn_hGetSuperObjectObject(view->hCamera)) {
-        MS_tdxHandleToCineinfo info=M_GetMSHandle(view->hCamera,Cineinfo);
+        info=M_GetMSHandle(view->hCamera,Cineinfo);
         if (info) {
             binding[0]=info->hCurrent;
             binding[1]=info->hWork;
@@ -267,6 +314,17 @@ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *su
        before changing any fields since the engine can alias these slots. */
     for (i=0;i<3;i++)
         if (binding[i]) original[i]=binding[i]->hSuperObjectTargeted;
+#ifdef OSO_SKI_VIEW_H
+    /* A fresh visibility save copies Current by value. Its old empty slot
+       is no longer the native target to restore when we give back #36. */
+    ski_save=info && hero && subject && original[0]==hero && binding[2] && !original[2] &&
+        binding[2]!=binding[0] && binding[2]!=binding[1] &&
+        !(info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied) &&
+        oso_ski_view.pair==oso_ski_view_60 && subject==oso_ski_view_subject(oso_watch.target);
+#endif
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
+    oso_ski_lens=info ? oso_ski_lens_begin(view->hCamera,info,hero,subject) : NULL;
+#endif
     for (i=0;i<3;i++)
         if (binding[i] && original[i]==hero)
             binding[i]->hSuperObjectTargeted=subject;
@@ -274,6 +332,15 @@ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *su
     GAM_g_hMainCharacterSO=subject;
     CAM_fn_vCameraManagement();
     GAM_g_hMainCharacterSO=hero;
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
+    oso_ski_lens=NULL;
+#endif
+#ifdef OSO_SKI_VIEW_H
+    if (ski_save && info->hCurrent==binding[0] && info->hVisibility==binding[2] &&
+        (info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied) &&
+        binding[0]->hSuperObjectTargeted==subject && binding[2]->hSuperObjectTargeted==subject)
+        original[2]=hero;
+#endif
     if (CAM_g_hOldTargetedPerso==subject && old_target!=subject && original[0]!=subject)
         CAM_g_hOldTargetedPerso=hero;
     for (i=0;i<3;i++)

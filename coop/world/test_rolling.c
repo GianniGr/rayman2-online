@@ -168,9 +168,12 @@ static int oso_colossus_running,oso_eco_running,oso_morb_fade_running,oso_staged
 #undef M_AIFatalError
 #define M_AIFatalError(x) assert(0)
 void *oso_finish_ref(void *a,void *b,void *c) { (void)a; (void)b; return c; }
+/* No Guardian scene is active in the rolling interpreter fixture. */
+void *oso_guardian_player_ref(void *a,void *b,void *c) { (void)a; (void)b; return c; }
 void oso_prelude_wait(void *a,void *b,long t) { (void)a; assert(b==tree+40 && t==50); }
 void oso_mine_loss_wait(void *a,void *b,long t) { oso_prelude_wait(a,b,t); }
 void oso_razor_wait(void *a,long t) { (void)a; assert(t==50); }
+void oso_rf_wait(void *a,void *node,long t) { oso_prelude_wait(a,node,t); }
 void oso_razor_recovery_wait(void *a,void *node,long t)
 { (void)a; (void)node; assert(t==50); }
 static long fn_lGetActionParamlValue(unsigned char n,Actor *a)

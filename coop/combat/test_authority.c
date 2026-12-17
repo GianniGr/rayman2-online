@@ -111,6 +111,19 @@ int oso_world_cell_value(unsigned index,unsigned *value)
 static Obj *guarded_controller;
 static int oso_cs_kill_guard(Obj *victim) { return victim==guarded_controller; }
 #include "oso_combat.h"
+/* The pilot/serial observer is exercised separately in test_razor_charge. */
+static int beam_site,beam_end;
+unsigned oso_charge_damage(void *target,void *next,uint64_t *serial)
+{
+    if (next!=&beam_site || !target) return 0;
+    *serial=92;
+    return 4;
+}
+int oso_charge_finish(void *target,uint64_t serial,unsigned owner,unsigned before,unsigned after)
+{
+    assert(target && serial==92 && owner==4);
+    return beam_end && before==after+1;
+}
 void oso_razor_sub(void *from,void *to,int sub,unsigned amount,int owner)
 { (void)from; (void)to; (void)sub; (void)amount; (void)owner; }
 static unsigned rebound_count,rebound_cause;
@@ -1017,6 +1030,22 @@ static void test_rhop_damage(void)
     }
     assert(!oso_combat_kills(2) && oso_combat_kills(3)==1);
     assert(!oso_enemy_aim_mode(&boss) && encounter==OSO_FREE_PLAY);
+    /* A real generator token must still survive final validation. Failed
+     * post-checks and departed pilots keep their native but unowned loss. */
+    for (i=0;i<3;i++) {
+        ++GAM_g_ulEngineTrameNumber;
+        boss.ucHitPoints=1;
+        beam_end=i!=0;
+        assert(oso_combat_begin(&boss,&boss,1,1)==1);
+        token=oso_combat_begin_at(&boss,&boss,1,1,&beam_site);
+        assert(damage_code(token)==1+OSO_CAUSE_GENERATOR*8+4);
+        if (i==1) ++oso_native.slot[3].lease;
+        boss.ucHitPoints=0;
+        oso_combat_end(&boss,token);
+        oso_combat_end(&boss,token);
+        assert(oso_kill_sequence==before+1+(i==2));
+    }
+    assert(oso_combat_kills(4)==1);
     phase=anchor_reflex=0;
     oso_combat_reset();
 }

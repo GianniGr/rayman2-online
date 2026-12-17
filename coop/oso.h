@@ -5,6 +5,7 @@
 void oso_world(double x, double y, double z);
 
 #ifdef OSO_IMPLEMENTATION
+#include "oso_actor_io.h"
 static FILE *oso_open(const char *suffix, const char *mode)
 {
     char path[4096];
@@ -12,13 +13,15 @@ static FILE *oso_open(const char *suffix, const char *mode)
         strlen(path) + strlen(suffix) >= sizeof(path))
         return NULL;
     strcat(path, suffix);
+    if (!strcmp(mode,"rb") && (!strcmp(suffix,"/input1.txt") ||
+        !strcmp(suffix,"/skip.txt") || !strcmp(suffix,"/ski-vote.txt")))
+        return oso_read_snapshot(path);
     return fopen(path, mode);
 }
 
 /* Seat one uses the native keyboard. Additional actors borrow pad contexts. */
 #include "oso_net.h"
 #include "oso_controls.h"
-#include "oso_actor_io.h"
 extern void oso_take_clone_sample(int seat, unsigned long *generation, unsigned long *seq);
 static OsoInputAge oso_primary_input;
 extern unsigned oso_actor_keys(int seat);

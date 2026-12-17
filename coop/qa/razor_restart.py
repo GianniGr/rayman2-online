@@ -1,7 +1,7 @@
 """Private four-seat Rhop_10 shell loss and same-listener level restart.
 
 python -B -m qa.razor_restart --record [--frames 24500]
-python -B -m qa.razor_restart --audit FOLDER
+python -B -m qa.razor_restart --audit FOLDER [--shared-required]
 
 Only --record launches the host. Frames is the total, including the second
 intro. A direct start has no Story, completion or victory authority.
@@ -27,7 +27,7 @@ from net.server import INPUT_AGE
 from qa import razor_flight as flight, razor_live as live, razor_victory as victory
 from qa.astro_route import INPUT_LIFETIME, mailboxes, relay_inputs
 from qa.ending_handoff import digest, inventory, one_file
-from qa.razor_intermission import lines
+from qa.razor_intermission import Frame, groups, lines
 
 
 MANUAL = dict(pilot=4, watch=[1, 18, 20, 24, 49, 51, 55, 61],
@@ -251,15 +251,16 @@ def record(frames):
     return folder
 
 
-def loss(first):
+def loss(first, *, shared_required=False):
     """Require the full flight verdict including the typed-null #24 branch."""
     require(json.loads((first/"manual.json").read_bytes()) == MANUAL and
             json.loads((first/"route.json").read_bytes())["pilot"] == 4, "wrong manual policy")
-    result = flight.audit(first, restart=True)
+    result = flight.audit(first, restart=True, shared_required=shared_required)
     ride = result["flight"]
     require(result["flight_verified"] and result["loss_verified"] and not result["missing"]
             and result["mounted_pilot_verified"] and ride.get("default_placement")
-            and ride["callback"] == 24 and not result["handback_verified"],
+            and ride["callback"] == 24 and not result["handback_verified"]
+            and (not shared_required or result["shared_verified"]),
             "unverified #24 default loss: " + "; ".join(result["missing"]))
     base = ride["wipe"]
     require((first/"wipe.txt").read_bytes() in (b"%d\n" % base, b"%d\r\n" % base),
@@ -408,6 +409,8 @@ def ordered(stream, base, end, poses):
                         and rows.get(b"VEHICLE") == (flight.ZERO if local >= 5007 else None)
                         and (local > 5012 or rows[b"KEYS"][:4] == [b"0"]*4),
                         f"wrong respawn, hold or activation at {tick}")
+                if 3 <= local < 5007:
+                    require(rows[b"SAMPLES"] == [b"0"]*8, f"sample during restarted intro at {tick}")
                 poses[local] = [tuple(map(float, pos)) for pos in
                                 (state[:3], state[4:], extra[1:4], extra[6:9])]
             rows, tick = {}, tick+1
@@ -463,6 +466,18 @@ def controls(trace, peers, poses, base, length):
     return proof
 
 
+def restart_movie(path, base, length, scenes):
+    """Only the new intro; local OSRI groups, continuous socket stamps."""
+    with path.open("rb") as stream:
+        for t, _, frame, *_ in groups(stream):
+            intro = 3 <= t < 5007
+            token = base+1 if intro else 0
+            require(t <= length and scenes[t] == token and
+                    frame == Frame(base+t, token, 50 if intro else 0, 0, 1),
+                    f"wrong restarted OSRI1 clock or movie at {base+t}")
+    require(t == length, "short restart OSRI1")
+
+
 def restart(trace, base, end, wire, peers, poses):
     length = end-base
     raw = trace.read_bytes()
@@ -475,6 +490,7 @@ def restart(trace, base, end, wire, peers, poses):
     require([(t, key[1:]) for t, key in edges if key[0] == 50] ==
             [(1, (15, 39, 0, 1, 6)), (3, (15, 39, 0, 6, 4)), (5007, (15, 39, 0, 4, 2))]
             and list(visit["automatic"].values()) == [("SCENE", 50, base+1), ("END_SCENE", 50, base+1)]
+            and not any(key[0] in (24, 51, 55) for _, key in edges)
             and (1, (1, 0, 0, 1, 1, 14)) in edges and (5007, (1, 0, 0, 1, 14, 4)) in edges
             and [(t, key[4:]) for t, key in edges if key[:4] == (20, 16, 19, 0)][:3] ==
             [(1, (1, 20)), (5012, (20, 17)), (5082, (17, 2))], "missing native restart edges")
@@ -494,7 +510,8 @@ def restart(trace, base, end, wire, peers, poses):
         require(level == live.LEVEL and previous <= int(step) <= length
                 and not op.startswith(("eProc_ChangeMap", "RAZOR_NULL_P92")), "wrong restart AI")
         previous = int(step)
-    setup, pools, _, _, _ = victory.setup_and_pools(visit, calls, wire, base+1)
+    setup, pools, scenes, _, _ = victory.setup_and_pools(visit, calls, wire, base+1)
+    restart_movie(trace.parent/"intermission.log", base, length, scenes)
     require(setup["paired"] == length and setup["handoff"] == 5007 and setup["collider_checks"]
             and setup["activation"] == setup["pool"] == 5012 and pools[5011] == (10, 0)
             and pools[5013] == pools[5082] == (60, 60), "no renewed scaled pursuit")
@@ -592,7 +609,7 @@ def input_history(folder, end):
     return relay, polls
 
 
-def audit(folder):
+def audit(folder, *, shared_required=False):
     folder = Path(folder)
     require(inventory(folder) == json.loads((folder/"handoff.json").read_bytes()),
             "missing or changed recording")
@@ -601,7 +618,9 @@ def audit(folder):
     end = json.loads((first/"route.json").read_bytes())["frames"]
     second = supervisor(folder, base)
     prefixes(folder, base)
-    result = loss(first)
+    result = loss(first, shared_required=shared_required)
+    movie = result["observed"]["movie"]
+    require(not movie or movie["token"] != base+1, "reused #51 token on restart")
     ride = result["flight"]
     relay, polls = input_history(folder, end)
     poses = {}
@@ -624,6 +643,7 @@ def audit(folder):
             require(p.release, f"missing P{p.seat} release after control probe")
             proof["release"] = p.release
     return dict(diagnostic=True, victory=False, campaign_completion=False, restart_verified=True,
+                shared_verified=result["shared_verified"], movie=movie,
                 host_sha256=result["host_sha256"], loss_verified=True, returns=result["verified_returns"],
                 delayed_first_arena_samples=[p.delayed for p in peers],
                 isolation=result["isolation"], ride_edges=result["ride_edges"], flight=ride, restart=renewed)
@@ -635,6 +655,7 @@ def main(argv=None):
     mode.add_argument("--record", action="store_true")
     mode.add_argument("--audit", type=Path)
     cli.add_argument("--frames", type=int)
+    cli.add_argument("--shared-required", action="store_true", help="Require a shared first-visit #51")
     args = cli.parse_args(argv)
     if args.frames is not None and not args.record:
         cli.error("--frames requires --record")
@@ -642,7 +663,7 @@ def main(argv=None):
         cli.error("--record requires the Windows native host")
     try:
         folder = record(24500 if args.frames is None else args.frames) if args.record else args.audit
-        print(json.dumps(audit(folder), indent=2, allow_nan=False))
+        print(json.dumps(audit(folder, shared_required=args.shared_required), indent=2, allow_nan=False))
         return 0
     except flight.ERRORS + (RuntimeError, asyncio.TimeoutError) as error:
         print(f"NOT VERIFIED: {error}", file=sys.stderr)

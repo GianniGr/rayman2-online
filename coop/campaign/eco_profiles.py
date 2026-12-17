@@ -104,6 +104,15 @@ def verify(data, level, fixed_ref, header):
                 s.table == table and all(ptr(ai+k) == table for k in (8, 12, 20)) and
                 all(data[table+12*i+8] == n and not w(table+12*i+4)
                     for i, n in enumerate((1, 2, 1, 12, 2))), f"Wrong ECO mind #{uid}")
+        if level == "Boat01":
+            # WideRule.c: action entry stride 0x68, node/used/rule at 0x60..65.
+            actions = ptr(ai+16)
+            entries = ptr(actions)
+            require(ptr(s.intel+8) == table and data[s.intel+12] == 3 and
+                    (ai, actions, entries) == (0x669c7, 0x669e3, 0x669ef) and
+                    data[actions+4:actions+7] == b"\x03\0\0" and
+                    all(data.startswith(bytes(6), entries+i*104+96) for i in range(3)),
+                    "Wrong Boat01 #23 reinit or action table")
         link = switch_ref(data, s, st, lever) if lever else 0
         for i, kind in enumerate((5, 5, 7, 7, 9, 7, 7)):
             require(struct.unpack_from("<3I", data, s.fields+16*i) == (4*i, kind, 0),

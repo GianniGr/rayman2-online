@@ -37,6 +37,7 @@ actors/test_mine_ride.c actors/test_mine_loss.c campaign/test_mine_movie.c world
 actors/test_seat_departure.c campaign/test_ly_rescue.c targeting/test_jano_contact.c campaign/test_eco_exit.c
 actors/test_inert_helpers.c campaign/test_poloc_dialogue.c
 campaign/test_plum_relocation.c
+campaign/test_razor_ending.c
 campaign/test_clark_movie.c campaign/test_jano_choice.c
 view/test_scene_receipt.c campaign/test_razor_intermission.c world/test_megashoot.c world/test_special_lum.c
 life/test_encounters.c life/test_four.c life/test_death_health.c view/test_scene.c view/test_spectator.c

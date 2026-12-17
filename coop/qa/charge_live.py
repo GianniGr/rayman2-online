@@ -23,12 +23,14 @@ import struct
 import tempfile
 from unittest.mock import patch
 
+from abilities.early_route import DOWN, RIGHT, UP
 from net import checkpoints, host
 from qa import health_handoff as survey, marker_receipt, morb_submap as route, wipe_live as wipe
 from qa.earned_drop import intersections, triangles
 from qa.first_cage import cage_readers
 from qa.health_handoff import require
 from qa.learn30_route import steer
+from qa.learn31_route import CLIMB, WALL_TRANSITIONS
 from qa.shell_flight import SEATS, host_frames, hp, pose, rows
 from qa.ski_ride import IDLE, JUMP, LEFT
 from world import megashoot_profiles as mega
@@ -36,10 +38,17 @@ from world.barrel_route import item
 
 
 MAP = "Morb_10"
-WATCH = "1,20,21,22,71,128,163,200"
+WATCH = "1,29,56,71,97,128,163,200"
 TICKS = 10800
 LEGACY = "OHR1 POWER1 MORB5"
-PROFILE = "OHR1 POWER1 MORB6"
+PLANKS = "OHR1 POWER1 MORB6"
+BEAM1 = PLANKS+" BEAM1"
+NET1 = BEAM1+" NET1"
+PIPE1 = NET1+" PIPE1"
+PROFILE = PIPE1+" LINK1"
+PROFILES = (LEGACY, PLANKS, BEAM1, NET1, PIPE1, PROFILE)
+BEAM = ["97", "boite_laser", "MIC_BoiteDisco"]
+RUN_GAP = {28: 13.7, 56: 10.75, 29: 6.55}
 # oso_publish_vehicle returns without a row on Morb. Unlike Mine, even
 # a zero VEHICLE would be an unexpected publication on either journal.
 CHANNELS = tuple(k for k in wipe.CHANNELS if k != "VEHICLE")
@@ -51,6 +60,10 @@ PIT = (-13611, 5035.6)
 FLOOR = 13307.75
 POST = (-13593.6, 4836)
 DOCK_END = (-13601.62, 4834.43)
+STOP = (-13603.1, 4833.87, 13319.5)
+PIPE = (-13592.25, 4956, 13338.5)
+STAND = (-13591.8, 5033.2)
+PICKUP = ["163", "megashoot", "ARG_MegaShoot"]
 BARREL = ["71", "tonneau_boum", "BNT_TonneauFuse"]
 FLAME = ["200", "flamme", "BNT_EnferDeDant"]
 EMPTY = (0, 0, 255, 0, 1, 1, 0)+(0,)*32+(12, 12)+(0,)*11
@@ -78,7 +91,7 @@ def profiles():
     require(mega.SITES[MAP] == (163, 2., 0x17be87) and
             table[MAP].strip() == '{"Morb_10",163,36,58,2.0f},', "Wrong MegaShoot profile")
     data = route.read_level(mega.levels(), route.retail.NAME, {route.retail.NAME: route.retail.SHA256})
-    _, ptr = cage_readers(data)
+    word, ptr = cage_readers(data)
     for std, uid, family, model, target in (
             (0x2451d+0x158, 136, 25, 33, MARKER), (0x28cdd+0x158, 163, 36, 58, POWER)):
         obj = ptr(ptr(std+12)+4)
@@ -93,6 +106,12 @@ def profiles():
         _, face, point = min(intersections(faces, (x, y, 13335), (x, y, 13300)))
         require(face[0] == elem and abs(point[2]-z) < .05, "Wrong retail ledge or drop")
     actors = {a.uid: a for a in mega.actors(data)[0]}
+    laser = mega.Script(data, actors[97])
+    require((actors[97].family, actors[97].model, laser.rule(2, 5)) == (29, 42, 0x16a80b),
+            "Changed #97 beam")
+    # Local X/Z squared distance to MainActor + (0,0,1), then collider 10, damage 3.
+    route.matches(data, laser.rule(2, 5)+30*8, (11, 12), (13, 0x3f333333), (1, 6))
+    route.matches(data, laser.rule(2, 5)+49*8, (4, 234), (12, 10), (12, 0), (13, 0x40400000))
     for uid, model, center in ((71, 35, (-13577.38, 4857.685, 13325.774)),
                                (200, 25, (-13579.706, 4862.276, 13327.37))):
         require(actors[uid].model == model and math.dist(center, struct.unpack_from(
@@ -106,6 +125,19 @@ def profiles():
             "Wrong #29 route")
     require(any(abs(q[2]-13326.1) < .1 for _, _, q in intersections(
         triangles(data, ptr, 0x44488), (*POST, 13330), (*POST, 13320))), "Missing landing post")
+    # The low skirt, bend and east face share the entrance wall's 0x40
+    # climb material. The post itself has no such material.
+    net = list(triangles(data, ptr, 0x44690))
+    for x, z, elem in ((-13599, 13323, 0x6b758), (-13599, 13330, 0x6b4e4),
+                       (-13592, 13330, 0x6b4e4), (-13588, 13330, 0x6b4e4)):
+        _, face, _ = min(intersections(net, (x, 4842, z), (x, 4827, z)))
+        require(face[0] == elem and word(ptr(ptr(elem)+12)) == 0x400001, "Changed dock net")
+    x, y, z = PIPE
+    require(any(abs(q[2]-z) < .1 for _, _, q in intersections(
+        triangles(data, ptr, 0x461fc), (x, y, z+1), (x, y, z-1))), "Missing #128 pipe")
+    x, y, z = route.FOOTING["shore"]
+    require(any(abs(q[2]-z) < .05 for _, _, q in intersections(
+        triangles(data, ptr, 0x44aa0), (x, y, z+1), (x, y, z-1))), "Missing shore")
     for uid in (28, 56):
         require(actors[uid].model == actors[21].model == 20 and math.dist(
             struct.unpack_from("<3f", data, ptr(ptr(actors[uid].std+12)+36)+4), route.LOWER[uid]) < .02,
@@ -146,6 +178,8 @@ def pontoon(key, clip):
 def lower_center(frame, uid):
     if uid == "post":
         return (*POST, 13326.1)
+    if uid == "shore":
+        return route.FOOTING[uid]
     model = "OLD_tonneau_res" if uid == 29 else "OLD_tonneau_vas"
     return item(frame["WORLD"], [str(uid), "tonneau_vase", model])[0]
 
@@ -153,8 +187,19 @@ def lower_center(frame, uid):
 class Pilot:
     """Runs once per socket. Decisions use completed socket publications only."""
     def __init__(self, mode="charge", *, profile=PROFILE):
-        require(mode == "charge" and profile in (LEGACY, PROFILE), "Unexpected control profile")
+        require(mode == "charge" and profile in PROFILES, "Unexpected control profile")
         self.course = route.Pilot(5 if profile == LEGACY else 6)
+        self.assist = profile == PROFILE
+        self.guided = self.assist or profile == PIPE1
+        self.net = self.guided or profile == NET1
+        self.beam = self.net or profile == BEAM1
+        self.rider = self.lift = None
+        self.bend = self.vector = self.detach = self.ejected = self.free = None
+        self.parked = self.deploy = self.overlap = self.armed = None
+        self.dock = None
+        self.side, self.side_start = LEFT, None
+        self.powered = self.drop = self.release = None
+        self.last_beam = self.run = None
         self.pause = self.hop = None
         self.transfer = None
         self.deck = self.launched = None
@@ -183,10 +228,12 @@ class Pilot:
             # resume an airborne target from a survivor placement.
             self.course.interrupted = True
             return IDLE
-        elif self.course.leg == 6 and crossing.uid in (28, 56, 29, "post"):
+        elif self.course.leg == 6 and crossing.uid in (28, 56, 29, "net", "post", "shore"):
             return self.lower(t, f, crossing), 0, 0, 0
         if self.course.leg == 12:
-            return self.flight(t, f), 0, 0, 0
+            lead = self.flight(t, f)
+            guest = self.unboard(t, f) if self.assist and self.free else 0
+            return lead, guest, 0, 0
         wait, lead, gear, rear = self.course.inputs(t, scout_view(f))
         if crossing and self.course.leg == 0:
             lead = self.climb(t, f, lead)
@@ -220,7 +267,102 @@ class Pilot:
                 self.hop = t
             if self.hop is not None and t-self.hop < 18:
                 return key | JUMP
+            # NET1 landed before the next #69 shot crossed the bend.
+            # Launch a separate hop from the running walk, after release.
+            if (self.guided and self.hop and t-self.hop >= 75 and not self.bend
+                    and -13786.5 <= x < -13783 and 4939 < y < 4943 and 13349 < z < 13350
+                    and clip in (2, 215) and int(f["KEYS"][0]) & LEFT
+                    and not int(f["KEYS"][0]) & JUMP):
+                self.bend = t
+            if self.bend and t-self.bend < 18:
+                return key | JUMP
         return key
+
+    def clear_run(self, t, f):
+        # #97 moves vertically. On the first #28 run its low sweep met
+        # P1 just after takeoff. Let it rise before starting the stride,
+        # not halfway through the run or on a countdown from map entry.
+        center, _ = item(f["WORLD"], BEAM)
+        prior = self.last_beam
+        self.last_beam = (t, center[2]) if center else None
+        if (not center or not prior or prior[0] != t-3 or prior[1] > center[2]
+                or not 13326.2 <= center[2] <= 13329.6):
+            self.run = None
+            return False
+        if self.run is None and prior[1] < center[2] <= 13327.4:
+            self.run = t
+        return self.run is not None and t-self.run < 45
+
+    def depart(self, t, f, jump, p, deck, clip):
+        # #29 coasts after ProposeSpeed ends. Require the actual far
+        # pocket and consecutive stationary XY observations before running.
+        key = int(f["KEYS"][0])
+        if (not deck or route.riders(f, 29) != 1 or key & JUMP or not route.on_deck(p, deck)
+                or math.dist(deck[:2], STOP[:2]) > .35 or abs(deck[2]-STOP[2]) > .6):
+            self.dock = None
+            return 0
+        if jump.stage == "ride":
+            prior = self.dock
+            if (not prior or t != prior[0]+3 or deck[:2] != prior[1]
+                    or math.dist(p[:2], prior[2]) > .01):
+                self.dock = t, deck[:2], p[:2], t
+                return 0
+            self.dock = t, *prior[1:]
+            if (t-prior[3] < 9 or key or not int(f["KEYS"][8]) or clip not in route.GROUND):
+                return 0
+            jump.enter("run", t, p)
+        elif not self.dock or t != self.dock[0]+3 or deck[:2] != self.dock[1]:
+            self.dock = None
+            jump.enter("ride", t, p)
+            return 0
+        else:
+            self.dock = t, *self.dock[1:]
+        # Timed heading: SE is nearly normal to the 0x6b758 skirt.
+        # Leave ~4.6 to the face, rather than running at the high post.
+        direction = UP | LEFT
+        if t-jump.events[-1][0] > 45 or math.dist(p[:2], deck[:2]) > 2.1:
+            return 0
+        if not int(f["KEYS"][8]) or clip not in (*route.GROUND, 12, 159):
+            return 0
+        if (p[0]-deck[0])-(p[1]-deck[1]) < .75 or clip != 2 or key != direction:
+            return direction
+        jump.uid = "net"
+        jump.enter("jump", t, p)
+        return jump.jump(t, p, 0, direction, False)
+
+    def traverse(self, t, f, jump, p, clip, held):
+        x, y, z = p
+        if jump.stage == "jump":
+            if clip not in CLIMB:
+                # Short catch: release before contact; no helicopter pulse
+                # that could turn into a second jump on the wall.
+                return jump.jump(t, p, held, UP | LEFT, False)
+            if (not jump.applied or not jump.released or route.riders(f, 29) != 0
+                    or not (-13605 < x < -13595 and 4827 < y < 4835 and 13320 < z < 13327)):
+                return 0
+            jump.enter("climb", t, p)
+        if clip not in CLIMB and clip not in WALL_TRANSITIONS:
+            self.side_start = None
+            return 0
+        if z < 13329:
+            self.side_start = None
+            return UP
+        if x >= -13588.5 and y >= 4838.3:
+            if held or clip not in CLIMB:
+                return 0
+            jump.uid, jump.aim = "shore", route.FOOTING["shore"]
+            jump.enter("jump", t, p)
+            return jump.jump(t, p, held, DOWN | LEFT, False)
+        # Wall-side input can invert with the camera. Measure only
+        # echoed single-axis movement, including across the bend.
+        if int(f["KEYS"][0]) != self.side:
+            self.side_start = None
+        elif not self.side_start or x > self.side_start[1]+.15:
+            self.side_start = t, x
+        elif t-self.side_start[0] >= 24 or (t-self.side_start[0] >= 9 and x < self.side_start[1]-.15):
+            self.side ^= LEFT | RIGHT
+            self.side_start = None
+        return self.side
 
     def lower(self, t, f, jump):
         # T113 handles the ramp and two planks in the local scout view.
@@ -230,36 +372,65 @@ class Pilot:
         held = int(f["KEYS"][0]) & JUMP
         clip = int(f["KEYS"][8]) >> 16
         uid = jump.uid
-
+        if uid == "net":
+            return self.traverse(t, f, jump, p, clip, held)
+        static = uid in ("post", "shore")
         deck = lower_center(f, uid)
         if jump.stage == "jump":
             if deck:
                 jump.aim = deck
             gap = math.dist(p[:2], jump.aim[:2])
-            landed = (deck and jump.applied and t-jump.applied > 45 and clip in route.GROUND
-                      and (uid == "post" or route.riders(f, uid) == 1)
-                      and gap < 1.65 and abs(p[2]-deck[2]) < .85)
+            narrow = self.beam and static
+            landed = (deck and jump.applied and t-jump.applied > (30 if narrow else 45)
+                      and clip in route.GROUND and (static or route.riders(f, uid) == 1)
+                      and (not self.net or not static or int(f["KEYS"][8]))
+                      and gap < (.85 if narrow else 1.65) and abs(p[2]-deck[2]) < (.4 if narrow else .85))
             jump.settled = jump.settled+1 if landed else 0
             if jump.settled < 2:
-                direction = steer(p, jump.aim) if gap > .8 else 0
-                return jump.jump(t, p, held, direction, True)
+                direction = steer(p, jump.aim) if gap > (.5 if narrow else .8) else 0
+                early = self.beam and uid != 28
+                key = jump.jump(t, p, held, direction, not early)
+                # Deploy while still rising. At age 27 the archived glide
+                # kept gaining height; at age 38 descent could already be
+                # at terminal speed ten ticks later. Require a real release.
+                if (early and jump.applied and jump.released and 27 <= t-jump.applied < 45
+                        and p[2] > jump.events[-1][3][2]+2):
+                    key |= JUMP
+                return key
             jump.enter("ride", t, p)
-        if uid == "post":
+        if self.net and uid == 29:
+            return self.depart(t, f, jump, p, deck, clip)
+        if static:
+            if self.beam:
+                if uid == "post":
+                    if held or clip not in route.GROUND:
+                        return 0
+                    jump.uid, jump.aim = "shore", route.FOOTING["shore"]
+                    jump.enter("jump", t, p)
+                    return jump.jump(t, p, held, steer(p, jump.aim), False)
+                self.course.leg, self.course.best = 11, math.inf
+                return steer(p, route.LANE[11])
             self.course.leg, self.course.best = 11, math.inf
             return steer(p, (-13585, 4843)) | JUMP
         if not deck or route.riders(f, uid) != 1 or held:
             return 0
-        if uid == 29 and math.dist(deck[:2], DOCK_END) > 2.5:
+        if uid == 29 and math.dist(deck[:2], DOCK_END) > (.85 if self.beam else 2.5):
             return 0
         target = {28: 56, 56: 29, 29: "post"}[uid]
         aim = lower_center(f, target)
         if not aim or target != "post" and route.riders(f, target) != 0:
             return 0
+        if self.beam:
+            if uid == 28 and not self.clear_run(t, f):
+                return 0
+            if target == 29 and math.dist(aim, route.LOWER[29]) > 1:
+                return 0
         direction = steer(p, aim)
         # Short run on the two small barrels. Never launch off an XY
         # approach or against a stale target after a WORLD omission.
-        if clip in (12, 159) or math.dist(p[:2], aim[:2]) > {28: 14, 56: 11.4, 29: 8.5}[uid]:
-            return direction if math.dist(p[:2], deck[:2]) < 1.85 else 0
+        gaps = RUN_GAP if self.beam else {28: 14, 56: 11.4, 29: 8.5}
+        if clip in (12, 159) or math.dist(p[:2], aim[:2]) > gaps[uid]:
+            return direction if math.dist(p[:2], deck[:2]) < (2.6 if self.beam else 1.85) else 0
         if clip not in route.GROUND:
             return 0
         jump.uid, jump.aim = target, aim
@@ -306,20 +477,144 @@ class Pilot:
         flame, _ = item(f["WORLD"], FLAME)
         if owner == 1:
             self.held = self.held or t
-            self.flying |= int(f["KEYS"][8]) >> 16 == 92 or p[1] > 4872
+            clip = int(f["KEYS"][8]) >> 16
+            if self.net:
+                # Cask's takeoff already uses 96. Do not turn back toward
+                # the flame during the lead-in to looping clip 92.
+                if clip in (96, 92):
+                    self.powered = self.powered or t
+                    self.flying = True
+            else:
+                self.flying |= clip == 92 or p[1] > 4872
         if self.flying:
+            if self.guided:
+                return self.guide(t, f, p, owner)
+            if self.net:
+                return self.pipe(t, f, p, owner)
             if p[1] < 4942 and owner == 1:
                 return 0
             self.course.leg = 14
             self.course.best = math.inf
             return steer(p, route.LANE[14]) | JUMP
         if owner != 1:
+            if self.net:
+                self.held = self.near = None
+                if not barrel or owner not in (0, 8):
+                    return 0
+                # #71 sits just outside the east edge of the walk.
+                # Approach from the inside; don't chase it over the edge.
+                return steer(p, (-13578.8, barrel[1])) if math.dist(p[:2], barrel[:2]) > 1.8 else 0
             return steer(p, barrel) if barrel and math.dist(p[:2], barrel[:2]) > 2 else 0
         if t-self.held < 33 or not flame:
             return 0
         if not self.near and math.dist(barrel, flame) < 1.3:
             self.near = t
         return 0 if self.near and t-self.near < 21 else steer(p, flame)
+
+    def guide(self, t, f, p, owner):
+        x, y, z = p
+        held = int(f["KEYS"][0])
+        if self.detach:
+            if held & JUMP:
+                self.ejected = self.ejected or t
+            if not self.ejected:
+                return JUMP if owner == 1 and t-self.detach < 12 else 0
+            # Require a release and a new pose inside the tube. A missing
+            # WORLD row alone does not demonstrate a dismount.
+            if owner == 1:
+                return 0
+            if not self.free:
+                if (int(f["KEYS"][8]) >> 16 in (0, 92, 96, 127) or held & JUMP
+                        or not (4956 < y < 4984 and abs(x-PIPE[0]) < 3.8 and z > 13337)):
+                    return 0
+                self.free = t
+            return self.shaft(t, f, p)
+
+        prior = self.vector
+        self.vector = (t, p) if owner == 1 else None
+        if not self.vector or not prior or prior[0] != t-3:
+            return 0
+        dx, dy, dz = (a-b for a, b in zip(p, prior[1]))
+        if not .85 < math.dist(p, prior[1]) < 1.15 or dy <= 0:
+            return 0
+        # Fix I20 rotates the flight vector, it does not walk on HEADING.
+        # At takeoff RIGHT turned east and DOWN raised pitch. Compensate
+        # for the echoed turn still in flight; level out before the rim.
+        if (4956.5 <= y < 4966 and abs(x-PIPE[0]) < 2 and 13339 < z < 13343.5
+                and not held & JUMP and int(f["KEYS"][8]) >> 16 == 92):
+            self.detach = t
+            return JUMP
+        lead = 3 if held & 3 and held & 12 else 4
+        forward = max(11, 4946-y)
+        # PIPE1's shallow climb intersected the yellow line (#151/144/153).
+        # Climb to its east, then resume the same long, level final.
+        climbing = self.assist and y < 4883
+        heading = math.atan2(PIPE[0]-x, forward)
+        # Begin the return turn ~5 units before #151; yaw takes time
+        # to reverse and the carried barrel continues moving east.
+        if climbing and y < 4876 and x < -13576:
+            heading = math.radians(18)
+        yaw = math.degrees(heading-math.atan2(dx, dy))
+        rise = 4898-y if climbing else forward
+        pitch = math.degrees(math.atan2(PIPE[2]+2-z, rise)-math.atan2(dz, math.hypot(dx, dy)))
+        yaw -= lead*(bool(held & RIGHT)-bool(held & LEFT))
+        pitch -= .7*lead*(bool(held & DOWN)-bool(held & UP))
+        return ((RIGHT if yaw > 2 else LEFT if yaw < -2 else 0)
+                | (DOWN if pitch > 1.5 else UP if pitch < -1.5 else 0))
+
+    def pipe(self, t, f, p, owner):
+        # LANE[14] lies below and east of the actual tube. Aim at its
+        # mouth, then centre over the hole; the selector is 12 units down.
+        x, y, z = p
+        if y < 4942:
+            return 0
+        if y < 4955.4 or abs(x-PIPE[0]) > 4 or (z < 13337 and y < 4972):
+            direction = steer(p, PIPE)
+            return direction | JUMP if owner == 1 else direction
+        return self.shaft(t, f, p)
+
+    def shaft(self, t, f, p):
+        x, y, _ = p
+        if not route.switches(f).get(128):
+            return 0
+        target = route.SWITCH[128]
+        if self.guided:
+            center, _ = item(f["WORLD"], ["128", "Gen_XAP", "DS1_Change_Map"])
+            if not center or math.dist(center, target) > .15:
+                return 0
+        if self.course.target is None:
+            self.course.target = 128
+            self.course.attempts.append((t, 128))
+        if math.dist(p[:2], target[:2]) < .65:
+            return 0
+        if y < 4972 and abs(x-target[0]) > .8:
+            return DOWN | (LEFT if x < target[0] else RIGHT)
+        return steer(p, target)
+
+    def unboard(self, t, f):
+        # The $02$00 arrival is ~30 units above support. A rider cannot
+        # be placed there. Jump straight up from #22 as P1 reaches the
+        # shaft lip; don't run P2 off the deck or toggle a second press.
+        if self.lift:
+            return JUMP if t-self.lift < 18 and hp(f)[:4] == (12,)*4 else 0
+        p, q, *_ = pose(f)
+        deck, _ = item(f["WORLD"], ["22", "tonneau_vase", "OLD_tonneau_res"])
+        gate, _ = item(f["WORLD"], ["128", "Gen_XAP", "DS1_Change_Map"])
+        prior = self.rider
+        self.rider = None
+        if (self.course.target != 128 or not gate or math.dist(gate, route.SWITCH[128]) > .15
+                or not deck or route.riders(f, 22) != 2 or not route.on_deck(q, deck)
+                or math.dist(q[:2], deck[:2]) > 1.4 or int(f["KEYS"][1])
+                or int(f["KEYS"][9]) >> 16 not in (*route.GROUND, 70)
+                or hp(f)[:4] != (12,)*4 or int(f["LIFE"][0])):
+            return 0
+        self.rider = t, q, p[1]
+        if (prior and t == prior[0]+3 and math.dist(prior[1], q) < .2
+                and 0 < p[1]-prior[2] < .9 and 4971.1 <= p[1] < 4974.5
+                and abs(p[0]-gate[0]) < 1.6 and 13337 < p[2] < 13339):
+            self.lift = t
+            return JUMP
+        return 0
 
     def step(self, t, f):
         mask = int(f["LIFE"][0])
@@ -332,22 +627,36 @@ class Pilot:
             age = t-self.restart
             return tuple(LEFT if 360+45*i <= age < 378+45*i else 0 for i in range(4))
         xyz = pose(f)
-        if not self.link and all(math.dist(p, route.LINK[128]) < .1 for p in xyz):
+        if (not self.link and (not self.guided or self.course.target == 128)
+                and all(math.dist(p, route.LINK[128]) < .1 for p in xyz)):
             self.link = t
         if not self.link:
             return self.approach(t, f) if t % 3 == 0 else IDLE
-        if not self.contact and int(f["CELLS"][30]) == 6:
+        if self.guided:
+            waiting = self.collect(t, f, xyz)
+            if waiting is not None:
+                return waiting
+        elif not self.contact and int(f["CELLS"][30]) == 6:
             self.contact = t
         if self.contact and not self.capture and math.dist(xyz[1], MARKER) < 1:
             self.capture = t
+        if self.net and self.capture and not self.drop and hp(f)[0] == 7:
+            self.drop = t
         buttons = []
         for i, p in enumerate(xyz):
             if mask & (1 << i) or hp(f)[i] < 12:
                 buttons.append(0)
             elif not i:
                 # Glide off the high $02$00 arrival over the west drop.
-                # Release above #163 and let the native distance test run.
+                # Only the native distance test can grant #163.
                 if self.contact:
+                    # Preserve the slow descent through the pickup while
+                    # P2 approaches #136. Toggle out once, after overlap.
+                    if (self.net and self.capture and int(f["KEYS"][8]) >> 16 in (21, 22)
+                            and not int(f["KEYS"][0]) & JUMP and self.release is None and not t % 3):
+                        self.release = t
+                        buttons.append(JUMP)
+                        continue
                     buttons.append(0)
                     continue
                 if int(f["KEYS"][8]) >> 16 in (21, 22):
@@ -355,13 +664,14 @@ class Pilot:
                 key = steer(p, POWER) if math.dist(p[:2], POWER[:2]) > .6 else 0
                 if not self.glide and p[2] < 13342 and (t-self.link) % 42 < 12:
                     key |= JUMP
-                elif self.glide and p[2] < POWER[2]+2.5 and (t-self.link) % 42 < 9:
+                elif not self.net and self.glide and p[2] < POWER[2]+2.5 and (t-self.link) % 42 < 9:
                     key |= JUMP
                 buttons.append(key)
             elif not self.contact:
                 # Keep #136 unused until after the gain. #73 is south of here.
                 buttons.append(steer(p, PARK) if math.dist(p[:2], PARK) > .35 else 0)
-            elif not self.capture or t < self.capture+45+42*(i-1):
+            elif (not self.capture or t < self.capture+45+42*(i-1)
+                  or self.net and (not self.drop or t < self.drop+42*(i-1))):
                 buttons.append(steer(p, MARKER) if i == 1 and math.dist(p[:2], MARKER[:2]) > .45 else 0)
             else:
                 if not self.legs[i] and math.dist(p[:2], LIP) < 1.5:
@@ -370,6 +680,67 @@ class Pilot:
                 key = steer(p, PIT if self.legs[i] else LIP)
                 buttons.append(key | (JUMP if self.jump[i] and t-self.jump[i] < 18 else 0))
         return tuple(buttons)
+
+    def collect(self, t, f, xyz):
+        """Control cues only. Native contact, save and support still need receipts."""
+        if self.drop:
+            return None  # existing staggered runs
+        p, second, *_ = xyz
+        bits = int(f["CELLS"][30])
+        if self.capture and hp(f)[:4] == (7, 12, 12, 12) and bits == 2:
+            self.drop = t
+            return None
+        if int(f["LIFE"][0]) or hp(f)[:4] != (12,)*4:
+            return IDLE
+        clip = int(f["KEYS"][8]) >> 16
+        held = int(f["KEYS"][0]) & JUMP
+        if not self.contact:
+            # All four arrive directly above #136. Move the guests clear
+            # while falling; keep them on the same side of the marker.
+            if all(math.dist(q[:2], STAND) < .75 and abs(q[2]-MARKER[2]) < .15 for q in xyz[1:]):
+                self.parked = self.parked or t
+            else:
+                self.parked = None
+            # Never react to an old 6 or to proximity alone. The receipt
+            # audit separately binds this cue to the native P1 operation.
+            center, _ = item(f["WORLD"], PICKUP, live_only=not bits)
+            near = center and math.dist(center, POWER) < 1 and math.dist(p, center) < 2
+            if bits == 6 and self.armed == t-1 and near and self.parked and t-self.parked >= 12:
+                self.contact = t
+            elif bits:
+                return IDLE
+            else:
+                self.armed = t if center and math.dist(center, POWER) < 1 else None
+                key = steer(p, POWER) if math.dist(p[:2], POWER[:2]) > .6 else 0
+                if clip in (21, 22):
+                    self.glide = True
+                # Deploy on the fall itself. Never toggle out during the
+                # descent through #163, even if a blend hides the clip.
+                # The neutral arrival fell 26 units in 92 ticks. Deploy
+                # near the top while descent is slow, before crossing west.
+                ceiling = 13346.7 if self.assist else 13344
+                if not self.glide and not t % 3 and clip in (6, 8, 81) and p[2] < ceiling:
+                    if not held and (not self.deploy or t-self.deploy >= 30):
+                        self.deploy = t
+                    if self.deploy and t-self.deploy < 12:
+                        key |= JUMP
+                return (key, *(steer(q, STAND) if math.dist(q[:2], STAND) > .4 else 0 for q in xyz[1:]))
+        if bits != 6:
+            return IDLE
+        # Give P2 a traversed approach from outside the 1.5 overlap.
+        # Allow a stationary support window before releasing the glide.
+        if not self.capture:
+            if math.dist(second, MARKER) >= 1:
+                return 0, steer(second, MARKER), 0, 0
+            self.capture = t
+        if math.dist(second, MARKER) >= 1.5 or abs(second[2]-MARKER[2]) > .15:
+            self.overlap = None
+            return 0, steer(second, MARKER), 0, 0
+        self.overlap = self.overlap or t
+        if t-self.overlap >= 15 and not t % 3 and clip in (21, 22) and not held and not self.release:
+            self.release = t
+            return JUMP, 0, 0, 0
+        return IDLE
 
 
 def record():
@@ -845,7 +1216,7 @@ def controls(folder, frames, keys, boundary, profile):
 
 def header(folder):
     level, mode, digest, *version = (folder/"DIAGNOSTIC-START.txt").read_text().split()
-    require(level == MAP and mode == "charge" and version in (PROFILE.split(), LEGACY.split())
+    require(level == MAP and mode == "charge" and " ".join(version) in PROFILES
             and re.fullmatch("[a-f0-9]{64}", digest)
             and not any((folder/name).exists() for name in (
                 "DIAGNOSTIC-SYNTHETIC.txt", "checkpoint-state.entry", "checkpoint-state.exit",
@@ -892,6 +1263,32 @@ def audit(folder):
                 moves=moves, shared_ticks=len(frames))
 
 
+def onward(frames, boarded):
+    """Localize the first missing observation after #29, not a proof of passage."""
+    events = {}
+    for t, f in frames.items():
+        if t <= boarded:
+            continue
+        p = pose(f)[0]
+        clip = int(f["KEYS"][8]) >> 16
+        if "off" not in events:
+            if route.riders(f, 29) == 0:
+                events["off"] = t
+            continue
+        if clip in CLIMB and -13606 < p[0] < -13580 and 4826 < p[1] < 4844:
+            events.setdefault("net", t)
+        if (clip in route.GROUND and int(f["KEYS"][8]) and -13587.5 < p[0] < -13578
+                and 4839 < p[1] < 4872 and 13324.3 < p[2] < 13326):
+            events.setdefault("shore", t)
+        if item(f["WORLD"], BARREL)[1] == 1:
+            events.setdefault("carry", t)
+            if clip in (96, 92):
+                events.setdefault("powered", t)
+        if math.dist(p, PIPE) < 5:
+            events.setdefault("pipe", t)
+    return events
+
+
 def attempt(frames):
     """Unverified observations only. Missing riders are unknown, never R0."""
     health = route.changes((t, hp(f)[:4]) for t, f in frames.items())
@@ -914,11 +1311,20 @@ def attempt(frames):
     link = next((t for t, f in frames.items() if all(math.dist(p, route.LINK[128]) < .1
                                                      for p in pose(f))), None)
     words = route.changes((t, int(f["CELLS"][30])) for t, f in frames.items())
-    pending = (f"P1 rider #{missing}" if missing else "#128 regroup" if not link
-               else "#163 gain" if not any(w == 6 for _, w in words) else "charged checkpoint and wipe audit")
+    after = {} if missing else onward(frames, next(t for t, mask in timeline[29] if (mask or 0) & 1))
+    milestones = (("off", "P1 departure #29"), ("shore", "P1 shore"),
+                  ("carry", "P1 carry #71"), ("powered", "P1 powered flight #71"),
+                  ("pipe", "#128 pipe"))
+    if missing:
+        pending = f"P1 rider #{missing}"
+    elif not link:
+        pending = next((label for event, label in milestones if event not in after), "#128 regroup")
+    else:
+        pending = "#163 gain" if not any(w == 6 for _, w in words) else "charged checkpoint and wipe audit"
     return dict(verified=False, campaign_credit=False, ticks=len(frames),
                 health=health, first_loss=loss, riders=timeline, next=pending, nearest_deck=closest,
-                regroup=link,
+                regroup=link, after_boarding=after,
+                switch_active=route.changes((t, route.switches(f).get(128)) for t, f in frames.items()),
                 closest_p1=min((math.dist(pose(f)[0], POWER), t) for t, f in frames.items()),
                 closest_switch=min((math.dist(p, route.SWITCH[128]), t, i)
                                    for t, f in frames.items() for i, p in enumerate(pose(f), 1)),
@@ -940,22 +1346,47 @@ def diagnose(folder):
     if not traces:
         return info
     trace = traces[0]
+    events = list(rows(trace))
+    info["switch_edges"] = [r for r in events if r[0] == "EDGE" and int(r[3]) in route.SWITCH]
+    placed = [tuple(map(int, r[1:])) for r in events if r[0] == "PLACED"]
+    info["placements"] = placed
+    info["credit"] = route.changes((t, f["CREDIT"]) for t, f in frames.items())
+    # On a same-level request Basic.c can publish the literal's spelling
+    # from that step onward. Expose the transition on misses; native() and
+    # the engine/receipt audits still require their original evidence.
+    links = {int(r[1]) for r in info["switch_edges"] if r[2:] == [MAP, "128", "35", "51", "0", "1", "2"]}
+    spelling = MAP
     clock = {}
     for r in rows(trace.with_suffix(".interaction.log")):
         if r[0] == "LEVEL":
-            require(len(r) == 4 and r[3] == MAP and int(r[1]) == len(clock)+1 and int(r[2]) not in clock,
+            if (len(r) == 4 and r[3] == MAP.lower() and int(r[2]) in links
+                    and any(local == int(r[2]) for local, _, _ in placed)):
+                spelling = MAP.lower()
+                info["literal_at"] = int(r[1])
+            require(len(r) == 4 and r[3] == spelling and int(r[1]) == len(clock)+1 and int(r[2]) not in clock,
                     "Broken first visit clock")
             clock[int(r[2])] = int(r[1])
     require(clock and list(clock) == sorted(clock) and len(clock) <= len(frames)
             and (len(traces) > 1 or len(clock) == len(frames)),
             "Incomplete first visit")
     info["first_visit"] = dict(steps=len(clock), first_local=next(iter(clock)), last_local=next(reversed(clock)))
-    info["p1_calls"] = [(clock[int(step)], name) for level, step, uid, rule, name, value in
-                        rows(trace.with_suffix(".trace.ai")) if level == MAP and uid == "1"
-                        and (name == SUB or name.startswith("eProc_PlayerIsDead"))]
+    info["p1_calls"], info["requests"], info["range_128"] = [], [], {}
+    for level, step, uid, rule, name, value in rows(trace.with_suffix(".trace.ai")):
+        if level not in (MAP, spelling):
+            continue
+        if uid == "1" and (name == SUB or name.startswith("eProc_PlayerIsDead")):
+            info["p1_calls"].append((clock[int(step)], name))
+        if uid == "128" and name == "MORB_RANGE_SEAT":
+            t = clock[int(step)]
+            seat = info["range_128"].setdefault(int(value), dict(first=t, count=0))
+            seat.update(last=t, count=seat["count"]+1)
+        if name == "MORB_REQUEST_SEAT":
+            info["requests"].append((clock[int(step)], int(uid), int(value)))
     info["markers"] = [(int(r[2]), int(r[3]), int(r[4])) for r in rows(trace.with_suffix(".life.log"))
                        if r[0] == "MARKER_SAVE"]
-    info["switch_edges"] = [r for r in rows(trace) if r[0] == "EDGE" and int(r[3]) in route.SWITCH]
+    info["link_seats"] = {clock[local]: [s for s, p in enumerate(pose(frames[clock[local]]), 1)
+                                         if math.dist(p, route.LINK[128]) < .03]
+                          for local, _, _ in placed if local in clock and local in links}
     pilot = Pilot(profile=profile)
     commands = {0: IDLE}
     for t, f in frames.items():
@@ -965,6 +1396,16 @@ def diagnose(folder):
     info["pilot"] = dict(transfer=pilot.transfer, wall_pause=pilot.pause, rim_jump=pilot.hop,
                          leg=pilot.course.leg, crossing=pilot.course.crossing.events if pilot.course.crossing else [],
                          link=pilot.link, contact=pilot.contact, restart=pilot.restart)
+    if pilot.beam:
+        info["pilot"]["beam_run"] = pilot.run
+    if pilot.net:
+        info["pilot"].update(held=pilot.held, powered=pilot.powered, targets=pilot.course.attempts,
+                             marker_approach=pilot.capture, first_drop=pilot.drop)
+    if pilot.guided:
+        info["pilot"].update(bend_jump=pilot.bend, detach=pilot.detach, ejected=pilot.ejected, free=pilot.free,
+                             park=pilot.parked, deploy=pilot.deploy, release=pilot.release)
+    if pilot.assist:
+        info["pilot"]["p2_jump"] = pilot.lift
     # Check every issued command even when an early stale sample will
     # correctly stop strict T95 replay. No exemption for a neutral seat.
     info["sends"] = {}

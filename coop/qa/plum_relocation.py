@@ -1,4 +1,4 @@
-"""Cold Plum_10: P2 leads #223, then the first XAP crossing to #247.
+"""Cold Plum_10: P2 leads #223, the first XAP crossing to #247 and (v3+) #46.
 
 python -B -m qa.plum_relocation --record
 python -B -m qa.plum_relocation --audit PATH
@@ -28,12 +28,13 @@ from qa.grapple_script import ROOT, read_level, require
 from qa.morb_submap import digest
 from qa.parallel_live import HOST, host_hash
 from qa.plum_ride import AXIS, DOWN, FIRE, JUMP, LEFT, MAP, MARKER, RIGHT, ROLL, SPAWN, UP, spans
+from qa.projectile_heading import facing
 from qa.rodeo_mushroom import rider_mask
 from qa.shell_flight import SEATS, changes, host_frames, hp, pose, rows
 
 
 WATCH = "119,143,223,247,250,251,253,254"
-REVISION = 2
+REVISION = 6
 TICKS = 7200
 HOLD = (0, 2, 3)  # zero-based teammates
 ECO = (21.40859, -99.19922, -487.63916)
@@ -41,7 +42,12 @@ LINK = (126.33069, -133.98584, -100.25005)
 SOURCE = {250: (127.30555, -212.29504, -169.33177), 251: (127.57607, -212.30957, -163.12718)}
 TARGET = (217.67838, -236.72449, -63.92884)
 PAD = (223.5, -238.4, -69.81)
+BALL = (261.23257, -238.41118, -74.70158)
+# Rest can retain OSO_SCRIPT_ACTION (96): #46 publishes 101 from tick 3.
+REST, P2_HELD = (5, 96 | 5), (2 << 4) | 13
+GUARDS = ("PLUM_DISTANCE_SEAT", "PLUM_FADE_SEAT")
 PERIOD = 54
+RUN = 4*PERIOD + 36  # let all four release probes settle before the run-up
 # Stay off the -X ramp. Separate along the long axis and across the flat.
 D = math.sqrt(.5)
 PROBES = ((RIGHT, 1, 0), (RIGHT | DOWN, D, -D), (UP, 0, 1), (DOWN, 0, -1))
@@ -64,7 +70,7 @@ def layout():
     require(w(0x115) == 0x20000 and math.dist(struct.unpack_from("<3f", data, p(0x119)+4), LINK) < .001
             and all(math.dist(xyz[u], pt) < .001 for u, pt in {**SOURCE, 247: TARGET}.items()),
             "Changed link or relocation geometry")
-    for uid, offset, pt in ((223, 0x27ccd, ECO), (119, 0x19509, ROLL),
+    for uid, offset, pt in ((46, 0xa825, BALL), (223, 0x27ccd, ECO), (119, 0x19509, ROLL),
                             (143, 0x1cf39, (126.401, -133.993, -104.714))):
         require(w(offset+8) == uid-1 and math.dist(
             struct.unpack_from("<3f", data, p(p(offset+12)+36)+4), pt) < .01, f"Changed #{uid}")
@@ -87,6 +93,33 @@ CHUTE = ((-280, -280), (-277.8, -272), (-275.6, -248), (-277.3, -228),
 BEND = (LINK[:2], (142, -134), (161, -135), (181, -137), (196, -146),
         (201, -161), (201, -173), (193, -190), (186, -201),
         (173, -211), (157, -212), (141, -212.2), (133.7, -212.2))
+
+# I10/I5 macro 8 destroys the fruit on material bit 0x100 (ground OR
+# wall). Follow the outside of 718c0, inside of 76294, then the high bank
+# around 7a5e4. On #143 avoid the points of 8b234, 99604 and a08b4.
+CHUTE3 = CHUTE[:5] + (
+    (-278, -185), (-267, -172), (-254, -163), (-244, -159), (-230, -161),
+    (-216, -163), (-189, -164), (-174, -161), (-158, -153), (-152, -137),
+    (-151, -126), (-154, -99), (-157, -70), (-153, -51), (-146, -39),
+    (-131, -36),
+) + CHUTE[17:]
+BEND3 = (LINK[:2], (142, -132), (161, -132), (180, -133), (194, -144),
+         (196, -161), (196, -178), (196, -193), (191, -203), (173, -210),
+         (159, -213), (151, -214), *BEND[-2:])
+# me1uhykh clipped the high bank twice and rebounded onto the far half
+# of 718c0. Hold the narrow shoulder, then return to midstream gradually.
+CHUTE4 = CHUTE3[:8] + (
+    (-244, -159.5), (-224, -162.5), (-189, -164), (-175, -161),
+    (-162, -156.2), (-157, -151), (-152, -140),
+) + CHUTE3[15:]
+
+
+def ball(frame):
+    items = [item.split(",") for item in frame["WORLD"][4:] if item.startswith("46,")]
+    if items:
+        a, = items
+        if a[1:3] == ["boule_magique", "SUN_magic_key"] and int(a[3]) & 0x17 == 6 and len(a) == 10:
+            return int(a[9]), tuple(map(float, a[6:9]))
 
 
 def fruit(frame, uid):
@@ -116,10 +149,104 @@ def ahead(course, leg, q):
         leg += 1
 
 
+def counteraim(course, leg, q, previous):
+    """Aim against travel. Carry the lead around bends instead of braking
+    or reversing aim at a nearby section end. Compensate lateral drift."""
+    k, _ = ahead(course, leg, q)
+    a, b = course[k-1:k+1]
+    dx, dy = b[0]-a[0], b[1]-a[1]
+    u = min(1, max(0, ((q[0]-a[0])*dx+(q[1]-a[1])*dy)/(dx*dx+dy*dy)))
+    x, y = a[0]+u*dx, a[1]+u*dy
+    left = 12
+    for bx, by in course[k:]:
+        length = math.hypot(bx-x, by-y)
+        if length >= left:
+            x, y = x+(bx-x)*left/length, y+(by-y)*left/length
+            break
+        left -= length
+        x, y = bx, by
+    # Three samples of lead, limited even on a fast descent.
+    vx, vy = (now-old for now, old in zip(q[:2], (previous or q)[:2]))
+    lead = min(3, 5/max(.01, math.hypot(vx, vy)))
+    return k, aim((x, y), (q[0]+lead*vx, q[1]+lead*vy))
+
+
+def bankaim(uid, leg, q, previous, yaw):
+    """Keep driving downstream; brake across the lane before the next bounce."""
+    course = CHUTE4 if uid == 119 else BEND3
+    k, _ = ahead(course, leg, q)
+    if uid == 119 and not 7 <= k <= 20:
+        return counteraim(course, k, q, previous)
+    a, b = course[k-1:k+1]
+    along = int(abs(b[1]-a[1]) > abs(b[0]-a[0]))
+    side = 1-along
+    sign = 1 if b[along] > a[along] else -1
+    # d16 limits each component to 13.8 or 6.7 units/s. Sample a lane
+    # about 32 ticks ahead, without extrapolating past a right-angle bend.
+    station = q[along]+sign*(7 if uid == 119 else 3.5)
+    for c in course[k+1:]:
+        if (station-b[along])*sign <= 0 or (c[along]-b[along])*sign <= abs(c[side]-b[side]):
+            break
+        a, b = b, c
+    u = min(1, max(0, (station-a[along])/(b[along]-a[along])))
+    target = a[side]+u*(b[side]-a[side])
+    if uid == 119 and k <= 8:
+        # Clear the upstream point before cutting toward the low bank.
+        target = max(target, -159.5)
+    return k, trim(along, sign, target, q, previous, yaw)
+
+
+def trim(along, sign, target, q, previous, yaw, turn=4):
+    """Supply recoil along the lane and brake only the transverse component."""
+    side = 1-along
+    # A straight command does not cancel lateral speed. In me1uhykh
+    # the 45-degree turn took ~18 ticks and proposals came in bursts.
+    # Include residual recoil from actual P1 facing, not the last key.
+    drift = (q[side]-(previous or q)[side])/3
+    angle = math.radians(facing(yaw)) if yaw else None
+    recoil = -turn*(math.cos(angle), math.sin(angle))[side] if angle is not None else 0
+    error = q[side]+32*drift+recoil-target
+    key = ((LEFT, DOWN) if sign > 0 else (RIGHT, UP))[along]
+    if abs(error) > 1.6:
+        key |= ((RIGHT, UP) if error > 0 else (LEFT, DOWN))[side]
+    return key
+
+
+def chuteaim(leg, q, previous, yaw, *, high_bank=False):
+    """Set up the shoulders while there is still room to shed +X speed."""
+    k, _ = ahead(CHUTE4, leg, q)
+    x, y = q[:2]
+    if high_bank and 17 <= k <= 23 and y >= -78:
+        # jx85ixhq: adding +X recoil before the slope kick at Y -69
+        # put the next descent on the steep 79fac lip facing 7a5e4.
+        # Hold west through the kick, then follow the outside of the bend.
+        if k < 20 and y < -45:
+            target = max(-158.75, -158.75+.28*(y+67), -153.5+.56*(y+53))
+            return k, trim(1, 1, target, q, previous, yaw, turn=3)
+        # Turn east above the point and settle on Y -32 for the falls.
+        target = min(-32, -37+.16*(x+145))
+        return k, trim(0, 1, target, q, previous, yaw, turn=5)
+    if k > 10 or y < -269 or x > -219:
+        return bankaim(119, k, q, previous, yaw)
+    if y < -173 or (y < -166 and y-x < 86):
+        # 7jjnx_q9 entered the bend with X and Y already capped. Aiming
+        # Down alone left Y-X frozen at 81.63, headed for 718c0 face 0.
+        # Centre the starting channel, then lead into the Y-X=90 diagonal
+        # by 7. Resist a premature east turn if still near the inside edge.
+        center = max(-280, min(-276, -276-.14*(y+240)))
+        return k, trim(1, 1, max(center, y+7-90), q, previous, yaw)
+    # Pass between the -160.93 shoulder and -155.50 rim before easing
+    # back towards midstream alongside face 1 (me1uhykh).
+    target = -158.75-min(4, max(0, (x+246)*.16))
+    return k, trim(0, 1, target, q, previous, yaw, turn=5)
+
+
 class Pilot:
     def __init__(self, seat, *, skew=0, revision=REVISION):
         self.i, self.skew, self.revision = seat-1, skew, revision
         self.previous_y = None
+        self.previous_fruit = {}
+        self.approach = None
         self.events = {}
         self.legs = {119: 1, 143: 1}
         self.last = None
@@ -141,6 +268,15 @@ class Pilot:
             e.setdefault(jump, t)
             if t-e[jump] < 15:
                 key |= JUMP
+            elif self.revision >= 3:
+                # Turn immediately on jump release. At 161 the cap is
+                # already at -279.45 and moving +.181 per step. Avoid the
+                # extra idle sample at the launch spot (P1 in l1k8h0g8).
+                previous, self.previous_y = self.previous_y, point[1]
+                speed = max(0, point[1]-previous)/3 if previous is not None else 0
+                if q[1] >= -280.5 or point[1]+7*speed >= -279.30:
+                    e.setdefault("coast", t)
+                return 0 if "coast" in e else UP
             elif self.revision == 2:
                 # The launch spot is behind the moving cap. Finish the
                 # +Y turn toward its observed touchdown Y, not the spot.
@@ -152,6 +288,52 @@ class Pilot:
                         e.setdefault("coast", t)
                     return 0 if "coast" in e else UP
         return key
+
+    def reboard(self, t, point, q, mask):
+        """#143 starts directly below the link. Match a drifting cap from above."""
+        old, self.approach = self.approach, None
+        if t-self.events["link"] > 210:
+            self.events["stop"] = t
+            return 0
+        if (self.i >= 2 or not q or mask is None or mask & (1 << self.i)
+                or not .9 < point[2]-q[2] < 25 or math.dist(point[:2], q[:2]) > 6):
+            return 0
+        self.events.setdefault("cap143", t)
+        self.approach = point, q
+        if not old:
+            return aim(point, q, .45)
+        # Two samples of coast for the hero, three of lead for the fruit.
+        # Never extrapolate through a respawn or a missing observation.
+        p0, q0 = old
+        if math.dist(q, q0) > 3 or math.dist(point, p0) > 3:
+            return 0
+        coast = tuple(x+2*(x-y) for x, y in zip(point[:2], p0))
+        cap = tuple(x+3*(x-y) for x, y in zip(q[:2], q0))
+        return aim(coast, cap, .4)
+
+    def key_run(self, t, p, f):
+        e = self.events
+        if self.i != 1 or "held46" in e:
+            return 0
+        item = ball(f)
+        if item and item[0] == P2_HELD:
+            e["held46"] = t
+            return 0
+        if t-e["release"]-RUN > 540:
+            e["stop"] = t
+            return 0
+        # Run down the middle of the taper. Its tip is X237.3; allow
+        # for sample latency. Jump, release, then glide to the far shelf.
+        if "jump46" not in e:
+            if p[0] < 235.5:
+                return aim(p, (min(236.5, p[0]+1), BALL[1]), .18)
+            e["jump46"] = t
+        age = t-e["jump46"]
+        if p[0] < 254:
+            return RIGHT | (JUMP if age < 15 or 36 <= age < 195 else 0)
+        # Let go before the take. M52's resting-key path needs idle I2.
+        target = item[1] if item and item[0] in REST and math.dist(item[1], BALL) < 3 else BALL
+        return aim(p, target, .58)
 
     def command(self, t, f):
         e, i = self.events, self.i
@@ -176,6 +358,8 @@ class Pilot:
                 elif i == 1 and math.dist(p, TARGET) < 10 and math.dist(p, PAD) > .85:
                     return aim(p, PAD, .45)
                 return 0
+            if self.revision >= 3 and t-e["release"] >= RUN:
+                return self.key_run(t, p, f)
             age = t-e["release"]-i*PERIOD
             return PROBES[i][0] if 6 <= age < 21 else 0
         if "exit119" in e and math.dist(p, LINK) < 4:
@@ -196,6 +380,8 @@ class Pilot:
                 if i < 2 and not mask & (1 << i):
                     return self.intercept(t, points[i], q)
             if not q or mask is None or mask & 3 != 3:
+                if uid == 143 and self.revision >= 4:
+                    return self.reboard(t, points[i], q, mask)
                 return 0
             e[aboard] = t
         if off not in e:
@@ -203,16 +389,29 @@ class Pilot:
                 e.setdefault("lost", t)
             if "lost" in e:
                 return 0
-            k, target = ahead(course, self.legs[uid], q)
+            if self.revision >= 3:
+                previous = self.previous_fruit.get(uid)
+                if self.revision >= 5 and uid == 119:
+                    k, direction = chuteaim(self.legs[uid], q, previous, int(f["KEYS"][4]),
+                                            high_bank=self.revision >= 6)
+                elif self.revision >= 4:
+                    k, direction = bankaim(uid, self.legs[uid], q, previous, int(f["KEYS"][4]))
+                else:
+                    k, direction = counteraim(CHUTE3 if uid == 119 else BEND3, self.legs[uid], q, previous)
+                self.previous_fruit[uid] = q
+            else:
+                k, target = ahead(course, self.legs[uid], q)
+                direction = aim(target, q)
             self.legs[uid] = k
             if (uid == 119 and -92 < q[1] < -83 and q[2] < -455 or
                     uid == 143 and 138 < q[0] < 145 and abs(q[1]+212.2) < 3):
                 e[off] = t
             else:
-                # M1 and I10/I5 read literal P1. Only P1 supplies the
+                # Macro index 0 and I10/I5 read literal P1. Only P1 supplies the
                 # reverse-facing recoil assist; P2 stays on the platform.
                 if i == 0 and mask & 1 and t-e[aboard] >= 9:
-                    return aim(target, q) | (FIRE if (t-e[aboard]) % 27 >= 18 else 0)
+                    fire = (t-e[aboard]) % 27 >= 18 and (self.revision < 3 or direction)
+                    return direction | (FIRE if fire else 0)
                 return 0
         age = t-e[off]
         if age > 270:
@@ -237,7 +436,7 @@ class Pilot:
 
 
 def manifest(ticks, skew, host, revision=REVISION):
-    require(type(revision) is int and revision in (1, 2)
+    require(type(revision) is int and revision in (1, 2, 3, 4, 5, 6)
             and type(ticks) is int and 300 <= ticks <= 12000 and type(skew) is int
             and skew in (0, 3, 6, 9) and re.fullmatch("[a-f0-9]{64}", host), "Invalid plan")
     return dict(diagnostic="plum-relocation", revision=revision, mode="direct", level=MAP, players=4,
@@ -367,7 +566,7 @@ def native(trace, frames, report):
             "Incomplete native clock")
     log = rows(trace)
     require(next(log) == ["VISIT", str(min(clock)), MAP], "Wrong visit")
-    edges = []
+    edges, takes = [], []
     placements = report["placements"] = []
     last = 0
     for kind, stamp, *args in log:
@@ -380,10 +579,14 @@ def native(trace, frames, report):
             if edge[0] == 223:
                 require(not placements, "ECO edge after placement")
                 edges.append((t, *edge))
+            if report["revision"] >= 3 and edge[0] == 46 and edge[3:] in ((0, 5, 4), (1, 1, 2)):
+                require(edge[1:3] == (23, 28), "Wrong #46 identity")
+                takes.append((t, *edge[3:]))
         else:
             require(kind in ("PLACED", "PLUM_PLACED"), f"Unexpected transition {kind}")
             placements.append((kind, t, *map(int, args)))
     calls = report["calls"] = []
+    guards = set()
     kills = report["fruit_kills"] = []
     ops, eco, last = {}, [], 0
     activation, branches = [], []
@@ -397,6 +600,14 @@ def native(trace, frames, report):
         last = t
         if node.startswith(("ECO_", "PLUM_", "eProc_ChangeMap")):
             calls.append((t, uid, r, node, v))
+        if node in GUARDS:
+            # P136 samples occupancy before WORLD, including the last
+            # step before a material kill. These are not XAP receipts.
+            require(uid in (119, 143) and r in ((1,) if node == GUARDS[0] else (1, 2, 3))
+                    and v in (2, 3, 4) and t > 1 and fruit(frames[t-1], uid) and (t, uid, node) not in guards
+                    and (rider_mask(frames[t-1], uid) or 0) & (1 << (v-1)),
+                    f"Unbound P136 guard at {t}")
+            guards.add((t, uid, node))
         if uid in (119, 143) and node == "eProc_KillPerso":
             kills.append((t, uid, r))
         if uid == 223:
@@ -410,6 +621,9 @@ def native(trace, frames, report):
             if node in (MOVE, POSITION, "eProc_ChangeComport", "eProc_ChangeComportReflex", "eProc_KillPerso"):
                 activation.append((uid, node))
     report["fruit_ai"] = {f"{u}:{name}": spans(times) for (u, name), times in driver.items()}
+    if report["revision"] >= 3:
+        report["key_edges"] = takes
+    calls = [call for call in calls if call[3] not in GUARDS]
     require(placements and placements[0][0] == "PLACED"
             and placements[0][2:] == (15, 15), "Missing full native ECO placement")
     link = placements[0][1]
@@ -449,12 +663,13 @@ def native(trace, frames, report):
             "Missing native #247 apparition")
     report["relocation"] = dict(controller=uid, warp=warp, apparition=appearances[0][0],
                                 placed=placed, target=247, owner=seat)
-    if report.get("revision") == 2:
+    if report["revision"] >= 2:
         supports(trace.parent/"support.log", clock, report["pilot"]["events"], report)
 
 
 def inputs(trace, frames, keys, report):
     leases, steps, axes, floor = {}, {}, set(), {}
+    carry_ground = set()
     for ext, tag, size in (("movement", "MOVE1", 14), ("heading", "HEADING1", 11)):
         for row in rows(trace.with_suffix(f".{ext}.log")):
             t, seat, lease = map(int, row[1:4])
@@ -489,11 +704,15 @@ def inputs(trace, frames, keys, report):
             require(t in frames and seat in SEATS and (t, seat) not in floor and len(r) == 10
                     and all(v in ("0", "1") for v in r[3:]), "Bad ground journal")
             floor[t, seat] = r[3:] == ["0", "0", "0", "1", "1", "1", "1"]
+            # A key take uses R13, not walking R4. Still require dry
+            # ground, both dynamics and collision, with a current report.
+            if seat == 2 and r[3:] == ["0", "0", "0", "1", "1", "0", "1"]:
+                carry_ground.add(t)
     require(len(floor) == 4*len(frames), "Missing native floor observations")
-    return steps, axes, floor
+    return steps, axes, floor, carry_ground
 
 
-def crossing(frames, points, keys, events, steps, axes, floor, report):
+def crossing(frames, points, keys, events, steps, axes, floor, carry_ground, report):
     """Require only the authenticated discontinuities and measure the bodies."""
     trip = report["relocation"]
     warp, placed, uid = trip["warp"], trip["placed"], trip["controller"]
@@ -539,8 +758,12 @@ def crossing(frames, points, keys, events, steps, axes, floor, report):
         ride, off = events[f"ride{actor}"], events[f"exit{actor}"]
         require(start < ride < ride+12 < off < end and 0 <= events["link"]-link < 3
                 and 0 <= events["warp"]-warp < 3, f"Wrong #{actor} pilot timeline")
-        require(any((t, 1) in axes and keys[t][0] & FIRE and keys[t][0] & 15
-                    for t in range(ride, off)), f"Missing P1 aim/fire assist on #{actor}")
+        fire = [t for t in range(ride, off) if (t, 1) in axes and keys[t][0] & FIRE and keys[t][0] & 15]
+        require(fire, f"Missing P1 aim/fire assist on #{actor}")
+        if report["revision"] >= 4:
+            bursts = report["fruit_ai"][f"{actor}:eProc_ProposeAbsoluteSpeedXY"]
+            require(any(t < a <= min(t+24, off) for a, _ in bursts for t in fire),
+                    f"No native recoil after P1 fire on #{actor}")
         for t in range(ride, off+1):
             q = fruit(frames[t], actor)
             require(q and (rider_mask(frames[t], actor) or 0) & 3 == 3
@@ -578,6 +801,8 @@ def crossing(frames, points, keys, events, steps, axes, floor, report):
             and all(not any(keys[t]) and all(floor[t, s] for s in SEATS)
                     for t in range(release-9, release+1)), "No held team and settled release")
     probes(points, keys, release, steps, axes, floor, report)
+    if report["revision"] >= 3:
+        key_contact(frames, points, keys, events, steps, axes, floor, carry_ground, report)
 
 
 def probes(points, keys, release, steps, axes, floor, report):
@@ -608,9 +833,45 @@ def probes(points, keys, release, steps, axes, floor, report):
                         for t in active) >= 6, f"P{seat} did not independently walk")
         trials[seat] = dict(press=active[0], release=active[-1]+1, forward=travel, mask=mask)
     stop = release+4*PERIOD
+    end = release+RUN if report["revision"] >= 3 else len(points)
+    require(end <= len(points), "Short probe tail")
     require(all(not any(keys[t]) and all(floor[t, s] and math.dist(points[t][s-1], points[stop][s-1]) < .28
                                          for s in SEATS)
-                for t in range(stop, len(points)+1)), "Unsettled tail")
+                for t in range(stop, end+1)), "Unsettled tail")
+
+
+def key_contact(frames, points, keys, events, steps, axes, floor, carry_ground, report):
+    """Only after relocation, landing, four independent walks and a neutral hold."""
+    start, end = events["release"]+RUN, len(frames)
+
+    def body(t):
+        return points[t][1]
+
+    take = report["key_edges"]
+    require(len(take) == 2 and take == [(take[0][0], 0, 5, 4), (take[0][0], 1, 1, 2)]
+            and start < take[0][0] <= end-18, "Missing native #46 I5/R1 take")
+    t = take[0][0]
+    require(all(all(not keys[u][i] and math.dist(points[u][i], points[start][i]) < .28
+                    and floor[u, i+1] for i in HOLD)
+                and math.dist(steps[u, 2][1], body(u-1)) < .02 and steps[u, 2][0] in (0, 1)
+                for u in range(start+1, end+1)), "Unheld team or carried guest on key run")
+    presses = [u for u in range(start+1, t) if keys[u][1] & JUMP and not keys[u-1][1] & JUMP]
+    require(len(presses) == 2 and 0 < presses[0]-events.get("jump46", end) <= 12
+            and 24 <= presses[1]-presses[0] <= 48 and floor[presses[0]-1, 2]
+            and 235 <= body(presses[0]-1)[0] < 237.4
+            and max(body(u)[2] for u in range(*presses)) > PAD[2]+.5
+            and any(242 < body(u)[0] < 248 and not floor[u, 2] for u in range(presses[0], t))
+            and sum((u, 2) in axes and keys[u][1] & RIGHT and body(u)[0]-body(u-1)[0] > .03
+                    for u in range(start+1, t)) >= 60, "Missing #46 run-up, jump or glide press")
+    require(any((item := ball(frames[u])) and item[0] in REST and math.dist(item[1], BALL) < 1
+                and math.dist(item[1], body(u)) < 2 and floor[u, 2] for u in range(max(start, t-24), t)),
+            "Missing grounded #46 approach")
+    held = events.get("held46", end+1)
+    require(t <= held <= min(t+30, end-18) and all(
+        (item := ball(frames[u])) and item[0] == P2_HELD and math.dist(item[1], body(u)) < 4
+        and math.dist(body(u), BALL) < 2.5 and u in carry_ground
+        and (u < held+4 or not any(keys[u])) for u in range(held, end+1)), "No settled P2 #46 hold")
+    report["key"] = dict(actor=46, owner=2, presses=presses, take=t, held=held)
 
 
 def boarding(frames, points, keys):
@@ -650,6 +911,11 @@ def supports(path, clock, events, report):
                     for t in range(start+1, end+1))
                 and not any(u == uid and start <= t <= end for t, u, _ in report["fruit_kills"]),
                 f"Missing joint native rider link or reset on #{uid}")
+        if report["revision"] >= 3:
+            require(any(u == uid and start < t <= end and node in GUARDS and seat == 2
+                        and linked.get((uid, t)) == {1, 2}
+                        for t, u, _, node, seat in report["calls"]),
+                    f"No protected P2 ride on #{uid}")
 
 
 def inspect(folder):
@@ -676,7 +942,12 @@ def inspect(folder):
                       closest={u: min((math.dist(x[1], q), t) for t, x in points.items())
                                for u, q in {223: ECO, **SOURCE, 247: TARGET}.items()},
                       jumps=[(t, points[t-1][1], x[1]) for t, x in points.items()
-                             if t > 1 and math.dist(points[t-1][1], x[1]) > 4])
+                              if t > 1 and math.dist(points[t-1][1], x[1]) > 4])
+        if revision >= 3:
+            report["scope"] = "direct Plum_10 P2 relocation and #46 take"
+            report["closest"][46] = min((math.dist(x[1], BALL), t) for t, x in points.items())
+            report["key_tags"] = changes((t, item[0] if (item := ball(f)) else None)
+                                         for t, f in frames.items())
         require(len(frames) == plan["ticks"] and not any((folder/name).exists() for name in
                 ("checkpoint-state.entry", "entry-update.log", "transition.txt", "wipe.txt",
                  "campaign.json", "campaign-rules-error.txt", "failure.txt")), "Short, failed or restored capture")
@@ -692,8 +963,8 @@ def inspect(folder):
             except ERRORS as exc:
                 report["errors"].append(f"{fn.__name__}: {type(exc).__name__}: {exc}")
         if not report["errors"]:
-            steps, axes, floor = inputs(trace, frames, keys, report)
-            crossing(frames, points, keys, pilot.events, steps, axes, floor, report)
+            samples = inputs(trace, frames, keys, report)
+            crossing(frames, points, keys, pilot.events, *samples, report)
             report["passed"] = True
     except ERRORS as exc:
         report["errors"].append(f"{type(exc).__name__}: {exc}")
@@ -713,8 +984,9 @@ if __name__ == "__main__":
     mode.add_argument("--audit", "--capture", type=Path)
     cli.add_argument("--ticks", type=int)
     cli.add_argument("--skew", type=int, choices=(0, 3, 6, 9), help="delay both launch jumps, in ticks")
-    cli.add_argument("--revision", type=int, choices=(1, 2),
-                     help="Use 1 to reproduce the original staggered boarding approach")
+    cli.add_argument("--revision", type=int, choices=(1, 2, 3, 4, 5, 6),
+                     help="1 staggered, 2 joint, 3 joint then #46, 4 bank steering, "
+                          "5 early #119 setup, 6 high bank before falls (default)")
     args = cli.parse_args()
     if args.audit and any(v is not None for v in (args.ticks, args.skew, args.revision)):
         cli.error("Use --ticks, --skew and --revision only with --record")

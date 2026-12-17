@@ -32,6 +32,7 @@ class HostSlots(unittest.TestCase):
                 for p in self.folder.iterdir() if p.is_file()}
 
     def blocked(self):
+        self.assertEqual(slots.describe(self.path), {"State":"unreadable"})
         self.assertEqual(slots.slot_labels(self.folder)[0],"1 CHECK SAVE")
         self.assertEqual(slots.slot_rows(self.folder)[0][1],"CANNOT READ CO-OP SAVE")
         with self.assertRaises(ValueError):
@@ -52,9 +53,8 @@ class HostSlots(unittest.TestCase):
         self.seed(3,"Water_10")
         before=self.snapshot()
         labels=slots.slot_labels(self.folder)
-        self.assertEqual(slots.slot_rows(self.folder)[0][1],"MAP START - 1 MAP VISITED")
-        self.assertEqual(labels,["1 CONTINUE JAIL 20","2 CONTINUE A23456789012345",
-                                 "3 CONTINUE WATER 10"])
+        self.assertEqual(slots.slot_rows(self.folder)[0][1],"MAP START")
+        self.assertEqual(labels,["1 THE JAIL","2 A23456789012345","3 WATER AND ICE"])
         self.assertTrue(all(s.isascii() and s.isprintable() and len(s)<=27 for s in labels))
         self.assertEqual(slots.select_slot(self.folder,1),self.path)
         self.assertEqual(before,self.snapshot())
@@ -63,7 +63,7 @@ class HostSlots(unittest.TestCase):
         self.seed()
         self.path.unlink()
         before=self.snapshot()
-        self.assertEqual(slots.slot_labels(self.folder)[0],"1 CONTINUE JAIL 20")
+        self.assertEqual(slots.slot_labels(self.folder)[0],"1 THE JAIL")
         self.assertEqual(slots.select_slot(self.folder,1),self.path)
         self.assertEqual(before,self.snapshot())
         self.mirror.write_bytes(self.mirror.read_bytes()[:-1])
@@ -73,13 +73,14 @@ class HostSlots(unittest.TestCase):
         route = credits(self.folder, self.path)
         pending = self.folder/"story.json.ending"
         stamp = pending.read_bytes()
-        self.assertEqual(slots.slot_labels(self.folder)[0], "1 CONTINUE STAFF 10")
+        self.assertEqual(slots.slot_labels(self.folder)[0], "1 CREDITS")
         self.assertEqual(slots.select_slot(self.folder, 1), self.path)
         self.assertTrue(dismiss(self.folder, route, self.path))
         pending.write_bytes(stamp)
         self.path.unlink()
         before = self.snapshot()
         row = slots.slot_rows(self.folder)[0]
+        self.assertEqual(slots.describe(self.path)["State"], "complete")
         self.assertEqual(row, ("1 STORY COMPLETE", "CHOOSE ANOTHER SAVE"))
         for line in row:
             self.assertRegex(line, r"^[A-Z0-9 -]{1,30}$")
@@ -102,7 +103,7 @@ class HostSlots(unittest.TestCase):
         with self.assertRaises(ValueError):
             slots.select_slot(self.folder,1)
         self.assertEqual(slots.slot_labels(self.folder),
-                         ["1 CHECK SAVE","2 CONTINUE JAIL 20","3 NEW GAME"])
+                         ["1 CHECK SAVE","2 THE JAIL","3 NEW GAME"])
         self.assertEqual(before,self.snapshot())
 
     def test_empty_lock_is_harmless_but_orphans_are_not(self):
@@ -144,8 +145,7 @@ class HostSlots(unittest.TestCase):
         slot.backup.write_bytes(slot.path.read_bytes())
         slot.path.write_bytes(b"broken")
         before=self.snapshot()
-        self.assertEqual(slots.slot_rows(self.folder)[0][1],"CHECKPOINT - 1 MAP VISITED")
-        self.assertEqual(slots.slot_labels(self.folder)[0],"1 CONTINUE WATER 10")
+        self.assertEqual(slots.slot_rows(self.folder)[0],("1 WATER AND ICE","CHECKPOINT"))
         self.assertEqual(before,self.snapshot())
         slot.backup.unlink()
         self.blocked()
@@ -157,7 +157,7 @@ class HostSlots(unittest.TestCase):
         current=Progress.for_campaign(self.path,2)
         current.entry.write_bytes(b"partial")
         before=self.snapshot()
-        self.assertEqual(slots.slot_rows(self.folder)[0][1],"MAP ENTRY - 2 MAPS VISITED")
+        self.assertEqual(slots.slot_rows(self.folder)[0][1],"MAP ENTRY - 3% LUMS")
         self.assertEqual(slots.select_slot(self.folder,1),self.path)
         self.assertEqual(before,self.snapshot())
         current.entry_reserve.unlink()
@@ -165,9 +165,16 @@ class HostSlots(unittest.TestCase):
 
     def test_legacy_map_only_save_and_broken_unsealed_entry(self):
         Campaign(self.path,["Jail_10"],"Jail_10")
-        self.assertEqual(slots.slot_labels(self.folder)[0],"1 CONTINUE JAIL 10")
+        self.assertEqual(slots.slot_rows(self.folder)[0],("1 STORMY SEAS","MAP START - 0% LUMS"))
         Progress.for_campaign(self.path,1).entry.write_bytes(b"partial")
         self.blocked()
+
+    def test_menu_glyphs_and_fractional_progress(self):
+        for level in set(slots._TITLES.values()):
+            label, detail = slots.menu_row(2, dict(State="continue", Level=level,
+                                                   Resume="CHECKPOINT", Lums=6))
+            self.assertRegex(label, r"^2 [A-Z0-9 -]{1,17}$")
+            self.assertEqual(detail, "CHECKPOINT - 0.6% LUMS")
 
     def test_reject_directory_in_place_of_lock(self):
         self.seed()

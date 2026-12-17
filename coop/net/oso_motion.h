@@ -344,6 +344,28 @@ static int oso_preview_brake(OsoPreview *p, float dx, float dy, float hx, float 
     return p->braking!=0;
 }
 
+/* Verify a complete suffix of actual writes. Idle heartbeats may precede
+   the press, never interrupt it. A held key alone is not a receipt. */
+static int oso_preview_pending(const OsoPreview *p, const OsoInputHistory *h,
+                               const OsoInputTrace *t, unsigned mask)
+{
+    const OsoSentInput *last=&p->ack;
+    if (!mask || !oso_walk_mask(mask) || mask!=p->mask || !p->count ||
+        !last->seq || (last->mask && last->mask!=mask) || !h->count ||
+        h->epoch!=p->epoch || h->tick!=p->tick || t->remaining || t->epoch!=p->epoch)
+        return 0;
+    for (unsigned i=0;i<p->count;++i)
+        if (p->deltas[i].mask!=mask) return 0;
+    for (unsigned i=0;i<h->count;++i) {
+        const OsoSentInput *s=h->inputs+i;
+        if (s->seq!=last->seq+1 || (s->mask!=mask && (s->mask || last->mask)) ||
+            s->step<=last->step || s->step>t->step || s->tick<last->tick || s->tick>h->tick)
+            return 0;
+        last=s;
+    }
+    return last->seq==t->latest && last->mask==mask;
+}
+
 /* Two completed steering sends can still be waiting behind a stationary
    idle receipt as the preview approaches expiry. Require the uninterrupted
    run to cover the first measured segment (base step to first delta).
@@ -352,22 +374,12 @@ static int oso_preview_waiting(const OsoPreview *p, const OsoInputHistory *h,
                                const OsoInputTrace *t, unsigned mask, unsigned anim,
                                const float before[3])
 {
-    const OsoSentInput *last=&p->ack;
-    if (p->airborne || !anim || (anim>>16) || p->continuous || !p->count ||
-        !mask || !oso_walk_mask(mask) || mask!=p->mask ||
-        !p->ack.seq || p->ack.mask || h->count<2 || h->epoch!=p->epoch || h->tick!=p->tick ||
-        t->remaining || t->epoch!=p->epoch || t->step!=p->step+1 ||
+    if (p->airborne || !anim || (anim>>16) || p->continuous || p->ack.mask ||
+        h->count<2 || h->inputs[0].mask!=mask || t->step!=p->step+1 ||
+        !oso_preview_pending(p,h,t,mask) ||
         h->inputs[0].step>p->deltas[0].step || memcmp(p->host,p->base,sizeof p->base))
         return 0;
-    for (unsigned i=0;i<p->count;++i)
-        if (p->deltas[i].mask!=mask) return 0;
-    for (unsigned i=0;i<h->count;++i) {
-        const OsoSentInput *s=h->inputs+i;
-        if (s->seq!=last->seq+1 || s->mask!=mask || s->step<=last->step || s->step>t->step ||
-            s->tick<last->tick || s->tick>h->tick) return 0;
-        last=s;
-    }
-    return last->seq==t->latest && last->step>=p->deltas[0].step-1 && before &&
+    return h->inputs[h->count-1].step>=p->deltas[0].step-1 && before &&
            (before[0]-p->base[0])*p->x+(before[1]-p->base[1])*p->y>0;
 }
 

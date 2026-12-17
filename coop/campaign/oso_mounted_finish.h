@@ -18,7 +18,7 @@ static const OsoFinishSite oso_finish_sites[MF_COUNT]={
 };
 enum { MF_IDLE, MF_NEAR, MF_GROUND, MF_ACTIVATED, MF_OFF, MF_MOVIE, MF_SKIPPING,
        MF_EVENT, MF_SENT, MF_READ, MF_CLEARED, MF_PROXY_EXIT, MF_ASTRO_EXIT,
-       MF_SKIP_EXIT, MF_SAVING, MF_SAVED, MF_WRITING, MF_WRITTEN, MF_SPENT };
+       MF_SKIP_EXIT, MF_SAVING, MF_SAVED, MF_WRITING, MF_WRITTEN, MF_REQUEST, MF_SPENT };
 typedef struct {
     HIE_tdstSuperObject *root,*controller,*proxy,*shell,*pilot,*ray,*world;
     AI_tdstNodeInterpret *nodes[MF_COUNT];
@@ -31,6 +31,8 @@ typedef struct {
     float distance;
 } OsoFinish;
 static OsoFinish oso_finish;
+static int oso_rodeo_control(const OsoFinish *);
+static int oso_rodeo_approved(void);
 /* Fast paths in the interpreter. No per-node environment reads. */
 void *oso_finish_controller,*oso_finish_proxy;
 
@@ -237,7 +239,8 @@ static int oso_finish_live(OsoFinish *s,int bind,int fresh)
         !oso_visit_started || !gp_stDynamicWorld || s->root!=gp_stDynamicWorld ||
         oso_stage==OSO_ENCOUNTER_DEFEATED || oso_life_wiped() || oso_reconnecting() ||
         oso_party_paused() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
-        oso_scene_active() || oso_control_sequence() || !oso_world_required() ||
+        (s->map==62 ? !oso_rodeo_control(s) : oso_scene_active() || oso_control_sequence()) ||
+        !oso_world_required() ||
         oso_world_preview.active || g_stEngineStructure.g_hNextMainActor ||
         g_stEngineStructure.xDemoMode || !s->shell || s->shell!=g_stEngineStructure.g_hMainActor ||
         !seat || seat>4 || !s->owner || !s->lease || !s->connection || !s->pilot ||
@@ -402,7 +405,7 @@ static void oso_finish_edge(void *actor,const OsoRule *r)
     }
     if (map==62 && r->from==4 && r->to==6 && g_ucNRule==2 &&
         s->phase==MF_MOVIE && s->ai[0]->p_stPrevComport==s->table[0]+3 &&
-        s->ai[0]->p_stCurrentComport==s->table[0]+5) {
+        s->ai[0]->p_stCurrentComport==s->table[0]+5 && oso_rodeo_approved()) {
         s->phase=MF_SKIPPING;
         s->skip=1;
         return;
@@ -616,7 +619,8 @@ int oso_finish_map(void *actor,void *next,int autosave,const char *literal,long 
         ok=next==s->nodes[MF_RECEIVE]+105 && literal==s->nodes[MF_RECEIVE][104].uParam.szString &&
            resolved==literal;
     }
-    oso_finish_reject();
+    /* Only the same native call can consume this proof inside the save lock. */
+    s->phase=ok && map==62 ? MF_REQUEST : MF_SPENT;
     return ok;
 }
 #endif

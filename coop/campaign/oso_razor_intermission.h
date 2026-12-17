@@ -341,7 +341,8 @@ void oso_ri_event(const char *op,void *caller,void *target,void *next,int before
         m=oso_ri_mind(caller);
         intel=oso_ri_phase(m->p_stIntelligence,&count);
         reflex=oso_ri_phase(m->p_stReflex,&count);
-        if (j==OSRI_CONTROLLER) signal=oso_ri_signal(m);
+        if (j==OSRI_CONTROLLER || (j==OSRI_OUTRO && i==OSRI_SHELL && !strcmp(op,"DEACTIVATE")))
+            signal=oso_ri_signal(m); /* identical OLD_THX DSG layout */
         if (!ucIsInSchedule && !g_ucIsInMacro &&
             ((intel && g_p_stIntelligence==m->p_stIntelligence) ||
              (reflex && g_p_stIntelligence==m->p_stReflex))) {

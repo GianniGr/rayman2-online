@@ -555,6 +555,84 @@ class LiveSessions(unittest.IsolatedAsyncioTestCase):
         one.writer.write(b"SKIP 3 8\n")
         await self.expect("skip.txt", b"3 8 Morb_00 3 1 2 0 0")
 
+    async def test_ski_approval_follows_voting_sockets_not_reserved_ids(self):
+        await self.check_bound_approval(b"Ski_10")
+
+    async def test_helic_held_reply_requires_resumed_socket_vote(self):
+        await self.check_bound_approval(b"Helic_10")
+
+    async def test_batam_held_reply_requires_resumed_socket_vote(self):
+        await self.check_bound_approval(b"Batam_20")
+
+    async def test_globox_reunion_requires_resumed_socket_vote(self):
+        await self.check_bound_approval(b"GLob_20")
+
+    async def check_bound_approval(self, level):
+        self.route.record = b"LEVEL 1 %s\n" % level
+        host = await self.join()
+        guest = await Client.connect(self.address, claim=True)
+        self.clients.append(guest)
+        for peer in (host, guest):
+            peer.writer.write(b"SCENES\n")
+            await peer.send(0)
+        await self.expect("roster.txt", b"3")
+        await self.scene((host, guest), 1, 8, enter=True)
+        for peer in (host, guest):
+            peer.writer.write(b"SKIP 1 8\n")
+        await self.expect("skip.txt", b"1 8 %s 3 1 2 0 0" % level)
+        await self.expect("ski-vote.txt", b"1 8 %s 3 1 2 0 0 1 2 0 0" % level)
+        await guest.close()
+        await self.expect("roster.txt", b"1")
+        await self.scene((host,), 2, 8)
+        host.writer.write(b"SKIP 2 8\n")
+        await self.expect("skip.txt", b"2 8 %s 1 1 2 0 0" % level)
+        await self.expect("ski-vote.txt", b"2 8 %s 1 1 2 0 0 1 0 0 0" % level)
+        resumed = await Client.connect(self.address, resume=guest.token)
+        self.clients.append(resumed)
+        resumed.writer.write(b"SCENES\n")
+        await resumed.send(0)
+        await self.expect("roster.txt", b"3")
+        await self.expect("ski-vote.txt", server.NO_SKIP.encode())
+        await self.scene((host,), 3, 8)
+        await self.rows(resumed, self.route.record, b"SCENE 3 8\n", STATE % 3, WORLD % 3)
+        resumed.writer.write(b"SKIP 3 8\n")
+        host.writer.write(b"SKIP 2 8\n")
+        await host.send(0)
+        await self.expect("input1.txt", b"2 0")
+        await self.expect("skip.txt", server.NO_SKIP.encode())
+        host.writer.write(b"SKIP 3 8\n")
+        await self.expect("skip.txt", b"3 8 %s 3 1 2 0 0" % level)
+        await self.expect("ski-vote.txt", b"3 8 %s 3 1 2 0 0 1 3 0 0" % level)
+
+    async def test_ski_rechecks_decision_after_pending_proof_write(self):
+        self.route.record = b"LEVEL 1 Ski_10\n"
+        host, guest = await self.join(), await self.join()
+        for peer in (host, guest):
+            peer.writer.write(b"SCENES\n")
+            await peer.send(0)
+        await self.expect("roster.txt", b"3")
+        await self.scene((host, guest), 1, 8, enter=True)
+        publish = server.publish
+        applied = []
+        done = asyncio.Event()
+
+        async def interrupt(path, *args, **kwargs):
+            wrote = await publish(path, *args, **kwargs)
+            if path.name == "ski-vote.txt" and args[0] != server.NO_SKIP:
+                # The route advances while an atomic replace yields.
+                self.route.first = 2
+            if wrote and path.name == "skip.txt":
+                applied.append(args[0])
+                done.set()
+            return wrote
+
+        with patch.object(server, "publish", interrupt):
+            for peer in (host, guest):
+                peer.writer.write(b"SKIP 1 8\n")
+            await asyncio.wait_for(done.wait(), 2)
+            self.assertEqual(applied, [server.NO_SKIP])
+            await self.expect("ski-vote.txt", server.NO_SKIP.encode())
+
     async def test_vote_feedback_is_opt_in_authoritative_and_resets_per_page(self):
         one = await self.join()
         two = await self.join()

@@ -51,7 +51,11 @@ def main():
                     "world.earth_profiles", "world.rolling_profiles", "world.cask_profiles",
                     "world.morb_deck_profiles", "campaign.plum_relocation_profiles", "world.plum_expiry_fixture",
                     "world.carmen_profiles", "campaign.ski_recovery_profiles", "campaign.ski_movie_fixture",
-                    "campaign.ski_rescue_fixture"):
+                    "campaign.ski_rescue_fixture", "campaign.temple_movie_fixture",
+                    "campaign.rodeo_movie_fixture", "campaign.vulca_movie_fixture",
+                    "campaign.glob20_movie_fixture",
+                    "campaign.learn_movie_fixture",
+                    "campaign.opening_prompts_fixture"):
         subprocess.run([sys.executable, "-B", "-m", profile], cwd=ROOT, check=True, timeout=60)
     with tempfile.TemporaryDirectory() as tmp:
         interpreter_checks(Path(tmp))

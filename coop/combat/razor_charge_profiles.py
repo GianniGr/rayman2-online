@@ -111,10 +111,20 @@ def verify(base=None):
     matches(data, fall + 106*8, (5, 1), (24, 0x7e5588c))
     matches(data, fall + 121*8, (4, 71), (28, 0x7909c44), (28, 0x79114cc))
     matches(data, rule(20, 9, 1, 1) + 125*8, (3, 45), (0, 11), (12, 2))
+    # R4 reads the type into d21 but does not compare it before F45.
+    # The 1 at n99 is the literal loss, not the projectile type.
+    contact = rule(20, -4, 1, 1)
+    end(contact, 121)
+    matches(data, contact + 11*8, (0, 2), (1, 66), (0, 8), (2, 11), (11, 21), (3, 205))
+    matches(data, contact + 95*8, (0, 0), (1, 6), (3, 45), (0, 11), (12, 1),
+            (13, 0x3f800000), (0, 8))
+    require(all(data[contact + n*8 + 6] > 1 for n in range(14, 121)) and
+            all((data[contact + n*8 + 7], word(contact + n*8)) != (11, 21)
+                for n in range(17, 100)), "Unexpected type gate before R4 subtraction")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("levels", type=Path, nargs="?")
     verify(parser.parse_args().levels)
-    print("PASS PC #25 -> mode 6 -> four writes -> hand I2; separate #20 R1r3 -> I9/R2.")
+    print("PASS PC #25 -> mode 6 -> four writes; hand I2, #20 R1r3 -> I9/R2 and R4r1 contact.")

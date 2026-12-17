@@ -160,7 +160,7 @@ def recording():
     return opening(trace, frames, ARRIVAL), frames, packets
 
 
-def restart_timeline(folder, *, controls=False):
+def restart_timeline(folder, *, controls=False, ticks=RESTART_TICKS):
     campaign_files(folder)
     entry = (folder/"checkpoint-state.entry").read_bytes()
     require(sha256(entry).hexdigest() == ENTRY_SHA and
@@ -174,11 +174,11 @@ def restart_timeline(folder, *, controls=False):
     params = [f"eng.{key}={((2166136261 ^ value)*16777619) & 0xffffffff:08x}"
               for key, value in (("prevlevel", 11), ("exitid", 1), ("lvlcounter", 2))]
     gameplay = [r for r in rows(folder/"game.log") if r[2:4] == ["mode=9", "lvl=Bast_20"]]
-    require(len(gameplay) >= RESTART_TICKS and all(all(k in r for k in params) for r in gameplay[1:]),
+    require(len(gameplay) >= ticks and all(all(k in r for k in params) for r in gameplay[1:]),
             "Missing native host entry parameters 11/1/2")
     frames = host_frames(folder/"logs")
     fields = world_fields(entry)
-    require(len(frames) == RESTART_TICKS and list(map(int, frames[1]["FLAGS"]+frames[1]["CELLS"]))
+    require(len(frames) == ticks and list(map(int, frames[1]["FLAGS"]+frames[1]["CELLS"]))
             == [int.from_bytes(fields[k][-1], "little") for k in FLAGS+WORDS],
             "Short restart or wrong initial World")
     return opening(one_file(folder/"logs", "*.trace"), frames, 1, controls=controls), frames
@@ -195,12 +195,13 @@ class Transfer:
             self.record = f"LEVEL {ARRIVAL} Bast_20 11 1 2\n".encode()
 
 
-def launch(guest, work, port, replay):
+def launch(guest, work, port, replay, *, ticks=RESTART_TICKS):
     guest.mkdir()
     (guest/"keys").write_text(join_keys(port))
     # These are display flips, not wire ticks. Sample broadly across load,
     # vote and return. Verify actual map and prompt pixels offline.
-    captures = range(1200, 2641 if replay else 2011, 90)
+    extra = 0 if replay else ticks-RESTART_TICKS
+    captures = range(1200, 2641 if replay else 2011+extra, 90)
     env = dict(os.environ, R2_REGRESS_ADVSET="1", OSO_DEMO_WINDOW="1", OSO_PACE="1",
                OSO_PROFILE=str(work/(guest.name+".profile")), OSO_STOP=str(work/"stop"),
                OSO_MENU_TRACE=str(guest/"menu"), OSO_INPUT_SAMPLES="1",
@@ -212,12 +213,12 @@ def launch(guest, work, port, replay):
         env[f"OSO_CLIENT_{name}_LOG"] = str(guest/name)
     return subprocess.Popen([sys.executable, "-B", "runtime.py", "client",
         "client/build/Release/Rayman2.exe", str(guest/"frames"), "--gl3",
-        "--level", "-", "--input", str(guest/"keys"), "--frames", "3200",
+        "--level", "-", "--input", str(guest/"keys"), "--frames", str(3200+extra),
         "--timeout", "155", "--present", "1", "--ini", "LanguageChosen=0"],
         cwd=ROOT, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-async def session(folder, work, packets):
+async def session(folder, work, packets, *, ticks=RESTART_TICKS):
     loop = asyncio.get_running_loop()
     ready, closed, jobs = loop.create_future(), asyncio.Event(), []
     replay = bool(packets)
@@ -226,7 +227,7 @@ async def session(folder, work, packets):
                                                 route=Transfer()))
     else:
         args = host.parse_args(["--story", "--campaign", str(folder/"campaign.json"), "--players", "4",
-                                "--capacity", "4", "--port", "0", "--frames", str(RESTART_TICKS),
+                                "--capacity", "4", "--port", "0", "--frames", str(ticks),
                                 "--pause-budget", "0", "--trace-dir", str(folder/"logs"), "--record-world"])
         args.on_ready = ready.set_result
         task = asyncio.create_task(host.session(work, args, closed))
@@ -242,7 +243,7 @@ async def session(folder, work, packets):
         running()
         port = ready.result()
         for i in SEATS:
-            jobs.append(launch(folder/str(i), work, port, replay))
+            jobs.append(launch(folder/str(i), work, port, replay, ticks=ticks))
         if replay:
             while (work/"presence.txt").read_bytes().split() != [b"15", b"1", b"2", b"3", b"4"]:
                 running()

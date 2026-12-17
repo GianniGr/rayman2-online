@@ -181,6 +181,11 @@ static void *oso_bast10_running,*oso_finish_controller,*oso_finish_proxy;
 #define oso_plum_key_ref(a,b,c) (c)
 #define oso_cask_ref(a,b) (b)
 void *oso_finish_ref(void *a,void *b,void *c) { assert(0);return c; }
+void *oso_guardian_player_ref(void *a,void *b,void *c) { (void)a; (void)b; return c; }
+/* The installed comparison dispatcher also visits the GLob_20 gate.
+   No reunion controller is installed in this Learn_60 actor graph. */
+long oso_g20_compare(void *a,void *b,void *c,long native) { return native; }
+void oso_ski_water_read(void *a,void *b,void *c,MTH3D_tdstVector *value) { }
 unsigned char fn_ucGetFunctionUltraOperator(enum tdeFuncId_ id) { assert(id==51);return 1; }
 void *oso_air_icon;
 Node *oso_air_step(Node *n) { assert(0);return n; }

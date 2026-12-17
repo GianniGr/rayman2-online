@@ -78,6 +78,16 @@ typedef struct {
     unsigned long frame;
     float distance;
     unsigned hp;
+    /* Boat01 only. Bound at the authenticated I3 -> I2 edge, never
+     * reconstructed from an ownerless I2 or retained across a drop. */
+    AI_tdstNodeInterpret *init;
+    AI_tdstActionTable *actions;
+    AI_tdstActionTableEntry *entries;
+    AI_tdstDsgMem *memory;
+    tdstEngineObject *object;
+    MS_tdxHandleTo3dData draw;
+    int polling;
+    unsigned retired;
 } OsoEco;
 static OsoEco oso_eco_pins[ECO_COUNT];
 typedef struct {
@@ -286,12 +296,96 @@ static void oso_eco_drop(OsoEco *g,int consumed)
     *g=(OsoEco){0};
 }
 
-static int oso_eco_owned(OsoEco *g)
+static int oso_eco_intact(OsoEco *g)
 {
     OsoFade *s=&g->who;
     return s->seat && oso_eco_controller(g,0) && oso_eco_mode(g) && oso_eco_live(s) &&
-        oso_fade_connected(s) && s->displayed && !(s->hero->lDrawModeMask&GLI_C_lIsNotGrided) &&
+        s->displayed && !(s->hero->lDrawModeMask&GLI_C_lIsNotGrided) &&
         !(s->draw->lDrawMask&GLI_C_lIsNotGrided) && s->hero->fTransparenceLevel==s->last;
+}
+
+static int oso_eco_owned(OsoEco *g)
+{
+    return oso_eco_intact(g) && oso_fade_connected(&g->who);
+}
+
+/* fn_vReinitComport clears all three action entries. Reuse the read-only
+ * overlap checks, never Morb's tickets, signals or behavior indices. */
+static int oso_eco_private(OsoEco *g,int bind)
+{
+    OsoFade *s=&g->who;
+    OsoFadeRecovery view={0};
+    HIE_tdstSuperObject *so;
+    unsigned i,seat=g->retired ? g->retired : s->seat;
+    if (g!=oso_eco_pins || g->profile!=oso_eco_profiles || g->phase!=2 || g->rule!=1 ||
+        g->hp || g->route!=1 || (!g->retired && !s->displayed) || seat<2 || seat>4 ||
+        !s->owner || !s->connection || !s->lease || !oso_fr_permitted() || oso_fade_paused() ||
+        (uintptr_t)s->ai->ulNoComportInit!=(uintptr_t)s->table ||
+        g->script->ucActionTableNbEntry!=3 || !oso_fr_idle(s->ai)) return 0;
+    if (bind) {
+        g->init=s->table->p_stRules->p_stNodeInterpret;
+        g->actions=s->ai->p_stActionTable;
+        g->entries=g->actions->p_stEntry;
+        g->memory=g->mind->p_stDsgMem;
+        g->object=HIE_fn_hGetSuperObjectObject(s->actor);
+        g->draw=g->object->h_3dData;
+    }
+    if (!g->init || g->init!=s->table->p_stRules->p_stNodeInterpret ||
+        (g->init->uwNodeToSkip && g->init->uwNodeToSkip!=2) ||
+        s->ai->p_stActionTable!=g->actions || g->actions->p_stEntry!=g->entries ||
+        g->memory!=g->mind->p_stDsgMem || g->object!=HIE_fn_hGetSuperObjectObject(s->actor) ||
+        !g->draw || g->object->h_3dData!=g->draw) return 0;
+    view.gate.actor=s->actor;
+    view.gate.ai=s->ai;
+    view.gate.alpha=g->vars;
+    view.mind=g->mind;
+    view.actions=g->actions;
+    view.entries=g->entries;
+    for (so=s->world->hFirstElementDyn;so;so=so->hNextBrotherDyn)
+        if (!oso_fr_other(&view,so)) return 0;
+    for (i=1;i<=4;i++) {
+        tdstEngineObject *o;
+        so=i==1 ? s->main : oso_player_actor(i);
+        if (so && (so==s->actor || !oso_fr_other(&view,so) ||
+            !(o=HIE_fn_hGetSuperObjectObject(so)) || o->h_3dData==g->draw)) return 0;
+    }
+    return 1;
+}
+
+static int oso_eco_band(OsoEco *g)
+{
+    OsoFade *s=&g->who;
+    return g==oso_eco_pins && g->init && s->seat>=2 && s->seat<=4 && g->phase==2 && g->rule==1 &&
+        g->frame+1==g_stEngineStructure.stEngineTimer.ulTrameNumber &&
+        g->distance>25 && g->distance<48 && s->last>0 && s->last<255 &&
+        oso_eco_intact(g) && g->distance==oso_eco_float(g->vars,ECO_DISTANCE);
+}
+
+/* The relay publishes drivers before presence. If the close races this
+ * frame's actor sync, accept ONLY the exact prospective vacancy row as
+ * reason to block I2 for one traversal. It does not authorize a reset. */
+static int oso_eco_retire(OsoEco *g)
+{
+    OsoFade *s=&g->who;
+    unsigned long owners[4],generations[4];
+    unsigned i;
+    int ok;
+    extern FILE *oso_open_driver_snapshot(void);
+    FILE *f;
+    if (!oso_eco_band(g) || !oso_eco_private(g,0)) return 0;
+    for (i=0;i<4;i++) owners[i]=oso_owner_id(i);
+    owners[s->seat-1]=0;
+    if (!(f=oso_open_driver_snapshot())) return 0;
+    ok=oso_driver_binding(f,oso_active_roster()&~(1u<<(s->seat-1)),owners,generations);
+    if (fclose(f) || !ok) return 0;
+    g->retired=s->seat;
+    s->seat=s->displayed=0;
+    s->hero=NULL;
+    s->recipient=NULL;
+    s->standard=NULL;
+    s->draw=NULL;
+    s->vars=NULL;
+    return 1;
 }
 
 static void oso_eco_tick(void)
@@ -299,9 +393,83 @@ static void oso_eco_tick(void)
     int i;
     for (i=0;i<ECO_COUNT;i++) {
         OsoEco *g=oso_eco_pins+i;
+        OsoFade *s=&g->who;
+        unsigned long generations[4];
+        g->polling=0;
+        if (g->retired) {
+            if (g->retired<=4 && (oso_active_roster()&(1u<<(g->retired-1))) &&
+                oso_owner_id(g->retired-1)==s->owner && oso_actor_generation(g->retired)==s->lease &&
+                g->frame+2==g_stEngineStructure.stEngineTimer.ulTrameNumber &&
+                oso_eco_controller(g,0) && oso_eco_mode(g) && oso_eco_private(g,0))
+                g->polling=1;
+            else *g=(OsoEco){0};
+            continue;
+        }
+        /* drivers.txt may already show a departure or JOIN while presence
+         * still describes the prior bodies. Defer that read to sync only
+         * for a complete in-band #23 traversal. A changed socket vetoes. */
+        if (oso_eco_band(g)) {
+            if (!oso_eco_private(g,0)) g->init=NULL;
+            else if (oso_fr_snapshot(generations) && generations[s->seat-1]!=s->connection) {
+                *g=(OsoEco){0};
+                continue;
+            } else {
+                g->polling=1;
+                continue;
+            }
+        }
         /* r2 and I4 must follow r1 synchronously, never across ticks. */
         if (g->who.seat && (g->phase==4 || g->rule!=1 || !oso_eco_owned(g))) oso_eco_drop(g,0);
     }
+}
+
+/* GameEng.c after actor, life and checkpoint sync, outside the interpreter.
+ * The old body may already be gone. Only a full, unreserved vacancy can
+ * consume this one-step witness. Never select a successor here. */
+static void oso_eco_sync(void)
+{
+    OsoEco *g=oso_eco_pins;
+    OsoFade *s=&g->who;
+    unsigned long generations[4];
+    unsigned seat=g->retired ? g->retired : s->seat,i,live;
+    int survivor=0;
+    AI_tdstIntelligence *ai;
+    if (!g->polling) return;
+    g->polling=0;
+    if (oso_eco_run || oso_eco_running || !seat || seat>4 ||
+        g->frame+(g->retired ? 2 : 1)!=g_stEngineStructure.stEngineTimer.ulTrameNumber) goto revoke;
+    if (!oso_fr_snapshot(generations)) {
+        if (oso_eco_retire(g)) return;
+        goto revoke;
+    }
+    if (oso_active_roster()&(1u<<(seat-1))) {
+        if (!g->retired && generations[seat-1]==s->connection && oso_eco_intact(g)) return;
+        goto revoke;
+    }
+    if (!g->init || generations[seat-1] || oso_owner_id(seat-1) ||
+        oso_player_actor(seat) || oso_actor_generation(seat) ||
+        !oso_eco_controller(g,0) || !oso_eco_mode(g) || !oso_eco_private(g,0) ||
+        g->distance!=oso_eco_float(g->vars,ECO_DISTANCE) ||
+        ((g->controller->ulCustomBits&GAM_C_CustBitNoAIWhenTooFar) &&
+         fn_bStandardGameIsTooFar(g->controller))) goto revoke;
+    live=oso_campaign_live(1)&~oso_fresh_clones();
+    for (i=1;i<=4;i++) {
+        OsoFade candidate={0};
+        if (oso_owner_id(i-1)==s->owner || oso_owner_id(i-1)==s->connection ||
+            generations[i-1]==s->connection || generations[i-1]==s->owner ||
+            oso_actor_generation(i)==s->lease) goto revoke;
+        candidate.main=s->main;
+        candidate.world=s->world;
+        if (generations[i-1] && oso_fade_body(&candidate,i,live,1) && oso_eco_live(&candidate))
+            survivor=1;
+    }
+    if (!survivor) goto revoke;
+    ai=s->ai;
+    *g=(OsoEco){0};
+    fn_vReinitComport(ai); /* native I1: wait 300, frequency 4, d5, I3 */
+    return;
+revoke:
+    *g=(OsoEco){0};
 }
 
 static int oso_eco_current(OsoEcoRun *r)
@@ -521,6 +689,13 @@ int oso_eco_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
     if (!ai || !tree || !ai->p_p_stScriptAI || !(script=*ai->p_p_stScriptAI) ||
         script->ulNbComport!=5 || !(c=script->p_stComport) || g_p_stIntelligence!=ai ||
         g_ucIsInMacro || ucIsInSchedule || !g_ucNRule) goto reject;
+    if (g->retired) {
+        if (at_start && s->actor==actor && s->ai==ai && oso_eco_controller(g,0) &&
+            oso_eco_mode(g) && g->frame+1==g_stEngineStructure.stEngineTimer.ulTrameNumber &&
+            ((g_ucNRule==1 && tree==s->plane) || (g_ucNRule==2 && tree==g->trees[0])))
+            return -1;
+        goto reject;
+    }
     if (ai->p_stCurrentComport==c) {
         oso_eco_drop(g,0);
         return 0; /* native 300 ms wait, frequency, d5 and I3 */
@@ -542,7 +717,11 @@ int oso_eco_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
             !oso_fade_choose(s) || !(s->connection=oso_direct_connection(s->seat))) goto reject;
         source=s->entry;
     } else {
-        if (s->actor!=actor || s->ai!=ai || !oso_eco_owned(g)) goto reject;
+        if (s->actor!=actor || s->ai!=ai) goto reject;
+        if (!oso_eco_owned(g)) {
+            if (g_ucNRule==1 && tree==s->plane && oso_eco_retire(g)) return -1;
+            goto reject;
+        }
         if ((g->phase==4 || g->rule!=1) && run.frame!=g->frame) goto reject;
         if (oso_fade_paused()) {
             if (g->phase!=4 && g->rule==1) return -1;
@@ -581,6 +760,7 @@ int oso_eco_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
         if (run.at!=(g->profile->lever ? 19 : 16)) goto reject;
         g->phase=g->profile->lever ? 5 : 2;
         if (!oso_eco_owned(g)) goto reject;
+        if (!index && !oso_eco_private(g,1)) g->init=NULL;
         oso_ai_observe(actor,1,"ECO_OWNER_SEAT",(int)s->seat);
     } else if (run.phase==4) {
         if (run.rule>=g->route || run.at!=(run.rule==1 ? 4 : 0) || !oso_eco_current(&run) ||

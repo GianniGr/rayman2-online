@@ -1,11 +1,13 @@
 #ifndef OSO_COMBAT_H
 #define OSO_COMBAT_H
 #include "combat_policy.h"
+#include <stdint.h>
 extern void oso_razor_sub(void *,void *,int,unsigned,int);
 extern void oso_razor_hit(void *,const OsoCombatEvent *,unsigned);
 extern void oso_ri_loss(void *,const OsoCombatEvent *,unsigned);
+extern unsigned oso_charge_damage(void *,void *,uint64_t *);
+extern int oso_charge_finish(void *,uint64_t,unsigned,unsigned,unsigned);
 #include "oso_scale_types.h"
-#include <stdint.h>
 extern int oso_damage_generator(void *, unsigned long);
 extern int oso_damage_effect(void *, unsigned long);
 extern int oso_direct_owner(void *, unsigned long);
@@ -436,6 +438,7 @@ typedef struct {
     long id,family,model;
     int token;
     unsigned operand_priority, prior_hp;
+    uint64_t beam;
 } OsoDamageProof;
 static OsoDamageProof oso_proofs[OSO_DAMAGE_SLOTS];
 static unsigned oso_damage_sequence;
@@ -460,7 +463,7 @@ static int oso_damage_token(HIE_tdstSuperObject *actor,unsigned cause,unsigned o
         *p=(OsoDamageProof){actor,oso_player_actor((int)owner),gp_stDynamicWorld,
             oso_damage_lease(owner),GAM_g_ulEngineTrameNumber,
             s->otObjectPersonalType,s->otObjectFamilyType,s->otObjectModelType,
-            OSO_DAMAGE_BASE+(int)((serial<<5)+1+cause*8u+owner),0,s->ucHitPoints};
+            OSO_DAMAGE_BASE+(int)((serial<<5)+1+cause*8u+owner),0,s->ucHitPoints,0};
         return p->token;
     }
     return 1; /* Keep native damage without evicting another operation. */
@@ -498,6 +501,7 @@ static int oso_verified_damage(HIE_tdstSuperObject *actor,int token,unsigned own
         p->model!=s->otObjectModelType) return -1;
     if (!p->lease || p->lease!=oso_damage_lease(owner) ||
         p->shooter!=oso_player_actor((int)owner) || !oso_attack_allowed((int)owner)) return 0;
+    if (p->beam && !oso_charge_finish(actor,p->beam,owner,p->prior_hp,s->ucHitPoints)) return 0;
     oso_scalar_source(p,owner,s->ucHitPoints);
     return 1;
 }
@@ -999,7 +1003,7 @@ static void oso_hurt_end(HIE_tdstSuperObject *actor,int token)
 /* Called only from the native AI interpreter after argument evaluation.
  * A negative result vetoes the write. A positive token carries the verified
  * cause and seat through exactly one synchronous native HP operation. */
-int oso_combat_begin(void *source, void *target, int subtract, unsigned value)
+int oso_combat_begin_at(void *source, void *target, int subtract, unsigned value, void *next)
 {
 #ifdef RAYMAN2_REGRESS
     HIE_tdstSuperObject *victim = target;
@@ -1052,12 +1056,29 @@ int oso_combat_begin(void *source, void *target, int subtract, unsigned value)
     if (!owner && source==target && subtract && s->ucHitPoints &&
         (owner=oso_rhop_damage(victim,value))>0)
         cause=OSO_CAUSE_GENERATOR;
+    if (!owner && source==target && subtract && value==1 && oso_rhop_phase(victim)==15) {
+        uint64_t serial=0;
+        unsigned pilot=oso_charge_damage(victim,next,&serial);
+        if (serial && pilot && pilot<=4 && oso_live_shooter((int)pilot)) {
+            int token=oso_damage_token(victim,OSO_CAUSE_GENERATOR,pilot);
+            if (token>=OSO_DAMAGE_BASE) {
+                oso_proofs[((unsigned)token>>5)%OSO_DAMAGE_SLOTS].beam=serial;
+                oso_razor_sub(source,victim,subtract,value,(int)pilot);
+                return token;
+            }
+        }
+    }
     oso_razor_sub(source,victim,subtract,value,owner);
     return oso_damage_token(victim,cause,(unsigned)owner);
 #else
-    (void)source; (void)target; (void)subtract; (void)value;
+    (void)source; (void)target; (void)subtract; (void)value; (void)next;
     return 0;
 #endif
+}
+
+int oso_combat_begin(void *source, void *target, int subtract, unsigned value)
+{
+    return oso_combat_begin_at(source,target,subtract,value,NULL);
 }
 
 /* Save data retains HP but cannot reconstruct the native vehicle and

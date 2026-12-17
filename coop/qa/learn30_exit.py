@@ -693,30 +693,34 @@ def visits(folder, first, last):
 
 def writes(folder, rows):
     """Bind each non-neutral write to a recent pilot decision, including heartbeats."""
+    with (folder/"inputs.jsonl").open() as stream:
+        return checked_writes(map(json.loads, stream), rows)
+
+
+def checked_writes(records, rows):
     sent = {}
     last = [0]*4
     modes = [[] for _ in last]
-    with (folder/"inputs.jsonl").open() as stream:
-        for seat, tick, command in map(json.loads, stream):
-            check(1 <= seat <= 4, "Invalid writer")
-            fields = command.split()
-            i = seat-1
-            if command in ("TIMED", "HEADING"):
-                modes[i].append(command)
-                continue
-            if fields[0] == "SKIP":
-                check(tick in rows and rows[tick]["scene"]
-                      and fields[1:] == [str(tick), str(rows[tick]["scene"])], "Invalid scene vote")
-                continue
-            seq, mask = map(int, fields[1:3])
-            check(seq > last[i] and (fields[0] == "INPUTX" and not mask and len(fields) == 3
-                  or fields[0] == "INPUTT" and fields[3:] == [str(tick), "16385"]
-                  and modes[i] == ["TIMED", "HEADING"]), "Unexpected or recycled input")
-            last[i] = seq
-            if mask:
-                check(tick in rows and any(rows[t]["sent"][i] == mask
-                      for t in range(tick, tick-12, -1) if t in rows), "Unrequested player input")
-                sent[seat, seq] = (tick, mask)
+    for seat, tick, command in records:
+        check(1 <= seat <= 4, "Invalid writer")
+        fields = command.split()
+        i = seat-1
+        if command in ("TIMED", "HEADING"):
+            modes[i].append(command)
+            continue
+        if fields[0] == "SKIP":
+            check(tick in rows and rows[tick]["scene"]
+                  and fields[1:] == [str(tick), str(rows[tick]["scene"])], "Invalid scene vote")
+            continue
+        seq, mask = map(int, fields[1:3])
+        check(seq > last[i] and (fields[0] == "INPUTX" and not mask and len(fields) == 3
+              or fields[0] == "INPUTT" and fields[3:] == [str(tick), "16385"]
+              and modes[i] == ["TIMED", "HEADING"]), "Unexpected or recycled input")
+        last[i] = seq
+        if mask:
+            check(tick in rows and any(rows[t]["sent"][i] == mask
+                  for t in range(tick, tick-12, -1) if t in rows), "Unrequested player input")
+            sent[seat, seq] = (tick, mask)
     check(modes == [["TIMED", "HEADING"]]*4, "Missing timed clients")
     return sent
 

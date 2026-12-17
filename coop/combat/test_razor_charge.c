@@ -148,7 +148,8 @@ static int capture(FILE *out,const char *fmt,...)
     assert(n>0 && n<(int)sizeof rows[0]);
     return n;
 }
-#define getenv(key) "fixture"
+static int trace_disabled;
+#define getenv(key) (trace_disabled ? NULL : "fixture")
 #define fopen(path,mode) stdout
 #define fprintf capture
 #define fclose(f) ((void)(f))
@@ -212,7 +213,7 @@ static void setup(unsigned seat)
         a[21+i].st.ulCustomBits=OSO_CH_READY;
         a[20].mind.links[54-i]=a+21+i;
     }
-    used=guest=paused=g_ucIsInMacro=ucIsInSchedule=0;
+    trace_disabled=used=guest=paused=g_ucIsInMacro=ucIsInSchedule=0;
     pilot=seat;
     proof=arena=1;
     live=15;
@@ -437,10 +438,120 @@ static void test_spoofs(void)
     assert(used==3 && !oso_ch.box[0].stage);
 }
 
+static void window(unsigned intel,unsigned r)
+{
+    a[20].ai.p_stCurrentComport=a[20].behavior+intel-1;
+    reflex.ai.p_stCurrentComport=reflex.behavior+r-1;
+    *reflex.ai.p_stCurrentComport=(AI_tdstComport){1,reflex.rules};
+}
+
+static void poll_shell(int next)
+{
+    g_p_stIntelligence=&reflex.ai;
+    g_ucNRule=1;
+    oso_charge_consume(a+20,&a[20].mailbox,100,1,reflex.nodes+next);
+    a[20].mailbox.priority=0;
+}
+
+static void test_shell(void)
+{
+    uint64_t shot,serial=0;
+    char expected[200];
+    setup(3);
+    live=4;
+    window(15,4);
+    spawn(0,20);
+    shot=oso_shots[0].serial;
+    deliver(0,20);
+    release(0);
+    spawn(0,21);
+    tick(); tick();
+    poll_shell(13);
+    oso_charge_type(a+20,&a[20].mailbox,0,reflex.nodes+17);
+    assert(oso_charge_damage(a+20,reflex.nodes+100,&serial)==3 && serial==shot);
+    assert(oso_charge_finish(a+20,serial,3,1,0));
+    assert(!oso_charge_finish(a+20,serial,3,1,0));
+    snprintf(expected,sizeof expected,"BEAM Rhop_10 %lu 20 3 103 903 203 0 %llu %lu %lu 1 0\n",
+             oso_ch.frame,(unsigned long long)shot,oso_ch.frame-2,oso_ch.frame-2);
+    assert(used==3 && !strcmp(rows[2],expected));
+    /* A late delivery in R2 can remain unread through the NEXT fall.
+     * The two-point F45 in I9 cannot claim or consume the queued hit. */
+    setup(1);
+    trace_disabled=1;
+    window(15,2);
+    spawn(1,20);
+    deliver(1,20);
+    release(1);
+    for (int n=1;n<=257;n++) {
+        if (n==51) window(10,2);
+        if (n==125) window(8,1);
+        if (n==240) window(9,2);
+        if (n==256) window(15,4);
+        tick();
+        if (n==255) assert(!oso_charge_damage(a+20,NULL,&serial));
+    }
+    poll_shell(13);
+    oso_charge_type(a+20,&a[20].mailbox,0,reflex.nodes+17);
+    assert(oso_charge_damage(a+20,reflex.nodes+100,&serial)==1);
+    assert(oso_charge_finish(a+20,serial,1,17,16) && !used);
+    for (int k=0;k<26;k++) {
+        setup(2);
+        window(15,4);
+        if (k==0) proof=0;
+        spawn(0,20);
+        if (k==1) pool[0].mode=7;
+        if (k==2) pool[0].mind.links[1]=a+21;
+        if (k==3) generators[0]=a+24;
+        if (k==4) a[20].mind.links[60]=a+25;
+        if (k==5) window(15,2);
+        if (k==6) window(8,1);
+        for (unsigned n=1;n<=4;n++) {
+            if (k==7 && n==3) { release(0); spawn(0,20); }
+            if (k!=8 || n!=3) write_step(0,20,n);
+        }
+        release(0);
+        if (k==9) ++oso_socket_generation[1];
+        if (k==10) a[20].mailbox.priority=0;
+        if (k==11) a[20].mailbox.type=1;
+        if (k==12) oso_charge_field(NULL,a+20,&a[20].mailbox,100,100,OSO_RB_TYPE,0,NULL);
+        if (k==13) pilot=3;
+        tick();
+        if (k==23) { tick(); tick(); }
+        if (k==24) oso_charge_field(NULL,a+21,&a[20].mailbox,100,100,OSO_RB_TYPE,0,NULL);
+        if (k==25) oso_charge_consume(a+22,&a[20].mailbox,100,1,NULL);
+        window(15,4);
+        a[20].mailbox.priority=100;
+        a[20].mailbox.type=0;
+        if (k==14) g_ucIsInMacro=1;
+        poll_shell(k==15 ? 14 : 13);
+        if (k==16) poll_shell(13);
+        if (k!=17) oso_charge_type(a+20,&a[20].mailbox,k==18,reflex.nodes+(k==19 ? 16 : 17));
+        if (k==20) tick();
+        if (k==21) ++oso_native.slot[1].lease;
+        assert(!oso_charge_damage(a+20,reflex.nodes+(k==22 ? 99 : 100),&serial));
+        assert(!oso_charge_damage(a+20,reflex.nodes+100,&serial));
+    }
+    for (int k=0;k<4;k++) {
+        setup(4);
+        window(15,4);
+        spawn(0,20);
+        deliver(0,20);
+        poll_shell(13);
+        oso_charge_type(a+20,&a[20].mailbox,0,reflex.nodes+17);
+        assert(oso_charge_damage(a+20,reflex.nodes+100,&serial)==4);
+        if (k==0) ++oso_socket_generation[3];
+        if (k==1) oso_charge_reset();
+        if (k==2) live=7;
+        assert(!oso_charge_finish(a+20,serial,4,35,k==3 ? 33 : 34));
+        assert(used==1);
+    }
+}
+
 int main(void)
 {
     test_flight();
     test_expiry();
     test_spoofs();
+    test_shell();
     return 0;
 }

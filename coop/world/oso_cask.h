@@ -5,7 +5,9 @@
 
 /* GameEng.c after oso_plum_keys.h. Reuse its checked PC hero schema,
  * private-mind checks and native actor accessors. No script is copied.
- * The three fixed wrappers on a map can be in different cycles at once. */
+ * The three fixed wrappers on a Cask map can be in different cycles at
+ * once. Morb_10 uses only slot zero for #71 and its local flame #200. */
+enum { CASK_MORB=71 };
 enum { CASK_FREE, CASK_REQUEST, CASK_HELD, CASK_TURN, CASK_FLIGHT, CASK_THROW };
 enum { CASK_ITEM, CASK_FIRE, CASK_SPRAY, CASK_STALE };
 typedef struct {
@@ -38,7 +40,8 @@ void *oso_cask_running;
 static int oso_cask_map(void)
 {
     const char *level=g_stEngineStructure.szLevelName;
-    return !strcmp(level,"Cask_10") ? 10 : !strcmp(level,"Cask_30") ? 30 : 0;
+    return !strcmp(level,"Cask_10") ? 10 : !strcmp(level,"Cask_30") ? 30 :
+           !strcmp(level,"Morb_10") ? CASK_MORB : 0;
 }
 
 static int oso_cask_host(void)
@@ -56,7 +59,8 @@ int oso_cask_template_busy(void)
     int i;
     if (!oso_cask_host() || !(m=oso_key_mind(g_stEngineStructure.g_hMainActor))) return 0;
     i=oso_barrel_rule(m->p_stIntelligence);
-    return i==20 || i==29 || oso_barrel_rule(m->p_stReflex)==11 ||
+    return i==20 || i==29 || (i==30 && oso_cask_map()==CASK_MORB) ||
+           oso_barrel_rule(m->p_stReflex)==11 ||
            oso_key_byte(m,115,9)==19 || oso_key_byte(m,115,80)>0;
 }
 
@@ -91,6 +95,7 @@ static int oso_cask_model(HIE_tdstSuperObject *so,AI_tdstMind *m,unsigned id)
         oso_key_byte(m,9,0)!=0 || !oso_key_field(m,9,6,eDsgVarType_Integer,4) ||
         !(p=oso_key_field(m,9,1,eDsgVarType_Integer,4))) return 0;
     memcpy(&value,p,4);
+    if (id==71) return value==10000;
     return value==fuel[id>=40 ? id-40 : id-23+3];
 }
 
@@ -559,8 +564,11 @@ static void oso_cask_react(HIE_tdstSuperObject *so)
     if (s->ucMiscFlags&GAM_C_Always) goto ordinary;
     id=s->otObjectPersonalType+1;
     if (oso_cask_id(g_stEngineStructure.szLevelName,id)) {
-        if (s->otObjectFamilyType!=(map==10 ? 19 : 15) ||
-            s->otObjectModelType!=(map==10 ? 28 : 20)) goto ordinary;
+        if (!oso_cask_type(id,s->otObjectFamilyType,s->otObjectModelType)) goto ordinary;
+    } else if (map==CASK_MORB) {
+        /* No Cask spray or other EnferDeDante instances on this route. */
+        if (id!=200 || s->otObjectFamilyType!=20 || s->otObjectModelType!=25) goto ordinary;
+        turn.role=CASK_FIRE;
     } else if ((map==10 ? id>=43 && id<=45 : id>=20 && id<=22) &&
                s->otObjectFamilyType==(map==10 ? 20 : 14) &&
                s->otObjectModelType==(map==10 ? 29 : 19)) turn.role=CASK_FIRE;
@@ -575,7 +583,7 @@ static void oso_cask_react(HIE_tdstSuperObject *so)
     r=oso_barrel_rule(m->p_stReflex);
     if (turn.role==CASK_ITEM) {
         if (!oso_cask_model(so,m,id)) return;
-        b=oso_casks+(map==10 ? id-40 : id-23);
+        b=oso_casks+(map==CASK_MORB ? 0 : map==10 ? id-40 : id-23);
         oso_cask_check(b);
         if (!(s->ucMiscFlags&GAM_C_Active)) return;
         if (b->seat && b->item!=so) return;

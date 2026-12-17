@@ -410,6 +410,402 @@ class EntranceTest(unittest.TestCase):
                         platform_edges=[(3500, 26, 19, 24, 0, 1, 2)]), self.assertRaisesRegex(ValueError, "#26"):
             verify()
 
+    def test_r22_bridge_seven_late_idle_is_still_a_failure(self):
+        folder = route.ROOT/"buildlogs/evidence/diagnostic-morb-k91_6cav"
+        if not folder.is_dir():
+            self.skipTest("r22 revision 7 capture not installed")
+        report = route.inspect(folder)
+        self.assertEqual((report["revision"], report["ticks"]), (7, 7200))
+        self.assertFalse(report["passed"] or report["peer_agreement"])
+        self.assertEqual(report["errors"], [
+            "ValueError: Lost hero or owner at 4223",
+            *[f"ValueError: P{i} unbound input at 1306" for i in (1, 2, 3)],
+            "ValueError: P4 unbound input at 1406", "ValueError: Invalid native expiry at 1303"])
+        late = report["late_samples"]
+        self.assertEqual([len(late[i]) for i in route.SEATS], [17, 16, 16, 15])
+        self.assertEqual(late[1][:2], [(1306, 491, 0, 1290, 1290, 16), (1406, 492, 0, 1293, 1298, 113)])
+        self.assertTrue(all(not row[2] for records in late.values() for row in records))
+        for field in ("transfer_prefix_through", "bridge_landings", "passage", "ramp"):
+            self.assertNotIn(field, report)
+        raw = report["unverified_motion"]
+        self.assertEqual(raw["passage"], dict(wall_contact=2529, upper=2697, first_ground=2698,
+                                             shot=2985, writes=[2993], hit=2994, opened=2996, crossed=3065))
+        self.assertEqual(raw["ramp"], dict(command=3624, jump=3626, glide=3666, next_contact=4119,
+                                          position=(-13697.1514, 4931.02539, 13342.4736)))
+        self.assertEqual(raw["bridge_landings"], {})
+        self.assertEqual(raw["plank_support"], {26: [], 27: []})
+        for u, first, near, init in ((26, 3086, 3513, []), (27, 3299, 3605, []), (28, 3299, 3791, [3792])):
+            deck = report["crossing_decks"][u]
+            self.assertEqual((deck["init"], deck["first_r2"], deck["first_inside_40"]), (init, None, near))
+            self.assertEqual(deck["flags"], [(first, 14)])
+            self.assertEqual(deck["riders"], [(90, None), (first, 0)])
+        self.assertEqual([event[:2] for event in report["p2_health"]], [(1, 12), (4119, 7), (4223, 0), (4823, 7)])
+        self.assertEqual((report["switch_edges"], report["calls"], report["placements"]), ([], [], []))
+        frames = route.host_frames(folder)
+        old, new = route.Pilot(7), route.Pilot(8)
+        for t in range(3, len(frames), 3):
+            self.assertEqual(old.inputs(t, frames[t]), new.inputs(t, frames[t]), t)
+        self.assertEqual((old.crossing.stage, new.crossing.stage), ("jump", "miss"))
+        points = {t: route.pose(f) for t, f in frames.items()}
+        self.assertEqual(points[3898][1], (-13679.5195, 4920.14697, 13332.8457))
+        self.assertEqual(points[3899][1], (-13679.5195, 4920.14697, 13332.7793))
+        self.assertEqual(points[4118][1], (-13679.5195, 4920.14697, 13318.3076))
+        trace, = folder.glob("*.trace")
+        moves = {int(r[1]): int(r[9]) for r in route.rows(trace.with_suffix(".movement.log"))
+                 if r[0] == "MOVE1" and r[2] == "2"}
+        self.assertTrue(all(moves[t] == 0 for t in range(3627, 4119)))
+        self.assertEqual(moves[4119], 1)
+        axes = {(2960, 2), (2985, 2), (3065, 2)}
+        diag = dict(report, departures=raw["departures"], actor_leases={2: 2})
+
+        def verify():
+            route.wall_and_barrier(frames, points, moves, axes, diag)
+
+        verify()
+        for t in (2698, 2709):
+            with patch.dict(moves, {t: 0}), self.assertRaisesRegex(ValueError, "wall clearance"):
+                verify()
+        with patch.dict(diag, p2_releases=[(2960, 3058)]), self.assertRaisesRegex(ValueError, "impact"):
+            verify()
+        with patch.dict(frames, {2697: dock_frame(points[2697][1], clip=0)}), self.assertRaisesRegex(
+                ValueError, "wall clearance"):
+            verify()
+
+    def test_r24_guest_bridge_replay_and_rejections(self):
+        folder = route.ROOT/"buildlogs/evidence/diagnostic-morb-snsm2r7l"
+        if not folder.is_dir():
+            self.skipTest("r24 revision 8 capture not installed")
+        report = route.inspect(folder)
+        self.assertEqual((report["revision"], report["ticks"]), (8, 5400))
+        self.assertTrue(report["peer_agreement"])
+        self.assertFalse(report["passed"])
+        self.assertEqual((report["switch_edges"], report["calls"], report["placements"]), ([], [], []))
+        self.assertEqual(report["errors"], ["ValueError: Missing unique native switch edge"])
+        self.assertEqual(report["transfer_prefix_through"], 5400)
+        self.assertEqual(report["passage"], dict(wall_contact=2496, upper=2664, first_ground=2665,
+                                                last_fire=2913, shot=2914, writes=[2930], hit=2934,
+                                                opened=2936, crossed=3001))
+        self.assertEqual(report["impacts"], [(2930, "SWRITE")]*3 + [(2934, "SREAD"), (2934, "SIGHT")])
+        self.assertEqual([x[:5] for x in report["barrier_flights"]], [(2914, 2930, 6, 14, 2)])
+        self.assertEqual(report["plank_support"], {26: list(range(3781, 3827)), 27: list(range(4020, 4067))})
+        self.assertEqual(report["ferry_latch"], [(4749, 2)])
+        self.assertEqual(report["ferry_steps"], list(range(4750, 5401)))
+        self.assertEqual(report["bridge_landings"], {
+            u: dict(init=init, jump=jump, board=board, settled=stop) for u, init, jump, board, stop in (
+                (26, 3406, 3519, 3779, 3807), (27, 3499, 3827, 4018, 4047),
+                (28, 3682, 4066, 4314, 4341), (56, 3890, 4466, 4594, 4611), (29, 3221, 4637, 4748, 4776))})
+        frames = route.host_frames(folder)
+        old, new = route.Pilot(8), route.Pilot(9)
+        for t in range(3, len(frames), 3):
+            self.assertEqual(old.inputs(t, frames[t]), new.inputs(t, frames[t]), t)
+        self.assertEqual((new.crossing.uid, new.crossing.stage, new.crossing.stride), (29, "ride", None))
+        trace, = folder.glob("*.trace")
+        points = {t: route.pose(f) for t, f in frames.items()}
+        diag = dict(report)
+        axes = {(int(r[1]), int(r[2])) for r in route.rows(trace.with_suffix(".heading.log")) if int(r[5]) & 15}
+        moves = [r for r in route.rows(trace.with_suffix(".movement.log")) if r[0] == "MOVE1" and r[2] == "2"]
+        by_tick = {int(r[1]): r for r in moves}
+
+        def verify(headings=axes, complete=False):
+            with patch.object(route, "rows", return_value=moves):
+                route.bridge_checks(trace, frames, points, headings, 5401, diag, complete=complete)
+
+        verify()
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            verify(complete=True)
+        for field, value in (("actor_leases", {2: 3}), ("p2_releases", [(2914, 2931)]),
+                             ("p2_releases", [(2914, 2930), (2913, 2930)]), ("barrier_flights", []),
+                             ("impacts", report["impacts"][1:]), ("impacts", report["impacts"][:-1]),
+                             ("impacts", [(2930, "conflict")]+report["impacts"]),
+                             ("impacts", [(2929, "SWRITE")]+report["impacts"][1:])):
+            with patch.dict(diag, {field: value}), self.assertRaisesRegex(ValueError, "impact", msg=field):
+                verify()
+        for t in (2908, 2913, 2914):
+            with self.assertRaisesRegex(ValueError, "impact"):
+                verify(axes-{(t, 2)})
+        for tick, channel, i, value in ((2913, "KEYS", 1, "4"), (2914, "KEYS", 9, "0"),
+                                        (2914, "SAMPLES", 3, "1017")):
+            fields = frames[tick][channel][:]
+            fields[i] = value
+            # Keep the next pre-step pose consistent to isolate the shot check.
+            following = by_tick[tick+1]
+            saved = following[10]
+            if channel == "KEYS" and i == 9:
+                following[10] = value
+            with patch.dict(frames[tick], {channel: fields}), self.assertRaisesRegex(ValueError, "impact"):
+                verify()
+            following[10] = saved
+        for t in (3780, 3827, 4019, 4067, 4595, 4749):
+            row = by_tick[t]
+            row[9], saved = "0", row[9]
+            with self.assertRaises(ValueError, msg=t):
+                verify()
+            row[9] = saved
+        for uid, tick in ((26, 3785), (27, 4042)):
+            edges = [r for r in report["platform_edges"] if r[1] != uid]
+            with patch.dict(diag, platform_edges=edges), self.assertRaisesRegex(ValueError, f"#{uid}"):
+                verify()
+            f = frames[tick]
+            masks = [v for v in f["PLATFORM"] if not v.startswith(f"{uid},")]
+            with patch.dict(f, PLATFORM=masks), self.assertRaisesRegex(ValueError, f"#{uid}"):
+                verify()
+        with patch.dict(report["press_sources"], {3866: 3825}), self.assertRaisesRegex(ValueError, "glide"):
+            verify()
+
+    def test_r24_shore_motion_is_not_an_input_pass(self):
+        folder = route.ROOT/"buildlogs/evidence/diagnostic-morb-u3xgvu1o"
+        if not folder.is_dir():
+            self.skipTest("r24 revision 9 capture not installed")
+        report = route.inspect(folder)
+        self.assertEqual((report["revision"], report["ticks"]), (9, 9700))
+        self.assertFalse(report["passed"])
+        self.assertTrue(report["peer_agreement"])
+        self.assertEqual(report["errors"], ["ValueError: Missing unique native switch edge",
+                                            "ValueError: Invalid mailbox open failure at 5602",
+                                            "ValueError: Unbound bridge sample at 4551"])
+        self.assertEqual(report["bridge_sample_gaps"], [4551, 4552, 4553])
+        self.assertFalse({"transfer_prefix_through", "bridge_landings", "passage"} & report.keys())
+        raw = report["unverified_motion"]
+        self.assertEqual(raw["departures"], [(1583, 22), (1689, 21), (2279, 20)])
+        self.assertEqual(raw["passage"]["wall_contact"], 2430)
+        self.assertEqual(raw["passage"]["crossed"], 2946)
+        self.assertEqual(raw["ferry_steps"], list(range(4729, 5442)))
+        self.assertEqual(list(raw["bridge_landings"]), list(route.NET_BRIDGE))
+        self.assertEqual(raw["bridge_landings"]["net"], dict(jump=5441, catch=5493,
+                                                            climb_steps=32, lateral_steps=114))
+        self.assertEqual(raw["bridge_landings"]["shore"], dict(jump=5752, settled=5967))
+        self.assertEqual(report["cask"]["owners"], [(90, None), (4443, 0)])
+        frames = route.host_frames(folder)
+        old, new = route.Pilot(9), route.Pilot(10)
+        for t in range(3, len(frames), 3):
+            self.assertEqual(old.inputs(t, frames[t]), new.inputs(t, frames[t]), t)
+        self.assertEqual((new.carry, new.powered, new.pipe.detach, new.target), (None,)*4)
+        trace, = folder.glob("*.trace")
+        points = {t: route.pose(f) for t, f in frames.items()}
+        moves = [r for r in route.rows(trace.with_suffix(".movement.log")) if r[0] == "MOVE1" and r[2] == "2"]
+        by_tick = {int(r[1]): r for r in moves}
+        linked = {20: {1796, 1797}}
+
+        def brake(t=1798):
+            return route.carrier_step(t, by_tick[t], frames, points, report, linked)
+
+        self.assertEqual(brake(), 20)
+        self.assertIsNone(brake(1799))
+        linked[20].add(1798)
+        self.assertEqual(brake(1799), 20)
+        with patch.dict(report, revision=8):
+            self.assertIsNone(brake())
+        for field, value in (("PLATFORM", []), ("SAMPLES", ["1", "651", "2", "650"]),
+                             ("KEYS", frames[1798]["KEYS"][:9]+["0"])):
+            with patch.dict(frames[1798], {field: value}):
+                self.assertIsNone(brake(), field)
+        x, y, z = points[1798][1]
+        for wrong in ((x-.08, y, z), (x+.04, y+.05, z), (x, y, z+.02)):
+            with patch.dict(points, {1798: (points[1798][0], wrong)}):
+                self.assertIsNone(brake())
+
+        axes = {(int(r[1]), int(r[2])) for r in route.rows(trace.with_suffix(".heading.log")) if int(r[5]) & 15}
+        self.assertFalse(any((t, 2) in axes for t in range(5493, 5752)))
+        diag = dict(report, **raw, actor_leases={2: 2})
+
+        def check():
+            with patch.object(route, "rows", return_value=moves):
+                route.bridge_checks(trace, frames, points, axes, 9701, diag, complete=True)
+
+        check()
+        for t, error in ((2475, "wall clearance"), (5602, "net traverse")):
+            with patch.dict(frames[t], SAMPLES=["1", "1", "0", "0"]), self.assertRaisesRegex(ValueError, error):
+                check()
+        for t in (5500, 5602, 5966):
+            row = by_tick[t]
+            row[9], saved = "25", row[9]
+            with self.assertRaises(ValueError, msg=t):
+                check()
+            row[9] = saved
+        axes.remove((5441, 2))
+        with self.assertRaisesRegex(ValueError, "#29 ride"):
+            check()
+
+    def test_pipe1_primary_control_against_own_socket(self):
+        folder = route.ROOT/"buildlogs/evidence/diagnostic-charge-e1j3cimw"
+        if not folder.is_dir():
+            self.skipTest("r24 PIPE1 control not installed")
+        frames = route.host_frames(folder)
+        sent = {int(r[3]): int(r[2]) for r in route.rows(folder/"p1.log", socket=True) if r[0] == "INPUTT"}
+        primary, guest = route.PipeGuide(1), route.PipeGuide(2)
+        for t in range(6111, 6536, 3):
+            self.assertEqual(primary.step(t, frames[t]), sent[t], t)
+            self.assertEqual(guest.step(t, frames[t]), 0, t)
+        self.assertEqual((primary.detach, primary.ejected, primary.free, primary.aim), (6411, 6420, 6426, 6426))
+        self.assertIsNone(guest.detach)
+
+    def test_guest_pipe_needs_vector_echo_release_and_live_selector(self):
+        pilot = route.Pilot(10)
+        x, y, z = route.PIPE
+
+        def step(t, dy, owner=2, key=0, clip=92, selector="Gen_XAP"):
+            p = (x, y+dy, z+2)
+            f = frame(p, f"128,{selector},DS1_Change_Map,14,0,0,-13592.4,4975.73,13326.8")
+            if owner is not None:
+                f["WORLD"].append(f"71,tonneau_boum,BNT_TonneauFuse,14,0,0,{x},{y+dy},{z+3},{owner << 4}")
+            f["WORLD"][:4] = ["12", "12", str(len(f["WORLD"])-4), "0"]
+            f["KEYS"][1], f["KEYS"][9] = str(key), str(clip << 16)
+            return pilot.onward(t, p, f)
+
+        self.assertEqual(step(300, -3, owner=1), 0)
+        self.assertIsNone(pilot.powered)
+        self.assertEqual(step(303, -2), 0)
+        self.assertEqual(step(306, -1, owner=None), 0)
+        self.assertEqual(step(309, 0), 0)
+        self.assertEqual(step(315, 1), 0)  # missing previous observation
+        self.assertEqual(step(318, 2), route.JUMP)
+        self.assertEqual(step(321, 3, 8, clip=98), 0)
+        self.assertIsNone(pilot.pipe.ejected)
+        self.assertEqual(step(324, 3, 8, key=route.JUMP, clip=98), 0)
+        self.assertEqual(step(327, 3, None, clip=98), 0)
+        self.assertEqual(step(330, 3, 8), 0)
+        self.assertIsNone(pilot.pipe.free)
+        self.assertEqual(step(333, 3, 8, clip=98, selector="Other"), 0)
+        self.assertIsNone(pilot.target)
+        self.assertEqual(step(336, 3, 8, clip=98), route.DOWN)
+        self.assertEqual(pilot.attempts, [(336, 128)])
+        self.assertIsNone(pilot.arrived)
+
+    def test_net1_scout_decisions_only(self):
+        # Use the primary's published coordinates only as steering probes.
+        # The real #71 owner tag stays 1. Never audit P1 as P2.
+        from qa.charge_live import scout_view
+        folder = route.ROOT/"buildlogs/evidence/diagnostic-charge-i6iuzd6a"
+        if not folder.is_dir():
+            self.skipTest("r24 NET1 control not installed")
+        frames = route.host_frames(folder)
+        pilot = route.Pilot(9)
+        pilot.leg = 6
+        pilot.crossing.stage, pilot.crossing.uid = "ride", 29
+        commands = {t: pilot.inputs(t, scout_view(frames[t])) for t in range(7602, 8457, 3)}
+        self.assertTrue(all(commands[t] == (0, 0, 0, 0) for t in range(7602, 7689, 3)))
+        for t, key in ((7689, 5), (7707, 21), (7758, 1), (7983, 22), (8202, 2), (8310, 4), (8454, 0)):
+            self.assertEqual(commands[t], (0, key, 0, 0), t)
+        self.assertEqual([e[:3] for e in pilot.crossing.events], [
+            (7707, "jump", "net"), (7758, "climb", "net"), (7983, "jump", "shore"), (8202, "ride", "shore")])
+        self.assertEqual((pilot.leg, pilot.carry, pilot.powered, pilot.target), (12, None, None, None))
+
+    def test_net_waits_for_stop_and_rechecks_parent(self):
+        pilot = route.Crossing(9)
+        pilot.stage, pilot.uid = "ride", 29
+        at = route.STOP
+        edge = (at[0]+.9, at[1]-.7, at[2])
+
+        def step(t, p=at, rider=2, key=0, clip=2):
+            f = platforms(dock_frame(p, (29, at), key=key, clip=clip), (29, rider))
+            return pilot.step(t, p, f)
+
+        for t in (300, 303, 306, 312, 315, 318):
+            self.assertEqual(step(t), 0)
+        self.assertEqual(step(321, (at[0]+.03, *at[1:])), 0)
+        for t in (324, 327, 330):
+            self.assertEqual(step(t), 0)
+        self.assertEqual(step(333), 5)
+        self.assertEqual(step(336, edge, rider=0, key=5), 0)
+        self.assertEqual(step(339, edge, key=5), 0)
+        self.assertEqual(pilot.stage, "ride")
+        for t in (342, 345, 348, 351):
+            step(t)
+        self.assertEqual(step(354, edge, key=5), 21)
+        self.assertEqual(step(369, edge, rider=0, key=21, clip=80), 0)
+        self.assertEqual(pilot.stage, "miss")
+
+    def test_net_departure_is_not_a_post_jump_or_free_translation(self):
+        x, y, z = route.STOP
+        edge = (x+.8, y-.8, z)
+        frames = {t: platforms(dock_frame(edge, (29, route.STOP), key=5 if t == 99 else 21,
+                                          clip=2 if t == 99 else 80), (29, 2 if t == 99 else 0))
+                  for t in (99, 100, 101)}
+        points = {t: route.pose(f) for t, f in frames.items()}
+        lifted = (x+.9, y-.9, z+.2)
+        points[101] = (edge, lifted)
+        report = dict(revision=9, crossing=[(99, "jump", "net", edge)],
+                      ferry_latch=[(12, 2)], p2_jump_presses=[100])
+        row = "MOVE1 100 2 2 Morb_10 21 29439 21 767 25 131072".split()+list(map(str, edge))
+
+        def verify():
+            return route.ferry_step(100, row, frames, points, report, {99})
+
+        self.assertTrue(verify())
+        with patch.dict(report, revision=8):
+            self.assertFalse(verify())
+        with patch.dict(report, crossing=[(99, "jump", "post", edge)]):
+            self.assertFalse(verify())
+        with patch.dict(points, {101: points[100]}):
+            self.assertFalse(verify())
+        with patch.dict(frames[100], PLATFORM=[]):
+            self.assertFalse(verify())
+
+    def test_cask_needs_guest_owner_and_powered_clip(self):
+        pilot = route.Pilot(9)
+        p = (-13578.75, 4858.27, 13325.28)
+
+        def step(t, tag, clip):
+            f = frame(p, f"71,tonneau_boum,BNT_TonneauFuse,14,0,0,-13578.7,4858,13327,{tag}",
+                      "200,flamme,BNT_EnferDeDant,14,0,0,-13579.7,4862.28,13327.4")
+            f["WORLD"][:4] = ["12", "12", "2", "0"]
+            f["KEYS"][9] = str(clip << 16)
+            return pilot.onward(t, p, f)
+
+        self.assertEqual(step(300, 16, 96), 0)
+        self.assertIsNone(pilot.powered)
+        self.assertEqual(step(303, 32, 133), 0)
+        self.assertEqual(step(336, 32, 89), route.RIGHT)
+        self.assertIsNone(pilot.powered)
+        self.assertEqual(step(339, 32, 96), 0)
+        self.assertEqual(pilot.powered, 339)
+        self.assertIsNone(pilot.target)
+
+    def test_guarded_plank_needs_release_and_current_support(self):
+        lip, aim = (-13697, 4931, 13342.4), route.PLANKS[26]
+        for release in (False, True):
+            pilot = route.Crossing(8)
+            self.assertEqual(pilot.step(150, lip, pontoon_frame(lip)), 21)
+            pilot.step(153, lip, pontoon_frame(lip, key=21, clip=80))
+            high = (-13692, 4928, 13346)
+            pilot.step(180, high, pontoon_frame(high, key=5 if release else 21, clip=82))
+            for t in (345, 348):
+                mask = pilot.step(t, aim, pontoon_frame(aim, 26, key=0 if release else 16))
+            self.assertEqual(pilot.stage, "ride" if release else "jump")
+            self.assertEqual(mask, 5 if release else 0)
+        for p, rider, clip in ((aim, 0, 2), (aim, 26, 22), ((*aim[:2], aim[2]-2), 26, 2)):
+            self.assertEqual(pilot.step(351, p, pontoon_frame(p, rider, clip=clip)), 0)
+        pilot = route.Crossing(8)
+        pilot.step(150, lip, pontoon_frame(lip))
+        self.assertEqual(pilot.step(165, lip, pontoon_frame(lip, key=21)), 0)
+        self.assertEqual(pilot.stage, "miss")
+
+    def test_guarded_barrel_stride_requires_rising_beam(self):
+        start = route.LOWER[28]
+        pilot = route.Crossing(8)
+        pilot.stage, pilot.uid = "ride", 28
+
+        def step(t, z, p=start, rider=28, key=0, clip=2):
+            frame = pontoon_frame(p, rider, key, clip)
+            if z is not None:
+                frame["WORLD"].append(f"97,boite_laser,MIC_BoiteDisco,14,3,3,-13678.8,4875,{z}")
+            frame["WORLD"][2:4] = [str(len(frame["WORLD"])-4), "0"]
+            return pilot.step(t, p, frame)
+
+        for t, z in ((300, 13327), (303, 13326.8), (306, None), (309, 13326.9), (312, 13327.1)):
+            self.assertEqual(step(t, z, rider=0 if t == 312 else 28), 0)
+        self.assertEqual(step(315, 13326.1), 0)
+        self.assertEqual(step(318, 13326.2), 1)
+        stride = (start[0], start[1]-1.96, start[2])
+        self.assertEqual(step(321, 13326.3, stride, key=1), 1)
+        stance = (start[0], start[1]-2.35, start[2])
+        self.assertEqual(step(324, 13326.4, stance, key=1) & route.JUMP, route.JUMP)
+        self.assertEqual(pilot.uid, 56)
+        step(327, None, stance, rider=0, key=17, clip=80)
+        high = (*stance[:2], stance[2]+3)
+        self.assertFalse(step(348, None, high, rider=0, key=1, clip=6) & route.JUMP)
+        self.assertTrue(step(354, None, high, rider=0, key=1, clip=6) & route.JUMP)
+
     def test_crossing_needs_riders_not_xy_or_elapsed_time(self):
         pilot = route.Crossing()
         lip = (-13697, 4931, 13342.4)
@@ -815,6 +1211,11 @@ class EntranceTest(unittest.TestCase):
         xy = (-13679.6035, 4920.07764)
         z = surface(0xf522c, 0, xy, plank(0x7201, 3), (4, 1, 5))
         self.assertTrue(13332.7695 < z < 13332.8359)
+        self.assertAlmostEqual(surface(0x66468, 0, xy, expected=(5, 4, 0)), 13318.3076, delta=.001)
+        # r22 revision 7: an independent approach, same two triangles.
+        xy = (-13679.5195, 4920.14697)
+        z = surface(0xf522c, 0, xy, plank(0x7201, 3), (4, 1, 5))
+        self.assertTrue(13332.7793 < z < 13332.8457)
         self.assertAlmostEqual(surface(0x66468, 0, xy, expected=(5, 4, 0)), 13318.3076, delta=.001)
         for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
             self.assertAlmostEqual(surface(0xf522c, 0, (-13671+dx, 4906.5+dy), plank(0x7b8d, 3)),

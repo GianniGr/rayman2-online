@@ -60,7 +60,16 @@ static inline int oso_collectible_retired(unsigned host, unsigned action, unsign
 static inline int oso_cask_id(const char *level,long id)
 {
     return (id>=40 && id<=42 && !strcmp(level,"Cask_10")) ||
-           (id>=23 && id<=25 && !strcmp(level,"Cask_30"));
+           (id>=23 && id<=25 && !strcmp(level,"Cask_30")) ||
+           (id==71 && !strcmp(level,"Morb_10"));
+}
+
+/* Numeric half of the same fixed profiles, after the map/ID gate. */
+static inline int oso_cask_type(long id,long family,long model)
+{
+    if (id==71) return family==11 && model==35;
+    if (id>=40 && id<=42) return family==19 && model==28;
+    return id>=23 && id<=25 && family==15 && model==20;
 }
 
 /* Exact fixed actors only. A matching model in another map, a reused pool

@@ -1,4 +1,4 @@
-"""Splice the passive Rhop charge observer after the rebound and pool hooks."""
+"""Splice Rhop charge and contact observers after the rebound and pool hooks."""
 from pathlib import Path
 
 
@@ -14,7 +14,8 @@ def install(src):
 
     pool, proc, cond, func = "GAM/Always.c", "AI/Procedur.c", "AI/Cond.c", "AI/Function.c"
     header = b'#include "../oso_razor_charge.h"'
-    for unit in (pool, proc, cond):
+    query = "AI/Functio1.c"
+    for unit in (pool, proc, cond, query):
         after(unit, b'#include "../oso_razor_rebound.h"', header)
     after(func, b"extern void oso_jano_contact_spawn(void *,void *,void *);", header)
     after(pool, b"void fn_vLastDesinitAlwaysStructure(void)\n{", b"    oso_razor_flight_reset();")
@@ -31,6 +32,20 @@ def install(src):
     args = b"(p_SuperObjPerso,hCollSet,fn_ucCollSetGetColliderPriority(hCollSet)"
     after(cond, b"if (*p_lValue) oso_rebound_consume" + args + b");",
           b"                oso_charge_consume" + args + b",!!*p_lValue,p_stTree);")
+    after(query, b"wIndex = fn_ucCollSetGetColliderType(_hCollSet);",
+          b"              if (p_SuperObjPerso==hNewSuperObjPerso) "
+          b"oso_charge_type(p_SuperObjPerso,_hCollSet,wIndex,p_stTree);")
+    # Only F45 can attest a contact, not a procedure or another subtraction.
+    after(func, b"extern int oso_combat_begin(void *, void *, int, unsigned);",
+          b"extern int oso_combat_begin_at(void *,void *,int,unsigned,void *);")
+    pre, tail = edits[src / func].split(b"case eFunc_SubAndGetHitPoints:")
+    sub, post = tail.split(b"case eFunc_GetHitPointsMax:")
+    call = b"oso_combat_begin(p_SuperObjPerso, oso_target, 1, oso_amount)"
+    if sub.count(call) != 1:
+        raise ValueError("Missing or ambiguous F45 damage call")
+    sub = sub.replace(call, b"oso_combat_begin_at(p_SuperObjPerso,oso_target,1,oso_amount,p_stTree)")
+    edits[src / func] = (pre + b"case eFunc_SubAndGetHitPoints:" + sub +
+                         b"case eFunc_GetHitPointsMax:" + post)
 
     setter = b"fn_vStandardGameSetCustomBits(hStdGame, ulCurrentBits);"
     path = src / proc

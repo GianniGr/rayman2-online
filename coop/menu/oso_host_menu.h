@@ -4,6 +4,50 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+/* Transient, read-only view of the local launcher relay. Never connect or
+ * claim a player slot while looking at the lobby. No save paths or tokens. */
+typedef struct {
+    char magic[4];
+    unsigned short port;
+    unsigned char capacity, story, ready, started;
+    char players[4][16];
+} OsoLobby;
+static OsoLobby oso_lobby;
+
+static int oso_lobby_refresh(int force)
+{
+#ifdef _WIN32
+    static DWORD last;
+    DWORD now=GetTickCount();
+    const char *tag=getenv("OSO_LOCAL_SERVER");
+    HANDLE mapping;
+    OsoLobby next={0};
+    int i;
+    if (!tag || (!force && last && now-last<200)) return 0;
+    last=now;
+    mapping=OpenFileMappingA(FILE_MAP_READ,FALSE,tag);
+    if (mapping) {
+        const void *view=MapViewOfFile(mapping,FILE_MAP_READ,0,0,sizeof next);
+        if (view) {
+            memcpy(&next,view,sizeof next);
+            UnmapViewOfFile(view);
+        }
+        CloseHandle(mapping);
+    }
+    if (memcmp(next.magic,"RTL1",4) || !next.port || next.capacity<2 ||
+        next.capacity>4 || next.story>4) memset(&next,0,sizeof next);
+    for (i=0;i<4;i++) next.players[i][15]=0;
+    if (memcmp(&next,&oso_lobby,sizeof next)) {
+        oso_lobby=next;
+        return 1;
+    }
+#endif
+    return 0;
+}
 
 /* The launcher owns a fresh control directory per graphical process.
  * The native game can select only a slot and an enumerated adapter.
@@ -67,7 +111,7 @@ static const char *oso_host_slot(int slot, int detail)
         (detail && (!strchr(row,'\n') || !fgets(row,sizeof row,f)))) row[0]=0;
     fclose(f);
     row[strcspn(row,"\r\n")]=0;
-    if (!row[0] || strspn(row," ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")!=strlen(row))
+    if (!row[0] || strspn(row," ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.%")!=strlen(row))
         return "/C:CHECK SAVE";
     snprintf(labels[i],40,"/C:%s",row);
     return labels[i];

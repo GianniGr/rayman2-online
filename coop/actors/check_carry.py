@@ -7,10 +7,12 @@ import json
 from pathlib import Path
 import struct
 
+from campaign import morb_profiles
 from qa.grapple_script import KNOWN, ROOT, matches, read_level, require
 
 
 FILES = {
+    morb_profiles.NAME: morb_profiles.SHA256,
     "Bast_22/Bast_22.sna": KNOWN["Bast_22/Bast_22.sna"],
     "Cask_30/Cask_30.sna": "a5a1956bfc85cb46810c8ac7cd4872afc5620637cfefc5e3737febb84af12eb9",
     "Cask_10/Cask_10.sna": "586aa5d94c932b95a34c616809670114fcf44dbd06742a38b6686034889730b0",
@@ -27,6 +29,7 @@ ITEMS = (
     ("Cask_10", 40, b"TonoFin", 0x7AD5, 0xC0547, 0xC0407, 0xBFD43),
     ("Cask_10", 41, b"TonoPoto", 0x8A7D, 0xC0547, 0xC0407, 0xBFD43),
     ("Cask_10", 42, b"TonoDebut", 0x9059, 0xC0547, 0xC0407, 0xBFD43),
+    ("Morb_10", 71, b"XAP_BNT_TonneauFusee_I1", 0x154AD, 0x15D603, 0x15D4C3, 0x15CDFF),
     ("Water_10", 94, b"STH_SUN_magic_key_I2", 0x1B539, 0x123153, 0x12263F, None),
     ("Vulca_10", 24, b"OLD_SUN_magic_key_I1", 0x68B1, 0xD365B, 0xD2B47, None),
 )
@@ -39,7 +42,8 @@ def item(data, level, uid, name, standard, contact, module, distance):
     # keyword. The file operand is never used as a pointer by the patch.
     linked, me = (23, 0x1A22D8), (0, 11)
     if distance:
-        family, model = {"Bast_22": (16, 20), "Cask_10": (19, 28), "Cask_30": (15, 20)}[level]
+        family, model = {"Bast_22": (16, 20), "Cask_10": (19, 28), "Cask_30": (15, 20),
+                         "Morb_10": (11, 35)}[level]
         require(struct.unpack_from("<II", data, standard) == (family, model),
                 f"Unexpected barrel family or model in {level} actor {uid}")
         # DistanceToPerso(linked) < 3, then IsInComport(Me, ...).

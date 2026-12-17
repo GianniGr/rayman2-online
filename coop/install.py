@@ -270,6 +270,15 @@ static const char *oso_sync_name(const char *base)
         (src / name).write_bytes(data)
     from campaign.quest_install import install as install_quest
     install_quest(root)
+    from campaign.temple_movie_install import overlay as temple_overlay
+    for path, data in temple_overlay(src).items():
+        path.write_bytes(data)
+    from campaign.vulca_movie_install import overlay as vulca_overlay
+    for path, data in vulca_overlay(src).items():
+        path.write_bytes(data)
+    from campaign.glob20_movie_install import overlay as glob20_overlay
+    for path, data in glob20_overlay(src).items():
+        path.write_bytes(data)
     from campaign.clark_switch_install import install as install_clark_switch
     install_clark_switch(root)
     # Clark inserts its visibility check before Bast extends the shared animation test.
@@ -299,10 +308,18 @@ static const char *oso_sync_name(const char *base)
     install_chase(root)
     from campaign.plum_relocation_install import install as install_plum_relocation
     install_plum_relocation(root)
+    from campaign.opening_prompts_install import install as install_openings
+    install_openings(src)
+    from campaign.razor_ending_install import install as install_razor_ending
+    install_razor_ending(root)
+    from campaign.rodeo_movie_install import install as install_rodeo_movie
+    install_rodeo_movie(root)
     from world.vent_install import install as install_vents
     install_vents(src)
     from world.plum_expiry_install import install as install_plum_expiry
     install_plum_expiry(src)
+    from wgl.pc import install as install_pc
+    install_pc(root)
 
 
 if __name__ == "__main__":

@@ -59,7 +59,7 @@ def main():
 995 997 LSHIFT,0x0C
 1010 1012 0x2E
 1030 1035 ENTER
-1080 1085 DOWN
+1080 1085 UP
 1130 1135 ENTER""")
         online = args.disconnect or args.drop or args.online
         if online:

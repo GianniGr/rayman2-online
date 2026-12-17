@@ -817,6 +817,23 @@ Ski_10 255 21 1 eProc_ChangeMyComport -1
             with self.assertRaisesRegex(ValueError, "dock turns"):
                 self.proof(frames)
 
+    def test_last_unpublished_cage_step_requires_native_contact(self):
+        impact = self.path/"one.impact.log"
+        path = [(1421, (0, 4.46, 0)), (1422, (0, 4.05, 0))]
+        def proof():
+            return entry.cage_contact(path, 1423, 1425, (0, 0, 0), impact)
+        write = "IMPACT Ski_10 1423 54 18 22 CWRITE 10 1 1\n"
+        read = "IMPACT Ski_10 1425 54 18 22 CREAD 10 1 1\n"
+        self.assertFalse(proof())
+        for bad in (read, write, read+write, write+read.replace("1425", "1424"),
+                    write+read.replace("10 1 1", "10 2 2"), write+write.replace("18 22", "18 23")+read):
+            impact.write_text(bad)
+            self.assertFalse(proof())
+        impact.write_text(write*3+read)
+        self.assertTrue(proof())
+        path[-1] = (1422, (0, 4.4, 0))
+        self.assertFalse(proof())
+
     def test_rejects_unapplied_fire_wrong_lease_recycled_slot_and_missing_travel(self):
         for file, old, new in (("shot.log", "236 ALLOC 3 8 0 1 1", "236 ALLOC 3 8 0 1 9"),
                                ("shot.log", "184 RELEASE", "178 RELEASE"),

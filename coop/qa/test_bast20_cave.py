@@ -35,6 +35,13 @@ SAVE76 = ROOT_LOGS/cave.R21
 YARD = ROOT_LOGS/"bast20-cave-4jl_xd_u"
 MISS79 = ROOT_LOGS/"bast20-cave-f1qlk4el"
 SILL = ROOT_LOGS/"bast20-cave-ivk_vyyu"
+HANG = ROOT_LOGS/"bast20-cave-bpitahqn"
+TOUCH = ROOT_LOGS/"bast20-cave-vcv1ncwe"
+SPRING = ROOT_LOGS/"bast20-cave-xmbnd1qb"
+WELL = ROOT_LOGS/"bast20-cave-bhkyc7ps"
+SNAP = ROOT_LOGS/"bast20-cave-jy_kvf5x"
+SHORT = ROOT_LOGS/"bast20-cave-_2wfpqj9"
+BLOCK81 = ROOT_LOGS/"bast20-cave-yajjeqy2"
 
 
 def frame(t, pos, mask=0):
@@ -56,7 +63,7 @@ class Controls(unittest.TestCase):
                     cave.stage(source, Path(work))
             audit.assert_not_called()
             self.assertFalse(list(Path(work).iterdir()))
-        for revision in (None, True, 0, 10, 1.0, "2"):
+        for revision in (None, True, 0, 16, 1.0, "2"):
             with self.subTest(revision=revision), self.assertRaisesRegex(RuntimeError, "revision"):
                 cave.Pilot(110, revision)
 
@@ -579,10 +586,10 @@ class Notch(unittest.TestCase):
             with patch.object(cave, "audit", return_value=proof):
                 manifest, before = cave.source_proof(folder)
                 self.assertEqual((manifest["revision"], manifest["origin"], manifest["base"], before[3][0]),
-                                 (9, marker, tick, tick))
+                                 (15, marker, tick, tick))
                 with self.assertRaisesRegex(RuntimeError, "revision handoff"):
                     cave.source_proof(folder, revision=2)
-                for revision in (3, 4, 5, 6, 7, 8, 9):
+                for revision in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15):
                     with patch.object(cave, "host_hash", return_value="changed"), \
                             self.assertRaisesRegex(RuntimeError, "revision handoff"):
                         cave.source_proof(folder, revision=revision)
@@ -688,7 +695,7 @@ class Yard(unittest.TestCase):
         with patch.object(cave, "audit", return_value=proof):
             manifest, before = cave.source_proof(SAVE76)
             self.assertEqual((manifest["revision"], manifest["origin"], manifest["seat"], before[3][0]),
-                             (9, 76, 1, 4910))
+                             (15, 76, 1, 4910))
             self.assertEqual(cave.source_proof(SAVE76, revision=5)[0]["revision"], 5)
             with self.assertRaisesRegex(RuntimeError, "R21 revision"):
                 cave.source_proof(SAVE76, revision=4)
@@ -760,6 +767,51 @@ class CourtyardMiss(unittest.TestCase):
             cave.wall.jump_proof(old, "telescope", frames, rows, set(frames), {t+4910 for t in support}, 8837)
 
 
+@unittest.skipUnless((BLOCK81/"frames.jsonl").exists() and (SAVE76/"checkpoint.txt").exists(), "R14 unavailable")
+class BlockedGuard(unittest.TestCase):
+    def test_revision_fourteen_replay_and_first_divergence(self):
+        start = json.loads((BLOCK81/"start.json").read_bytes())
+        before = cave.hub.saved(SAVE76)
+        proof = cave.analyze(BLOCK81, start, before)
+        self.assertEqual((proof["pilot_revision"], proof["stop"], proof["last_tick"], proof["shared_ticks"]),
+                         (14, "blocked_guard81", 9143, 4233))
+        self.assertEqual((proof["firing"]["guard81"], proof["last_clip"]), (8632, 135))
+        self.assertFalse(proof["complete"] or proof["contact"] or proof["jumps"] or proof["death"])
+        self.assertNotIn("guard81", proof["reached"])
+        with self.assertRaisesRegex(RuntimeError, "Changed pilot command at 8991"):
+            cave.analyze(BLOCK81, dict(start, revision=15), before)
+
+    def test_simultaneous_defeat_recoil_and_dry_idle(self):
+        path, = BLOCK81.glob("*.trace")
+        visit, = parse_trace(path.read_bytes())
+        edges = [(t+4910, k[1:]) for _, t, k in visit["rows"] if not k[4]]
+        for edge in ((8917, (81, 18, 25, 0, 10, 8)), (8917, (1, 0, 0, 0, 15, 19)),
+                     (8955, (1, 0, 0, 0, 19, 2)), (8999, (79, 31, 45, 0, 5, 2)),
+                     (9067, (79, 31, 45, 0, 2, 4))):
+            self.assertIn(edge, edges)
+        with (BLOCK81/"frames.jsonl").open() as stream:
+            rows = {r["tick"]:r for r in map(json.loads, stream)}
+        dry = cave.wall.native_support(path, 1, 4233)
+        self.assertTrue(all(t-4910 in dry and rows[t]["pose"][0] >> 16 == 135
+                            and tuple(rows[t]["held"]) == tuple(rows[t]["sent"]) == IDLE
+                            and math.dist(rows[t]["xyz"][0], rows[8955]["xyz"][0]) < .001
+                            for t in range(8955, 9144)))
+        self.assertNotIn(135, cave.GROUND)
+        p = cave.Pilot(76)
+        with next(BLOCK81.glob("session-*.world.log")).open("rb") as stream:
+            for (t, r), parts in zip(rows.items(), cave.hub.host_frames(stream, min(rows), max(rows))):
+                p.observe(r, parts[b"WORLD"])
+                f = Frame(t, r["xyz"], tuple(r["held"]), r["yaw"])
+                cmd = p.step(r["level"], f, not r["scene"] and not r["gate"] and min(r["hp"]) > 0, r["pose"])
+                if t == 8991:
+                    self.assertEqual(cmd, (cave.UP, 0, 0, 0))
+                    break
+                self.assertEqual(cmd, tuple(r["sent"]), t)
+        self.assertEqual((p.guard_live, p.guard_down, p.retired81, p.ready79), (8916, 8917, 8991, 8991))
+        self.assertEqual((p.walk81["rest"], p.walk81["request"], p.target[0]), (8955, 8991, "guard81"))
+        self.assertFalse(p.jumps)
+
+
 class Telescope(unittest.TestCase):
     panel = b"79,telescop,STN_pontlevis,46,0,0,143.857,-51.7029,22.3534"
     guard = b"81,pirate_sbire,OLD_SBIRE_shoot,46,1,3,140.009,-53.6196,3.10083"
@@ -794,6 +846,85 @@ class Telescope(unittest.TestCase):
             self.tick(209, panel=self.panel.replace(b"143.857", b"145.857"))
         with self.assertRaisesRegex(RuntimeError, "#81 identity"):
             self.tick(209, actor=self.guard.replace(b"shoot", b"other"))
+
+    def recoil(self):
+        self.tick(2, actor=self.guard)
+        self.tick(151, actor=self.down, clip=128)
+        for i in range(1, 39):
+            self.assertEqual(self.tick(151+i, (140.6+.015*i, -50.7+.16*i, 3), clip=128, actor=self.down), 0)
+        for t in range(190, 197):
+            self.assertEqual(self.tick(t, clip=135), 0)
+        self.assertFalse(self.p.walk81)
+
+    def test_idle_135_alone_cannot_start_walk(self):
+        self.tick(2, actor=self.guard)
+        self.p.previous = (141.07, -44.36, 3)
+        self.tick(151, clip=135, actor=self.down)
+        for t in range(152, 165):
+            self.assertEqual(self.tick(t, clip=135), 0)
+        self.assertFalse(self.p.walk81 or self.p.jumps or self.p.reached)
+
+    def test_stale_retirement_or_missing_panel_cannot_start_walk(self):
+        self.recoil()
+        self.assertEqual(self.tick(197, clip=135, actor=None), 0)
+        self.assertEqual(self.tick(198, clip=135, panel=None), 0)
+        self.assertEqual(self.tick(199, clip=135), cave.UP)
+        self.assertEqual(self.tick(200, clip=135, panel=None), 0)
+        self.assertEqual(self.p.stop, "lost_guard81_recovery")
+        self.assertFalse(self.p.jumps or self.p.reached)
+
+    def test_no_echo_cannot_earn_line(self):
+        self.recoil()
+        for t in range(197, 209):
+            self.assertEqual(self.tick(t, clip=135), cave.UP)
+        self.assertEqual(self.tick(209, clip=135), 0)
+        self.assertEqual(self.p.stop, "unapplied_guard81_recovery")
+        self.assertFalse(self.p.reached or self.p.jumps)
+
+    def test_stuck_recovery_cannot_earn_line(self):
+        self.recoil()
+        self.assertEqual(self.tick(197, clip=135), cave.UP)
+        for t in range(198, 223):
+            self.assertEqual(self.tick(t, mask=cave.UP, clip=135), cave.UP)
+        self.assertEqual(self.tick(223, mask=cave.UP, clip=135), 0)
+        self.assertEqual(self.p.stop, "blocked_guard81_recovery")
+        self.assertFalse(self.p.reached or self.p.jumps)
+
+    def test_recovery_walk_echo_brake_and_native_proof(self):
+        self.recoil()
+        frames = {t: Frame(t, (self.p.previous,)*4, IDLE, (64342,)*4) for t in range(190, 199)}
+        self.assertEqual(self.tick(197, clip=135), cave.UP)
+        self.assertEqual(self.tick(198, clip=135), cave.UP)
+        start = self.p.previous
+        for t in range(199, 215):
+            # Bounded walk fixture, then drain the last two UP samples.
+            i = t-199
+            clip = 135 if i < 3 else 12 if i < 6 else 159 if i < 10 else 2 if i < 14 else 0
+            pos = (start[0], start[1]-.08*max(0, min(i, 13)-2), 3)
+            mask = cave.UP if i < 12 else 0
+            frames[t] = Frame(t, (pos,)*4, (mask, 0, 0, 0), (64342,)*4)
+            cmd = self.tick(t, pos, mask, clip)
+            if "guard81" in self.p.reached:
+                break
+            self.assertEqual(cmd, cave.UP if i < 10 else 0)
+        self.assertEqual((self.p.target[0], cmd), ("line79", cave.UP | cave.RIGHT))
+        self.assertFalse(self.p.jumps)
+        p = self.p
+        self.assertEqual((p.walk81["echo"], p.walk81["brake"], p.walk81["release"]), (199, 209, 211))
+        clock = {t:t-100 for t in frames}
+        native = [(t-100, (1, 0, 0, 0, a, b)) for t,a,b in ((190,19,2), (201,2,37), (213,37,2))]
+
+        def verify(edges=native, dry=set(frames), axes=set(range(202, 211))):
+            return cave.recovery_proof(p, frames, axes, dry, edges, clock)
+
+        self.assertEqual(verify()["request"], 197)
+        for bad in (dict(edges=native[1:]), dict(edges=native[:1]+native[2:]), dict(edges=native[:-1]),
+                    dict(dry=set(frames)-{197}), dict(dry=set(frames)-{209}), dict(axes={209}),
+                    dict(axes=set(range(202, 209)))):
+            with self.assertRaises(RuntimeError):
+                verify(**bad)
+        self.assertNotIn("line79", p.reached)
+        self.assertEqual(p.ready79, 190)
 
     def line(self):
         self.tick(2, actor=self.guard)
@@ -890,6 +1021,8 @@ class Telescope(unittest.TestCase):
         self.assertNotIn("threshold", self.p.reached)
 
     def test_spring_requires_low_reversal_and_fires_west(self):
+        self.p = cave.Pilot(76, revision=11)
+        self.p.started = self.p.depart = 1
         self.at("spring", (136.4, -56.45, 17.73))
         self.assertEqual(self.tick(10), cave.UP)
         self.p.previous = (132, -61.2, 8.5)
@@ -940,10 +1073,118 @@ class SillMiss(unittest.TestCase):
         self.assertLess(rows[9589]["xyz"][0][2], 3.1)
 
 
+@unittest.skipUnless((HANG/"frames.jsonl").exists() and (SAVE76/"checkpoint.txt").exists(), "R22 R9 unavailable")
+class BlockedSill(unittest.TestCase):
+    def test_revision_nine_and_first_changed_command(self):
+        start = json.loads((HANG/"start.json").read_bytes())
+        before = cave.hub.saved(SAVE76)
+        proof = cave.analyze(HANG, start, before)
+        self.assertEqual((proof["pilot_revision"], proof["stop"], proof["last_tick"]), (9, "blocked_sill", 9804))
+        self.assertEqual(proof["jumps"]["sill"], dict(request=9443, applied=9444, released=9462, grip=9465))
+        self.assertFalse(proof["complete"] or proof["contact"] or proof["death"])
+        self.assertNotIn("sill", proof["reached"])
+        with self.assertRaisesRegex(RuntimeError, "Changed pilot command at 9585"):
+            cave.analyze(HANG, dict(start, revision=10), before)
+
+    def test_archived_block_is_in_range_but_not_a_release(self):
+        path, = HANG.glob("*.trace")
+        visit, = parse_trace(path.read_bytes())
+        with (HANG/"frames.jsonl").open() as stream:
+            rows = {r["tick"]:r for r in map(json.loads, stream) if r["tick"] >= 9442}
+        self.assertEqual([(t+4910, k[4:]) for _, t, k in visit["rows"]
+                          if k[1:4] == (1, 0, 0) and 4545 <= t <= max(rows)-4910],
+                         [(9455, (0, 4, 32)), (9455, (1, 5, 6)), (9587, (0, 32, 31))])
+        p = cave.Pilot(76)
+        p.leg = next(i for i, v in enumerate(p.course) if v[0] == "sill")
+        p.started = p.depart = p.reached["extend"] = 9443
+        p.previous = rows[9442]["xyz"][0]
+        for t in range(9443, 9586):
+            r = rows[t]
+            cmd = p.step(cave.LEVEL, Frame(t, r["xyz"], tuple(r["held"]), r["yaw"]), True, r["pose"])
+            self.assertEqual(cmd, tuple(r["sent"]) if t < 9585 else IDLE)
+        self.assertEqual(r["sent"][0], DOWN | cave.RIGHT)
+        self.assertTrue(cave.over_sill(r["xyz"][0]))
+        self.assertTrue(all(rows[t]["held"][0] == 10 and rows[t]["xyz"][0] == r["xyz"][0]
+                            for t in range(9587, 9805)))
+        # A control probe at the archived pose. Only an echoed neutral
+        # pad with the stationary clip can authorize the separate JUMP.
+        idle = rows[9587]
+        f = Frame(9587, idle["xyz"], tuple(idle["held"]), idle["yaw"])
+        self.assertEqual(p.step(cave.LEVEL, f, True, idle["pose"]), IDLE)
+        self.assertNotIn("drop", p.jumps["sill"])
+        self.assertEqual(p.step(cave.LEVEL, f._replace(tick=9588, held=IDLE), True, idle["pose"]),
+                         (cave.JUMP, 0, 0, 0))
+        self.assertNotIn("sill", p.reached)
+
+
+@unittest.skipUnless((TOUCH/"frames.jsonl").exists() and (SAVE76/"checkpoint.txt").exists(), "R22 R10 unavailable")
+class SillLanding(unittest.TestCase):
+    def test_revision_ten_replay_and_first_changed_command(self):
+        start = json.loads((TOUCH/"start.json").read_bytes())
+        before = cave.hub.saved(SAVE76)
+        proof = cave.analyze(TOUCH, start, before)
+        self.assertEqual((proof["pilot_revision"], proof["stop"], proof["last_tick"]), (10, "missed_sill", 9682))
+        self.assertEqual(proof["jumps"]["sill"], dict(request=9418, applied=9419, released=9438, grip=9440,
+                                                     drop=9577, detach=9581, off=9583))
+        self.assertNotIn("sill", proof["reached"])
+        self.assertFalse(proof["complete"] or proof["contact"] or proof["death"])
+        with self.assertRaisesRegex(RuntimeError, "Changed pilot command at 9604"):
+            cave.analyze(TOUCH, dict(start, revision=11), before)
+
+    def test_dry_landing_precedes_the_first_correction_echo(self):
+        with (TOUCH/"frames.jsonl").open() as stream:
+            rows = {r["tick"]:r for r in map(json.loads, stream) if r["tick"] >= 9417}
+        frames = {t:Frame(t, r["xyz"], tuple(r["held"]), r["yaw"]) for t, r in rows.items()}
+        clock = {t:t-4910 for t in rows}
+        path, = TOUCH.glob("*.trace")
+        visit, = parse_trace(path.read_bytes())
+        dry = cave.wall.native_support(path, 1, clock[max(rows)])
+        support = {t for t in frames if clock[t] in dry}
+        self.assertEqual({t for t in support if t >= 9581}, set(range(9604, 9683)))
+        self.assertEqual(rows[9603]["pose"][0] >> 16, 8)
+        self.assertEqual(frames[9603].xyz[0], frames[9604].xyz[0])
+        self.assertAlmostEqual(frames[9580].xyz[0][0]-frames[9604].xyz[0][0], .54538, places=4)
+        self.assertEqual(frames[9580].xyz[0][1], frames[9604].xyz[0][1])
+        self.assertGreater(min(math.dist(frames[t].xyz[0][:2], cave.FORT[7][1:3])
+                               for t in range(9604, 9683)), .38)
+        self.assertEqual((rows[9604]["sent"][0], frames[9610].held, frames[9611].held[0]),
+                         (cave.LEFT, IDLE, cave.LEFT))
+        # Probe decisions on observed poses only up to the fourth dry
+        # sample. This does not turn the R10 recording into an R11 replay.
+        p = cave.Pilot(76)
+        p.leg = next(i for i, v in enumerate(p.course) if v[0] == "sill")
+        p.started = p.depart = p.reached["extend"] = 9418
+        p.previous = frames[9417].xyz[0]
+        for t in range(9418, 9608):
+            cmd = p.step(cave.LEVEL, frames[t], True, rows[t]["pose"])
+            if t < 9604:
+                self.assertEqual(cmd, tuple(rows[t]["sent"]), t)
+            elif t < 9607:
+                self.assertEqual(cmd, IDLE)
+                self.assertNotIn("sill", p.reached)
+        self.assertEqual((p.reached["sill"], cmd), (9607, (cave.UP | cave.LEFT, 0, 0, 0)))
+        self.assertNotIn("threshold", p.reached)
+
+        def verify(native=visit, grounded=support, end=9607):
+            cave.touchdown_proof(frames, rows, grounded, native, clock, 9583, end)
+
+        verify()
+        missing = [row for row in visit["rows"] if not (row[1] == 4694 and row[2][1:] == (1, 0, 0, 0, 41, 2))]
+        for change in (dict(native=dict(rows=missing)), dict(grounded=support-{9606}), dict(end=9606)):
+            with self.assertRaises(RuntimeError):
+                verify(**change)
+        frames[9592] = frames[9592]._replace(held=(cave.LEFT, 0, 0, 0))
+        with self.assertRaisesRegex(RuntimeError, "neutral ceiling"):
+            verify()
+
+
 class Ceiling(unittest.TestCase):
     """Control fixtures only. No synthetic journal is an earned traversal."""
     def setUp(self):
-        p = self.p = cave.Pilot(76)
+        self.begin(cave.REVISION)
+
+    def begin(self, revision):
+        p = self.p = cave.Pilot(76, revision=revision)
         p.leg = next(i for i, v in enumerate(p.course) if v[0] == "sill")
         p.started = p.depart = p.reached["extend"] = 100
         p.previous = (142.06, -52.72, 20.03)
@@ -973,6 +1214,7 @@ class Ceiling(unittest.TestCase):
         return pos
 
     def test_controlled_drop_landing_and_threshold(self):
+        self.begin(10)  # R10's original vertical-drop fixture and proof.
         pos = self.traverse()
         self.assertEqual(self.tick(243, pos, 14), cave.JUMP)
         for t in range(244, 268):
@@ -995,13 +1237,58 @@ class Ceiling(unittest.TestCase):
             return cave.ceiling_proof(self.p, self.frames, self.rows, axes, support, dict(rows=native), clock)
 
         self.assertEqual(proof()["drop"], 244)
-        for change in (dict(native=edges[:-1]), dict(axes=set()), dict(support=dry-{269}),
+        for change in (dict(native=edges[:-1]), dict(native=edges[:2]+edges[3:]),
+                       dict(axes=set()), dict(support=dry-{269}),
                        dict(support=dry-{self.p.reached["threshold"]})):
             with self.assertRaisesRegex(RuntimeError, "ceiling"):
                 proof(**change)
+        for t, point in ((242, (137, -53.7, 20.7)), (270, (136.35, -53.7, 3.02))):
+            original = self.frames[t]
+            self.frames[t] = original._replace(xyz=(point,)*4)
+            with self.assertRaisesRegex(RuntimeError, "ceiling"):
+                proof()
+            self.frames[t] = original
         self.frames[200] = self.frames[200]._replace(held=(cave.JUMP, 0, 0, 0))
         with self.assertRaisesRegex(RuntimeError, "fresh ceiling"):
             proof()
+
+    def test_drifting_drop_then_supported_south_turn(self):
+        x, y, z = self.traverse()
+        for t in range(243, 267):
+            dt = t-242
+            point = (x-.54*min(dt/23, 1), y, max(17.732, z-.0056*dt**2))
+            self.assertEqual(self.tick(t, point, 17 if dt < 10 else 8, cave.JUMP if t <= 244 else 0), 0)
+        for t in range(267, 271):
+            cmd = self.tick(t, point, 3)
+            self.assertEqual(cmd, cave.UP | cave.LEFT if t == 270 else 0)
+        self.assertEqual(self.p.reached["sill"], 270)
+        for t in range(271, 296):
+            delta = t-270
+            pos = (min(136.35, point[0]+delta*.04), y-.14*delta, 17.732)
+            mask = cmd
+            cmd = self.tick(t, pos, 159 if delta < 4 else 2, mask)
+            self.assertTrue(cmd & cave.UP)
+            if "threshold" in self.p.reached:
+                break
+        self.assertEqual(self.p.target[0], "spring")
+        clock = {k:k-100 for k in range(100, t+1)}
+        dry = set(range(267, t+1))
+        edges = [(0, local, (cave.MAP, 1, 0, 0, kind, a, b)) for local, kind, a, b in
+                 [(13, 0, 4, 32), (13, 1, 5, 6), (141, 0, 32, 31), (143, 0, 31, 3), (143, 1, 6, 3),
+                  (167, 0, 3, 41), (167, 1, 3, 1), (167, 0, 41, 2), (167, 1, 1, 4)]]
+
+        def proof(axes=set(self.frames), support=dry):
+            return cave.ceiling_proof(self.p, self.frames, self.rows, axes, support, dict(rows=edges), clock)
+
+        self.assertEqual(proof()["drop"], 243)
+        for change in (dict(axes=set(range(120, 275))), dict(support=dry-{t}), dict(support=dry-{268})):
+            with self.assertRaises(RuntimeError):
+                proof(**change)
+        for bad in ((point[0], y, 3.02), (135.4, y, 17.732)):
+            for k in range(266, 271):
+                self.frames[k] = self.frames[k]._replace(xyz=(bad,)*4)
+            with self.assertRaisesRegex(RuntimeError, "neutral ceiling"):
+                proof()
 
     def test_no_drop_echo(self):
         pos = self.traverse()
@@ -1009,6 +1296,16 @@ class Ceiling(unittest.TestCase):
             self.tick(t, pos, 11)
         self.assertEqual(self.p.stop, "unapplied_drop")
         self.assertNotIn("sill", self.p.reached)
+
+    def test_early_block_drains_then_restarts_without_dropping(self):
+        pos = self.p.previous = (138, -53.71, 20.52)
+        self.tick(123, pos, 10, cave.RIGHT)
+        self.assertEqual(self.tick(124, pos, 14, cave.RIGHT), 0)
+        self.assertEqual(self.tick(125, pos, 14, cave.RIGHT), 0)
+        self.assertEqual(self.tick(126, pos, 14), DOWN | cave.RIGHT)
+        self.assertEqual(self.tick(127, pos, 14, DOWN | cave.RIGHT), DOWN | cave.RIGHT)
+        self.assertEqual(self.tick(128, (137.96, -53.68, 20.53), 10, DOWN | cave.RIGHT), cave.RIGHT)
+        self.assertNotIn("drop", self.p.jumps["sill"])
 
     def test_no_blind_release_or_fall_credit(self):
         pos = self.p.previous
@@ -1045,6 +1342,516 @@ class Ceiling(unittest.TestCase):
         self.assertEqual(self.tick(281, (136.13, -53.8, 17.73), 2, cave.UP), cave.UP | cave.LEFT)
         self.assertEqual(self.tick(282, (136.13, -53.95, 17.73), 2, cave.UP), cave.UP)
         self.assertNotIn("threshold", self.p.reached)
+
+
+@unittest.skipUnless((SPRING/"frames.jsonl").exists() and (SAVE76/"checkpoint.txt").exists(), "R22 R11 unavailable")
+class BlockedSpring(unittest.TestCase):
+    def test_revision_eleven_replay_and_first_changed_command(self):
+        start = json.loads((SPRING/"start.json").read_bytes())
+        before = cave.hub.saved(SAVE76)
+        proof = cave.analyze(SPRING, start, before)
+        self.assertEqual((proof["pilot_revision"], proof["stop"], proof["last_tick"]), (11, "blocked_spring", 10528))
+        self.assertEqual((proof["reached"]["sill"], proof["reached"]["threshold"]), (9598, 9627))
+        self.assertEqual(len(proof["bounces"]), 11)
+        self.assertFalse(proof["complete"] or proof["contact"] or proof["death"])
+        self.assertNotIn("spring", proof["reached"])
+        with self.assertRaisesRegex(RuntimeError, "Changed pilot command at 9795"):
+            cave.analyze(SPRING, dict(start, revision=12), before)
+
+    def test_native_launch_versus_damage_and_jump_echo(self):
+        with (SPRING/"frames.jsonl").open() as stream:
+            rows = {r["tick"]:r for r in map(json.loads, stream) if r["tick"] >= 9626}
+        path, = SPRING.glob("*.trace")
+        visit, = parse_trace(path.read_bytes())
+        writes, changes, launches = cave.gate_events(path, True)
+        self.assertIn(9693-4910, writes[116])
+        self.assertIn(9701-4910, changes)
+        native = [t+4910 for t in launches if t >= 4717]
+        self.assertEqual(native, [9827, 9892, 10056, 10101, 10277, 10314, 10490])
+        p = cave.Pilot(76)
+        p.leg = next(i for i, v in enumerate(p.course) if v[0] == "spring")
+        p.started = p.depart = p.reached["threshold"] = 9627
+        p.previous = rows[9626]["xyz"][0]
+        # Isolated feedback on the archived poses, not an earned R12 run.
+        for t in range(9627, 10529):
+            r = rows[t]
+            cmd = p.step(cave.LEVEL, Frame(t, r["xyz"], tuple(r["held"]), r["yaw"]), True, r["pose"])
+            if t < 9795:
+                self.assertEqual(cmd, tuple(r["sent"]), t)
+            if t == 9795:
+                self.assertEqual((r["sent"][0], cmd[0]), (24, cave.RIGHT))
+            self.assertFalse(cmd[0] & cave.JUMP)
+        self.assertEqual(p.bounces, native)
+        self.assertNotIn("spring", p.reached)
+        for t in (9795, 10019, 10239, 10459):
+            self.assertEqual(rows[t]["pose"][0] >> 16, 127)
+            self.assertNotIn(t, native)
+        for t in native:
+            edges = [key[4:] for _, local, key in visit["rows"] if local == t-4910 and key[1:4] == (1, 0, 0)]
+            self.assertEqual(edges[-4:], [(0, 10, 25), (1, 14, 16), (0, 25, 4), (1, 16, 5)])
+            echo = next(k for k in range(t, t+6) if rows[k]["held"][0] & cave.JUMP)
+            self.assertTrue(any(local == echo-4910 and key[1:] == (1, 0, 0, 0, 27, 5)
+                                for _, local, key in visit["rows"]))
+            self.assertEqual(rows[echo]["pose"][0] >> 16, 21)
+            self.assertAlmostEqual(rows[echo]["xyz"][0][2]-rows[echo-1]["xyz"][0][2], 4/60, places=5)
+
+
+class Trampoline(unittest.TestCase):
+    """Isolated control and rule checks, not a physics simulation."""
+    def setUp(self):
+        p = self.p = cave.Pilot(76)
+        p.leg = next(i for i, v in enumerate(p.course) if v[0] == "spring")
+        p.started = p.depart = p.reached["threshold"] = 100
+        p.previous = (131.1, -61.2, 8.5)
+        self.frames, self.rows = {}, {}
+
+    def tick(self, t, x, z, clip, mask=0, y=-61.2):
+        f = self.frames[t] = Frame(t, ((x, y, z),)*4, (mask, 0, 0, 0), (49153,)*4)
+        self.rows[t] = dict(pose=(clip << 16,)*4)
+        cmd = self.p.step(cave.LEVEL, f, True, self.rows[t]["pose"])
+        self.assertEqual(cmd[1:], (0, 0, 0))
+        return cmd[0]
+
+    def test_short_arcs_and_low_recovery_do_not_start_hover(self):
+        self.p.previous = (131.1, -61.2, .056)
+        self.tick(101, 131.1, .156, 127)
+        self.assertFalse(self.p.bounces)
+        self.tick(102, 131.1, .056, 127)
+        self.assertEqual(self.tick(103, 131.1, .423, 4), 0)
+        for n in range(2, 67):
+            self.assertEqual(self.tick(102+n, 131.1, .056+n*(22/60-(n-1)/360), 4), 0)
+        self.assertEqual(self.p.bounces, [103])
+        self.assertIsNone(self.p.glide58)
+
+    def test_native_launch_needs_both_conditions_on_same_tick(self):
+        events = ("eCond_CmtIdentifierContainsMask 1", "eCond_CollideWithGround 1",
+                  "eProc_ChangeComport -1", "eProc_ChangeComportReflex -1")
+        for bad in (events[1:], (events[0], "eCond_CollideWithGround 0", *events[2:]),
+                    (*events[:2], *events[2:][::-1])):
+            lines = "".join(f"Bast_20 {t} 58 1 {s}\n" for t, ops in ((12, events), (13, bad)) for s in ops)
+            with patch.object(Path, "open", return_value=io.StringIO(lines)):
+                self.assertEqual(cave.gate_events(Path("probe.trace"), True)[2], [12])
+            with patch.object(Path, "open", return_value=io.StringIO(lines)):
+                old = cave.gate_events(Path("probe.trace"), False)[2]
+                self.assertEqual(old, [12, 13] if bad[-1] == events[-1] else [12])
+
+    def test_high_crossing_and_native_proof(self):
+        self.assertEqual(self.tick(100, 131.1, 8.2, 8, cave.RIGHT), cave.RIGHT | cave.FIRE)
+        for t in range(101, 122):
+            self.tick(t, 131.1, .056+.39*(121-t), 8, cave.RIGHT | cave.FIRE if t == 101 else 0)
+        cmd = 0
+        for n in range(1, 54):
+            z = .056+n*(28/60-(n-1)/360)
+            x = 131.1-.09*max(0, n-33)
+            cmd = self.tick(121+n, x, z, 4, cmd)
+            if z < 17.03:
+                self.assertFalse(cmd & cave.JUMP)
+            if z >= 15:
+                self.assertTrue(cmd & cave.RIGHT)
+        self.assertEqual(cmd, cave.RIGHT | cave.JUMP)
+        self.assertEqual(self.p.bounces, [122])
+        # Feed a hover arc: first echo at +4/60, then a short rise,
+        # drift through the opening and settle on the sloped floor.
+        vz = 4/60
+        for t in range(175, 245):
+            x = max(125.5, x-.10)
+            floor = 16.8672+.186*(x-127.9737)
+            z = max(floor, z+vz)
+            vz -= (25 if vz > 0 else 4)/3600
+            cmd = self.tick(t, x, z, 21 if z > floor else 3, cmd)
+            self.assertFalse(cmd & cave.JUMP)
+            if "spring" in self.p.reached:
+                break
+        self.assertEqual(self.p.target[0], "hall")
+        self.assertEqual(self.p.glide58, dict(request=174, echo=175))
+        end = self.p.reached["spring"]
+        clock = {t:t-99 for t in self.frames}
+        dry = {end-1, end}
+        edges = [(0, 23, (cave.MAP, 1, 0, 0, *e)) for e in
+                 [(0, 10, 25), (1, 14, 16), (0, 25, 4), (1, 16, 5)]]
+        signals = {58:[23], 116:5, 32:13}
+
+        def verify(ops=signals, support=dry, headings=set(self.frames), native=edges):
+            return cave.spring_proof(self.p, self.frames, self.rows, headings, support, dict(rows=native), clock, ops)
+
+        proof = verify()
+        self.assertEqual(proof["launch"], 122)
+        for change in (dict(ops={**signals, 58:[22]}), dict(ops={**signals, 58:[23, 24]}),
+                       dict(native=edges[:-1]), dict(support={end}), dict(headings=set(self.frames)-{101}),
+                       dict(headings={101}), dict(ops={**signals, 32:clock[end]})):
+            with self.assertRaises(RuntimeError):
+                verify(**change)
+        cross = proof["crossing"]
+        for change in (dict(headings=set(self.frames)-{cross}),
+                       dict(native=edges+[(0, 38, (cave.MAP, 1, 0, 0, 0, 27, 38))])):
+            with self.assertRaisesRegex(RuntimeError, "spring crossing"):
+                verify(**change)
+        for k, bad in ((cross, dict(xyz=((127.9, -61.2, 15),)*4)), (130, dict(held=(cave.JUMP, 0, 0, 0))),
+                       (end, dict(xyz=((125, -61.2, .056),)*4))):
+            orig = self.frames[k]
+            self.frames[k] = orig._replace(**bad)
+            with self.assertRaises(RuntimeError):
+                verify()
+            self.frames[k] = orig
+
+
+@unittest.skipUnless((WELL/"frames.jsonl").exists() and (SAVE76/"checkpoint.txt").exists(), "R24 R12 unavailable")
+class MissedWell(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.start = json.loads((WELL/"start.json").read_bytes())
+        with (WELL/"frames.jsonl").open() as stream:
+            cls.rows = {r["tick"]:r for r in map(json.loads, stream)}
+
+    def test_strict_writer_and_stopped_replay(self):
+        with self.assertRaisesRegex(RuntimeError, "Unrequested player input"):
+            cave.exit30.writes(WELL, self.rows)
+        before = cave.hub.saved(SAVE76)
+        proof = cave.analyze(WELL, self.start, before)
+        self.assertEqual(proof["shutdown"], dict(last=11215, stamp=11217, owner=1, mask=DOWN,
+                                                applied=2392, unapplied=2393, neutral=2394))
+        self.assertEqual((proof["pilot_revision"], proof["stop"], proof["last_tick"], proof["shared_ticks"]),
+                         (12, "missed_well_run", 11215, 6305))
+        self.assertEqual((proof["reached"]["spring"], proof["reached"]["aim43"]), (10232, 11194))
+        self.assertFalse(proof["complete"] or proof["marker_complete"] or proof["contact"] or proof["death"])
+        self.assertNotIn("well", proof["jumps"])
+        with self.assertRaisesRegex(RuntimeError, "Changed pilot command at 11209"):
+            cave.analyze(WELL, dict(self.start, revision=13), before)
+        self.assertIs(cave.exit30.writes, cave.lake.exit30.writes)
+        with self.assertRaisesRegex(RuntimeError, "Unrequested player input"):
+            cave.exit30.writes(WELL, self.rows)
+
+    def test_actual_spring_and_supported_post_fire_stride(self):
+        rows = self.rows
+        p = cave.Pilot(76, revision=12)
+        with patch.multiple(cave.exit30, SOURCE=cave.LEVEL, TARGET=cave.TARGET, writes=cave.stopped_writes), \
+                patch.multiple(cave.lake, SOURCE=cave.LEVEL, TARGET=cave.TARGET, visible=cave.visible):
+            paths, visit, boundary, clock = cave.exit30.visits(WELL, min(rows), max(rows))
+            frames, _, axes, _ = cave.lake.replay(WELL, rows, self.start, p, paths, clock, boundary, None, {})
+        dry = cave.wall.native_support(paths[0], 1, clock[max(rows)])
+        ground = {t for t in frames if clock[t] in dry}
+        writes, changes, kicks = cave.gate_events(paths[0], True)
+        signals = {58:kicks, 116:min(writes[116]), 32:min(t for t in changes if t >= min(writes[116]))}
+        proof = cave.spring_proof(p, frames, rows, axes, ground, visit, clock, signals)
+        self.assertEqual((proof["launch"], proof["crossing"]), (10095, 10169))
+        self.assertGreater(proof["west"], 5)
+        self.assertIn(clock[11123], writes[43])
+        self.assertIn((clock[11136], (21, 14, 20, 0, 4, 3)), [(t, key[1:]) for _, t, key in visit["rows"]])
+        self.assertTrue(set(range(11209, 11216)) <= ground & axes)
+        armed = cave.Pilot(76, revision=13)
+        armed.leg = len(armed.course)-3
+        armed.started = armed.depart = armed.reached["aim43"] = 11194
+        armed.previous = frames[11193].xyz[0]
+        for t in range(11194, 11210):
+            cmd = armed.step(cave.LEVEL, frames[t], True, rows[t]["pose"])
+            self.assertEqual(cmd, tuple(rows[t]["sent"]) if t < 11209 else (DOWN | cave.JUMP, 0, 0, 0))
+        self.assertEqual(armed.jumps["well"], {"request":11209})
+        self.assertNotIn("well", armed.reached)
+
+    def test_only_the_unapplied_repeat_can_be_separated(self):
+        raw = (WELL/"inputs.jsonl").read_text()
+        for old, new in (("2393 2 11217", "2393 18 11217"), ("2393 2 11217", "2392 2 11217"),
+                         ("2393 0 11217", "2393 2 11217"), ("2394 0 11217", "2394 2 11217"),
+                         ("2393 2 11217 16385", "2393 2 11217 0"), ("11217", "11218"),
+                         ("2391 2 11211", "2391 18 11211"), ("2392 2 11214", "2392 0 11214")):
+            self.assertIn(old, raw)
+            with self.subTest(old=old, new=new), patch.object(Path, "open", return_value=io.StringIO(
+                    raw.replace(old, new))), self.assertRaises(RuntimeError):
+                cave.stopped_writes(WELL, self.rows)
+        with patch.object(Path, "open", return_value=io.StringIO("\n".join(raw.splitlines()[:-4]))), \
+                self.assertRaises(RuntimeError):
+            cave.stopped_writes(WELL, self.rows)
+
+
+class Shutdown(unittest.TestCase):
+    def test_no_late_application_or_missing_release(self):
+        held = (DOWN, 0, 0, 0)
+        prior = {b"KEYS":held, b"OWNERS":(1, 2, 3, 4), b"SAMPLES":(1, 7, 2, 7, 3, 7, 4, 7),
+                 b"LIFE":(0,)*5, b"EGATE":(0,), b"SCENE":(0,)}
+        closed = {b"KEYS":IDLE, b"OWNERS":IDLE, b"SAMPLES":IDLE*2}
+        self.assertEqual(cave.shutdown_samples([prior, prior, closed], 1, 7, held), 1)
+        for tail in ([prior, prior], [prior, closed], [prior, prior, prior, closed],
+                     [prior, prior, closed, prior, closed],
+                     [prior, {**prior, b"OWNERS":(2, 1, 3, 4)}, closed],
+                     [prior, {**prior, b"EGATE":(1,)}, closed],
+                     [prior, {**prior, b"SAMPLES":(1, 8, 2, 7, 3, 7, 4, 7)}, closed],
+                     [prior, prior, {**closed, b"SAMPLES":(1, 8)+(0,)*6}, closed]):
+            with self.assertRaises(RuntimeError):
+                cave.shutdown_samples(tail, 1, 7, held)
+
+
+@unittest.skipUnless(all((f/"frames.jsonl").exists() for f in (SNAP, SHORT, SAVE76)), "R24 R13 unavailable")
+class TwoStops(unittest.TestCase):
+    def test_revision_thirteen_and_first_divergence(self):
+        before = cave.hub.saved(SAVE76)
+        for f, stop, last, first in ((SNAP, "discontinuity", 10196, 10173),
+                                     (SHORT, "missed_well_run", 11227, 10153)):
+            with self.subTest(folder=f.name):
+                start = json.loads((f/"start.json").read_bytes())
+                proof = cave.analyze(f, start, before)
+                self.assertEqual((proof["pilot_revision"], proof["stop"], proof["last_tick"]), (13, stop, last))
+                self.assertFalse(proof["complete"] or proof["contact"] or proof["death"] or proof["exit_tick"])
+                self.assertNotIn("well", proof["jumps"])
+                with self.assertRaisesRegex(RuntimeError, f"Changed pilot command at {first}"):
+                    cave.analyze(f, dict(start, revision=14), before)
+
+    def test_grab_is_not_travel(self):
+        path, = SNAP.glob("*.trace")
+        visit, = parse_trace(path.read_bytes())
+        self.assertEqual([k[4:] for _, t, k in visit["rows"] if t == 5286 and k[1:4] == (1, 0, 0)],
+                         [(0, 27, 38), (1, 5, 14)])
+        with (SNAP/"frames.jsonl").open() as stream:
+            rows = {r["tick"]:r for r in map(json.loads, stream) if r["tick"] >= 10137}
+        p = cave.Pilot(76)
+        p.leg = next(i for i, v in enumerate(p.course) if v[0] == "spring")
+        p.started = p.depart = p.reached["threshold"] = 10137
+        p.previous = rows[10137]["xyz"][0]
+        # Feed archived poses only; the delayed command cannot change this recording.
+        commands = {}
+        for t in range(10138, 10197):
+            r = rows[t]
+            commands[t] = p.step(cave.LEVEL, Frame(t, r["xyz"], tuple(r["held"]), r["yaw"]), True, r["pose"])
+        self.assertEqual(p.bounces, [10138])
+        self.assertTrue(all(commands[t] == IDLE for t in range(10173, 10188)))
+        self.assertEqual(commands[10188], (cave.RIGHT, 0, 0, 0))
+        a, b = [rows[t]["xyz"][0] for t in (10195, 10196)]
+        self.assertEqual(a[2], b[2])
+        self.assertGreater(math.dist(a, b), 1)
+        self.assertEqual((commands[10196], p.stop), (IDLE, "discontinuity"))
+
+    def test_late_stride_and_unfinished_guard(self):
+        path, = SHORT.glob("*.trace")
+        visit, = parse_trace(path.read_bytes())
+        writes, changes, kicks = cave.gate_events(path, True)
+        self.assertNotIn(43, writes)
+        self.assertFalse(any(k[1:] == (21, 14, 20, 0, 4, 3) for _, t, k in visit["rows"]))
+        self.assertIn(6322, [t for _, t, k in visit["rows"] if k[1:] == (27, 18, 25, 0, 3, 8)])
+        with (SHORT/"frames.jsonl").open() as stream:
+            rows = {r["tick"]:r for r in map(json.loads, stream) if r["tick"] >= 10808}
+        self.assertEqual(max(rows)-4910, 6317)
+        p = cave.Pilot(76)
+        p.leg = next(i for i, v in enumerate(p.course) if v[0] == "gunner")
+        p.started = p.depart = p.reached["foot"] = 10722
+        p.reached["gallery"] = 10809
+        p.previous = rows[10808]["xyz"][0]
+        with next(SHORT.glob("session*.world.log")).open("rb") as stream:
+            for line in stream:
+                if not line.startswith(b"WORLD "):
+                    continue
+                cols = line.split()
+                t = int(cols[1])
+                if 10809 <= t <= 11008:
+                    r = rows[t]
+                    p.observe(r, cols[2:])
+                    cmd = p.step(cave.LEVEL, Frame(t, r["xyz"], tuple(r["held"]), r["yaw"]), True, r["pose"])
+                    if t < 11008:
+                        self.assertEqual(cmd, tuple(r["sent"]), t)
+                    else:
+                        self.assertEqual((p.live27, p.down27, p.target[0]), (11008, None, "gunner"))
+                        self.assertEqual((r["sent"][0], cmd[0]), (cave.RIGHT, cave.UP | cave.RIGHT | cave.FIRE))
+        self.assertEqual(p.firing["gunner"], 10883)
+        self.assertTrue(all(rows[t]["xyz"][0][1] > -61.45 for t in range(11212, 11228)))
+        self.assertEqual(rows[11227]["pose"][0] >> 16, 193)
+        self.assertFalse(any(cave.well_stride(rows[t-1]["xyz"][0], rows[t]["xyz"][0],
+                                              rows[t]["pose"][0] >> 16, rows[t]["held"][0])
+                             for t in range(11212, 11228)))
+
+
+class Gallery(unittest.TestCase):
+    live = b"27,pirate_sbire,OLD_SBIRE_shoot,46,1,3,76.1379,-66.2038,5.74301"
+    down = live.replace(b",46,1,", b",46,0,")
+    retired = down.replace(b",46,", b",43,")
+
+    def setUp(self):
+        p = self.p = cave.Pilot(76)
+        p.started = p.depart = p.reached["foot"] = 1
+        p.reached["gallery"] = 2
+        self.at("gunner", (81, -62, 5.61))
+
+    def at(self, name, pos):
+        self.p.leg = next(i for i, v in enumerate(self.p.course) if v[0] == name)
+        self.p.previous = pos
+
+    def tick(self, t, actor=None, pos=None, mask=0, clip=0, yaw=64215):
+        f = Frame(t, (pos or self.p.previous,)*4, (mask, 0, 0, 0), (yaw,)*4)
+        self.p.observe(dict(level=cave.LEVEL, tick=t), [b"0"]*4+([actor] if actor else []))
+        cmd = self.p.step(cave.LEVEL, f, True, (clip << 16,)*4)
+        self.assertEqual(cmd[1:], (0, 0, 0))
+        return cmd[0]
+
+    def test_only_live_zero_and_fresh_retirement_can_release(self):
+        with self.assertRaisesRegex(RuntimeError, "Changed #27"):
+            self.tick(3, self.live.replace(b"76.1379", b"77.1379"))
+        self.tick(4, self.down)
+        self.tick(130, self.retired)
+        self.assertIsNone(self.p.down27)
+        self.assertEqual(self.tick(154, self.live), cave.FIRE)
+        self.tick(180, self.down)
+        self.tick(245, self.retired, mask=cave.FIRE)
+        self.tick(246)
+        self.assertEqual(self.p.target[0], "gunner")
+        self.tick(247, self.retired)
+        self.assertEqual(self.p.reached["gunner"], 247)
+        self.assertEqual(self.p.target[0], "line43")
+
+    def test_south_turn_and_independent_runup(self):
+        self.at("line43", (71.65, -60.95, 5.61))
+        self.assertEqual(self.tick(3, mask=cave.RIGHT), 0)
+        self.assertEqual(self.tick(4), cave.UP)
+        for t in range(5, 20):
+            self.assertEqual(self.tick(t, pos=(71.65-.012*(t-4), -60.95-.14*(t-4), 5.61), mask=cave.UP, clip=2),
+                             cave.UP if t < 19 else 0)
+        self.assertEqual(self.tick(20, pos=(71.46, -63.46, 5.61)), 0)
+        self.assertEqual(self.tick(21), cave.FIRE)
+        self.assertEqual(self.tick(146, mask=cave.FIRE, clip=168), 0)
+        self.assertEqual(self.tick(147), cave.RIGHT | cave.UP)
+        self.assertEqual(self.p.target[0], "runup")
+        self.p.previous = (69.197, -61.074, 5.61)
+        self.assertEqual(self.tick(160, clip=168, mask=cave.FIRE), cave.UP)
+        self.assertNotIn("runup", self.p.reached)
+        self.p.previous = (69.65, -64.25, 5.61)
+        self.assertEqual(self.tick(190, mask=cave.UP), 0)
+        self.assertEqual(self.tick(191), DOWN)
+        self.assertFalse(self.p.jumps)
+        for t in range(192, 204):
+            self.assertEqual(self.tick(t, pos=(69.65, -64.25+.15*(t-191), 5.61), mask=DOWN, clip=2), DOWN)
+        self.assertEqual(self.tick(204, pos=(69.65, -62.3, 5.61), mask=DOWN, clip=2), DOWN | cave.JUMP)
+
+    def test_no_blind_shot_or_launch(self):
+        self.at("aim43", (71.135, -63.45, 5.61))
+        self.assertEqual(self.tick(10, yaw=62035), 0)
+        self.assertEqual(self.p.stop, "misaligned_aim43")
+        self.assertFalse(self.p.firing or self.p.jumps)
+
+    def test_native_gallery_and_supported_alignment_required(self):
+        p = self.p
+        p.live27, p.down27, p.retired27 = 3, 5, 80
+        p.reached.update(gunner=80, line43=160, aim43=325, runup=360)
+        p.firing["aim43"] = 200
+        p.jumps["well"] = dict(request=380)
+        frames = {t: Frame(t, (), (mask, 0, 0, 0), ()) for t in range(80, 361)
+                  for mask in [cave.UP if t == 170 else cave.FIRE if t == 202 else 0]}
+        clock = {t:t-2 for t in range(3, 381)}
+        edges = [(0, 3, (cave.MAP, 27, 18, 25, 0, 3, 8)), (0, 245, (cave.MAP, 21, 14, 20, 0, 4, 3))]
+
+        def verify(native=edges, dry=set(frames), axes={170}, hit=230):
+            return cave.gallery_proof(p, frames, axes, dry, dict(rows=native), clock, hit)
+
+        self.assertEqual(verify()["runup"], 360)
+        for args in (dict(native=edges[1:]), dict(native=edges[:1]), dict(dry=set(frames)-{360}),
+                     dict(dry=set(frames)-{202}), dict(axes=set()), dict(hit=199), dict(hit=250)):
+            with self.assertRaises(RuntimeError):
+                verify(**args)
+
+
+class Passage(unittest.TestCase):
+    """Local control and rule probes, not a campaign or a checkpoint."""
+    def setUp(self):
+        self.p = cave.Pilot(76)
+        self.p.started = self.p.depart = 1
+        self.frames, self.rows = {}, {}
+
+    def tick(self, t, pos, mask, clip):
+        f = self.frames[t] = Frame(t, (pos, *((0, 0, 0),)*3), (mask, 0, 0, 0), (16385,)*4)
+        self.rows[t] = dict(pose=(clip << 16,)*4)
+        return self.p.step(cave.LEVEL, f, True, self.rows[t]["pose"])[0]
+
+    def test_well_does_not_jump_on_recoil_turn_or_stale_echo(self):
+        self.p.leg = len(self.p.course)-3
+        for clip, mask, dx, dy in ((128, DOWN, 0, .13), (192, DOWN, 0, .13), (0, DOWN, 0, .13),
+                                   (193, DOWN | cave.RIGHT, 0, .13), (193, DOWN, .05, .13),
+                                   (193, DOWN, .01, .04), (193, DOWN, 0, -.13)):
+            self.p.previous = (70-dx, -61.7-dy, 5.61)
+            self.assertEqual(self.tick(10, (70, -61.7, 5.61), mask, clip), DOWN)
+        self.assertFalse(self.p.jumps)
+        self.assertEqual(self.tick(11, (70, -61.04, 5.61), DOWN, 193), DOWN)
+        self.assertEqual(self.tick(12, (70, -60.89, 5.61), DOWN, 193), 0)
+        self.assertEqual(self.p.stop, "missed_well_run")
+
+    def test_turn_launch_and_return_below_gallery(self):
+        self.p = cave.Pilot(76, revision=13)
+        self.p.started = self.p.depart = 1
+        self.p.leg = len(self.p.course)-4
+        pos = self.p.previous = (71.4, -62.5, 5.61)
+        self.assertEqual(self.tick(10, pos, cave.RIGHT, 2), cave.UP)
+        self.assertEqual(self.tick(11, pos, cave.UP, 2), cave.UP | cave.FIRE)
+        self.assertEqual(self.tick(135, pos, 0, 0), DOWN)
+        self.assertEqual(self.tick(136, (71.4, -62.39, 5.61), DOWN, 159), DOWN)
+        self.assertEqual(self.tick(137, (71.4, -62.25, 5.61), DOWN, 2), DOWN | cave.JUMP)
+        for t in range(138, 229):
+            elapsed = max(0, t-139)
+            y = min(-52, -62.25+.13*(t-137))
+            z = max(-3.82, 5.61+.28*elapsed-.0046*elapsed**2)
+            mask = (DOWN if y < -52.6 else 0) | (cave.JUMP if 139 <= t < 157 else 0)
+            clip = 2 if t < 139 else 215 if z == -3.82 else 6
+            x = max(69.65, 71.4-.03*elapsed)
+            cmd = self.tick(t, (x, y, z), mask, clip)
+            if t >= 156:
+                self.assertFalse(cmd & cave.JUMP)
+            if "well" in self.p.reached:
+                break
+        self.assertEqual((self.p.target[0], cmd), ("throat", cave.UP))
+        dry = {137, 138, t}
+        def verify(axes, support=dry):
+            return cave.well_proof(self.p, self.frames, self.rows, axes, support)
+        self.assertGreater(verify(set(self.frames)), 5)
+        with self.assertRaisesRegex(RuntimeError, "well rim"):
+            verify(set(range(137, 165)))
+        with self.assertRaisesRegex(RuntimeError, "well rim"):
+            verify(set(self.frames), dry-{t})
+        with self.assertRaisesRegex(RuntimeError, "supported jump"):
+            verify(set(self.frames), dry-{138})
+        with self.assertRaisesRegex(RuntimeError, "north well run"):
+            verify(set(self.frames)-{137})
+        self.rows[137]["pose"] = (193 << 16,)*4
+        self.assertGreater(verify(set(self.frames)), 5)
+        self.rows[137]["pose"] = (192 << 16,)*4
+        with self.assertRaisesRegex(RuntimeError, "north well run"):
+            verify(set(self.frames))
+
+    def test_p1_passage_owner_child_and_selector(self):
+        p = self.p
+        p.leg, p.previous = len(p.course)-2, (69.65, -58.7, -3.82)
+        for t in range(101, 151):
+            pos = (69.65, -58.85-.15*(min(t, 143)-101), -3.82)
+            cmd = self.tick(t, pos, cave.UP if t <= 143 else 0, 2)
+            self.assertEqual(cmd, cave.UP if t < 142 else 0)
+        self.assertEqual((p.reached["throat"], p.contact, p.arrival), (101, 142, None))
+        clock = {t:t-100 for t in self.frames}
+        edges = [(0, local, (cave.MAP, 107, 37, 55, 0, old, new))
+                 for local, old, new in ((1, 1, 3), (43, 3, 5), (45, 5, 4), (49, 4, 2))]
+        edges.insert(3, (0, 48, (cave.MAP, 65540, 0, 16, 0, 3, 9)))
+        visit = dict(rows=edges, boundary=dict(tick=150))
+        calls = [
+            "43 107 1 eFunc_DistanceToPerso -1", "43 107 1 eCond_Lesser 1", "43 107 1 PORTAL_RANGE_SEAT 1",
+            "45 107 1 eFunc_GenerateObject -1", "45 107 1 eCond_Alw_IsMine 1",
+            *(f"{t} 107 1 {node}" for t in range(46, 50)
+              for node in ("eCond_Alw_IsMine 1", "eProc_SetPersoAbsolutePosition -1")),
+            "49 107 1 eCond_Equal 1", "50 107 1 eProc_SetUsedExitIdentifier -1",
+            "50 107 21 eCond_Equal 1", "50 107 21 eProc_ChangeMap -1"]
+        raw = "".join(cave.MAP+" "+line+"\n" for line in calls)
+        dry = set(range(101, 143))
+
+        def verify(text=raw, active={142, 143}, support=dry):
+            with patch.object(Path, "open", return_value=io.StringIO(text)):
+                return cave.native_exit(visit, Path("a.trace"), clock, self.frames, p, active, dry, support)
+
+        self.assertEqual(verify(), dict(actor=107, seat=1, trigger=143, native_call=50, ride_ticks=4))
+        for old, new in (("SEAT 1", "SEAT 2"), ("Lesser 1", "Lesser 0"), ("IsMine 1", "IsMine 0"),
+                         ("107 21", "107 20"), ("ChangeMap ", "ChangeMapNoAutosave ")):
+            with self.subTest(old=old), self.assertRaises(RuntimeError):
+                verify(raw.replace(old, new))
+        for change in (dict(active=set()), dict(support=dry-{142}), dict(support=dry-set(range(116, 128)))):
+            with self.assertRaises(RuntimeError):
+                verify(**change)
+        original = self.frames[142]
+        self.frames[142] = original._replace(xyz=(original.xyz[0],)*4)
+        with self.assertRaisesRegex(RuntimeError, "range crossing"):
+            verify()
+        self.frames[142] = original
+        edges.pop(3)
+        with self.assertRaisesRegex(RuntimeError, "child"):
+            verify()
 
 
 class Dialogue(unittest.TestCase):
@@ -1182,6 +1989,10 @@ class Retail(unittest.TestCase):
         self.assertEqual(rule+40, 0x131c57)
         self.assertEqual(w(rule+24), 152)
         self.assertTrue(d.startswith(b"bast_22\0", ptr(rule+48)))
+        matches(d, ptr(ptr(table+24)), (0, 2), (1, 6), (3, 3), (0, 12), (11, 2))
+        self.assertGreater(math.hypot(-67.8551-cave.PORTAL[1], 5.6096-cave.PORTAL[2]), cave.RADIUS)
+        self.assertGreater(math.dist(cave.FORT[-2][1:], cave.PORTAL), cave.RADIUS)
+        self.assertLess(math.dist(cave.FORT[-1][1:], cave.PORTAL), cave.RADIUS)
 
     def test_supported_launches_landings_and_rearm_margin(self):
         d = self.data
@@ -1190,8 +2001,10 @@ class Retail(unittest.TestCase):
         def surfaces(x, y):
             for verts, element in ((0x80d28, 0x80ee0), (0x83e88, 0x8534c), (0x83e88, 0x848b0),
                                    (0x8a090, 0x8a5f8), (0x8ea64, 0x8f268), (0x48af0, 0x49140),
-                                   (0x4f1ec, 0x502ac), (0x541b4, 0x5421c), (0x7eb14, 0x7eb7c),
-                                   (0x563b0, 0x56c74), (0x7d0a0, 0x7d538)):
+                                   (0x4f1ec, 0x502ac), (0x541b4, 0x5421c), (0x4f1ec, 0x5112c),
+                                   (0x7eb14, 0x7eb7c),
+                                   (0x563b0, 0x56c74), (0x7d0a0, 0x7d538),
+                                   (0x5b6a0, 0x5c14c), (0x5b6a0, 0x5c33c)):
                 for k in range(w(element+4) & 65535):
                     if struct.unpack_from("<f", d, ptr(element+16)+12*k+8)[0] < .8:
                         continue
@@ -1205,10 +2018,27 @@ class Retail(unittest.TestCase):
                     if min(u, v, 1-u-v) >= 0:
                         yield a[2]+u*bz+v*cz
 
-        yard = cave.TELESCOPE[:2]+cave.FORT[7:10]+(("mat", 131, -61.2, .06),)
-        for name, x, y, z in cave.CAVE+cave.PADS+cave.TOWER[6:8]+(cave.TOWER[-1],)+yard:
+        yard = cave.TELESCOPE[:2]+cave.FORT[7:10]+cave.GALLERY+(("mat", 131, -61.2, .06),)
+        for x in (137.8, 141.074, 143.5):
+            for y in (-50, -46, -44.357, -43):
+                self.assertTrue(any(abs(z-3) < .1 for z in surfaces(x, y)))
+        for name, x, y, z in cave.CAVE+cave.PADS+cave.TOWER[6:8]+(cave.TOWER[-1],)+yard+cave.FORT[-4:]:
             with self.subTest(name=name):
                 self.assertTrue(any(abs(z-floor) < .15 for floor in surfaces(x, y)))
+        for dx in (-.25, .25):
+            for dy in (-.18, .18):
+                self.assertTrue(any(abs(z-17.732) < .01 for z in surfaces(136.35+dx, -53.7+dy)))
+        x, y = cave.SILL_FOOT
+        for dx in (-.3, .3):
+            for dy in (-.3, .3):
+                self.assertTrue(any(abs(z-17.732) < .01 for z in surfaces(x+dx, y+dy)))
+        for x in (135.55, 136.35, 136.8):
+            for y in (-53.71, -54.44, -55.1, -56.45):
+                self.assertTrue(any(abs(z-17.732) < .01 for z in surfaces(x, y)))
+        self.assertTrue(any(7.5 < z < 8 for z in surfaces(70, -58.1)))
+        for x in (67, 69.91, 72.5):
+            for y in (-62.3, -61.45):
+                self.assertTrue(any(abs(z-5.61) < .01 for z in surfaces(x, y)))
         self.assertFalse(list(surfaces(48.8, 47.4)))
         marker = cave.MARKERS[75]
         island, target = cave.CAVE[1][1:], cave.CAVE[2][1:]
@@ -1291,6 +2121,8 @@ class Retail(unittest.TestCase):
         # I4 checks the hand contact via M3. The native snap copies
         # current Z, zeroes speed and writes DSG31 before I38/R14.
         m = hero.macro(3, (hero.rule(4)+51*8, 2))
+        macros = hero.word(hero.ptr(hero.model+12))
+        matches(data, hero.rule(27)+20*8, (39, macros+3*8))
         matches(data, m+4*8, (1, 34), (17, 8))
         matches(data, m+12*8, (3, 193))
         matches(data, m+80*8, (4, 433))
@@ -1333,6 +2165,9 @@ class Retail(unittest.TestCase):
         self.assertEqual(hero.word(0x6d23d1)+21*24+8, 0x199224)
         self.assertEqual(hero.word(hero.ptr(entry+4)+24), 0x39)
         idle = hero.rule(2)
+        macros = hero.word(hero.ptr(hero.model+12))
+        matches(fix, hero.rule(19)+14*8, (39, macros+18*8))
+        matches(fix, hero.macro(18)+47*8, (4, 71), (28, hero.target(2)), (28, 0x22901c4))
         matches(fix, idle+140*8, (1, 0), (11, 10), (11, 16))
         matches(fix, idle+145*8, (1, 7), (9, 14), (11, 75))
         matches(fix, idle+228*8, (4, 69), (28, hero.target(37)))
@@ -1355,6 +2190,11 @@ class Retail(unittest.TestCase):
         macros = hero.word(hero.ptr(hero.model+12))
         for rule, index in ((31, 130), (32, 75)):
             matches(fix, hero.rule(rule)+index*8, (39, macros+59*8))
+        matches(fix, hero.rule(32)+8, (1, 79))  # IsGiBlock
+        matches(fix, hero.rule(32)+33*8, (2, 11), (11, 45), (12, 1), (39, macros+49*8))
+        matches(fix, hero.macro(49)+8*8, (4, 69), (28, hero.target(31)))
+        matches(fix, hero.rule(31)+5*8, (1, 103), (9, 11))  # null pad
+        matches(fix, hero.rule(31)+15*8, (2, 11), (11, 45), (12, 0))
         hang = hero.macro(59)
         matches(fix, hang+3*8, (1, 44), (14, 0x199114), (1, 0), (11, 16), (11, 46))
         matches(fix, hang+9*8, (1, 64), (17, 0x20))
@@ -1365,6 +2205,11 @@ class Retail(unittest.TestCase):
     def test_guard_relay_and_telescope_modules(self):
         d = self.data
         w, ptr = cage_readers(d)
+        self.assertEqual((w(0x6cf1+8)+1, w(0x6cf1), w(0x6cf1+4)), (27, 18, 25))
+        self.assertLess(math.dist(struct.unpack_from("<3f", d, ptr(ptr(0x6cf1+12)+36)+4),
+                                  cave.GUARD27), .002)
+        self.assertEqual(ptr(ptr(ptr(ptr(ptr(0x6cf1+12)+4)+12))),
+                         ptr(ptr(ptr(ptr(ptr(0x16ab9+12)+4)+12))))
         for std, target in ((0x164f9, 0x16819), (0x16819, 0x16ab9)):
             brain = ptr(ptr(ptr(ptr(std+12)+4)+12))
             for slot in (4, 8):
@@ -1391,6 +2236,32 @@ class Retail(unittest.TestCase):
             for _, _, y, _ in cave.TELESCOPE:
                 self.assertTrue(min(ys)+1 < y < max(ys)-1)
 
+    def test_trampoline_floor_and_west_opening(self):
+        d = self.data
+        _, ptr = cage_readers(d)
+
+        def face(mesh, element, index):
+            ids = struct.unpack_from("<3H", d, ptr(element+8)+6*index)
+            return [struct.unpack_from("<3f", d, ptr(mesh)+12*i) for i in ids]
+
+        for v in face(0x7d038, 0x7d538, 0):
+            self.assertAlmostEqual(v[2], .0561, places=4)
+        a, b, c = face(0x56330, 0x56c74, 1)
+        x, y, z = cave.SPRING_LIP
+        self.assertLess(math.dist(a, (x, -63.2722, z)), .0001)
+        self.assertLess(math.dist(b, (x, -59.1789, z)), .0001)
+        self.assertTrue(cave.on_ramp(((a[0]+c[0])/2, y, (a[2]+c[2])/2)))
+        for v in face(0x56330, 0x56b50, 6):
+            self.assertAlmostEqual(v[2], 21.5223, places=4)
+
+    def test_post_shot_run_accepts_jump(self):
+        fix = read_level(levels(), "Fix.sna")
+        hero = Script(fix, (0x2e4, 1, 0, 0, "Rayman"), 46, 523, 115)
+        macros = hero.word(hero.ptr(hero.model+12))
+        matches(fix, hero.rule(37)+114*8, (1, 45), (14, 0x199114))
+        matches(fix, hero.rule(37)+155*8, (39, macros+41*8))
+        matches(fix, hero.macro(41)+107*8, (4, 71), (28, hero.target(25)))
+
     def test_upper_door_links_and_trampoline_literal_hero(self):
         d = self.data
         w, ptr = cage_readers(d)
@@ -1405,9 +2276,24 @@ class Retail(unittest.TestCase):
         self.assertEqual(w(0x12e2d+8)+1, 58)
         rule = ptr(ptr(ptr(ptr(ptr(brain(0x12e2d))))))
         self.assertEqual(rule, 0x1179db)
+        for slot in (4, 8):
+            buf = ptr(ptr(brain(0x12e2d)+12)+slot)
+            self.assertEqual(struct.unpack_from("<3f", d, buf), (16, 8, 2))
+        self.assertEqual(w(ptr(ptr(0x7d538)+12)) >> 16, 2)
+        matches(d, rule+2*8, (1, 65), (2, 24), (0, 12), (3, 196), (17, 2))
+        matches(d, rule+11*8, (2, 5), (11, 1), (11, 2))
+        matches(d, rule+38*8, (11, 8), (12, 7))
         matches(d, rule+7*8, (2, 24), (23, 0x1a22d8), (1, 27))
         matches(d, rule+40*8, (4, 67), (23, 0x1a22d8))
         matches(d, rule+43*8, (4, 68), (23, 0x1a22d8))
+        fix = read_level(levels(), "Fix.sna")
+        hero = Script(fix, (0x2e4, 1, 0, 0, "Rayman"), 46, 523, 115)
+        macros = hero.word(hero.ptr(hero.model+12))
+        for rule, index in ((4, 75), (27, 60)):
+            matches(fix, hero.rule(rule)+index*8, (39, macros+33*8))
+        matches(fix, hero.macro(33)+8, (1, 45), (14, 0x199114))
+        matches(fix, hero.macro(33)+17*8, (39, macros+32*8))
+        matches(fix, hero.macro(32)+107*8, (4, 71), (28, hero.target(5)))
 
 
 if __name__ == "__main__":

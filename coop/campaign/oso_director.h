@@ -136,10 +136,24 @@ static void oso_mine_loss_reset(void);
 static void oso_mine_movie_flush(void);
 static unsigned long oso_mine_movie_prompt(void);
 static unsigned long oso_ski_movie_prompt(void);
+static unsigned long oso_rc_token(void);
+static unsigned long oso_rf_prompt(void);
+static unsigned long oso_tm_prompt(void);
+static void oso_tm_trace(unsigned long);
+static unsigned long oso_rodeo_prompt(void);
+static void oso_rodeo_trace(unsigned long);
 static unsigned long oso_ski_rescue_prompt(void);
 static void oso_ski_rescue_flush(void);
+static unsigned long oso_opening_prompt(void);
+static void oso_opening_flush(void);
 static void oso_clark_movie_flush(void);
 static unsigned long oso_clark_movie_prompt(void);
+static unsigned long oso_jail_prompt(void);
+static unsigned long oso_vulca_prompt(void);
+static unsigned long oso_g20_prompt(void);
+static void oso_g20_flush(void);
+static unsigned long oso_learn_movie_prompt(void);
+static void oso_learn_movie_flush(void);
 static unsigned long oso_jano_prompt(void);
 static int oso_jano_publish(unsigned long,unsigned long *,unsigned *,unsigned *);
 #endif
@@ -159,6 +173,10 @@ void oso_campaign_boundary(const char *event, unsigned long tick, const char *ma
     if (oso_credits_caller && oso_movie_actor && !oso_final_group &&
         (!strcmp(event,"DISMISS") || !strcmp(event,"FINALE")))
         fprintf(oso_trace,"CREDITS %lu %ld %lu %ld\n",tick,oso_movie_actor,oso_cut,oso_credits_caller);
+#ifndef OSO_DIRECTOR_TEST
+    if (!strcmp(event,"EXIT")) oso_tm_trace(tick);
+    if (!strcmp(event,"EXIT")) oso_rodeo_trace(tick);
+#endif
     fprintf(oso_trace,"BOUNDARY %lu %s %s %lu\n",tick,event,map,group);
     fflush(oso_trace);
 }
@@ -740,6 +758,9 @@ static void oso_director_flush(void)
     oso_mine_movie_flush();
     oso_clark_movie_flush();
     oso_ski_rescue_flush();
+    oso_opening_flush();
+    oso_g20_flush();
+    oso_learn_movie_flush();
 #endif
     oso_guardian_fight_flush();
     oso_release_encounter();
@@ -798,6 +819,12 @@ void oso_publish_movie(FILE *out,unsigned long tick,unsigned long published)
     }
 #endif
     if (!((oso_movie_actor==102 && oso_director_map_equal(map,"Bast_20")) ||
+#ifndef OSO_DIRECTOR_TEST
+          (oso_movie_actor==63 && oso_director_map_equal(map,"GLob_20") &&
+           oso_g20_prompt()==published) ||
+          (oso_movie_actor==51 && oso_director_map_equal(map,"Learn_10") &&
+           oso_learn_movie_prompt()==published) ||
+#endif
           ((oso_movie_actor==57 || oso_movie_actor==67) && oso_director_map_equal(map,"Learn_10")) ||
           (oso_movie_actor==17 && oso_director_map_equal(map,"Staff_10")))) return;
     if (oso_movie_token!=oso_cut) {
@@ -847,7 +874,14 @@ unsigned long oso_rescue_prompt(void)
     /* Recheck unanimous approval at each held page. Jano only reserves
      * Enter: a scene vote must never select an answer or skip the menu. */
     if (oso_ski_rescue_prompt()) return oso_cut;
-    if (oso_poloc_prompt() || oso_mine_movie_prompt() || oso_ly_prompt() ||
+    if (oso_opening_prompt()) return oso_cut;
+    if (oso_jail_prompt()) return oso_cut;
+    if (oso_vulca_prompt()) return oso_cut;
+    if (oso_g20_prompt()) return oso_cut;
+    if (oso_learn_movie_prompt()) return oso_cut;
+    if (oso_rodeo_prompt()) return oso_cut;
+    if (oso_tm_prompt() || oso_rf_prompt()) return oso_cut;
+    if (oso_rc_token() || oso_poloc_prompt() || oso_mine_movie_prompt() || oso_ly_prompt() ||
         oso_clark_movie_prompt() || oso_ski_movie_prompt() || oso_jano_prompt() || oso_glob_prompt()) return oso_cut;
 #endif
     return oso_rescue_speaker() && oso_cut && oso_cut==oso_learn_hub.prompt_token ? oso_cut : 0;
@@ -1072,11 +1106,16 @@ static void oso_entry_change(long controller)
     oso_entry_actor = controller;
 }
 
+#if defined(RAYMAN2_REGRESS) && !defined(OSO_DIRECTOR_TEST)
+static int oso_guardian_movie_locked(void *actor);
+#endif
+
 /* The shared scripts also initialise on maps with no movie. Require an
    active controller and matching hero reflex. Group zero is reserved for
    runtime observations, never a reviewed terminal. */
 static void oso_shared_edge(OsoRule *edge, void *actor)
 {
+    int lower_lock=0;
     char family[16], model[16];
     HIE_tdstSuperObject *hero = g_stEngineStructure.g_hMainActor;
     unsigned long frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
@@ -1108,7 +1147,12 @@ static void oso_shared_edge(OsoRule *edge, void *actor)
                     oso_type_label(family,edge->family,0);
                     oso_type_label(model,edge->model,1);
                     if (oso_director_map_equal(family,"Gen_Cinematique") &&
-                        oso_director_map_equal(model,"OLD_THX")) oso_guardian_outro.pending=frame;
+                        oso_director_map_equal(model,"OLD_THX")) {
+#if defined(RAYMAN2_REGRESS) && !defined(OSO_DIRECTOR_TEST)
+                        lower_lock=oso_guardian_movie_locked(actor);
+#endif
+                        if (!lower_lock) oso_guardian_outro.pending=frame;
+                    }
                 }
                 oso_guardian_outro.controller=NULL;
             }
@@ -1140,7 +1184,7 @@ static void oso_shared_edge(OsoRule *edge, void *actor)
     if (!oso_director_map_equal(family,"Gen_Cinematique") ||
         !oso_director_map_equal(model,edge->from == 6 ? "OLD_THX" : "THX_Spielberg") ||
         /* A movie can begin before the map-entry controller releases the hero. */
-        !(oso_reflex(hero,14) || (oso_entry_actor && oso_reflex(hero,2)))) return;
+        !(lower_lock || oso_reflex(hero,14) || (oso_entry_actor && oso_reflex(hero,2)))) return;
     oso_movie_actor = edge->actor;
     strcpy(edge->event,"SCENE");
     oso_dispatch(edge);
@@ -1165,9 +1209,12 @@ static int oso_comport_id(AI_tdstScriptAI *table, void *value, unsigned long *id
 
 #ifndef OSO_DIRECTOR_TEST
 static void oso_razor_native(const char *,void *,void *,void *,int,long);
-#define OSO_RAZOR_NATIVE oso_razor_native
+static void oso_rc_native(const char *,void *,void *,void *,int,long);
+/* Both receive the interpreter arguments even without OSRI1 or a nonce. */
+#define OSO_RAZOR_NATIVE(...) do { oso_rc_native(__VA_ARGS__); oso_razor_native(__VA_ARGS__); } while (0)
 #include "oso_razor_intermission.h"
 #undef OSO_RAZOR_NATIVE
+#define OSO_RAZOR_MOVIE oso_rc_token
 #include "oso_razor_victory.h"
 #define OSO_SKI_IMPLEMENTATION
 #include "oso_ski_ride.h"
@@ -1179,20 +1226,36 @@ static void oso_razor_native(const char *,void *,void *,void *,int,long);
 #include "oso_mine_loss.h"
 #include "oso_mine_movie.h"
 #include "oso_clark_movie.h"
+#include "oso_ski_dock.h"
 #include "oso_ski_movie.h"
 #include "oso_ski_rescue.h"
+#include "oso_opening_prompts.h"
+#include "oso_temple_movie.h"
+#ifdef RAYMAN2_REGRESS
+#include "oso_guardian_outro.h"
+#endif
+#include "oso_rodeo_movie.h"
+#include "oso_jail_movie.h"
+#include "oso_vulca_movie.h"
+#include "oso_glob20_movie.h"
+#include "oso_learn_movie.h"
 #include "oso_jano_choice.h"
 #include "oso_razor_recovery.h"
+#undef OSO_RAZOR_MOVIE
+#include "oso_razor_movie.h"
 #define OSO_RAZOR_DRIVER_IMPLEMENTATION
 #include "oso_razor_driver.h"
 #undef OSO_RAZOR_DRIVER_IMPLEMENTATION
 #include "oso_razor_charge.h"
+#include "oso_razor_ending.h"
 
 void oso_razor_flight_reset(void)
 {
+    oso_rc_cancel();
     oso_charge_reset();
     oso_razor_driver_reset();
     oso_razor_recovery_reset();
+    oso_rf_reset();
 }
 
 #define OSO_MINE_DOCKS_IMPLEMENTATION
@@ -1202,6 +1265,7 @@ void oso_razor_flight_reset(void)
 #include "oso_bonus_race.h"
 int oso_script_exit_map(void *actor,void *next,int autosave,const char *literal)
 {
+    if (!oso_jail_request(actor,next,autosave,literal)) return 0;
     if (!oso_morb_request(actor,next,autosave,literal)) return 0;
     if (!oso_direct_request(actor,next,autosave,literal)) return 0;
     if (oso_director_host() && oso_director_map_equal(g_stEngineStructure.szLevelName,"Bonux"))
@@ -1530,12 +1594,21 @@ void oso_director_change(void *actor, int reflex, void *intel, void *old)
 #endif
     oso_tutorial_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport);
 #ifndef OSO_DIRECTOR_TEST
+    if (oso_rc_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
+    if (oso_rf_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
     if (oso_mine_movie_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
     if (oso_ski_movie_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
     if (oso_ski_rescue_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
+    if (oso_opening_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
+    if (oso_tm_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
+    if (oso_rodeo_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
     if (oso_ly_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
     if (oso_glob_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
     if (oso_clark_movie_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
+    if (oso_jail_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
+    if (oso_vulca_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
+    if (oso_g20_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
+    if (oso_learn_movie_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
     if (oso_jano_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
 #endif
     for (i = 0; i < oso_count; ++i)
@@ -1587,6 +1660,7 @@ void oso_director_reset(void)
     oso_bonus_reset();
     oso_shell_exit_reset();
     oso_finish_reset();
+    oso_rodeo_reset();
     oso_razor_reset();
     oso_ri_reset();
     oso_temple_fight_reset();
@@ -1595,9 +1669,15 @@ void oso_director_reset(void)
     oso_ski_loss_reset();
     oso_ski_movie_reset();
     oso_ski_rescue_reset();
+    oso_opening_reset();
+    oso_tm_reset();
     oso_mine_reset();
     oso_mine_loss_reset();
     oso_mine_movie_reset();
+    oso_jail_reset();
+    oso_vulca_reset();
+    oso_g20_reset();
+    oso_learn_movie_reset();
     oso_jano_reset();
     oso_poloc_reset();
     oso_ly_reset();

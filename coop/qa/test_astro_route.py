@@ -309,6 +309,25 @@ class ProofTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify(bad)
 
+    def test_single_guest_open_gap_is_neutral_and_requires_next_read(self):
+        data = ("POLL 15 2 7 2 2 2 OK 0\nFRAME 16 1\n"
+                "POLL 21 2 0 0 0 3 OPEN 13\nFRAME 22 2\n"
+                "POLL 30 2 8 2 2 0 OK 0\nFRAME 31 3\n")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            def replay(raw, key="0"):
+                (path/"native.input.log").write_text(raw)
+                frames = {2: dict(KEYS=["0",key], SAMPLES=["1","7","0","0"], OWNERS=["1","2"])}
+                writes = {2: deque([(10,0,(7,2,2)), (25,1,(8,2,2))])}
+                return route.mailboxes(path, 3, writes=writes, paired=frames)
+            self.assertEqual(replay(data)[2,2], "OPEN")
+            for old, new in (("3 OPEN", "2 OPEN"), ("21 2", "26 2"), ("2 8 2", "2 7 2"),
+                             ("OPEN 13", "OPEN 2"), ("2 0 OK", "2 1 OK")):
+                with self.assertRaises(ValueError):
+                    replay(data.replace(old,new))
+            with self.assertRaises(ValueError):
+                replay(data, "2")
+
     def test_story_neutral_poll_requires_explicit_native_evidence(self):
         writes = {1: deque([(10, 5, (8, 0, 0))])}
         self.assertEqual(route.story_poll(writes, 20, 6, 1, 0, 0, 0, 1, "OPEN", "13"), "OPEN")

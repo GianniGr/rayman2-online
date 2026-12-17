@@ -539,18 +539,21 @@ class Approach(ride.Approach):
         return 0
 
 
-async def stream(peer, folder, ticks, profile, arm):
-    """P1 reads the flushed speaker journal; no extra network heartbeats."""
+async def stream(peer, folder, ticks, profile, arm, *, ballot=None, work=None,
+                 pilot_factory=Approach, heading_seat=1):
+    """Direct P1 answers via Space. In Story only the last voter watches the wait."""
     waiting = set()
-    pilot = Approach(profile, arm, waiting=waiting)
+    pilot = pilot_factory(profile, arm, waiting=waiting if ballot is None else ())
+    status = None
+    voted = False
     with ExitStack() as stack, (folder/f"p{peer.slot}.log").open("xb") as out:
         ai = None
         out.write(f"ID {peer.slot}\n".encode())
-        peer.writer.write(ride.SUBSCRIBE)
+        peer.writer.write(ride.SUBSCRIBE + (b"VOTES\n" if ballot else b""))
 
         async def send(t=0, keys=IDLE, heading=0):
             peer.seq += 1
-            axis = f" {heading}" if heading and peer.slot == 1 else ""
+            axis = f" {heading}" if heading and peer.slot == heading_seat else ""
             row = f"INPUTT {peer.seq} {keys[peer.slot-1]} {t}{axis}\n".encode()
             peer.writer.write(row)
             await peer.writer.drain()
@@ -570,12 +573,18 @@ async def stream(peer, folder, ticks, profile, arm):
             require(not raw.startswith(b"TOKEN "), "Unexpected new claim")
             out.write(raw)
             kind, tick, *fields = raw.decode("ascii").split()
+            if kind == "VOTE" and ballot:
+                status = tuple(map(int, (tick, *fields)))
             if kind in ("KEYS", "SCENE", "EGATE", "VEHICLE", "STATE", "WORLD"):
                 frame[kind] = fields
             if kind == "WORLD":
                 started = True
                 t = int(tick)
-                if peer.slot == 1:
+                if ballot and peer.slot == 2:
+                    owners = (work/"leases.txt").read_bytes().strip()
+                    binding = (work/"drivers.txt").read_bytes().strip()
+                    out.write(b"LEASE %d %s\nDRIVERS %d %s\n" % (t, owners, t, binding))
+                if peer.slot == (4 if ballot else 1):
                     if ai is None:
                         trace, = folder.glob("*.trace.ai")
                         ai = stack.enter_context(trace.open("rb"))
@@ -583,6 +592,12 @@ async def stream(peer, folder, ticks, profile, arm):
                 command = pilot.command(t, frame)
                 if t % 3 == 0 and t < ticks:
                     await send(t, *command)
+                if ballot and not voted and t < ticks and ballot(peer.slot, t, frame, status, waiting):
+                    vote = f"SKIP {t} {status[1]}\n".encode()
+                    peer.writer.write(vote)
+                    out.write(vote)
+                    await peer.writer.drain()
+                    voted = True
                 frame = {}
 
 
@@ -715,7 +730,7 @@ def dock_flight(frames, seen):
     return result
 
 
-def dialogue(frames, report, edges, speaker, calls, broken, start, events):
+def dialogue(frames, report, edges, speaker, calls, broken, start, events, *, shared=False, tow=True):
     """Keep the break, playback and native speaker replies visible even on failure."""
     opened = [t for t, uid, a, b in edges if (uid, a, b) == (55, 6, 4)]
     ended = [t for t, uid, a, b in edges if (uid, a, b) == (55, 4, 2)]
@@ -773,28 +788,39 @@ def dialogue(frames, report, edges, speaker, calls, broken, start, events):
     previous = opened[0]
     for page, press, ack in zip(range(5, 11), answers, acks):
         enter, leave, following = (r[0] for r in pages[2*page:2*page+3])
-        require(enter < press < leave and signed(press, FIRE) and in_dialogue(frames[press])
-                and any(signed(t, 0) for t in range(previous+1, press))
-                and any(t % 3 == 0 and (HELD, 0) in calls.get((t, 58, 1), [])
-                        and in_dialogue(frames[t]) for t in range(enter, press)),
-                f"Unsigned or misplaced P1 Space on subtitle {168+page}")
-        require(any(press < t <= min(leave, ack) and consumed == page-5
+        if shared:
+            # The cage can retire after the director binds the cast.
+            require(enter < press < leave and active(entity(frames[press], 55), MOVIE)
+                    and active(entity(frames[press], 58), SPEAKER)
+                    and frames[press]["SCENE"] != ["0"] and frames[press]["KEYS"][:4] == ["0"]*4,
+                    f"Misplaced shared answer on subtitle {168+page}")
+        else:
+            require(enter < press < leave and signed(press, FIRE) and in_dialogue(frames[press])
+                    and any(signed(t, 0) for t in range(previous+1, press))
+                    and any(t % 3 == 0 and (HELD, 0) in calls.get((t, 58, 1), [])
+                            and in_dialogue(frames[t]) for t in range(enter, press)),
+                    f"Unsigned or misplaced P1 Space on subtitle {168+page}")
+        require(any((press <= t if shared else press < t) and t <= min(leave, ack) and consumed == page-5
                     for t, consumed in signals.items()) and ack <= following,
                 f"Missing ordered #58 signal and #55 reply on subtitle {168+page}")
         previous = press
-    require(any(signed(t, 0) for t in range(previous+1, ended[0]+1)), "Space held past playback")
+    if not shared:
+        require(any(signed(t, 0) for t in range(previous+1, ended[0]+1)), "Space held past playback")
     activated = report["activate"]
     require(len(activated) == 1 and pages[-2][0] <= activated[0] and acks[-1] < activated[0],
             "Missing unique #56 activation after dialogue")
     if report["revision"] >= 7:
         require(report["active_serpent"] in (activated[0], activated[0]+1),
                 "#56 activated but #21 did not wake on WORLD")
+        if not tow:
+            require(shared and start is None, "Unexpected tow in shared dock visit")
+            return
         require("fire_21" in report["reached"], "No stationary tow attempt after #21 woke")
         require(report["tow_gate"]["hits"], "No #21 I3/r1 collider after activation")
     require(start and max(ended[0], activated[0]) < start, "Missing post-dialogue #21 gate")
 
 
-def gate(trace, start, report, frames, events, tracks):
+def gate(trace, start, report, frames, events, tracks, *, shared=False):
     """Bind the retail predicates to the actual edge, caller and rule."""
     seen = report["reached"]
     edges, grabs, glides, launches, takeoffs = [], [], [], [], []
@@ -918,9 +944,10 @@ def gate(trace, start, report, frames, events, tracks):
                 and ("eCond_CollideWithGround", 1) in ops and ("eCond_IsInComport", 1) in ops
                 and ("eProc_ChangeManyCustomBits", -1) in ops
                 for (t, uid, rule), ops in calls.items()), "Missing grounded #83 unlock")
-    report["cage"] = shot(frames, events, tracks, 54, seen["fire_54"], broken)
+    report["cage"] = shot(frames, events, tracks, 54, seen["fire_54"], broken,
+                          impact=trace.with_suffix(".impact.log"))
     if report["revision"] >= 5:
-        dialogue(frames, report, edges, speaker, calls, broken, start, events)
+        dialogue(frames, report, edges, speaker, calls, broken, start, events, shared=shared)
     if report["revision"] < 6:
         require(len(activated) == 1 and start and broken <= activated[0] < start
                 and any(broken <= t <= activated[0] and (uid, a) == (55, 6)
@@ -940,7 +967,23 @@ def gate(trace, start, report, frames, events, tracks):
     return broken, activated[0]
 
 
-def shot(frames, events, tracks, uid, earliest, hit):
+def cage_contact(path, end, hit, target, impact):
+    """Pool PLACE precedes collision. Only a native write/read pair can
+    bridge the final unpublished step to #54, never extrapolation alone."""
+    if not impact or not impact.is_file() or path[-1][0] != end-1:
+        return False
+    last = path[-1][1]
+    stride = math.dist(path[-2][1], last)
+    if not (0 < stride <= .42 and math.dist(last, target) < 4+stride):
+        return False
+    contacts = [r for r in rows(impact) if r[:2] == ["IMPACT", MAP] and
+                end <= int(r[2]) <= hit and r[3] == "54"]
+    write = ["IMPACT", MAP, str(end), "54", "18", "22", "CWRITE", "10", "1", "1"]
+    read = ["IMPACT", MAP, str(hit), "54", "18", "22", "CREAD", "10", "1", "1"]
+    return len(contacts) >= 2 and contacts[-1] == read and all(r == write for r in contacts[:-1])
+
+
+def shot(frames, events, tracks, uid, earliest, hit, *, impact=None):
     """A distinct direct P1 projectile approaching this actor when its AI polls."""
     owner = frames[hit]["OWNERS"][0]
     matches = []
@@ -967,7 +1010,8 @@ def shot(frames, events, tracks, uid, earliest, hit):
         require(len(path) >= 2 and end-2 <= path[-1][0] <= end
                 and all(t == launch+i and all(map(math.isfinite, pos)) for i, (t, pos) in enumerate(path))
                 and math.dist(path[0][1], pose(frames[launch])[0]) < 3
-                and math.dist(path[-1][1], target) < 4
+                and (math.dist(path[-1][1], target) < 4 or
+                     uid == 54 and cage_contact(path, end, hit, target, impact))
                 and math.dist(path[0][1], target) > math.dist(path[-1][1], target)+2,
                 f"Missing P1 projectile travel toward #{uid}")
         matches.append(dict(fire=fire, launch=launch, release=end, hit=hit, serial=int(alloc[5])))
@@ -983,12 +1027,15 @@ def prompt_ticks(path):
     return waiting
 
 
-def entry(path, frames, arm, revision=REVISION, waiting=None):
+def entry(path, frames, arm, revision=REVISION, waiting=None, *, shared=False):
     report = arm["entry"] = progress(frames, revision)
     report["revision"] = revision
     trace, = path.glob("*.trace")
     start = arm.get("start")
-    if revision >= 6 and waiting is None:
+    if shared:
+        require(revision == 7 and waiting is None, "Expected shared r7 navigation")
+        waiting = ()
+    elif revision >= 6 and waiting is None:
         waiting = prompt_ticks(path)
     pilot = Approach(revision=revision, waiting=waiting)
     for t, frame in frames.items():
@@ -1003,7 +1050,7 @@ def entry(path, frames, arm, revision=REVISION, waiting=None):
     if "fire_54" in seen:
         events = [r for r in rows(path/"shot.log") if r[:2] == ["SHOT", MAP]]
         tracks = trajectories(path)
-    broken, activated = gate(trace, start, report, frames, events, tracks)
+    broken, activated = gate(trace, start, report, frames, events, tracks, shared=shared)
     if revision >= 4:
         # A missing read must not impersonate the release between presses.
         samples = [seen["jump"], seen["release"], report["crossing"]["repress"],

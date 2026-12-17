@@ -59,7 +59,7 @@ typedef struct {
 typedef struct {
     OsoRazorPin pin[4];
     HIE_tdstSuperObject *inactive;
-    unsigned long owners[4],off,finish,wait30,wait10,on;
+    unsigned long owners[4],off,finish,wait30,wait10,on,scene;
     uint64_t lease[4];
     unsigned state,gate,flags,cleared,forced,before,after,sector,away;
     unsigned plan,advance,page,dialogue,lines,mailbox,site;
@@ -71,7 +71,7 @@ typedef struct {
     unsigned long first, paired, intro_token, handoff, hero, start, pursuit;
     unsigned long last_hit, third, change, arena, ready, life;
     unsigned long terminal, activate, control, play, token, flash_at, wait, request;
-    unsigned long wait_time, pending, setter;
+    unsigned long wait_time, pending, setter, outro_off;
     unsigned behavior, hp, cap, hits, falls, contacts, branch, before, amount, owner;
     int intro_playing, entered, invalid;
 } OsoRazorVictory;
@@ -435,6 +435,21 @@ static void oso_razor_native(const char *op,void *caller,void *target,void *next
              RV_SITE(6,1,54,4,84,5)) c->state=RV_SPEAKER;
     else if (i==OSRI_SPEAKER && caller==target && c->state==RV_CLOSING && !on &&
              RV_SITE(-1,1,47,4,85,-1)) c->state=RV_CLEAN;
+    else if (i==OSRI_SHELL && j==OSRI_OUTRO && !on) {
+        /* 20094 E1501 uses the same OLD_THX opcode as C2, but hides a
+         * defeated body. It cannot change any C2 state or restore HP. */
+        const char *field;
+        if (caller!=r->controller || target!=r->body || !r->terminal || !r->play ||
+            r->outro_off || r->flash || r->behavior!=12 || c->state!=RV_READY ||
+            r->hp || st->ucHitPoints || st->ucHitPointsMax!=r->cap ||
+            !oso_cut || oso_movie_actor!=55 || oso_scene_id()!=oso_cut ||
+            !oso_razor_actor(caller,55,15,39) || !(m=oso_ri_mind(caller)) ||
+            !RV_SITE(4,3,891,4,85,44) || oso_ri_signal(m)!=1501 ||
+            oso_ri_value(OSRI_CONTROLLER,m,83,eDsgVarType_0To255,4128)!=0 ||
+            !(field=oso_ri_field(OSRI_CONTROLLER,m,44,eDsgVarType_Perso,2344,sizeof target)) ||
+            memcmp(field,&target,sizeof target)) goto bad;
+        r->outro_off=t;
+    }
     else if (i==OSRI_SHELL && j==OSRI_CONTROLLER && r->behavior==24 &&
              st->ucHitPoints==r->hp && st->ucHitPointsMax==r->cap && r->hits==3 &&
              r->hp==r->cap-6 && before==(int)c->flags) {
@@ -542,7 +557,7 @@ static void oso_razor_edge(void *actor,const OsoRule *e,unsigned long count)
     if (e->reflex) { r->invalid=1; return; }
     if (e->actor==61) {
         if (e->family!=35 || e->model!=44 || count!=2 || a!=1 || b!=2 ||
-            !r->play || r->flash) r->invalid=1;
+            !r->play || !r->outro_off || r->flash) r->invalid=1;
         r->flash=actor;
         r->flash_at=t;
         return;
@@ -557,7 +572,7 @@ static void oso_razor_edge(void *actor,const OsoRule *e,unsigned long count)
     } else if (actor!=r->controller || !r->activate) r->invalid=1;
     else if (!r->control && a==1 && b==6) r->control=t;
     else if (r->control && !r->play && a==6 && b==4) r->play=t;
-    else if (!r->play || b==4 || a==1) r->invalid=1;
+    else r->invalid=1; /* #61 requests the map before plan 20103's E104. */
 }
 
 void oso_razor_activate(void *caller,void *target)
@@ -597,6 +612,23 @@ void oso_razor_request(void *actor,int autosave,const char *literal)
     r->request=t;
 }
 
+/* Observe only a matching unskipped movie. The observer never owns or
+ * releases a lock; retain the zero-scene contract for legacy evidence. */
+static int oso_rv_scene(OsoRazorVictory *r)
+{
+#ifdef OSO_RAZOR_MOVIE
+    OsoRazorC2 *c=&r->c2;
+    if (c->state>=RV_PLAY && c->state<=RV_SETTLED) {
+        unsigned long token=OSO_RAZOR_MOVIE();
+        if (c->state==RV_PLAY && token && token!=r->intro_token && !c->scene) c->scene=token;
+        if (c->scene) return token==c->scene;
+    }
+#else
+    (void)r;
+#endif
+    return !oso_cut && !oso_movie_actor && !oso_scene_id();
+}
+
 static int oso_rv_c2_pair(OsoRiSeen *s,unsigned long t)
 {
     OsoRazorVictory *r=&oso_razor;
@@ -609,7 +641,7 @@ static int oso_rv_c2_pair(OsoRiSeen *s,unsigned long t)
     long signal,finish,index,page;
     if (shell->so!=r->body || shell->st->eInitFlagWhenDeadOrTaken!=2 ||
         oso_ri_phase(shell->mind->p_stIntelligence,&count)!=r->behavior || c->forced ||
-        c->site || c->mailbox || !c->gate || oso_cut || oso_movie_actor || oso_scene_id() ||
+        c->site || c->mailbox || !c->gate || !oso_rv_scene(r) ||
         oso_ri_value(OSRI_SHELL,shell->mind,34,eDsgVarType_0To255,350)!=(r->arena ? 0L : (long)r->hits))
         return 0;
     for (i=0;i<4;i++) {
@@ -721,9 +753,12 @@ void oso_razor_pair(unsigned long tick,unsigned long skipped)
         r->intro_token=oso_cut;
     } else if (r->play==t) {
         if (oso_movie_actor!=55 || !oso_cut || oso_scene_id()!=oso_cut ||
-            oso_cut==r->intro_token) r->invalid=1;
+            oso_cut==r->intro_token || oso_cut==r->c2.scene) r->invalid=1;
         r->token=oso_cut;
-    } else if (oso_cut && (!r->token || oso_cut!=r->token || oso_movie_actor!=55))
+    } else if (oso_cut && !(r->c2.scene==oso_cut && oso_movie_actor==51 && !r->c2.on) &&
+               (!r->token || oso_cut!=r->token || oso_movie_actor!=55))
+        r->invalid=1;
+    if (r->token && (oso_cut!=r->token || oso_scene_id()!=r->token || oso_movie_actor!=55))
         r->invalid=1;
     r->paired=t;
 }
@@ -763,7 +798,8 @@ int oso_razor_exit(unsigned long tick,const char *target,int forced,
     r->invalid=1; /* consume even on mismatched boundary or publication failure */
     nonce=getenv("OSO_RAZOR_NONCE");
     if (forced || skipped || group || !nonce || strcmp(nonce,r->nonce) ||
-        r->c2.state!=RV_READY || !r->terminal || !r->falls || !r->token ||
+        r->c2.state!=RV_READY || !r->terminal || !r->falls || !r->token || !r->outro_off ||
+        oso_movie_actor!=55 || oso_cut_group || oso_cut!=r->token || oso_scene_id()!=r->token ||
         gp_stInactiveDynamicWorld!=r->c2.inactive ||
         !r->request || r->request!=r->paired || tick<r->first ||
         tick-r->first!=r->request-1 || !target || !oso_director_map_equal(target,"End_10") ||

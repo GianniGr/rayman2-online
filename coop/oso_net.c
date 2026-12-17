@@ -108,6 +108,18 @@ static DWORD since, last_packet, last_world, sent, last_control;
 static DWORD last_good, blocked_at;
 static int awaiting_control, blocked_write;
 static unsigned control, roster;
+OsoLobbyStatus oso_lobby_status;
+static const char *lobby_command;
+static DWORD lobby_seen;
+
+void oso_lobby_confirm(void)
+{
+    if (!seat || !oso_lobby_status.capacity || lobby_command) return;
+    if (oso_lobby_status.can_start && oso_lobby_status.owner==(unsigned)seat)
+        lobby_command="LOBBY START\n";
+    else lobby_command=(oso_lobby_status.ready & (1u<<(seat-1))) ?
+                      "LOBBY WAIT\n" : "LOBBY READY\n";
+}
 static unsigned control_heading;
 static int heading_supported;
 static unsigned active_mask, next_active;
@@ -284,8 +296,9 @@ static int read_movie(const char *p)
     if (f.tick<=incoming || !level_start || f.token<level_start ||
         f.tick!=scene_tick || f.token!=next_scene) return 1;
     if (!((f.actor==102 && !_stricmp(level,"Bast_20")) ||
+          (f.actor==63 && !_stricmp(level,"GLob_20")) ||
           (f.actor==65 && !_stricmp(level,"Vulca_20")) ||
-          ((f.actor==57 || f.actor==67) && !_stricmp(level,"Learn_10")) ||
+          ((f.actor==51 || f.actor==57 || f.actor==67) && !_stricmp(level,"Learn_10")) ||
           (f.actor==17 && !_stricmp(level,"Staff_10")))) return 1;
     if (pending_movie.tick==f.tick) return 0;
     if (current_movie.token==f.token &&
@@ -629,6 +642,8 @@ void oso_pace(void)
 }
 static void reset_connection(const char *msg)
 {
+    oso_lobby_status=(OsoLobbyStatus){0};
+    lobby_command=NULL;
     if (prediction_log) { fclose(prediction_log); prediction_log=NULL; }
     if (history_log) { fclose(history_log); history_log=NULL; }
     if (correction_log) { fclose(correction_log); correction_log=NULL; }
@@ -855,6 +870,45 @@ int oso_preview_ready(void)
            oso_control_source(world_tick,GetTickCount(),last_world);
 }
 
+/* Late in the receipt window a saturated lead can disappear in one step.
+   Limit only an already accepted, continuously moving ground preview. */
+static int limit_delayed_walk(OsoPreview *p, const OsoInputHistory *h,
+                              const OsoInputTrace *t, float px, float py, float hx, float hy)
+{
+    if (p->airborne || !p->continuous || p->braking || t->step!=p->step ||
+        p->step-p->ack.step<=OSO_PREVIEW_STEPS/2 || !oso_preview_pending(p,h,t,p->mask))
+        return 0;
+    OsoLocalDelta d=p->deltas[p->count-1];
+    if (d.x*px+d.y*py<=0 || d.x*p->x+d.y*p->y<=0) return 0;
+    /* Ease a large existing lead down by quarters. Budget growth from
+       the last native step, accounting for progress along the old lead. */
+    float previous=sqrtf(px*px+py*py);
+    float speed=sqrtf(d.x*d.x+d.y*d.y);
+    float along=(px*hx+py*hy)/previous;
+    float growth=previous+speed-0.5f*along;
+    float cap=previous*0.75f;
+    if (cap<0.25f) cap=0.25f;
+    if (cap>growth) cap=growth;
+    if (cap<0.125f) cap=0.125f;
+    /* Limit about the midpoint of the two placements, so the carry's
+       half host step still cancels lateral motion. Give opposing host
+       travel only half that weight; it adds to the expiry correction. */
+    float share=along<0 ? 0.25f : 0.5f;
+    float x=p->x+hx*share,y=p->y+hy*share;
+    float length=sqrtf(x*x+y*y);
+    if (length<=cap) return 0;
+    x=x*(cap/length)-hx*share;
+    y=y*(cap/length)-hy*share;
+    oso_preview_limit(&x,&y);
+    float a=x*p->x+y*p->y, old=p->x*p->x+p->y*p->y, left=x*x+y*y;
+    /* Only shorten, within the same 30-degree cone as release. */
+    if (!(left<old && left>0.000004f && a>0 && a*a>=0.75f*old*left && x*d.x+y*d.y>0))
+        return 0;
+    p->x=x;
+    p->y=y;
+    return 1;
+}
+
 void oso_preview_local(const void *actor, uint64_t generation, const float before[3])
 {
     preview_tick=0;
@@ -862,7 +916,10 @@ void oso_preview_local(const void *actor, uint64_t generation, const float befor
     /* Retain the measured path but skip speculative carry during a delayed start. */
     if (oso_preview_waiting(&preview,&history,&prediction,control,motion.anim[seat-1],before))
         preview.x=preview.y=0;
+    float px=preview.x,py=preview.y;
+    float hx=preview.host[0]-preview.base[0],hy=preview.host[1]-preview.base[1];
     if (!oso_preview_step(&preview,actor,generation,prediction.step,control,before)) return;
+    int limited=limit_delayed_walk(&preview,&history,&prediction,px,py,hx,hy);
     preview_tick=world_tick;
     if (preview_log && preview.braking) {
         fprintf(preview_log,"BRAKE %lu %lu %lu %d %lu %lu %.9g %.9g\n",
@@ -876,6 +933,7 @@ void oso_preview_local(const void *actor, uint64_t generation, const float befor
                 preview.airborne ? "AIR_PREVIEW" : "PREVIEW",
                 motion_epoch,world_tick,prediction.step,seat,sampled_seq,preview.ack.step,
                 control,preview.count,preview.deltas[0].step,preview.x,preview.y,preview.continuous);
+        if (limited) fputs(" LIMIT",preview_log);
         if (preview.airborne) fprintf(preview_log," %.9g %.9g",preview.z,
                                      preview.drop>0 ? -preview.drop : preview.rise);
         fputc('\n',preview_log);
@@ -1132,6 +1190,21 @@ static int read_line(char *s)
             oso_motion_reset();
             vote_tick=vote_token=0;
         }
+        return 1;
+    }
+    if (!strcmp(s,"LOBBY GO")) {
+        oso_lobby_status=(OsoLobbyStatus){0};
+        lobby_command=NULL;
+        if (!first_pair) since=GetTickCount();
+        return 1;
+    }
+    if (!strncmp(s,"LOBBY ",6)) {
+        OsoLobbyStatus state;
+        if (first_pair || sscanf(s+6,"%1u %1u %2u %1u %c",&state.capacity,&state.owner,
+            &state.ready,&state.can_start,&extra)!=4 || state.capacity<2 || state.capacity>4 ||
+            state.owner>state.capacity || state.can_start>1 || state.ready>=(1u<<state.capacity)) return 0;
+        oso_lobby_status=state;
+        lobby_seen=GetTickCount();
         return 1;
     }
     if (!strncmp(s,"ROSTER ",7)) {
@@ -1438,7 +1511,11 @@ static int guest_timeout(DWORD now)
                         seat || package_ack ? "Join timed out - retry" : "No reply - check IP and port");
         return 1;
     }
-    if (seat && !first_pair && now-since>90000u) {
+    if (seat && !first_pair && oso_lobby_status.capacity && now-lobby_seen>8000u) {
+        lost_connection("Lobby timed out");
+        return 1;
+    }
+    if (seat && !first_pair && !oso_lobby_status.capacity && now-since>90000u) {
         close_session(package_code[0] ? "No game - both reconnect" : "No playable state");
         return 1;
     }
@@ -1552,6 +1629,10 @@ void oso_poll(void)
                                 timed_input ? oso_snapshot_tick() : 0,motion_epoch,jump_pace.source);
         }
         queue_jano(now,menu);
+        if (lobby_command) {
+            pending+=snprintf(tx+pending,sizeof tx-pending,"%s",lobby_command);
+            lobby_command=NULL;
+        }
         if (vote_token) {
             if (paired && !party_paused && !oso_local_menu_open() && oso_scene_active() &&
                 oso_scene_id()==vote_token)

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from campaign import clark_switch_profiles as clark
-from campaign.glob_profiles import verify, levels, read_level, NAME, DIGESTS, SITES, node
+from campaign.glob_profiles import verify, levels, read_level, NAME, DIGESTS, SITES, FLOWER, node
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -27,8 +27,10 @@ def fixture():
     text=text.replace("a[51]","a[90]").replace("c[9]","c[46]").replace("Bast_22","GLob_10")
     text=text.replace("AI_tdstDsgMem *p_stDsgMem;","AI_tdstDsgMem *p_stDsgMem; void *p_stAIModel;")
     text=text.replace("unsigned ucHitPoints,","unsigned ucSaveHitPoints,ucHitPoints,")
-    text=text.replace("void *p_stEngObjValue,*pComport;","void *p_stEngObjValue,*pComport; char *szString;")
-    text=text.replace("    Std st;","    float x,z; struct Actor *hGlobalMatrix; Std st;")
+    text=text.replace("void *p_stEngObjValue,*pComport;","void *p_stEngObjValue,*pComport,*p_stModel; char *szString;")
+    text=text.replace("Brain *h_Brain;","Brain *h_Brain; void *h_StandardGame;")
+    text=text.replace("    Std st;","    float x,z; struct Actor *hGlobalMatrix,*platform; "
+                      "int ulTypeOfLinkedObject,complex,staged; Std st;")
     text+=part(ly,"static int oso_party_paused(","int oso_world_cell_value(")
     text+=part(ly,"static const char *fn_szFind","static int oso_seat(")
     text+=part(ly,"static void actor(","static void edge(")
@@ -39,6 +41,10 @@ def fixture():
     text+=part("oso_mine_movie.h","static AI_tdstMind *oso_mine_movie_mind(","static int oso_mine_movie_rule(")
     eligible=part("oso_director.h","static unsigned oso_campaign_live(","static unsigned oso_campaign_survivors(")
     eligible+=part("oso_morb_change.h","static HIE_tdstSuperObject *oso_morb_hero(","/* Function.c, DistanceToPerso")
+    eligible+=part("../life/oso_life.h","void *oso_live_support(unsigned seat)\n{","/* Character scripts")
+    eligible+=part("../combat/oso_combat_pool.h","typedef struct {","static uint64_t oso_shot_serial;")
+    eligible+=part("../targeting/oso_bast_barrel.h","uint64_t oso_bast_barrel_serial(","#elif")
+    eligible+=part("../targeting/oso_jano_contact.h","uint64_t oso_jano_contact_serial(","#elif")
     return text.replace("live=13,owner=4,","roster=13,").replace("return live;","return roster;"),eligible
 
 
@@ -47,15 +53,15 @@ def signatures():
     # Drop absolute addresses. Don't store or invoke any retail instructions.
     d=read_level(levels(),NAME,DIGESTS)
     out=bytearray()
-    for uid,sites in SITES.items():
-        for phase,rule,start in sites:
-            while True:
-                depth,tag,arg=node(d,start)
-                if tag not in (0,1,2,3,4,5,9,11,12,13):
-                    arg=int(tag==23 and arg==0x1a22d8)
-                out+=struct.pack("<BBI",depth,tag,arg)
-                if not depth: break
-                start+=8
+    starts=[start for sites in SITES.values() for _,_,start in sites]
+    for start in [*starts,*FLOWER]:
+        while True:
+            depth,tag,arg=node(d,start)
+            if tag not in (0,1,2,3,4,5,9,11,12,13):
+                arg=int(tag==23 and arg==0x1a22d8)
+            out+=struct.pack("<BBI",depth,tag,arg)
+            if not depth: break
+            start+=8
     return bytes(out)
 
 

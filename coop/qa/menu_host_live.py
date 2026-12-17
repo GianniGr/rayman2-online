@@ -28,7 +28,7 @@ def host_keys(continue_slot=False, capacity=2):
     if capacity not in (2, 3, 4):
         raise ValueError("Invalid host capacity")
     if capacity > 2:
-        steps = ["DOWN"]*5 + ["ENTER"]*(capacity-2) + ["UP"]*(5-int(continue_slot)) + ["ENTER"]
+        steps = ["DOWN"]*3 + ["ENTER"]*(capacity-2) + ["UP"]*(3-int(continue_slot)) + ["ENTER"]
         return keys + "535 540 ENTER\n" + "".join(
             f"{595+45*i} {600+45*i} {action}\n" for i, action in enumerate(steps))
     select = "595 600 DOWN\n" if continue_slot else ""
@@ -89,9 +89,9 @@ def verify(out, seat, port, continue_slot=False, capacity=2):
                 if not found:
                     raise RuntimeError(f"Missing visible player limit {size}")
         remaining = menu
-        label = "2 CONTINUE WATER 10" if continue_slot else "1 NEW GAME"
+        label = "2 WATER AND ICE" if continue_slot else "1 NEW GAME"
         slot = "OSO:Slot2" if continue_slot else "OSO:Slot1"
-        preview = "MAP START - 1 MAP VISITED" if continue_slot else "START A NEW CO-OP STORY"
+        preview = "MAP START" if continue_slot else "START A NEW CO-OP STORY"
         for event in ("OSO:HostGame", "host-title", label, preview, slot, "host-start", "host-join", "start-session"):
             _, found, remaining = remaining.partition(f" {event} ")
             if not found:

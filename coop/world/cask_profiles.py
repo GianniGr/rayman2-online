@@ -17,8 +17,17 @@ MAPS = {
         ((0x50d1, 23, "ZOR_TonoDebut", 0x6c35, 26, "ZOR_GenerTono_Debut", 13000),
          (0x6081, 24, "TonoRepaire", 0x7641, 27, "ZOR_GenerTono_Repaire", 17200),
          (0x665d, 25, "TonoFin", 0x14a35, 70, "ZOR_GenerTono_Fin", 4000)),
-        ((0x4591, 20, "Flamme1"), (0x4c29, 21, "Flamme2"), (0x4e7d, 22, "Flamme3")),
-        (0x79b5, 28, 17, 22, "GENGerbeTonneau")),
+         ((0x4591, 20, "Flamme1"), (0x4c29, 21, "Flamme2"), (0x4e7d, 22, "Flamme3")),
+         (0x79b5, 28, 17, 22, "GENGerbeTonneau")),
+    "Morb_10": (
+        ((0x154ad, 71, "XAP_BNT_TonneauFusee_I1", 0x14a99, 70, "XAP_SUN_Tono_Generator_I2", 10000),),
+        ((0x2d8ed, 200, "XAP_BNT_EnferDeDante_I1"),), None),
+}
+# Barrel model base; generator and flame (family, model, I table, I2).
+LAYOUT = {
+    "Cask_10": (0xbe94f, (17, 24, 0xbc44f, 0xbc597), (20, 29, 0xc12a3, 0xc134b)),
+    "Cask_30": (0xe92e7, (16, 21, 0xebc2b, 0xebd73), (14, 19, 0xe8a7b, 0xe8b23)),
+    "Morb_10": (0x15ba0b, (26, 34, 0x15b4cb, 0x15b613), (20, 25, 0x14c46f, 0x14c517)),
 }
 RAY = (23, 0x1a22d8)
 
@@ -44,22 +53,24 @@ def fixed(data):
 def verify(level, data, fix):
     first = level == "Cask_10"
     barrels, flames, spray = MAPS[level]
-    offset = 0 if first else 0xe92e7-0xbe94f
+    base, generator, flame = LAYOUT[level]
+    offset = base-0xbe94f
     hi, hr = fix
     for std, uid, name, gs, gid, gen, fuel in barrels:
-        b = Script(data, (std, uid, *((19, 28) if first else (15, 20)), name))
+        types = (11, 35) if uid == 71 else (19, 28) if first else (15, 20)
+        b = Script(data, (std, uid, *types, name))
         p, w = b.ptr, b.word
         spec, = (spec for spec in ITEMS if spec[:2] == (level, uid))
         item(data, *spec)
-        require((w(std+16), w(std+20), data[std+40]) == (5, 3 if uid == 40 else 2, int(uid != 40)),
+        require((w(std+16), w(std+20), data[std+40]) == (5, 3 if uid in (40, 71) else 2, int(uid != 40)),
                 f"#{uid} fixed reset")
         for i, off, kind, value in ((0, 40, 2, 0), (1, 0, 5, fuel), (6, 28, 5, 0)):
             b.field(9, 41, i, off, kind, value)
         it = b.table(0, 9, 0xbe94f+offset)
         rt = b.table(4, 6, 0xbf5c3+offset)
-        g = Script(data, (gs, gid, *((17, 24) if first else (16, 21)), gen))
+        g = Script(data, (gs, gid, *generator[:2], gen))
         g.field(2, 16, 0, 0, 9, w(std+12))
-        reset = g.rule(g.table(0, 2, 0xbc44f if first else 0xebc2b), 2, 0xbc597 if first else 0xebd73)
+        reset = g.rule(g.table(0, 2, generator[2]), 2, generator[3])
         matches(data, reset, (0, 0), (1, 0), (1, 2), (1, 76), (11, 0), (1, 49), (11, 0), (0, 8))
         matches(data, reset+23*8, (4, 68), (11, 0), (28, w(p(b.brain+4))+4*12),
                 (4, 67), (11, 0), (28, w(p(b.brain))+6*12))
@@ -118,7 +129,15 @@ def verify(level, data, fix):
         matches(data, impact+65*8, (39, end))
         matches(data, 0xc063b+offset+61*8, (4, 85), (0, 11))
     for std, uid, name in flames:
-        f = Script(data, (std, uid, *((20, 29) if first else (14, 19)), name))
+        f = Script(data, (std, uid, *flame[:2], name))
+        if uid == 200:
+            obj = p(p(std+12)+4)
+            require(w(std+36) == w(std+44) == 0x201000 and data[std+40:std+44] == bytes((0, 10, 50, 60))
+                    and not w(obj+8) and p(obj+20) == 0x2d969 and not w(f.mind+8)
+                    and p(p(obj+32)) == 0x44898, "Morb_10 unseen flame")
+            init = f.rule(f.table(0, 2, flame[2]), 1, 0x14c493)
+            matches(data, init+16, (4, 174), (12, 17), (1, 2), (11, 0), (4, 341), (12, 4))
+            require(p(init+13*8) == flame[2]+12, "Morb_10 flame I2")
         # Flame lists have a current buffer only, unlike the barrel.
         mem = p(f.mind+12)
         schema = p(p(mem))
@@ -126,13 +145,15 @@ def verify(level, data, fix):
         require(schema==p(f.brain+8) and not w(mem+4) and
                 (data[schema+12], w(schema+8), w(d2), w(d2+4), w(d2+8), w(p(mem+8)+8))
                 == (3, 13, 8, 9, 0, 0), "flame list recipient")
-        fire = f.rule(f.table(0, 2, 0xc12a3 if first else 0xe8a7b), 2, 0xc134b if first else 0xe8b23)
+        fire = f.rule(f.table(0, 2, flame[2]), 2, flame[3])
         matches(data, fire, (0, 0), (1, 49), (2, 12), RAY, (11, 59), (0, 8), (0, 0),
                 (1, 6), (3, 3), (2, 12), RAY, (11, 59), (13, 0x3fe66666))
         matches(data, fire+24*8, (2, 11), (11, 2), (3, 50), (11, 1), (12, 0),
                 (0, 0), (1, 49), (11, 2), (0, 8), (2, 24), (11, 2), (4, 232), (12, 20),
                 (12, 3), (2, 24), (11, 2), (4, 233), (12, 20), (12, 0), (16, 0), (13, 0),
                 (13, 0), (13, 0x41200000), (2, 24), (11, 2), (4, 234), (12, 20), (12, 0), (13, 0x40400000))
+    if spray is None:
+        return
     s = Script(data, spray)
     s.field(5, 28, 1, 4, 7, 0x42200000 if first else 0x41a00000)
     s.field(5, 28, 4, 24, 9, 0)
@@ -157,4 +178,5 @@ if __name__ == "__main__":
     fix = fixed(read_level(root, "Fix.sna"))
     for name in MAPS:
         verify(name, read_level(root, f"{name}/{name}.sna", FILES), fix)
-        print("PASS", name, "dispensers, barrels, flames, native waits, gerbe, R3 and M2/M6")
+        print("PASS", name, "dispensers, barrels, flames, native waits, R3 and M2/M6",
+              "and gerbe" if MAPS[name][2] else "")

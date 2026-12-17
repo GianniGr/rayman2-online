@@ -118,6 +118,39 @@ long __cdecl OSO_ResizeDevice(long width, long height)
                           GLI_PC_a_stDisplayMode[mode].ulHeight)) return 0;
     GLI_PC_g_lCurrentModeIndex=mode;""")])
     path = gl / "src/render/ogl_draw.c"
+    modes = gli / "Init_Gli_helpers.c"
+    presentation = edits.get(modes, modes.read_text(encoding="latin1"))
+    if "oso_panel_size" not in presentation:
+        # The retail game only understands three resolution slots. Keep their
+        # indices, but use proportional canvases on the actual monitor instead
+        # of stretching 640x480, 800x600 and 1024x768 to the desktop.
+        select = "    GLI_PC_g_lCurrentModeIndex = -1;"
+        commit = "    GLI_PC_g_lCurrentModeIndex=mode;"
+        if presentation.count(select) != 1 or presentation.count(commit) != 1:
+            raise ValueError("Unexpected GLI display mode hooks")
+        presentation = presentation.replace(select, """
+    extern int oso_panel_size(long *,long *);
+    extern int oso_option(const wchar_t *,int,int);
+    long w,h;
+    if (oso_panel_size(&w,&h)) {
+        int i, slot=oso_option(L"Resolution",2,2);
+        GLI_PC_g_ulNbDisplayModes=3;
+        for (i=0;i<3;i++) {
+            GLI_PC_tdstDisplayMode *m=&GLI_PC_a_stDisplayMode[i];
+            m->ulWidth=(w*(i+2)+2)/4;
+            m->ulHeight=(h*(i+2)+2)/4;
+            m->ulFullScreen=1;
+            m->ulBpp=16;
+            GLI_PC_a_stStandardDisplayMode[i].lModeIndex=i;
+            GLI_PC_a_stStandardDisplayMode[i].ucEnabled=1;
+        }
+        GLI_PC_g_lCurrentModeIndex=slot;
+        return 1;
+    }
+""" + select)
+        edits[modes] = presentation.replace(commit, commit + """
+    { extern void oso_save_option(const wchar_t *,unsigned long);
+      oso_save_option(L"Resolution",(unsigned long)idx); }""")
     data = edits.get(path, path.read_text(encoding="latin1"))
     if "oso_hud.inc" not in data:
         a = data.index("static void fn_vDrawBitmapQuad(")

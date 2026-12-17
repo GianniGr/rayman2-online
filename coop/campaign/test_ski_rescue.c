@@ -8,22 +8,26 @@ enum { E_ti_Procedure=4, eDsgVarType_PersoArray=18, E_EM_ModePlaying=1 };
 static unsigned reflex,starts,ends;
 static OsoSeats seats;
 static unsigned long owners[4];
-static unsigned long connection;
+static unsigned long sockets[4];
+static unsigned dead;
+static int missing;
 FILE *oso_open_driver_snapshot(void)
 {
+    if (missing) return NULL;
     FILE *f=fopen("drivers.txt","w+b");
-    assert(f && fprintf(f,"%u 1 2 3 4 %u %lu %u %u\n",live,live&1,connection,
-                        live&4 ? 3 : 0,live&8 ? 4 : 0)>0);
+    assert(f && fprintf(f,"%u %lu %lu %lu %lu %lu %lu %lu %lu\n",live,
+                        owners[0],owners[1],owners[2],owners[3],
+                        sockets[0],sockets[1],sockets[2],sockets[3])>0);
     rewind(f);
     return f;
 }
 static int oso_reflex(void *p,unsigned id) { return p==a+1 && id==reflex; }
 static unsigned oso_campaign_live(unsigned active) { (void)active; return live; }
 static unsigned oso_active_roster(void) { return live; }
-static unsigned oso_campaign_deaths(void) { return 0; }
+static unsigned oso_campaign_deaths(void) { return dead; }
 static unsigned long oso_owner_id(unsigned i) { return owners[i]; }
-static void *oso_player_actor(unsigned seat) { return seats.slot[seat-1].actor; }
-static uint64_t oso_actor_generation(unsigned seat) { return seats.slot[seat-1].lease; }
+static void *oso_player_actor(unsigned seat) { return live&oso_seat_bit(seat) ? seats.slot[seat-1].actor : NULL; }
+static uint64_t oso_actor_generation(unsigned seat) { return oso_player_actor(seat) ? seats.slot[seat-1].lease : 0; }
 static int oso_control_sequence(void) { return !!oso_cut; }
 static int oso_scene_active(void) { return !!published; }
 typedef int OsoStand;
@@ -64,6 +68,16 @@ static void vote(const char *row)
     FILE *f=fopen("skip.txt","wb");
     assert(f && fputs(row,f)>=0 && !fclose(f));
 }
+static void approve(unsigned tick)
+{
+    char row[128];
+    FILE *f=fopen("ski-vote.txt","wb");
+    sprintf(row,"%u 97 Ski_10 %u %lu %lu %lu %lu",tick,live,owners[0],owners[1],owners[2],owners[3]);
+    assert(f && fprintf(f,"%s %lu %lu %lu %lu\n",row,sockets[0],sockets[1],sockets[2],sockets[3])>0);
+    assert(!fclose(f));
+    strcat(row,"\n");
+    vote(row);
+}
 static void field(int id,int index,int off,int type,int value)
 {
     a[id].fields[index]=(AI_tdstDsgVarInfo){off,type};
@@ -97,7 +111,7 @@ static void setup(void)
     g_stEngineStructure.g_hMainActor=a+1;
     starts=ends=guest=denied=paused=wiped=oso_movie_actor=oso_cut=published=0;
     oso_skip_scene=0;
-    live=15; reflex=4; connection=2;
+    live=15; reflex=4; missing=dead=0;
     actor(1,0,0,"Rayman",46,115,523);
     actor(54,18,22,"SDZ_Cage",8,9,33);
     actor(55,23,31,"SDZ_THX",9,120,4147);
@@ -109,7 +123,7 @@ static void setup(void)
     seats.local=1; seats.session=oso_ski.session=123; seats.revision=oso_ski.revision=456;
     oso_ski.native=&seats; oso_ski.world=&world; oso_ski.profile=10;
     for (int i=0;i<4;i++) {
-        owners[i]=i+1; seats.slot[i].actor=a+i+1; seats.slot[i].lease=i+11;
+        sockets[i]=owners[i]=i+1; seats.slot[i].actor=a+i+1; seats.slot[i].lease=i+11;
     }
     state(1,37,2,1); state(55,1,6,4); state(58,1,2,1);
     field(1,8,28,5,0);
@@ -148,7 +162,7 @@ static void start(int expected)
     assert(oso_ski_rescue_prompt()==97);
     oso_skip_scene=97; oso_skip_first=1419; oso_last_campaign_tick=2743;
     oso_track_audience(1);
-    vote(yes);
+    approve(1419);
 }
 static long poll(void)
 {
@@ -196,6 +210,15 @@ static void consume(int cursor)
     oso_ski_rescue_bit(a+55,a+58,play+cursor,1ul<<28,0);
     a[55].data.bytes[4120]=0;
 }
+static void tail(void)
+{
+    open_page(11); assert(!poll()); close_page();
+    assert(!ends);
+    field(55,96,2520,5,104); field(55,110,2608,5,1);
+    state(1,2,10,1); reflex=14; a[1].st.ulCustomBits=0;
+    assert(edge(55,4,2,3) && !ends && published==97 && oso_sr.returned);
+    state(1,10,2,1); reflex=4;
+}
 static void complete(void)
 {
     first();
@@ -207,12 +230,103 @@ static void complete(void)
         signal_page(); consume(1072); close_page();
         oso_last_campaign_tick+=90;
     }
-    open_page(11); assert(!poll()); close_page();
-    assert(oso_skip_pressed==2743 && !ends);
-    field(55,96,2520,5,104); field(55,110,2608,5,1);
-    state(1,2,10,1); reflex=14; a[1].st.ulCustomBits=0;
-    assert(edge(55,4,2,3) && !ends && published==97);
-    state(1,10,2,1); reflex=4;
+    tail();
+    assert(oso_skip_pressed==2743);
+}
+static void drop(unsigned i)
+{
+    live&=~(1u<<i);
+    sockets[i]=0;
+    oso_ski_rescue_flush();
+    oso_track_audience(0);
+}
+static void recover(void)
+{
+    /* Voters can rotate while the reply is on its way from #58 to #55.
+     * Keep each ack, and require a new decision only at the next wait. */
+    first();
+    assert(poll());
+    drop(1);
+    approve(1610);
+    assert(!poll() && oso_sr.reply==OSO_SR_REPLIED);
+    signal_page();
+    live=15; sockets[1]=5; oso_track_audience(0);
+    assert(!poll() && oso_sr.reply==OSO_SR_SIGNALED);
+    consume(1072); close_page(); wait_page(6);
+    vote(yes); assert(!poll());
+    approve(1700); assert(poll() && !poll());
+    signal_page(); close_page();
+    drop(2); owners[2]=0;
+    consume(1072); wait_page(7);
+    assert(!poll());
+    approve(1800); assert(poll() && !poll());
+    signal_page(); consume(1072);
+    drop(3);
+    close_page(); wait_page(8);
+    assert(!poll());
+    approve(1900); assert(poll() && !poll());
+    signal_page(); consume(1072); close_page(); wait_page(9);
+    /* New P3, not the old owner, and an actual native allocation. */
+    live|=4; sockets[2]=owners[2]=7;
+    approve(2000); assert(!poll());
+    oso_track_audience(0);
+    assert(!poll()); /* old native lease */
+    seats.slot[2].lease=17;
+    assert(poll() && !poll());
+    signal_page(); consume(1072); close_page(); wait_page(10);
+    /* Same owners and native leases; the relay alone saw the reconnect. */
+    sockets[1]=8;
+    assert(!poll()); /* old decision and proof */
+    approve(2000); assert(!poll()); /* cannot relabel a used tick */
+    approve(2100); assert(poll() && !poll());
+    signal_page(); consume(1072); close_page();
+    drop(2);
+    tail();
+    live|=8; sockets[3]=9; oso_track_audience(0);
+    assert(edge(58,2,1,1) && edge(58,1,2,1) && !ends);
+    assert(edge(1,14,4,0) && ends==1 && starts==1 && !published);
+}
+static void audience(void)
+{
+    for (unsigned i=1;i<4;i++) {
+        first();
+        sockets[i]=6;
+        assert(!poll() && !oso_skip_pressed); /* old, never-read unanimous marker */
+        vote("2000 97 Ski_10 15 1 2 3 4\n"); assert(!poll()); /* mismatched proof */
+        approve(2000); assert(poll());
+        first();
+        drop(i); assert(!poll());
+        live=15; oso_track_audience(0); sockets[i]=i+1;
+        approve(2200); assert(!poll()); /* observed vacancy, regressed generation */
+        sockets[i]=7; approve(2300); assert(poll());
+        first();
+        drop(i); approve(2100); assert(poll()); /* a reserved ID isn't a voter */
+    }
+    first(); remove("ski-vote.txt"); assert(!poll());
+    approve(1700); missing=1; assert(!poll()); missing=0; assert(poll());
+    first(); sockets[0]=6; approve(1750); assert(!poll());
+    first(); sockets[2]=sockets[1]; approve(1750); assert(!poll());
+    first(); owners[1]=sockets[1]=6; seats.slot[1].lease=19; oso_track_audience(0);
+    assert(!poll()); /* no visible vacancy; old approval belongs to another owner */
+    approve(1750); assert(poll());
+    first(); dead=15; assert(!poll());
+    dead=8; vote("1800 97 Ski_10 7 1 2 3 0\n"); assert(!poll());
+    approve(1800); assert(poll()); /* connected spectator votes */
+    first(); assert(poll()); drop(1); approve(1900);
+    oso_last_campaign_tick+=100000;
+    assert(!poll() && !ends && oso_sr.reply==OSO_SR_REPLIED);
+    a[58].data.bytes[1024]=0; close_page(); wait_page(6); assert(!poll() && !ends);
+    first(); assert(poll()); signal_page(); drop(2); close_page();
+    a[55].data.bytes[4120]=0; a[58].st.ulCustomBits=0;
+    approve(1800); wait_page(6); assert(!poll() && !ends);
+    setup(); arm(); start(1);
+    for (int i=0;i<5;i++) {
+        open_page(i);
+        if (i==1) drop(2);
+        if (i==3) { live=15; sockets[2]=8; oso_track_audience(0); approve(2100); }
+        close_page();
+    }
+    wait_page(5); assert(poll() && !poll());
 }
 int main(void)
 {
@@ -226,7 +340,7 @@ int main(void)
     setup(); arm(); denied=1; start(0); assert(!oso_movie_actor);
     setup(); arm(); oso_cut=published=88; oso_movie_actor=74; start(0);
     assert(oso_cut==88 && oso_movie_actor==74);
-    setup(); live=2; arm(); start(1); /* vacant P1 still has fixed Ray */
+    setup(); live=2; sockets[0]=sockets[2]=sockets[3]=0; arm(); start(1); /* vacant P1 still has fixed Ray */
     puts("PASS cage, lock, controller, cast, authority, sparse and competing scene gates");
 
     first();
@@ -248,12 +362,14 @@ int main(void)
     first(); owners[1]=9; oso_track_audience(0);
     vote("2743 97 Ski_10 15 1 9 3 4\n"); assert(!poll());
     first(); ++seats.slot[2].lease; assert(!poll());
-    first(); connection=6; assert(!poll());
+    first(); sockets[1]=6; assert(!poll());
     first(); live=7; oso_ski_rescue_flush(); live=15; assert(!poll());
     first(); ++seats.session; assert(!poll());
     first(); a[55].brain.p_stMind=&a[58].mind; assert(!poll());
     first(); g_stEngineStructure.g_hMainActor=a+2; assert(!poll());
-    puts("PASS held cursor, waits, real unanimous vote parser and immutable audience");
+    puts("PASS held cursor, waits, real unanimous vote parser and immutable scene");
+    audience(); recover();
+    puts("PASS fresh guest votes, vacancies, reserved resumes, replacements and interrupted replies");
 
     first(); assert(poll()); signal_page(); consume(1090); close_page(); wait_page(6); assert(!poll());
     first(); assert(poll()); signal_page(); consume(1072); close_page();
@@ -267,6 +383,15 @@ int main(void)
     complete(); a[1].st.ulCustomBits=0x2000; assert(edge(1,14,4,0) && !ends);
     complete(); ++owners[0]; assert(edge(1,14,4,0) && !ends);
     complete(); published=98; assert(edge(1,14,4,0) && !ends && published==98);
+    complete(); assert(edge(58,2,1,1) && edge(1,14,4,0) && !ends);
+    complete(); assert(edge(58,1,2,1) && edge(1,14,4,0) && !ends);
+    complete(); assert(edge(58,2,3,1) && edge(1,14,4,0) && !ends);
+    complete(); assert(edge(58,2,1,1) && edge(58,1,2,1) && !ends);
+    assert(edge(58,2,1,1) && edge(1,14,4,0) && !ends);
+    complete(); assert(edge(58,2,1,1) && !ends);
+    a[58].st.ucMiscFlags=0;
+    assert(edge(58,1,2,1) && !ends && oso_sr.page==12);
+    assert(edge(1,14,4,0) && ends==1 && !published);
     complete(); assert(edge(1,14,4,0) && ends==1 && !oso_movie_actor && !published);
     assert(!edge(1,14,4,0) && !edge(21,3,2,1) && !oso_ski.phase);
     puts("PASS six distinct replies and native acknowledgements, tail, E104 and hero return");

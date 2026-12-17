@@ -98,6 +98,13 @@ static unsigned oso_shell_exit_mounted(void **v)
 
 #include "oso_mounted_finish.h"
 
+/* This fixture exercises the underlying transport in isolation. The linked
+ * rodeo_movie_fixture uses the real director callbacks instead. */
+static int oso_rodeo_control(const OsoFinish *s)
+{ return s->map==62 && !oso_scene_active() && !oso_control_sequence(); }
+static int mock_approval;
+static int oso_rodeo_approved(void) { return mock_approval; }
+
 typedef struct {
     Tree rules[6][8];
     AI_tdstComport c[6];
@@ -298,7 +305,9 @@ static void cleanup104(void)
 }
 static void skip(void)
 {
+    mock_approval=1;
     edge(4,6,2);
+    mock_approval=0;
     oso_finish_event(&ctrl,n[MF_TEXT]+21,109);
     put(thx.buf+604,109);
 }

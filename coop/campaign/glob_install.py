@@ -21,6 +21,10 @@ def patch(src):
 
     add("GAM/GameEng.c",b'#include "../oso_staged_teleport.h"',
         b'#include "../oso_glob_rescue.h"',True)
+    add("GAM/GameEng.c",b'        oso_staged_tick();',b'        oso_glob_flower_tick();')
+    add("AI/Function.c",b'p_SuperObjPersoGenerated = fn_p_stAllocateAlways(otObjectModelType, gp_stDynamicWorld, p_SuperObjPerso, 0, &stMatrix);',
+        b'''                    { extern void oso_glob_flower_spawn(void *,void *,void *,void *);
+                      oso_glob_flower_spawn(p_SuperObjPerso,p_stEngineObject,p_SuperObjPersoGenerated,p_stTree); }''')
     add("GAM/ia_dnm.c",b'extern int oso_sector_controller_due(void *);',
         b'extern int oso_glob_due(void *);')
     add("GAM/ia_dnm.c",b'oso_visible || oso_grapple_due(p_stSuperObj) ||',

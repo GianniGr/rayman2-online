@@ -19,14 +19,14 @@ from typing import NamedTuple, Optional
 
 if __package__:
     from . import wipe as recovery
-    from .server import PORT, serve, drain_world, SessionStatus
+    from .server import PORT, serve, drain_world, SessionStatus, local_server_tag, LauncherLobby
     from .campaign import Campaign, campaign_writer, installed_levels, validated_entry
     from .campaign import _digest, _optional, _unique_keys
     from .checkpoints import Checkpoints, bounded as read_bounded, replace_bytes, valid_entry
     from .progress import Progress
 else:
     import wipe as recovery
-    from server import PORT, serve, drain_world, SessionStatus
+    from server import PORT, serve, drain_world, SessionStatus, local_server_tag, LauncherLobby
     from campaign import Campaign, campaign_writer, installed_levels, validated_entry
     from campaign import _digest, _optional, _unique_keys
     from checkpoints import Checkpoints, bounded as read_bounded, replace_bytes, valid_entry
@@ -734,8 +734,18 @@ async def session(folder, args, closed):
                 raise
 
     options = {"route": route} if route else {}
+    lobby = None
     if getattr(args, "session_status", False):
         options["status"] = SessionStatus(args.players, capacity, partial(print, flush=True))
+        # Both RayTogether entry points supervise with a stop file. Server.cmd
+        # has its own on_ready callback and keeps its automatic start policy.
+        if (getattr(args, "stop_file", None) and getattr(args, "compatibility", None)
+                and not getattr(args, "on_ready", None)):
+            lobby = options["lobby"] = LauncherLobby(capacity, args.players)
+            options["local_tag"] = local_server_tag(ROOT, args.compatibility)
+            if campaign_path:
+                options["local_slot"] = {"story.json": 1, "story2.json": 2, "story3.json": 3}.get(
+                    campaign_path.name.lower(), 4)
     if continuous:
         options["pause_empty"] = True
     if bounded:
@@ -746,6 +756,8 @@ async def session(folder, args, closed):
         options["compatibility"] = args.compatibility
     if getattr(args, "local_first", False):
         options["local_first"] = True
+    if getattr(args, "include_loopback", False):
+        options["include_loopback"] = True
     notify = getattr(args, "on_ready", None)
     retain_port = getattr(args, "persistent", False) and args.port == 0
     if notify is not None or retain_port:
@@ -762,7 +774,7 @@ async def session(folder, args, closed):
         while not closed.is_set():
             if relay.done():
                 return relay.result()
-            if active(folder, capacity) >= args.players:
+            if (lobby is None or lobby.started) and active(folder, capacity) >= args.players:
                 break
             await asyncio.sleep(.05)
         if closed.is_set():

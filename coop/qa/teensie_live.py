@@ -1,6 +1,6 @@
 """Cold Learn_60 -> Raycap, four timed loopback clients, P2 controls only.
 
-python -B -m qa.teensie_live --record --ticks 9600
+python -B -m qa.teensie_live --record --ticks 15000
 python -B -m qa.teensie_live --audit buildlogs/evidence/diagnostic-teensie-...
 
 Only --record launches. A direct first clear is never an earned Story visit.
@@ -36,7 +36,7 @@ from qa.learn30_route import steer
 from qa.morb_fade_live import SUBSCRIBE, peer_check
 from qa.opening_holds import OPENINGS, trace_token, unique_fields
 from qa.parallel_live import HOST, host_hash
-from qa.projectile_heading import MODEL
+from qa.projectile_heading import MODEL, bearing, error, facing
 from qa.shell_flight import SEATS, SHARED, changes, host_frames, hp, pose, rows
 from qa.temple_route import AXIS, relay_samples
 
@@ -44,9 +44,10 @@ from qa.temple_route import AXIS, relay_samples
 MAP, TARGET = "Learn_60", "Raycap"
 WATCH = "43,46,47"
 WIND_WATCH = "24,25,"+WATCH
+HOOK_WATCH = "24,25,42,"+WATCH
 MARKER = "DIAGNOSTIC-DIRECT.txt"
 START, ARRIVAL = 60, 90
-REVISION = 3  # 1: T71 single column; 2: T90 shaft; 3: T97 vent launch
+REVISION = 5  # 1: T71 column; 2: T90 shaft; 3: T97 launch; 4: T127 toggle; 5: #42 retry
 SPAWN = (-56.701, 243.112, 234.027)
 CAGE = (-128.414, 178.685, 118.028)
 NPC = (-130.679, 177.937, 109.9)
@@ -119,6 +120,16 @@ CORE = (-100.53, 203.71, -21.06)
 BANK = (-127, 181, 110)
 STAND = (-132.5, 176, 110)
 DANCE = (-144.3, 169, 110)  # near d5, still outside the portal center
+ANCHOR = (-119.898, 199.224, 123.539)  # #42, requires the real Ly unlock
+HOOK_TIMEOUT = 78  # ticks from request to first swing clip or return to #41
+# IPO 224ac: the front is walled. Round its west side above the low
+# parapet, land on 3c81c:2, then walk under the arch before jumping.
+FLANK = (-137, 182, 115)
+LAND = (-135, 175, 110)
+FIRING = (-129.65, 180.1, 110)
+UPPER = ((-106.8, 203.5, 66.6), (-91.5, 197, 97), (-100.2, 211.6, 124))
+AIMS = tuple(v[3] for v in VENTS[:3])+UPPER
+FOOT = (0, 1, 2, 3, 70, 123, 124, 215)
 
 
 def inside(p, leg=0):
@@ -139,6 +150,73 @@ class Pilot:
         self.since = self.progress = self.dancing = 0
         self.takeoff = self.pressed = None
         self.repressed = False
+        self.coast = self.reopen = self.shaft_closed = False
+        self.hook = self.swing = self.detach = self.shot = None
+        self.fired = self.retried = False
+        self.low = math.inf
+
+    def helicopter(self, clip, held):
+        # Jump toggles flight. In 7c4y7m3y a two-tick timeout followed by
+        # the same held mask closed it. Leave Jump up after proven lift.
+        # Clip 0 is also a one-tick animation seam, not a landing.
+        if clip in (21, 22, 23):
+            self.reopen = False
+        elif clip in (6, 7, 8) and not held & JUMP:
+            self.reopen = True
+        return JUMP if self.reopen else 0
+
+    def crossing(self, t, frame, p, clip, held, go, prev):
+        """Only try #42 if the socket actually reports Ly's bit and the anchor."""
+        z = p[2]
+        aim = FLANK if p[1] > 182 and p[0] > -136 else LAND
+        if self.detach is not None:
+            age = t-self.detach
+            if self.revision >= 5:
+                # Reopen after the release jump, then coast with Jump up.
+                if clip in (21, 22):
+                    self.coast = True
+                if self.coast:
+                    return go(aim, .9, True) | self.helicopter(clip, held)
+            return go(aim) | (JUMP if age < 15 or age >= 36 and z > 112 else 0)
+        age = t-self.hook if self.hook is not None else -1
+        if 0 < age < 24 and held & FIRE:
+            self.fired = True
+        acknowledged = self.fired and (self.swing is not None or age < HOOK_TIMEOUT)
+        if self.hook is not None and clip in (65, 66) and (self.revision < 5 or acknowledged):
+            self.swing = self.swing or t
+            self.low = min(self.low, z)
+            if (t-self.swing >= 36 and p[1] < ANCHOR[1]-2 and z >= max(self.low+5, ANCHOR[2]-1)
+                    and (self.revision < 5 or prev and z > prev[2] and p[0] < ANCHOR[0])
+                    and not held & JUMP):
+                self.detach = t
+                if self.revision >= 5:
+                    self.coast = self.reopen = False
+                return go(aim) | JUMP
+            return go(aim)
+        if self.swing is not None:
+            return go(aim)
+        if "CELLS" in frame and int(frame["CELLS"][34]) & 64:
+            for actor in frame["WORLD"][4:]:
+                a = actor.split(",")
+                if (a[:3] == ["42", "Lums", "BNT_grappinable"] and int(a[3]) & 5 == 4
+                        and math.dist(tuple(map(float, a[6:9])), ANCHOR) < .1):
+                    yaw, angle = int(frame["KEYS"][5]), bearing(p, ANCHOR)
+                    # 1qpw7l9a: all four shots retired at +40, back in
+                    # clip 22 at +65. Allow one closer, fresh edge only
+                    # after sampled Fire and recovery. Leave pitch margin
+                    # for the ~18 ticks to allocation while sinking.
+                    distance = math.dist(p, ANCHOR)
+                    retry = (self.revision >= 5 and self.fired and not self.retried
+                             and 66 <= age < HOOK_TIMEOUT and distance < 13)
+                    if ((self.hook is None or retry) and clip == 22 and 10 < distance < 17
+                            and yaw and angle is not None and error(facing(yaw), angle) < 28
+                            and (self.revision < 5 or abs(z-ANCHOR[2]) < .42*math.dist(p[:2], ANCHOR[:2]))
+                            and abs(z-ANCHOR[2]) < 6 and not held & (FIRE | JUMP)):
+                        self.hook, age = t, 0
+                        self.retried, self.fired = retry, False
+                    if age < (HOOK_TIMEOUT if self.revision >= 5 else 72):
+                        return go(ANCHOR) | (FIRE if 0 <= age < 12 else 0)
+        return go(aim, .9, True) | self.helicopter(clip, held)
 
     def launch(self, t, p, clip, held, go):
         """Ground jump, observed release, then one airborne press per attempt."""
@@ -175,6 +253,7 @@ class Pilot:
             return 0
         p = pose(frame)[1]
         clip = int(frame["KEYS"][9]) >> 16
+        held = int(frame["KEYS"][1])
         x, _, z = p
         prev, self.previous = self.previous, p
         lead = tuple(a+1.5*(a-b) for a, b in zip(p, prev or p))
@@ -203,6 +282,16 @@ class Pilot:
                 if z < self.best-.5:
                     self.best, self.progress = z, t
                 aim = SHAFT[self.leg]
+                if self.revision >= 4:
+                    # xalb1a68 closed at 533 and missed the Z185 lane.
+                    # Wait out closing and require key-up before the retry.
+                    if clip == 23:
+                        self.shaft_closed = True
+                    if self.shaft_closed:
+                        if clip in (21, 22) or clip in (6, 7, 8) and not held & JUMP:
+                            self.shaft_closed = False
+                        else:
+                            return go(aim, .7 if self.leg else 1.4, True)
                 if not self.leg:
                     return go(aim, 1.4, True) | (JUMP if z < 221 else 0)
                 # Normal glide loses ~2 units per 30 ticks. On a stall,
@@ -231,8 +320,27 @@ class Pilot:
         if self.phase == "wind" and self.revision >= 3:
             if self.leg and z < VENTS[self.leg][1][2]-2:
                 enter("wind", self.leg-1)
-            if not self.leg and z < -25:
-                return self.launch(t, p, clip, int(frame["KEYS"][1]) & JUMP, go)
+            if self.revision >= 4:
+                if z < -33 and clip in FOOT and int(frame["KEYS"][9]):
+                    self.coast = self.reopen = False
+                elif z >= -25 or self.leg or self.repressed and clip == 23:
+                    # A second journal lost the toggle inside #24 at -22.
+                    # Release on the first outbound turn, before that gap.
+                    self.coast = True
+            if not self.leg and z < -25 and not self.coast:
+                return self.launch(t, p, clip, held & JUMP, go)
+            if self.revision >= 4 and self.coast:
+                # Start turning before the top. #38 takes ~40 ticks from
+                # rest to the east face, including a slow reversal.
+                if z >= AIMS[self.leg][2] and inside(p, self.leg):
+                    if self.leg == len(AIMS)-1:
+                        enter("glide")
+                        self.hook = self.swing = self.detach = None
+                        self.fired = self.retried = False
+                        self.low = math.inf
+                        return self.crossing(t, frame, p, clip, held, go, prev)
+                    enter("wind", self.leg+1)
+                return go(AIMS[self.leg], .7, True) | self.helicopter(clip, held)
             aim = VENTS[self.leg][3]
             if z < aim[2]:
                 return go(aim, .7, True) | JUMP
@@ -256,18 +364,51 @@ class Pilot:
                     return key | (JUMP if age % 75 < 18 or age % 75 >= 27 else 0)
                 return key | JUMP
         if self.phase == "glide":
-            if z < 104:
+            if self.revision >= 4:
+                # Still east of #42 without a swing: turn while #41 is
+                # reachable. Budget 1 Z per XY plus 10 for reversal/lag.
+                if (self.revision >= 5 and self.hook is not None and self.swing is None
+                        and t-self.hook >= HOOK_TIMEOUT and clip == 22 and x > ANCHOR[0]
+                        and z > VENTS[5][1][2]+10+math.dist(p[:2], UPPER[-1][:2])):
+                    enter("wind", 5)
+                    return go(UPPER[-1], .7, True) | self.helicopter(clip, held)
+                if z < 104 and clip not in (65, 66):
+                    # Near the bank, #40 tops out below it. Seek #39
+                    # directly on a miss rather than aiming up at #41.
+                    enter("wind", 4)
+                    return go(UPPER[1]) | self.helicopter(clip, held)
+                if math.dist(p, LAND) > 3 or clip not in FOOT or not int(frame["KEYS"][9]):
+                    return self.crossing(t, frame, p, clip, held, go, prev)
+                enter("cage")
+            elif z < 104:
                 if self.revision >= 3:
                     enter("wind", len(VENTS)-1)
                     return go(VENTS[self.leg][3]) | JUMP
                 enter("wind", 3)
                 return go(WINDS[3]) | JUMP
-            if math.dist(p, BANK) > 3:
+            elif math.dist(p, BANK) > 3:
                 return go(BANK, .9, True) | (JUMP if z > 112 else 0)
-            enter("cage")
+            else:
+                enter("cage")
         if self.phase == "cage":
             if "CELLS" in frame and int(frame["CELLS"][WORD]) & BIT:
                 enter("escort")
+            elif self.revision >= 4:
+                # Stage on the signed floor before each jump, not on a
+                # periodic timer that can expire on the walk from the lip.
+                if self.shot is not None and t-self.shot >= 72 and clip in FOOT and z < 111:
+                    self.shot = None
+                if self.shot is None:
+                    if (math.dist(p, FIRING) > 1 or not prev or math.dist(prev, p) > .12
+                            or clip not in FOOT or not int(frame["KEYS"][9])
+                            or held & (JUMP | FIRE)):
+                        return go(FIRING, .5, True)
+                    self.shot = t
+                age = t-self.shot
+                yaw, angle = int(frame["KEYS"][5]), bearing(p, CAGE)
+                fire = (21 <= age < 36 and 113 < z < 117 and yaw and angle is not None
+                        and error(facing(yaw), angle) < 30)
+                return (go(CAGE) if age < 9 else 0) | (JUMP if age < 18 else 0) | (FIRE if fire else 0)
             else:
                 # Settle on the bank, jump, turn toward the elevated cage,
                 # fire near the apex, release and repeat on the next landing.
@@ -341,9 +482,10 @@ async def stream(peer, folder, work, plan):
 def manifest(ticks, digest, revision=REVISION):
     require(type(ticks) is int and 180 <= ticks <= 18000 and re.fullmatch("[0-9a-f]{64}", digest),
             "Invalid tick ceiling or host digest")
-    require(type(revision) is int and revision in (1, 2, REVISION), "Invalid pilot revision")
+    require(type(revision) is int and revision in (1, 2, 3, 4, REVISION), "Invalid pilot revision")
     return dict(mode="direct", revision=revision, level=MAP, base=0, players=4, guest=2, ticks=ticks,
-                watch=WIND_WATCH if revision >= 3 else WATCH, axis=AXIS, host=digest, sna=LEVELS[MAP])
+                watch=HOOK_WATCH if revision >= 5 else WIND_WATCH if revision >= 3 else WATCH,
+                axis=AXIS, host=digest, sna=LEVELS[MAP])
 
 
 def record(ticks, vent_log=False):
@@ -402,6 +544,8 @@ def watched(path, level, duration, revision=1):
     actors = set(CAST)
     if level == MAP and revision >= 3:
         actors.update((24, 25))
+        if revision >= 5:
+            actors.add(42)
     for name, stamp, uid, rule, node, value in rows(path.with_suffix(".trace.ai")):
         t, actor, r, v = map(int, (stamp, uid, rule, value))
         require(name == level and actor in actors and 1 <= t <= duration and r > 0
@@ -428,6 +572,28 @@ def single(items, label):
     return items[0]
 
 
+def escort_start(ops, first, owner):
+    disabled = [t for t, r, op, v in ops if (r, op, v) == (1, "eProc_DesactivateObject", -1)]
+    if len(disabled) == 2:
+        # #46 I1 runs r1 again when its eight-frame brain wakes to finish
+        # r2's FrozenWait. Both passes must precede the single I1->2.
+        def prefix(t):
+            return [(t, 1, op, -1) for op in ("eProc_ChangeCurrentObjectTable",
+                    "eProc_SetCapabilities", ACTION, SPEED, CHANGE)] + [
+                (t, 1, "eCond_IsValidObject", 1), (t, 1, "eProc_DesactivateObject", -1),
+                (t, 2, "eMetaAction_FrozenWait", -1)]
+        expected = prefix(first-8) + prefix(first) + [
+            (first, 2, "eCond_IsValidObject", 1), (first, 2, "eCond_Equal", 0),
+            (first, 2, "eCond_Et", 0), (first, 3, "eCond_IsValidObject", 1),
+            (first, 3, "eCond_Not", 0), (first, 3, CUSTOM, 0), (first, 3, "eCond_Ou", 0),
+            (first, 4, EDGE, -1)]
+        require(first > 8 and ops[:len(expected)] == expected, "Wrong repeated I1 startup before walk")
+    else:
+        start = single(disabled, "initial d1 disable")
+        require(start <= first and any(start <= t <= owner and r == 2 and
+                op == "eMetaAction_FrozenWait" for t, r, op, _ in ops), "Missing initial d1 disable/wait")
+
+
 def escort(ops, edges, owner, lock, release, activation):
     # Learn starts without a waypoint. Require the actual walk to its endpoint;
     # stop/resume loops are legitimate but a retry or I1 repeat shortcut isn't.
@@ -449,10 +615,7 @@ def escort(ops, edges, owner, lock, release, activation):
     require(len(transitions) == len(edges) and all(t == u and r in rules.get((a, b), (1,))
             for (t, r), (u, a, b) in zip(transitions, edges)),
             "Unmatched NPC transitions")
-    disabled = single([t for t, r, op, v in ops if (r, op, v) == (1, "eProc_DesactivateObject", -1)],
-                      "initial d1 disable")
-    require(disabled <= edges[0][0] and any(disabled <= t <= owner and r == 2 and
-            op == "eMetaAction_FrozenWait" for t, r, op, _ in ops), "Missing initial d1 disable/wait")
+    escort_start(ops, edges[0][0], owner)
     chain(ops, owner, 1, (CUSTOM, 1), (OWNER, 2), ("eCond_IsValidWayPoint", 0), ("eCond_Et", 0))
     walk = [op for t, r, op, v in ops if owner <= t <= edges[1][0] and r == 1 and v == -1
             and op in ("eMetaAction_ExecuteAction", "eFunc_ReseauWPLePlusProche",
@@ -596,6 +759,8 @@ def native(path, end, report, frames):
             stream_speed=counts[24, "eProc_SetMechanicStreamSpeed", -1])
     report["ai"] = {uid: Counter(node for _, actor, _, node, _ in events if actor == uid)
                     for uid in CAST}
+    if report["revision"] >= 5:
+        report["ai"][42] = Counter(node for _, actor, _, node, _ in events if actor == 42)
     pins = report["receipts"] = [e for e in events if e[3].startswith(("TEENSIE_", "PORTAL_", EXIT))
                                  or e[3] in (PAIR, SAVE)]
     report["stage"] = pins[-1][3] if pins else "no_owner"
@@ -657,7 +822,9 @@ def rescue(path, frames, edges, ops, owner, lease):
             nxt = edges[cursor][2]
             cursor += 1
             if state in (2, 5) and nxt in (5, 3):
-                require(shooter == 2 and sight, "Unowned cage hit")
+                # oso_cage_interest applies to I2 and I6 only. A second
+                # projectile during I5's recoil uses the native r1 branch.
+                require(shooter == 2 and sight == int(state == 2), "Unowned cage hit")
                 hits.append((t, 3 if state == 2 else 1))
             state = nxt
     require(cursor == len(edges) and edges[0][1:] == (1, 2) and
@@ -724,13 +891,13 @@ def rescue(path, frames, edges, ops, owner, lease):
                 ordinal=int(new), word=int(after))
 
 
-def party(folder, frames, end):
+def party(folder, frames, end, *, source_only=False):
     owners = frames[1]["OWNERS"]
     require(len(set(map(int, owners))) == 4 and min(map(int, owners)) > 0, "Invalid driver identities")
     launches = list(rows(folder/"launch.log"))
     epoch = int(launches[0][1])
     require(0 < epoch < 2**64 and launches == [[level, str(epoch), "1", "15", *owners, *owners]
-            for level in (MAP, TARGET)], "Wrong launch, epoch or driver bindings")
+            for level in ((MAP,) if source_only else (MAP, TARGET))], "Wrong launch, epoch or driver bindings")
     for t, frame in frames.items():
         health = hp(frame)
         keys = list(map(int, frame["KEYS"][:4]))
@@ -777,11 +944,10 @@ def wind_samples(points, frames):
                 hover_peak=max(((points[t][2], t) for t in hover), default=None))
 
 
-def travel(path, frames, proof, commits, revision):
-    """Check P2's own full lease, applied steering and distinct physical approaches."""
-    end = proof["exit"]
+def controls(path, frames, end, center=None, *, swing=None):
+    """Lease and input validation also applies to an unfinished first visit."""
     points = {t: pose(frames[t]) for t in range(1, end+1)}
-    steps, axes, leases = set(), set(), {}
+    steps, axes, leases = {}, set(), {}
     for suffix, tag in (("movement", "MOVE1"), ("heading", "HEADING1")):
         for row in rows(path.with_suffix(f".{suffix}.log")):
             if row[0] != tag:
@@ -795,10 +961,19 @@ def travel(path, frames, proof, commits, revision):
             if tag == "MOVE1":
                 require(seat > 1 and (t, seat) not in steps and int(row[5]) == int(row[7]) == key
                         and not key & ~int(row[6]), f"Unbound P{seat} movement at {t}")
-                if seat != 2 or t < proof["center"]:
-                    require(math.dist(tuple(map(float, row[11:])), points[t-1][seat-1]) < .02,
+                if seat != 2 or center is None or t < center:
+                    distance = math.dist(tuple(map(float, row[11:])), points[t-1][seat-1])
+                    limit = .02
+                    if swing and seat == 2 and swing[0] < t < swing[1]:
+                        # Tether constraint adjusts the body between the
+                        # published state and the next guest AI pass.
+                        require(lease == swing[2] and int(row[10]) == int(frames[t-1]["KEYS"][9])
+                                and int(row[9]) == 0 and math.dist(points[t-1][1], ANCHOR) < 16,
+                                f"Wrong tether step at {t}")
+                        limit = .055 if t == swing[0]+1 else .03
+                    require(distance < limit,
                             f"Unmatched P{seat} pose at {t}")
-                steps.add((t, seat))
+                steps[t, seat] = int(row[9])
             elif int(row[5]) & 15:
                 require(seat == 2 and int(row[5]) == key and row[6:8] == frames[t]["SAMPLES"][2:4] and
                         int(row[7]) and int(row[8]) == AXIS and math.dist(tuple(map(float, row[9:])), (0, 1)) < .001,
@@ -806,6 +981,52 @@ def travel(path, frames, proof, commits, revision):
                 axes.add(t)
     require({2, 3, 4} <= leases.keys() and len(set(leases.values())) == len(leases),
             "Missing or aliased guest lease")
+    return points, steps, axes, leases
+
+
+def climbs(points, frames, steps, axes, stop):
+    """Continuous airborne in-box rises, not mere entries or actor procedure counts."""
+    result = []
+    for i, (uid, _, _, aim) in enumerate(VENTS):
+        start = None
+        after = result[-1]["rise"] if result else START
+        for t in range(after+1, stop+1):
+            p = points[t][1]
+            packed = int(frames[t]["KEYS"][9])
+            if (not inside(p, i) or steps.get((t, 2), 1) & 1 or not int(frames[t]["SAMPLES"][3])
+                    or packed and packed >> 16 not in (21, 22)):
+                start = None
+                continue
+            if not packed:  # single animation seam between loops
+                if not int(frames[t-1]["KEYS"][9]):
+                    start = None
+                continue
+            if start is None:
+                start = bottom = t
+                count = 0
+            if p[2] < points[bottom][1][2]:
+                bottom = t
+            count += 1
+            if count >= 5 and p[2]-points[bottom][1][2] >= 5:
+                inward = sum(u in axes and math.dist(points[u][1][:2], aim[:2]) <
+                             math.dist(points[u-1][1][:2], aim[:2])-.01
+                             for u in range(max(after+1, start-240), t+1))
+                result.append(dict(uid=uid, start=start, bottom=bottom, rise=t, inward=inward))
+                # First demonstrated rise per vent; do not sum retries.
+                break
+    return result
+
+
+def travel(path, frames, proof, commits, revision):
+    """Check P2's own full lease, applied steering and distinct physical approaches."""
+    end = proof["exit"]
+    swing = None
+    if revision >= 5 and any(r[3] == "42" for r in rows(path.with_suffix(".impact.log"))):
+        from qa import teensie_grapple
+        hook = teensie_grapple.audit(path, frames, commits)
+        swing = hook["attach"], hook["release"], hook["lease"]
+        require(START < swing[0] < swing[1] < proof["owner"], "Out-of-phase #42 swing")
+    points, steps, axes, leases = controls(path, frames, end, proof["center"], swing=swing)
     owner, lock, release, center = (proof[k] for k in ("owner", "lock", "release", "center"))
     driven, dance = {}, []
     for t, pts in points.items():
@@ -832,10 +1053,17 @@ def travel(path, frames, proof, commits, revision):
             math.dist(points[proof["finish"]][1], PATH[1]) < 7 and
             math.dist(points[proof["near"]][1], PORTAL) < 10 and
             math.dist(points[center][1][:2], PORTAL[:2]) < 2.5, "P2 missed a physical approach")
+    idle = any(0 < int(frames[t]["KEYS"][9]) <= 15 for t in range(release, center))
+    if not idle and release+4 < center:
+        # Native animation 208 can go straight into the standing turn
+        # instead of publishing clip 0. Require stationary, neutral support.
+        idle = (int(frames[release]["KEYS"][9]) == (208 << 16)+1 and
+                all(int(frames[t]["KEYS"][9]) >> 16 == 3 and not int(frames[t]["KEYS"][1])
+                    and points[t][1] == points[release][1] and steps[t, 2] & 1
+                    for t in range(release+2, release+5)))
     require(len({frame for _, frame in dance}) >= 8 and dance[0][0] <= lock+3
             and all(b == a+1 and y >= x for (a, x), (b, y) in zip(dance, dance[1:]))
-            and dance[-1][0] >= release-3 and any(0 < int(frames[t]["KEYS"][9]) <= 15
-            for t in range(release, center)), "No sustained P2 dance or return to idle")
+            and dance[-1][0] >= release-3 and idle, "No sustained P2 dance or return to idle")
     for start, stop, target in ((START, owner, NPC), (owner, lock, PATH[1]), (release, center, PORTAL)):
         require(sum(start <= src < t <= stop and math.dist(points[t][1], target) <
                     math.dist(points[t-1][1], target)-.01 for t, src in driven.items()) >= 5,
@@ -850,16 +1078,21 @@ def travel(path, frames, proof, commits, revision):
                             math.dist(points[t-1][1][:2], target[:2])-.01 for t, src in driven.items()) >= 3,
                     f"Missing timed P2 shaft approach to {bottom}")
     result = dict(leases=leases, driven=len(driven), dance_ticks=len(dance))
+    if swing:
+        result["swing"] = swing
+        result["grapple"] = hook
     if revision >= 3:
         # A normal jump gains ~4.9. Require a second, timed airborne
         # press followed by actual helicopter ascent inside #24.
         takeoff = press = None
         for t in range(crossings[-31][0], owner):
             p = points[t][1]
-            if not int(frames[t]["KEYS"][1]) & JUMP:
+            held = int(frames[t]["KEYS"][1]) & JUMP
+            if not held and revision < 4:
                 press = None
                 continue
-            if not int(frames[t-1]["KEYS"][1]) & JUMP:
+            if held and not int(frames[t-1]["KEYS"][1]) & JUMP:
+                press = None
                 sample = commits.get((2, int(frames[t]["SAMPLES"][3])))
                 if sample and sample[0] < t and sample[1] & JUMP:
                     if p[2] < -33 and math.dist(p[:2], RUN[:2]) < 4:
@@ -868,10 +1101,25 @@ def travel(path, frames, proof, commits, revision):
                         press = t
             if not inside(p):
                 press = None
+            if revision >= 4 and press:
+                # After the release require continuous airborne flight, not
+                # a later unrelated pass through the same coordinates.
+                packed = int(frames[t]["KEYS"][9])
+                if (steps[t, 2] & 1 or not held and points[t-1][1][2] < -25
+                        or packed >> 16 not in (21, 22) and (packed or not int(frames[t-1]["KEYS"][9]))):
+                    press = None
             if press and p[2] > -20 and int(frames[t]["KEYS"][9]) >> 16 in (21, 22):
                 result["updraft"] = (takeoff, press, t)
                 break
         require("updraft" in result, "Missing timed P2 helicopter lift in #24")
+    if revision >= 4:
+        legs = result["climbs"] = climbs(points, frames, steps, axes, owner-1)
+        require(steps[takeoff, 2] & 1 and not steps[press, 2] & 1,
+                "Missing grounded jump or airborne re-press")
+        require(len(legs) == len(VENTS) and all(leg["inward"] >= 3 for leg in legs),
+                "Missing ordered P2 vent climbs")
+        require(any(steps.get((t, 2), 0) & 1 and math.dist(points[t][1], FIRING) < 2
+                    for t in range(legs[-1]["rise"], owner)), "Missing P2 cage footing")
     return result
 
 
@@ -1025,6 +1273,38 @@ def save(folder, path_in, frames, end, award, epoch, leases):
                 revision=game.revision, entry_sha256=hashlib.sha256(raw).hexdigest())
 
 
+def sockets(folder, frames, levels, commands, commits):
+    ticks = len(frames)
+    polls = mailboxes(folder, ticks, complete=True)
+    peers = {}
+    for seat in SEATS:
+        peers[seat] = peer_check(folder, seat, frames, levels, commands, polls, commits, None, None)
+        sent = {int(r[1]): (int(r[3]), int(r[2])) for r in rows(folder/f"p{seat}.log") if r[0] == "INPUTT"}
+        require(all(sent.get(n) == (src, key) for (slot, n), (src, key, _) in commits.items()
+                    if slot == seat), f"Unsent P{seat} relay commit")
+        require(peers[seat]["samples"] >= ticks*.8, f"Insufficient P{seat} timed control coverage")
+    return peers
+
+
+def flight(folder, path, frames, commands):
+    """Verify a single, pre-dance visit independently of terminal receipts."""
+    end = len(frames)
+    epoch = party(folder, frames, end, source_only=True)
+    commits = relay_samples(folder, frames[1]["OWNERS"])
+    peers = sockets(folder, frames, {1: ["1", MAP]}, commands, commits)
+    points, steps, axes, leases = controls(path, frames, end)
+    for t, pts in points.items():
+        require(all(math.dist(pts[i], SPAWN) < 4 for i in (0, 2, 3))
+                and (math.dist(pts[1], SPAWN) < 4 if t <= START else
+                     all((t, s) in steps for s in (2, 3, 4)) and math.dist(pts[1], points[t-1][1]) < 4),
+                f"Interrupted P2 flight or competing movement at {t}")
+    return dict(epoch=epoch, peers=peers, leases=leases, headings=len(axes),
+                climbs=climbs(points, frames, steps, axes, end),
+                unsampled=changes((t, not int(f["SAMPLES"][3])) for t, f in frames.items()),
+                grapple=changes((t, bool(int(f["CELLS"][34]) & 64))
+                                for t, f in frames.items() if "CELLS" in f))
+
+
 def inspect(folder):
     """Recompute from original journals. Retain useful route diagnostics on a miss."""
     folder = Path(folder)
@@ -1066,6 +1346,9 @@ def inspect(folder):
                       life=changes((t, f["LIFE"][0]) for t, f in frames.items()),
                       health=changes((t, hp(f)[:4]) for t, f in frames.items()))
         require(paths, "Missing native trace")
+        if (revision >= 4 and len(paths) == 1 and not transition.exists() and len(frames) == ticks
+                and not report["p2_dance"]):
+            report["flight"] = flight(folder, paths[0], frames, commands)
         cage = native(paths[0], end, report, frames)
         require(len(paths) == 2 and len(frames) == ticks and ticks-end >= ARRIVAL
                 and not (folder/"failure.txt").exists() and not (folder/"final/transition.txt").exists()
@@ -1087,15 +1370,9 @@ def inspect(folder):
                                           report["controller"]["owner"], motion["leases"][2])
         saved = report["save"] = save(folder, paths[0], frames, end, award, epoch, motion["leases"])
         levels = {1: ["1", MAP], end+1: [str(end+1), TARGET, *map(str, saved["entry"])]}
-        polls = mailboxes(folder, ticks, complete=True)
-        peers = report["peers"] = {}
+        report["peers"] = sockets(folder, frames, levels, commands, commits)
         for seat in SEATS:
-            peers[seat] = peer_check(folder, seat, frames, levels, commands, polls, commits, None, None)
-            sent = {int(r[1]): (int(r[3]), int(r[2])) for r in rows(folder/f"p{seat}.log") if r[0] == "INPUTT"}
-            require(all(sent.get(n) == (src, key) for (slot, n), (src, key, _) in commits.items()
-                        if slot == seat), f"Unsent P{seat} relay commit")
-            require(peers[seat]["samples"] >= ticks*.8 and sum(
-                    bool(int(frames[t]["SAMPLES"][2*seat-1])) for t in range(end+1, ticks+1)) >= 12,
+            require(sum(bool(int(frames[t]["SAMPLES"][2*seat-1])) for t in range(end+1, ticks+1)) >= 12,
                     f"Insufficient P{seat} timed control coverage")
         require(pilot.phase == "portal" and pilot.dancing, "Pilot never resumed after dance")
         report.update(stage="transferred", arrival=end+1, passed=True)

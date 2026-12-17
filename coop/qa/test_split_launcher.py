@@ -160,6 +160,30 @@ class PrivateLauncher(unittest.TestCase):
                 self.assertFalse(self.servers)
         return self.out.getvalue()
 
+    def test_launcher_slots_are_read_only_and_refuse_stale_selection(self):
+        self.assertEqual(self.launch("--launcher-v1","slots"), 0)
+        self.assertEqual(json.loads(self.out.getvalue()), [{"State":"new"}]*3)
+        folder = self.root/"coop-saves"
+        self.assertFalse(folder.exists())
+        self.story_fixture()
+        before = {p.name:p.read_bytes() for p in folder.iterdir()}
+        self.out = io.StringIO()
+        self.launch("--launcher-v1","slots")
+        story = json.loads(self.out.getvalue())[0]
+        self.assertEqual((story["State"],story["Map"]), ("continue","Learn_10"))
+        self.assertEqual(story["Level"], "The Woods of Light")
+        args = ("--launcher-v1","server",str(self.game/"Rayman2.exe"),"10.2.3.4",
+                "28772","4","1",str(self.root/"stop"))
+        with self.assertRaisesRegex(ValueError, "selected story changed"):
+            self.launch(*args,"new")
+        self.assertEqual(before,{p.name:p.read_bytes() for p in folder.iterdir()})
+        async def accept(options):
+            self.servers.append(options)
+        self.launch(*args,story["Identity"],run=accept)
+        self.assertEqual(len(self.servers),1)
+        self.assertTrue(self.servers[0].include_loopback)
+        self.assertEqual(self.servers[0].campaign,folder/"story.json")
+
     def test_recovery_check_precedes_setup_address_and_new_save(self):
         self.cfg.unlink()
         self.saved.write_text("invalid setting")
@@ -414,6 +438,13 @@ class PrivateLauncher(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"Re-extract"):
             self.launch("play")
         self.assertFalse(self.servers)
+
+    def test_v1_waits_for_supervisor_and_propagates_exit_status(self):
+        with patch.object(subprocess,"call",return_value=17) as call:
+            self.assertEqual(self.launch("--launcher-v1","play",str(self.game)),17)
+        code = self.build+"-"+peer_check.group(peer_check.level_files(self.root/"client"))
+        call.assert_called_once_with([sys.executable,"-B","play.py","--compatibility",code])
+        self.assertFalse(self.servers or self.saved.exists())
 
     def test_play_starts_only_the_windowless_client_supervisor(self):
         started=[]

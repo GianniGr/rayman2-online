@@ -90,7 +90,7 @@ static void oso_track_audience(int new_scene)
 
 /* The relay publishes a skip request only after every live lease voted. A seat
    number alone is insufficient after a disconnect or a map restart. */
-static int oso_check_skip_vote(int movie_prompt)
+static int oso_check_skip_vote(int movie_prompt,int (*binding)(unsigned long *))
 {
     unsigned long decision, token, owners[4];
     unsigned mask, i;
@@ -116,6 +116,30 @@ static int oso_check_skip_vote(int movie_prompt)
     if (strcmp(canonical,row)) return 0;
     for (i=0;i<4;i++)
         if ((mask&(1u<<i)) && (!owners[i] || owners[i]!=oso_owner_id(i))) return 0;
+    if (binding) {
+        /* The normal marker contains stable owner IDs, not socket leases.
+           Read the decision and proof first, then sample the actual sockets
+           before recording a press. Never join two different decisions. */
+        static unsigned long previous[4];
+        unsigned long sockets[4];
+        char proof[180], expected[180];
+        size_t n;
+        f=oso_open("/ski-vote.txt","rb");
+        if (!f) return 0;
+        n=fread(proof,1,sizeof proof,f);
+        ok=feof(f) && !ferror(f);
+        if (fclose(f) || !ok || !binding(sockets)) return 0;
+        canonical[strlen(canonical)-1]=0;
+        sprintf(expected,"%s %lu %lu %lu %lu\n",canonical,sockets[0],sockets[1],sockets[2],sockets[3]);
+        if (n!=strlen(expected) || memcmp(proof,expected,n)) return 0;
+        /* A socket-only rotation is invisible to oso_same_audience(). */
+        if (oso_skip_decision && memcmp(previous,sockets,sizeof previous)) {
+            if (decision<=oso_skip_decision) return 0;
+            oso_skip_floor=oso_skip_decision;
+            oso_skip_pressed=0;
+        }
+        memcpy(previous,sockets,sizeof previous);
+    }
     oso_skip_decision=decision;
     if (!oso_skip_pressed) {
         oso_skip_pressed=oso_last_campaign_tick;
@@ -128,7 +152,7 @@ static int oso_check_skip_vote(int movie_prompt)
     return 1;
 }
 
-static int oso_campaign_skip(void) { return oso_check_skip_vote(0); }
+static int oso_campaign_skip(void) { return oso_check_skip_vote(0,NULL); }
 
 /* Read an approval only at the guide's native input check. Never spend
    the five-frame keyboard burst before the script evaluates its prompt. */
@@ -138,7 +162,13 @@ int oso_campaign_page_vote(unsigned long token)
        waits on several dialogue boxes. Recheck the relay decision, roster
        and all leases at every new prompt. No repeated keyboard bursts. */
     return token && token==oso_skip_scene && token==oso_tutorial_scene() &&
-           oso_check_skip_vote(token==oso_rescue_prompt());
+           oso_check_skip_vote(token==oso_rescue_prompt(),NULL);
+}
+
+int oso_campaign_bound_vote(unsigned long token,int (*binding)(unsigned long *))
+{
+    return binding && token && token==oso_skip_scene && token==oso_tutorial_scene() &&
+           token==oso_rescue_prompt() && oso_check_skip_vote(1,binding);
 }
 
 /* Submap suffixes are interpreted in GAM/Basic.c. A change to a submap
@@ -252,6 +282,9 @@ static void oso_campaign_step(unsigned long tick)
     if (!oso_campaign_enabled() || !gs_bRequested ||
         _stricmp(gs_szLevel,g_stEngineStructure.szLevelName)) return;
     oso_last_campaign_tick = tick;
+#ifdef RAYMAN2_REGRESS
+    { extern void oso_rf_pair(unsigned long); oso_rf_pair(tick); }
+#endif
     oso_razor_pair(tick,oso_skip_pressed);
     oso_ri_pair(tick,oso_skip_pressed);
     oso_temple_fight_flush(tick,oso_skip_pressed);
@@ -331,6 +364,14 @@ static int oso_campaign_publish(void)
                               e->szLevelName,oso_credits_earned ? oso_credits_group : 0);
         return 1;
     }
+#ifdef RAYMAN2_REGRESS
+    { extern int oso_opening_departure(const char *,int);
+      if (!oso_opening_departure(e->szNextLevelName,oso_forced_exit)) exit(EXIT_FAILURE); }
+    { extern int oso_tm_departure(const char *,int);
+      if (!oso_tm_departure(e->szNextLevelName,oso_forced_exit)) exit(EXIT_FAILURE); }
+    { extern int oso_rodeo_departure(const char *,int);
+      if (!oso_rodeo_departure(e->szNextLevelName,oso_forced_exit)) exit(EXIT_FAILURE); }
+#endif
     if (!oso_campaign_target(e->szNextLevelName,target)) return 0;
     extended = oso_campaign_suffix(e->szNextLevelName,&submap,&entry);
     if (extended < 0) exit(EXIT_FAILURE);
@@ -367,6 +408,10 @@ static int oso_campaign_publish(void)
 #endif
     (void)oso_razor_exit(oso_last_campaign_tick,target,oso_forced_exit,oso_reviewed_exit(target),oso_skip_pressed);
     oso_campaign_boundary(oso_forced_exit ? "TEST_EXIT" : "EXIT",oso_last_campaign_tick,target,0);
+#ifdef RAYMAN2_REGRESS
+    { extern void oso_rf_exit(unsigned long,const char *,int);
+      oso_rf_exit(oso_last_campaign_tick,target,oso_forced_exit); }
+#endif
     return 1;
 }
 #endif

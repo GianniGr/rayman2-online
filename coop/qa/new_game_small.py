@@ -22,7 +22,7 @@ from net.campaign import Campaign
 from net.progress import Progress
 from net.server import INPUT_AGE
 from qa import hub_destination, marker_receipt, new_game_checkpoint as proof
-from qa import new_game_route as route, sparse_hub as sparse
+from qa import new_game_jail, new_game_route as route, sparse_hub as sparse
 from qa.astro_route import mailboxes
 from qa.learn30_route import LoggedWriter
 
@@ -229,28 +229,12 @@ async def record(players):
     return await route.record(players=players, traversal=Traversal)
 
 
-def votes(folder, frames, players, written):
-    """Require each socket's staggered SKIP and one native application per occurrence."""
-    scenes = [(t, name, token) for t, name, token, *_ in frames
-              if token and (t == 1 or frames[t-2][2] != token)]
-    applied = (folder/"skip-applied.txt").read_text().splitlines()
-    require(set(written) == set(range(1, players+1)) and scenes and
-            len(scenes) == len(applied) == len({s[2] for s in scenes}), "Missing native votes")
-    for seat in range(1, players+1):
-        require(written[seat] == [(t+90+seat*7, token) for t, _, token in scenes],
-                f"Wrong P{seat} votes")
-    for (begin, name, token), row in zip(scenes, applied):
-        t, value, level, audience = row.split()
-        tick = int(t)
-        require(begin+90+7*players <= tick <= len(frames) and frames[tick-1][1:3] == [name, token]
-                and (int(value), level.lower(), int(audience)) == (token, name, mask(players)),
-                f"Wrong native vote at {tick}")
-    for i, name in enumerate(route.MAPS[:2], 1):
-        require((folder/name/"skip-applied.txt").read_text().splitlines() == applied[:i],
-                "Changed opening votes")
+def votes(folder, frames, players, written, departure=None):
+    mask(players)
+    new_game_jail.applications(folder, frames, players, departure, written)
 
 
-def inputs(folder, frames, players):
+def inputs(folder, frames, players, departure=None):
     """Match actual socket writes to relay receives and commits, including idle P3."""
     writes, commits = {}, {}
     modes = {s: [] for s in range(1, players+1)}
@@ -283,7 +267,7 @@ def inputs(folder, frames, players):
     require(sources and sources[0] == 0 and min(last) == max(last) and
             all(t in submitted for t, *_, keys in frames[1:] if keys != frames[t-2][-1]),
             "Missing socket command round")
-    votes(folder, frames, players, skipped)
+    votes(folder, frames, players, skipped, departure)
     require(all(modes[s] == (["TIMED", "HEADING"] if s == 2 else ["TIMED"]) for s in modes),
             "Missing timed clients")
     received = [0]*players
@@ -369,10 +353,10 @@ def jail_contacts(path, start, end):
     return events
 
 
-def party(folder, players, frames, starts, snapshots, grants, pilot_revision):
+def party(folder, players, frames, starts, snapshots, grants, pilot_revision, departure=None):
     require(players == 2 or pilot_revision in (1, 2), "Wrong pilot revision for three players")
     world, = folder.glob("*.world.log")
-    commits = inputs(folder, frames, players)
+    commits = inputs(folder, frames, players, departure)
     polls = mailboxes(folder, len(frames))
     jail = jail_contacts(sorted(folder.glob("*.trace"))[1], starts[1], starts[2])
     driver, last, fixed = pilot(pilot_revision), [0]*players, None
@@ -498,22 +482,20 @@ def audit(folder, players):
     require(status["path"] == "cinematic" and not status["portal"] and len(status["playback"]) == 1
             and status["playback"][0]["actor"] == 57 and summary["arrival"] == arrival
             and len(frames) == arrival+32, "Missing first cinematic hub visit")
-    early.observe(folder, require_exit=True)
-    require(list(visits[0]["automatic"].values()) == [("SCENE", 15, 1)] and
-            list(visits[1]["automatic"].values()) == [("SCENE", 15, starts[1]), ("END_SCENE", 15, starts[1])]
-            and list(visits[2]["applied"].values()) == [("SCENE", 3, first), ("END_SCENE", 3, first)],
-            "Wrong native openings")
-    grille, = [t for _, t, k in visits[1]["rows"] if k[1:] == (28, 17, 21, 0, 2, 3)]
-    slide = frames[starts[1]-1:first-1]
-    require(any(r[4][0] & early.FIRE for r in slide[:grille]) and
-            any(math.dist(r[3][0], early.PIPE_END) < 6 for r in slide[grille:]), "Missing P1 grille or pipe")
+    departure = visits[1]["departure"]
+    if not departure:
+        early.observe(folder, require_exit=True)
+        grille, = [t for _, t, k in visits[1]["rows"] if k[1:] == (28, 17, 21, 0, 2, 3)]
+        require(any(math.dist(r[3][0], early.PIPE_END) < 6 for r in frames[starts[1]+grille-1:first-1]),
+                "Missing P1 grille or pipe")
     lesson = frames[first-1:arrival-1]
     tutorial = early.tutorial(lesson, [r.split() for r in path.read_text().splitlines()],
                               summary["votes"], p2_rescue=True, players=players)
     conversations_seen = conversations(visits[2], lesson)
     guides = early.guide_votes(conversations_seen, summary["votes"], lesson, True, players=players)
     pages = [token for guide in conversations_seen for token in guide["tokens"]]
-    require(len(guides) == 3 and all(peer == [*starts[:3], *pages, status["scene"]]
+    opening = [*starts[:2], *([departure["token"]] if departure else []), first]
+    require(len(guides) == 3 and all(peer == [*opening, *pages, status["scene"]]
                                     for peer in summary["votes"]), "Wrong native scene or guide sequence")
     grants = [paired_clock[int(r.split()[2])] for r in clock if r.startswith("CAGE_GRANT ")]
     movie = status["playback"][0]["tick"]
@@ -526,7 +508,7 @@ def audit(folder, players):
     snapshots, upper, campaign_id = continuity(folder, starts, frames, players, grants, path)
     # Untagged captures predate height-based aiming. Replay exactly one policy.
     pilot_revision = summary.get("pilot_revision", 1)
-    owners, lums = party(folder, players, frames, starts, snapshots, grants, pilot_revision)
+    owners, lums = party(folder, players, frames, starts, snapshots, grants, pilot_revision, departure)
     contacts = early.fixed_lum_contacts(path.with_suffix(".credit.log").read_text().splitlines(), lums)
     require(contacts.keys() == early.LEARN_LUM_KEYS.keys() and grants[0] < paired_clock[min(contacts.values())]
             and paired_clock[max(contacts.values())] <= upper, "Missing earned P2 Lum contacts")
@@ -534,7 +516,7 @@ def audit(folder, players):
                 shared_ticks=len(frames), tutorial=tutorial, guides=guides, dialogue=spoken,
                 grants=dict(seats=players, grant=grants[0], second=grants[1]), checkpoint=upper,
                 native_contacts=contacts, scene=status["scene"], exit_tick=status["exit_tick"],
-                campaign_id=campaign_id, save=hub.saved_hub(folder, status))
+                 campaign_id=campaign_id, save=hub.saved_hub(folder, status), jail_departure=departure)
 
 
 if __name__ == "__main__":

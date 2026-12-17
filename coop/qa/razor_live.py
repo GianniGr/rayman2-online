@@ -2,6 +2,8 @@
 
 python -B -m qa.razor_live --record [--frames 12000] [--isolate-returns | --drain-opening]
 python -B -m qa.razor_live --record --pilot-flight --frames 30000 --require-arena
+python -B -m qa.razor_live --record --pilot-flank --frames 30000 --require-arena
+python -B -m qa.razor_live --record --pilot-salvo --frames 44000 --require-departure
 python -B -m qa.razor_live --capture FOLDER [--require-arena | --require-departure]
 
 The default check is pursuit and an actual boss response. Arena entry needs
@@ -43,8 +45,12 @@ PILOT = 2
 FLIGHT = 5  # archived r20 policy, including its short retreat waypoint
 REPEAT = 6
 REARM = 7
-FLIGHT_PILOTS = (FLIGHT, REPEAT, REARM)
-OPENING_CYCLES = {3: 3, 4: 2, FLIGHT: 2, REPEAT: 2, REARM: 2}
+FLANK = 8
+SALVO = 9
+REARM_PILOTS = (REARM, FLANK, SALVO)
+REPEAT_PILOTS = (REPEAT, *REARM_PILOTS)
+FLIGHT_PILOTS = (FLIGHT, *REPEAT_PILOTS)
+OPENING_CYCLES = {3: 3, 4: 2, **dict.fromkeys(FLIGHT_PILOTS, 2)}
 WEST_OUT, SOUTH_OUT = (-136, 99, -433), (-66, 19, -431)
 TURN_BACK = 46
 FIRE, FOCUS = 32, 64
@@ -73,10 +79,11 @@ class FlightPilot:
         self.retreat = False
         self.ack = 0
         self.disarmed = False
+        self.pair_open = False
 
     def observe(self, frame, seq):
         """P1 SAMPLE arrives every tick, including between INPUTT sends."""
-        if self.revision != REARM or frame.get(b"VEHICLE", [])[:7] != MOUNT:
+        if self.revision not in REARM_PILOTS or frame.get(b"VEHICLE", [])[:7] != MOUNT:
             return
         # A lost sample can disarm #24 without interrupting publication.
         # The driver swallows the next fresh neutral. A stale zero or an
@@ -95,6 +102,7 @@ class FlightPilot:
             return 0
         if self.previous != tick-3:
             self.start, self.pulse, self.hand, self.retreat = tick, None, None, False
+            self.pair_open = False
         self.previous = tick
         # Fresh neutral after installation or loss of flight publication.
         # #25 I1 also waits 200 ms before choosing its actual I2 waypoint.
@@ -117,10 +125,16 @@ class FlightPilot:
         # In I2 collect within 8; I3 then copies #24's position each step.
         # Only shoot while it follows. Never infer a hit from this heuristic.
         carrying = math.dist(pos, energy) < 1
+        salvo = self.revision == SALVO
+        # #20 settles on the lava at -464 (standing: -458.7 or -456.8).
+        # This is an aim cue only; neither HP nor a contact is inferred.
+        down = salvo and center[2] <= -463
+        restock = salvo and self.pulse is not None
         hands = {i: p for i in (21, 22)
                  if (p := point(b"%d,gen_shoot_zde,OLD_shoot_zde," % i))}
         if not carrying:
             self.hand = None
+            self.pair_open = False
         elif hands and self.hand not in hands:
             self.hand = min(hands, key=lambda i: math.dist(pos, hands[i]))
 
@@ -132,29 +146,44 @@ class FlightPilot:
         if not carrying and energy[0] < -132:
             if py < 66 and px > -104:
                 via = (-68, 78, -439)
-            elif px > -114:
+            elif px > (-130 if restock else -114):
+                # Center the longer return from the second firing pass
+                # before cutting across the west mouth.
                 via = (-136, 102, -439)
             elif px > -220:
                 via = (-230, 89, -441)
         elif px < -210:
             via = (-195, 118, -441)
-            if self.revision in (REPEAT, REARM) and abs(pz+440) > 2:
+            if self.revision in REPEAT_PILOTS and abs(pz+440) > 2:
                 # Counter the bank before the west return pinches between
                 # the sloping roof and the crossbar at X -226..-216.
                 via = (-205, 116, -440-math.copysign(8, pz+440))
+            if restock and px < -225:
+                # Tighter, height-corrected turn under the far sloping roof.
+                via = (-220, 114, -441-2*(pz+440))
         elif px < -137:
             via = (-117, 103, -440)
         elif not carrying and energy[1] < -25:
+            # #20 I8r4 can dispatch two pursuing beams below 18-1 HP.
+            # 31v4tc96 lost #24 at Y 8.8 (HitByCollider, 31029). Bend
+            # across the lane before the diagonal brace at Y 0..8.
+            pursuit = salvo and int(shell(frame)[4]) < 17
             if py < 52 and int(vehicle[14]) < 0:
                 # Turn around in the chamber, not under the tunnel ceiling.
                 via = (-79, 74, -439)
+            elif restock and py >= 52 and px > -52:
+                via = (-66, 34, -441)
             elif py >= 52:
                 via = (-46, 34, -441)
+            elif pursuit and py > 34:
+                via = (-48, 25, -447)
+            elif pursuit and py > 2:
+                via = (-73, -6, -436)
             elif py > -6:
                 via = (-62, -5, -440)
             elif py > -36:
-                via = (-49, -39, -441)
-            elif self.revision in (REPEAT, REARM) and py > -52 and pz < -443:
+                via = (-49, -39, -439 if restock else -441)
+            elif self.revision in REPEAT_PILOTS and py > -52 and pz < -443:
                 # Clear the south bar at Y -52, then aim at #25 itself.
                 via = (energy[0], energy[1], -430)
         elif carrying and py < -32:
@@ -163,7 +192,7 @@ class FlightPilot:
         # Avoid the straight-through I13->15 crash at the shell.
         distance = math.dist(pos, center)
         outbound = (-60, 65, -418)
-        if self.revision in (REPEAT, REARM):
+        if self.revision in REPEAT_PILOTS:
             # Aim through the farther tube mouth. The old point was inside
             # a ~14-unit turn circle after #20 moved east. Offset the exit
             # leg opposite the next hand to leave room for the bank.
@@ -177,9 +206,9 @@ class FlightPilot:
                 outbound = x, y, z
             if not carrying:
                 self.retreat = False
-            elif distance < 49 or any(math.dist(pos, p) < 33 for p in hands.values()):
+            elif distance < (44 if down else 49) or any(math.dist(pos, p) < 33 for p in hands.values()):
                 self.retreat = True
-            elif math.dist(pos, outbound) < TURN_BACK:
+            elif math.dist(pos, outbound) < (41 if down else TURN_BACK):
                 # Turn back before reaching the mouth, well outside a turn
                 # diameter. Never require crossing an unreachable boss radius.
                 self.retreat = False
@@ -192,14 +221,25 @@ class FlightPilot:
             target = via
         elif self.retreat or carrying and not attacking:
             target = outbound
+        elif attacking and down:
+            # In I15/R4 aim between the hands, above the submerged origin.
+            # The extra five units at either end leave room for a second pulse.
+            target = center[0], center[1], center[2]+24
         else:
             target = hands[self.hand] if attacking else energy
 
+        forward = tuple(-int(v)/32767 for v in vehicle[13:16])
+        if salvo and carrying and not via and dot(sub(target, pivot), forward) < 0:
+            # Bias the reversal away from the floor, then roll back down.
+            # Keep the bank level under the south tube's lower roof.
+            height = -440 if py < 66 else -410 if pz < -430 else -444
+            target = target[0], target[1], height
+            attacking = False
         # As in Astro, axes are local left/back; DOWN pulls the nose up.
         delta = sub(target, pivot)
         gap = math.hypot(*delta)
         x, y = dot(delta, left), dot(delta, up)
-        ahead = dot(delta, tuple(-int(v)/32767 for v in vehicle[13:16]))
+        ahead = dot(delta, forward)
         deadband = max(.25, .055*gap, .28*max(abs(x), abs(y)))
         mask = (LEFT if x > deadband else RIGHT if x < -deadband else 0)
         mask |= DOWN if y > deadband else UP if y < -deadband else 0
@@ -210,8 +250,14 @@ class FlightPilot:
         # During #20's move the two hands collapse onto the same point.
         # Keep tracking, but save the five native charges for spread hands.
         spread = self.revision == FLIGHT or len(hands) == 2 and math.dist(hands[21], hands[22]) > 40
-        if attacking and spread and ahead > .975*gap and gap < 105 and (
-                self.pulse is None or tick-self.pulse >= 24):
+        # ddv6qdi1: 18773/18796 reached opposite hands, then three more
+        # allocations before the fall at 18889. Reserve those charges for
+        # a closer shell pass, but retry the hands if no fall follows.
+        wait = 120 if salvo and not down and not self.pair_open else 24
+        if attacking and spread and ahead > .975*gap and gap < (94 if down else 105) and (
+                self.pulse is None or tick-self.pulse >= wait):
+            if salvo:
+                self.pair_open = not down and not self.pair_open
             self.pulse = tick
             self.hand = 22 if self.hand == 21 else 21
         if carrying and self.pulse is not None and tick-self.pulse < 6:
@@ -247,7 +293,8 @@ def command(tick, seat, frame, pilot=PILOT, flight=None):
     pulse = (tick-5082-8*(seat-1)) % 31 < 10
     # a5svf0jd: P1's third opening shot (5089..5189) outlasted the
     # first bomb spawn (5172). Leave another cycle to clear the lane.
-    if pilot in OPENING_CYCLES and seat != 3 and tick >= 5013 + OPENING_CYCLES[pilot]*31:
+    drained = pilot in OPENING_CYCLES and seat != 3 and tick >= 5013 + OPENING_CYCLES[pilot]*31
+    if drained:
         pulse = False
     mask = (UP if move else 0) | (FOCUS if gap < 65 and not outside else 0)
     if pulse:
@@ -266,6 +313,15 @@ def command(tick, seat, frame, pilot=PILOT, flight=None):
             # clustered party. Split across the lane, also moving away.
             angle += (1 if seat % 2 else -1) * math.tau / 3
             mask = UP
+        elif pilot == FLANK and seat == 1 and drained and int(frame[b"WORLD"][0]) <= 6:
+            # ipw0_3qb: stationary P1 was <1 unit from P3 before the fatal
+            # beam. Keep the fixed hero off the center firing lane. Use the
+            # left flank of the grate-to-shell axis, not another shot.
+            radial = math.atan2(by-120, bx-2)
+            dx, dy = x-2+16*math.sin(radial), y-120-16*math.cos(radial)
+            if math.hypot(dx, dy) <= 2:
+                return idle
+            angle, mask = math.atan2(dy, dx), UP
         elif not yaw or aim is None or error(facing(yaw), aim) > 10:
             mask = UP if gap > 24 else 0  # bombs spawn ~23 from the shell
     heading = round(angle * 65536 / math.tau) % 65536 + 1
@@ -315,7 +371,7 @@ async def drive(reader, writer, seat, greeting, folder, pilot=PILOT):
             frame[kind] = fields
             if kind == b"WORLD":
                 tick += 1
-                if pilot == REARM and seat == 1:
+                if pilot in REARM_PILOTS and seat == 1:
                     flight.observe(frame, int(frame[b"SAMPLE"][0]))
                 if tick % 3 == 0:
                     await send()
@@ -479,7 +535,7 @@ class Peer:
                 expected = b"SAMPLE %d %d" % (tick, seq)
             require(read_line(self.stream) == expected.rstrip(b"\r\n"),
                     f"P{seat} disagrees at {tick} on {kind.decode()}")
-        if self.pilot == REARM and seat == 1:
+        if self.pilot in REARM_PILOTS and seat == 1:
             self.flight.observe(frame, seq)
         if tick % 3 == 0:
             self.input(read_line(self.stream), tick, frame)
@@ -828,6 +884,10 @@ def main(argv=None):
                        help="record pilot 4 (two cycles, verify P3 isolation from first bomb)")
     pilot.add_argument("--pilot-flight", dest="pilot", action="store_const", const=REARM,
                        help="record pilot 7 (repeat passes with P1 sample-gap rearm)")
+    pilot.add_argument("--pilot-flank", dest="pilot", action="store_const", const=FLANK,
+                       help="record pilot 8 (low-HP P1 flank, then pilot 7 flight)")
+    pilot.add_argument("--pilot-salvo", dest="pilot", action="store_const", const=SALVO,
+                       help="record pilot 9 (paired hand shots and breakaway passes)")
     goal = cli.add_mutually_exclusive_group()
     goal.add_argument("--require-arena", action="store_true")
     goal.add_argument("--require-departure", action="store_true")

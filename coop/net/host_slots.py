@@ -13,6 +13,28 @@ else:
 
 _FILES = ("story.json", "story2.json", "story3.json")
 
+# Group submaps for the player-facing title while retaining the exact map ID.
+_TITLES = {name.lower(): title for maps, title in (
+    ("Jail_10", "Prologue: Stormy Seas"), ("Jail_20", "Prologue: The Jail"),
+    ("Learn_10", "The Woods of Light"), ("Mapmonde", "The Hall of Doors"),
+    ("Learn_30 Learn_31 Bast_20 Bast_22 Learn_60", "The Fairy Glade"),
+    ("Raycap", "Level recap"), ("Bonux", "Bonus level"),
+    ("Ski_10 Ski_60", "The Marshes of Awakening"), ("Batam_10 Batam_20", "The Pirate Prison Ship"),
+    ("Chase_10 Chase_22", "The Bayou"), ("Ly_10", "The Walk of Life"),
+    ("Nego_10", "Council Chamber of the Teensies"), ("Water_10 Water_20", "The Sanctuary of Water and Ice"),
+    ("Poloc_10", "The First Mask"), ("Poloc_20", "The Second Mask"),
+    ("Poloc_30", "The Third Mask"), ("Poloc_40", "The Fourth Mask"),
+    ("Rodeo_10 Rodeo_40 Rodeo_60", "The Menhir Hills"), ("Vulca_10 Vulca_20", "The Cave of Bad Dreams"),
+    ("GLob_30 GLob_10 GLob_20", "The Canopy"), ("Whale_00 Whale_05 Whale_10", "Whale Bay"),
+    ("Plum_00 Plum_20 Plum_10", "The Sanctuary of Stone and Fire"),
+    ("Bast_09 Bast_10 Cask_10 Cask_30", "The Echoing Caves"), ("Nave_10 Nave_15 Nave_20", "The Precipice"),
+    ("Seat_10 Seat_11", "The Top of the World"), ("Earth_10 Earth_20 Earth_30", "The Sanctuary of Rock and Lava"),
+    ("Ly_20", "The Walk of Power"), ("Helic_10 Helic_20 Helic_30", "Beneath the Sanctuary of Rock and Lava"),
+    ("Morb_00 Morb_10 Morb_20", "Tomb of the Ancients"), ("Learn_40 Ball Ile_10 Mine_10", "The Iron Mountains"),
+    ("Boat01 Boat02 Astro_00 Astro_10", "The Prison Ship"), ("Rhop_10", "The Crow’s Nest"),
+    ("End_10", "Ending"), ("Staff_10", "Credits"),
+) for name in maps.split()}
+
 
 def slot_path(root, slot):
     """Keep the original campaign in the first of three fixed slots."""
@@ -57,7 +79,7 @@ def _inventory(path):
     return files
 
 
-def _inspect(path):
+def _inspect(path, *, include_campaign=False):
     try:
         files = _inventory(path)
         if not files:
@@ -72,32 +94,84 @@ def _inspect(path):
             current = host.Progress._snapshot(path, campaign.revision, campaign.snapshot)
             if {current.entry.name, current.entry_reserve.name} & files:
                 raise ValueError("Incomplete player entry.")
-        return report, len(campaign.visited)
+        return report, campaign if include_campaign else len(campaign.visited)
     except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
         raise ValueError(f"Cannot safely open {path.name}. Check the co-op save folder.") from exc
 
 
+def describe(path, *, _menu=False):
+    """Launcher v1: inspect the same recovery candidate the host would load."""
+    import json
+    from . import checkpoints, generated_lums
+    try:
+        state = _inspect(path, include_campaign=True)
+        if state is None:
+            return {"State": "new"}
+        report, campaign = state
+        current = host.Progress._snapshot(path, campaign.revision, campaign.snapshot)
+        source = path if campaign.source == "campaign" else Path(str(path) + ".recovery")
+        snapshot = current.entry_data(campaign.level)
+        if report["tick"] is not None:
+            selected, record = current.choice(campaign.level, 0xffffffff)
+            if selected != report["selected"] or not record or record[0] != report["tick"]:
+                raise ValueError("Checkpoint changed")
+            snapshot = record[2]
+            source = {"primary": current.path, "backup": current.backup, "earned": current.earned}[selected]
+        elif report["completed"]:
+            source = Path(str(path) + ".complete.json")
+        # The hub counts 999 ordinary yellow Lums and one secret Lum.
+        owned = checkpoints.registered_awards(snapshot, (generated_lums.GATE_KEYS - {1395}) | {1014})
+        lums = len(owned) if owned is not None else None
+        if snapshot is None and campaign.revision == 1 and campaign.level.lower() == "jail_10":
+            lums = 0
+        result = {"State": "complete" if report["completed"] else "continue",
+                "Identity": json.loads(campaign.snapshot).get("campaign_id", "legacy"),
+                "Level": _TITLES.get(campaign.level.lower(), campaign.level.replace("_", " ")),
+                "Map": campaign.level, "Lums": lums, "Saved": int(source.stat().st_mtime)}
+        if _menu:
+            result["Resume"] = ("CHECKPOINT" if report["tick"] is not None else
+                                "MAP ENTRY" if "entry" in report else "MAP START")
+        return result
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+        return {"State": "unreadable"}
+
+
+# Short names fit the original 4:3 menu. Keep the launcher titles intact.
+_SHORT = {
+    "Prologue: Stormy Seas": "Stormy Seas", "Prologue: The Jail": "The Jail",
+    "The Pirate Prison Ship": "Prison Ship", "The Marshes of Awakening": "Awakening Marshes",
+    "Council Chamber of the Teensies": "Teensie Council",
+    "The Sanctuary of Water and Ice": "Water and Ice",
+    "The Sanctuary of Stone and Fire": "Stone and Fire",
+    "The Sanctuary of Rock and Lava": "Rock and Lava",
+    "Beneath the Sanctuary of Rock and Lava": "Beneath the Lava",
+    "The Cave of Bad Dreams": "Bad Dreams", "Tomb of the Ancients": "Ancients Tomb",
+    "The Top of the World": "Top of the World", "The Crow’s Nest": "Crows Nest",
+}
+
+
+def menu_row(slot, save):
+    state = save["State"]
+    if state == "new":
+        return f"{slot} NEW GAME", "START A NEW CO-OP STORY"
+    if state == "complete":
+        return f"{slot} STORY COMPLETE", "CHOOSE ANOTHER SAVE"
+    if state != "continue":
+        return f"{slot} CHECK SAVE", "CANNOT READ CO-OP SAVE"
+    title = _SHORT.get(save["Level"], save["Level"])
+    if len(title) > 17 and title.startswith("The "):
+        title = title[4:]
+    lums = save["Lums"]
+    detail = save["Resume"]
+    if lums is not None:
+        detail += f" - {lums / 10:g}% LUMS"
+    return f"{slot} {title.upper()}", detail
+
+
 def slot_rows(root):
     """Keep title and resume description tied to one read-only inspection."""
-    rows = []
-    for slot in range(1, len(_FILES) + 1):
-        try:
-            save = _inspect(slot_path(root, slot))
-            if save is None:
-                text, detail = "NEW GAME", "START A NEW CO-OP STORY"
-            elif save[0]["completed"]:
-                text, detail = "STORY COMPLETE", "CHOOSE ANOTHER SAVE"
-            else:
-                report, count = save
-                text = "CONTINUE " + report["level"].upper().replace("_", " ")
-                point = ("CHECKPOINT" if report["tick"] is not None else
-                         "MAP ENTRY" if "entry" in report else "MAP START")
-                maps = "MAP" if count == 1 else "MAPS"
-                detail = f"{point} - {count} {maps} VISITED"
-        except ValueError:
-            text, detail = "CHECK SAVE", "CANNOT READ CO-OP SAVE"
-        rows.append((f"{slot} {text}", detail))
-    return rows
+    return [menu_row(slot, describe(slot_path(root, slot), _menu=True))
+            for slot in range(1, len(_FILES) + 1)]
 
 
 def slot_labels(root):

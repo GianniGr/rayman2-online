@@ -23,6 +23,7 @@ def patch(src):
 
     insert("GAM/GameEng.c", b'#include "../oso_colossus.h"', b'#include "../oso_eco_exit.h"')
     insert("GAM/GameEng.c", b'        oso_colossus_tick();', b'        oso_eco_tick();')
+    insert("GAM/GameEng.c", b'        oso_fr_sync();', b'        oso_eco_sync();')
     insert("GAM/Engine.c", b'        { extern void oso_colossus_reset(void); oso_colossus_reset(); }',
            b'        { extern void oso_eco_reset(void); oso_eco_reset(); }')
     insert("AI/Intell.c", b'extern int oso_colossus_running;', b'''extern int oso_eco_running;

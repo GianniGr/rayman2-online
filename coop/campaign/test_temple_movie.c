@@ -1,0 +1,301 @@
+/* Standalone synthetic interpreter seams; no game code linked. */
+#define _CRT_SECURE_NO_WARNINGS
+#include <assert.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+enum { eDsgVarType_WayPoint=8,eDsgVarType_Float=7,eProc_ChangeMap=86,eCond_JustPressedBut=45,
+       E_EM_ModeChangeLevel=2,OSO_WORLD_CELLS=45 };
+#include <tm_types.h>
+
+static FILE *oso_trace;
+static struct { int active; } oso_world_preview;
+typedef struct { void *p_vDataPointer; } Entry,*SAI_tdxHandleToListEntry;
+static unsigned words[45],lease,registered;
+static struct Actor *global,*hero;
+static const char *env(const char *v) { return !strcmp(v,"OSO_CAMPAIGN") ? "1" : g_stEngineStructure.szLevelName; }
+#define getenv env
+static int oso_world_required(void) { return registered; }
+static int oso_world_cells(Entry **out,int departure)
+{
+    static Entry slots[45];
+    assert(departure && g_stEngineStructure.eEngineMode==2);
+    for (unsigned i=0;i<45;i++) { slots[i].p_vDataPointer=words+i; out[i]=slots+i; }
+    return registered;
+}
+static int oso_clark_bit(unsigned key)
+{
+    assert(g_stEngineStructure.eEngineMode==1);
+    return registered ? (words[(key-1)/32]>>((key-1)%32))&1u : -1;
+}
+static int oso_world_cell_value(unsigned index,unsigned *value)
+{
+    assert(g_stEngineStructure.eEngineMode==1 && index==34);
+    *value=words[index];
+    return registered;
+}
+static void bit(unsigned key) { words[(key-1)/32]^=1u<<((key-1)%32); }
+static struct Actor *oso_credit_world(void) { return global; }
+static unsigned oso_campaign_live(unsigned active) { assert(active); return live; }
+static void *oso_player_actor(unsigned seat) { assert(seat==1); return hero; }
+static unsigned long oso_owner_id(unsigned i) { assert(!i); return owner; }
+static uint64_t oso_actor_generation(unsigned seat) { assert(seat==1); return lease; }
+static int oso_campaign_page_vote(unsigned long t) { assert(t==97); ++calls; return approvals==live; }
+static void oso_dispatch(const OsoRule *r)
+{
+    assert(!oso_cut && !published && !r->group && !r->destination[0] && !strcmp(r->event,"SCENE"));
+    assert(r->actor==oso_movie_actor && r->to==4 && (r->from==3 || r->from==9));
+    if (!denied) oso_cut=published=97;
+}
+#include "oso_temple_movie.h"
+
+static AI_tdstNodeInterpret init[26],gate[291],close_rule[54],poll[266],send[1094],skip[1032],receive[194];
+static Rule enter[4]={{0},{0},{0},{init}},wait={gate},done[6]={{close_rule}},play[6]={{0},{poll},{send}},
+            alternate[5]={{0},{skip}},signal[2]={{receive}};
+static char initial[4147],dest[16];
+static uint32_t waypoint[4];
+static const OsoTempleSite *p;
+static struct Actor *ctrl,*body;
+static unsigned via;
+
+static void scalar(AI_tdstNodeInterpret *n,unsigned depth,unsigned kind,int value)
+{
+    n->ucDepth=depth;
+    n->eType=kind;
+    n->uParam.lValue=value;
+}
+
+static void ref(AI_tdstNodeInterpret *n,int id)
+{
+    n->eType=23;
+    n->uParam.p_stEngObjValue=&a[id].obj;
+}
+static void number(struct Actor *x,unsigned index,unsigned at,int value)
+{
+    x->fields[index]=(AI_tdstDsgVarInfo){at,5};
+    memcpy(x->data.bytes+at,&value,4);
+}
+static void edge(unsigned from,unsigned to,unsigned rule)
+{
+    OsoRule r={0};
+    strcpy(r.level,p->map); r.actor=p->id; r.family=p->family; r.model=p->model;
+    r.from=from; r.to=to;
+    state(p->id,from,to,rule);
+    assert(oso_tm_edge(ctrl,&r,9));
+}
+static void setup(unsigned site,unsigned from)
+{
+    assert(sizeof(void *)==4);
+    oso_tm_reset();
+    p=oso_temple_sites+site; via=from;
+    memset(a,0,sizeof a); memset(words,0,sizeof words);
+    world.hFirstElementDyn=inactive.hFirstElementDyn=NULL;
+    gp_stDynamicWorld=&world; gp_stInactiveDynamicWorld=&inactive;
+    oso_cut=published=oso_movie_actor=denied=guest=approvals=calls=0;
+    oso_scene_destination=NULL;
+    oso_world_preview.active=g_ucIsInMacro=ucIsInSchedule=0;
+    live=15; lease=42; owner=23; registered=1;
+    g_stEngineStructure.szLevelName=p->map;
+    g_stEngineStructure.eEngineMode=1;
+    g_stEngineStructure.stEngineTimer.ulTrameNumber=100;
+    g_stEngineStructure.ucPreviousLevel=90;
+    g_stEngineStructure.ucExitIdToQuitPrevLevel=1;
+    actor(1,0,0,"Rayman",46,115,523); hero=a+1;
+    actor(3,2,2,"global",1,100,900); global=a+3;
+    actor(p->id,p->family,p->model,p->thx,9,120,4147); ctrl=a+p->id;
+    actor(p->proxy,p->pfamily,p->pmodel,p->dummy,2,p->fields,p->bytes); body=a+p->proxy;
+    if (p->id==37) bit(1158);
+    if (from==9) bit(1111);
+    ctrl->c[0]=(AI_tdstComport){enter,4}; ctrl->c[1]=(AI_tdstComport){done,6};
+    ctrl->c[from-1]=(AI_tdstComport){&wait,1}; ctrl->c[3]=(AI_tdstComport){play,6};
+    ctrl->c[7]=(AI_tdstComport){alternate,5};
+    body->c[p->receive-1]=(AI_tdstComport){signal,p->receive==1 ? 2 : 1};
+#include <tm_nodes.inc>
+    ref(init+8,3); ref(close_rule+2,3); ref(close_rule+7,3); ref(close_rule+17,3);
+    ref(poll+3,3); ref(poll+15,3);
+    ref(gate+(via==3 ? 265 : 168),3); ref(gate+(via==3 ? 180 : 83),1);
+    gate[via==3 ? 284 : 187].eType=28; gate[via==3 ? 284 : 187].uParam.pComport=ctrl->c+3;
+    if (via==9) { gate[9].eType=14; gate[9].uId.hInputAction=actions+21; }
+    for (unsigned i=8;i<=106;i+=98) {
+        poll[i].eType=1; poll[i].uId.eCondId=45;
+        poll[i+1].eType=14; poll[i+1].uId.hInputAction=actions+20;
+    }
+    strcpy(dest,p->destination);
+    if (p->id==111) { ref(receive+102,1); ref(receive+104,1); }
+    if (p->id==66) { ref(receive+141,1); ref(receive+143,1); }
+    receive[p->change+1].eType=20; receive[p->change+1].uParam.szString=dest;
+    number(body,p->slot,4*p->slot,p->id==111 ? 99 : 0);
+    memcpy(waypoint,p->waypoint,sizeof waypoint);
+    void *wp=waypoint;
+    ctrl->fields[1]=(AI_tdstDsgVarInfo){88,8};
+    memcpy(ctrl->data.bytes+88,&wp,4);
+    link(p->id,3,96,1); link(p->id,4,100,p->proxy);
+    ctrl->fields[5]=(AI_tdstDsgVarInfo){104,9};
+    ctrl->fields[6]=(AI_tdstDsgVarInfo){108,7};
+    memcpy(ctrl->data.bytes+108,&p->radius,4);
+    ctrl->fields[11]=(AI_tdstDsgVarInfo){4144,0}; ctrl->data.bytes[4144]=1;
+    ctrl->fields[12]=(AI_tdstDsgVarInfo){4143,0}; ctrl->data.bytes[4143]=1;
+    ctrl->fields[14]=(AI_tdstDsgVarInfo){4141,2}; ctrl->data.bytes[4141]=(char)p->count;
+    ctrl->fields[47]=(AI_tdstDsgVarInfo){4139,2};
+    ctrl->fields[83]=(AI_tdstDsgVarInfo){4128,2};
+    ctrl->fields[115]=(AI_tdstDsgVarInfo){4113,0}; ctrl->data.bytes[4113]=p->id==111;
+    ctrl->fields[119]=(AI_tdstDsgVarInfo){4112,0};
+    number(ctrl,49,2384,p->key); number(ctrl,96,2520,0);
+    ctrl->fields[15]=(AI_tdstDsgVarInfo){120,23};
+    ctrl->fields[48]=(AI_tdstDsgVarInfo){2356,23};
+    tdstArray *track=(tdstArray *)(ctrl->data.bytes+120);
+    track->eType=14; track->ucMaxSize=40;
+    for (unsigned j=0;j<p->count;j++) track->d_ArrayElement[j].lValue=p->first+j;
+    track=(tdstArray *)(ctrl->data.bytes+2356);
+    track->eType=14; track->ucMaxSize=5; track->d_ArrayElement[0].lValue=20187;
+    ctrl->mem.p_cDsgMemBufferInit=initial; memcpy(initial,ctrl->data.bytes,sizeof initial);
+    edge(1,from,4);
+    assert(!oso_cut && !published);
+    g_ucNRule=1;
+}
+static void approach(float distance)
+{
+    oso_tm_range(ctrl,hero,waypoint,gate+(via==3 ? 6 : 7),distance);
+}
+static void activate(void)
+{
+    oso_tm_active(ctrl,gate+(via==3 ? 167 : 70),&body->obj);
+    hero->st.ulCustomBits=0x12000;
+    assert(!oso_cut);
+}
+static void start(unsigned site,unsigned from)
+{
+    setup(site,from); approach(1);
+    if (via==9) assert(oso_tm_button(ctrl,actions+21,gate+10,1));
+    activate(); ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+    edge(via,4,1);
+    assert(oso_tm_prompt()==97 && oso_scene_destination==p->destination);
+}
+static void voted(unsigned second)
+{
+    g_ucNRule=2;
+    if (second) bit(1188); else if (via!=9) bit(p->key);
+    AI_tdstNodeInterpret *next=poll+(second ? 108 : 10);
+    assert(!oso_tm_button(ctrl,actions+20,next,1));
+    approvals=live;
+    assert(!oso_tm_button(ctrl,actions+20,next+1,1));
+    guest=1; assert(!oso_tm_button(ctrl,actions+20,next,1)); guest=0;
+    assert(oso_tm_button(ctrl,actions+20,next,0));
+    edge(4,8,2);
+    assert(oso_tm.skip && oso_tm_prompt()==97);
+}
+static void sent(unsigned alt)
+{
+    ctrl->data.bytes[4128]=(char)(alt ? 0 : p->count-1);
+    g_ucNRule=alt ? 2 : 3;
+    oso_tm_event(ctrl,alt ? skip+20 : send+48,99);
+    number(ctrl,96,2520,99);
+    body->st.ucHitPointsMax=99;
+    oso_tm_max(ctrl,alt ? skip+785 : send+813,&body->obj,99,0);
+}
+static void cleanup(unsigned alt)
+{
+    oso_tm_event(ctrl,alt ? skip+20 : send+35,104);
+    number(ctrl,96,2520,104); hero->st.ulCustomBits=0;
+    edge(alt ? 8 : 4,2,alt ? 2 : 3);
+    OsoRule r={0}; strcpy(r.level,p->map); r.actor=1; r.reflex=1; r.from=14; r.to=4;
+    assert(oso_tm_edge(hero,&r,16) && oso_tm_prompt()==97);
+}
+static void read_signal(void)
+{
+    state(p->proxy,1,p->receive,1);
+    oso_tm_max(body,receive+4,&body->obj,99,1);
+    number(body,p->slot,4*p->slot,99);
+    body->st.ucHitPointsMax=0;
+    oso_tm_max(body,receive+12,&body->obj,0,0);
+}
+static void received(void)
+{
+    read_signal();
+    if (p->id==111) oso_tm_pair(body,receive+108);
+}
+static int request(void) { return oso_tm_request(body,receive+p->change+2,1,dest,dest); }
+static void accept(void)
+{
+    assert(request() && !request());
+    g_stEngineStructure.eEngineMode=2;
+    g_stEngineStructure.szNextLevelName=dest;
+    oso_tm_return(body);
+    assert(oso_tm_departure(dest,0) && !oso_tm_departure(dest,1) && !oso_tm_departure("Other",0));
+    assert(oso_tm_prompt()==97);
+    oso_trace=stdout; oso_tm_trace(128);
+}
+
+int main(void)
+{
+    for (unsigned i=0;i<3;i++) {
+        setup(i,3); assert(!request());
+        assert(!oso_tm_departure(dest,1));
+        assert(oso_tm_request(global,NULL,1,"mapmonde","mapmonde"));
+        if (p->id==111) assert(oso_tm_request(global,NULL,1,"plum_10$02","plum_10$02"));
+        approach(p->radius); activate(); edge(3,4,1); assert(!oso_cut);
+        setup(i,3); oso_tm_range(ctrl,body,waypoint,gate+6,1); activate(); edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); lease++; edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); g_stEngineStructure.stEngineTimer.ulTrameNumber+=2;
+        edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); owner++; edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); bit(p->mask); edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); denied=1; edge(3,4,1); assert(!oso_cut && !oso_movie_actor);
+        setup(i,3); approach(1); activate(); hero->st.ulCustomBits=0; edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); guest=1; edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); ref(poll+15,1); edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); ref(init+8,1); edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); ref(close_rule+17,1); edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); global->obj.h_StandardGame=&hero->st;
+        edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); oso_world_preview.active=1; edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); link(p->id,4,100,1); edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); waypoint[1]^=1; edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); ctrl->data.bytes[128]^=1; edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); registered=0; edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); global=a+1; edge(3,4,1); assert(!oso_cut);
+        setup(i,3); approach(1); activate(); live=2; edge(3,4,1); assert(!oso_cut);
+        start(i,3); edge(4,8,2); sent(1); received(); assert(!request());
+        start(i,3); g_ucNRule=3; oso_tm_event(ctrl,send+48,99); assert(oso_tm.phase==TM_INVALID);
+        start(i,3); g_ucNRule=3; oso_tm_event(ctrl,send+48,1499);
+        number(ctrl,96,2520,99); body->st.ucHitPointsMax=99;
+        oso_tm_max(ctrl,send+813,&body->obj,99,0); received(); assert(!request());
+        start(i,3); sent(0); oso_tm_max(global,NULL,&body->obj,99,0); received(); assert(!request());
+        start(i,3); sent(0); state(p->proxy,1,p->receive,1);
+        oso_tm_max(body,receive+3,&body->obj,99,1); assert(oso_tm.phase==TM_INVALID);
+        start(i,3); sent(0); assert(oso_tm.phase==TM_SENT);
+        state(p->proxy,1,p->receive,1); assert(!request());
+        start(i,3); sent(0); g_stEngineStructure.stEngineTimer.ulTrameNumber+=2; received(); assert(!request());
+        start(i,3); sent(0); received(); gp_stInactiveDynamicWorld=&world; assert(!request());
+        start(i,3); sent(0); received(); published++; assert(!request());
+        start(i,3); sent(0); received(); body->hFatherDyn=&inactive; assert(!request());
+        start(i,3); sent(0); received(); assert(!oso_tm_request(body,receive+p->change+1,1,dest,dest));
+        assert(!oso_tm_request(body,receive+p->change+2,0,dest,dest));
+        assert(!oso_tm_request(body,receive+p->change+2,1,p->destination,p->destination));
+        assert(!oso_tm_request(global,receive+p->change+2,1,dest,dest));
+        assert(!oso_tm_request(body,receive+p->change+2,1,dest,"other"));
+        assert(request()); oso_tm_return(body); assert(!oso_tm_departure(dest,0));
+        start(i,3); sent(0); received(); assert(request());
+        g_stEngineStructure.eEngineMode=2; g_stEngineStructure.szNextLevelName="other";
+        oso_tm_return(body); assert(!oso_tm_departure(dest,0));
+        start(i,3); sent(0); received(); accept(); bit(p->mask); assert(!oso_tm_departure(dest,0));
+        start(i,3); voted(1); sent(1); cleanup(1); ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+        received(); accept(); oso_tm_reset(); assert(!oso_tm_prompt() && !oso_tm_departure(dest,0));
+    }
+    setup(0,3); bit(1158); approach(1); activate(); edge(3,4,1); assert(!oso_cut);
+    start(0,3); g_ucNRule=2; approvals=live; assert(!oso_tm_button(ctrl,actions+20,poll+10,1));
+    sent(0); cleanup(0); read_signal(); accept(); bit(1158); assert(!oso_tm_departure(dest,0));
+    setup(1,9); approach(1); activate(); edge(9,4,1); assert(!oso_cut);
+    setup(1,9); approach(1); assert(!oso_tm_button(ctrl,actions+21,gate+10,0));
+    activate(); edge(9,4,1); assert(!oso_cut);
+    setup(1,9); approach(1); assert(oso_tm_button(ctrl,actions+21,gate+10,1));
+    activate(); bit(1111); edge(9,4,1); assert(!oso_cut);
+    start(1,9); voted(0); sent(1); read_signal();
+    assert(!request()); oso_tm_pair(body,receive+108);
+    g_stEngineStructure.ucPreviousLevel=89; assert(!request()); g_stEngineStructure.ucPreviousLevel=90;
+    accept();
+    puts("PASS native waypoint -> held movie -> proxy signal -> accepted temple departure");
+    return 0;
+}

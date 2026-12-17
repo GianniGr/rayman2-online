@@ -28,6 +28,11 @@ STAGGER = boat.ROOT/"buildlogs/evidence/diagnostic-boat-s2t9d4i3"
 GLIDE = boat.ROOT/"buildlogs/evidence/diagnostic-boat-jid0pszs"
 INSET = boat.ROOT/"buildlogs/evidence/diagnostic-boat-28k1jhjf"
 PACE = boat.ROOT/"buildlogs/evidence/diagnostic-boat-qx1nhdx2"
+SPRINT = boat.ROOT/"buildlogs/evidence/diagnostic-boat-2rmfnsh0"
+SPLIT = boat.ROOT/"buildlogs/evidence/diagnostic-boat-4igtrab5"
+LEAD = boat.ROOT/"buildlogs/evidence/diagnostic-boat-interrupt-d1f40ecd"
+TRIM = boat.ROOT/"buildlogs/evidence/diagnostic-boat-interrupt-cef0ecea"
+ARC = boat.ROOT/"buildlogs/evidence/diagnostic-boat-interrupt-1d163e3a"
 
 
 def history(level="Boat01", retreat=True):
@@ -1299,6 +1304,401 @@ class Pace(unittest.TestCase):
             result = boat.inspect(PACE)
         self.assertEqual(result["errors"], ["ValueError: P2 wrong timed command at 1605"])
         self.assertNotIn("guest_transfer_verified", result)
+
+    def test_split_rejoins_ground_line_through_bend_then_leads_last_turn(self):
+        lead = boat.Pilot(dict(self.plan, launch="split"), 2)
+        old = boat.Pilot(self.plan, 2)
+        keys = {t: lead.command(t, self.frames[t]) for t in range(3, 2129, 3)}
+        pace = {t: old.command(t, self.frames[t]) for t in keys}
+        self.assertEqual(lead.jumps, {1: 201, 7: 558, 16: 1242, 20: 1488, 30: 1929})
+        self.assertTrue(all(keys[t] == pace[t] for t in range(1380, 1929, 3)))
+        self.assertTrue(all(keys[t] & boat.JUMP for t in range(1929, 1944, 3)))
+        self.assertEqual((keys[1998], pace[1998]), (boat.DOWN, boat.DOWN | boat.RIGHT))
+        self.assertTrue(all(keys[t] == pace[t] for t in range(2055, 2129, 3)))
+
+
+class Split(unittest.TestCase):
+    def setUp(self):
+        self.plan = boat.manifest("Boat01", 2, False, 3400, "a"*64, "split")
+
+    def frame(self, point, clip, key=0, far=False):
+        other = boat.SPAWN["Boat01"] if far else point
+        return dict(SCENE=["0"], EGATE=["0"], LIFE=["0"], STATE=[*other, 1, *point],
+                    EXTRA=[12, *other, 12, 30, *other, 12, 30], WORLD=[12, 12],
+                    MAXHP=[30, 30], KEYS=[key, key]+[0]*6+[clip << 16]*4)
+
+    def test_split_requires_direct_boat01_p2(self):
+        for level, seat, retreat in (("Boat02", 2, False), ("Boat01", 2, True), ("Boat01", 4, False)):
+            with self.assertRaisesRegex(ValueError, "launch"):
+                boat.manifest(level, seat, retreat, 3400, "a"*64, "split")
+
+    def test_rebound_once_only_after_host_touchdown_before_first_lip(self):
+        for t, y, clip, mask in ((99, -382, 216, 0), (102, -382, 81, 0), (102, -382, 21, 0),
+                                 (102, -382, 216, boat.JUMP), (105, -379, 216, 0), (114, -382, 216, 0)):
+            host = boat.Pilot(self.plan, 1)
+            host.command(t, self.frame((-15, y, 323), clip, mask))
+            self.assertIsNone(host.rebound)
+        host = boat.Pilot(self.plan, 1)
+        landing = self.frame((-15.8, -382, 323), 216)
+        self.assertEqual([host.command(t, landing) for t in range(102, 120, 3)],
+                         [boat.UP | boat.JUMP]*5+[boat.UP])
+        self.assertEqual(host.rebound, 102)
+        self.assertTrue(host.command(222, self.frame((-15, -352, 308), 85)) & boat.JUMP)
+        self.assertEqual(host.jumps, {1: 222})
+
+    def test_straight_requires_recent_motion_release_and_close_chaser(self):
+        def commands(start=1197, key=0, far=False, clip=152, x=-9):
+            p = boat.Pilot(self.plan, 2)
+            p.command(555, self.frame((1, -151, 180), 85))
+            p.command(start, self.frame((x-.54, 239.29, -32), 152))
+            return [p.command(t, self.frame((x+.54*j, 241+1.71*j, -33), clip, key, far))
+                    for j, t in enumerate(range(1200, 1218, 3))]
+
+        self.assertEqual([bool(v & boat.JUMP) for v in commands()], [True]*5+[False])
+        for skipped in (commands(1194), commands(key=boat.JUMP), commands(far=True),
+                        commands(clip=81), commands(x=-12.1)):
+            self.assertFalse(skipped[0] & boat.JUMP)
+        # Inside the velocity windows but drifting off the intended lines.
+        self.assertIsNone(boat.split_lip((-7.1, 241), (-7.78, 239.36), 152, {7: 1}))
+        self.assertIsNone(boat.split_lip((-71, 631), (-69.5, 630.1), 154, {20: 1}))
+        for q, prev in (((-19.7, 465), (-19.97, 462.99)), ((-19.4, 568), (-18.59, 566.53))):
+            self.assertIn(boat.sprint_lip(q, prev, 216), (23, 27))
+            self.assertIsNone(boat.split_lip(q, prev, 216, {20: 1}))
+
+
+@unittest.skipUnless((SPRINT/"route.json").exists(), "Archived sprint unavailable")
+class SprintLoss(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.frames = boat.host_frames(SPRINT)
+        cls.plan = json.loads((SPRINT/"route.json").read_bytes())
+        cls.split = boat.manifest("Boat01", 2, False, 3400, cls.plan["host"], "split")
+
+    def test_only_23_fired_ground_return_then_uncommanded_fall(self):
+        tr = sorted(SPRINT.glob("*.trace"))[0]
+        moves = {int(r[1]): r for r in boat.rows(tr.with_suffix(".movement.log"))
+                 if r[0] == "MOVE1" and r[2] == "2"}
+        self.assertEqual(boat.changes((t, int(moves[t][9])) for t in range(1586, 1934)),
+                         [(1586, 1), (1611, 0), (1704, 1), (1821, 0)])
+        self.assertEqual(boat.changes((t, int(moves[t][5]) & boat.JUMP) for t in range(1586, 1934)),
+                         [(1586, 0), (1610, 16), (1626, 0)])
+        self.assertEqual([int(self.frames[t]["KEYS"][9]) >> 16 for t in (1703, 1820, 1839, 1862)],
+                         [216, 80, 126, 125])
+        self.assertEqual(moves[1821][5:10:2], ["2", "2", "0"])
+        self.assertEqual([boat.hp(self.frames[t])[1] for t in (1838, 1839, 1932, 1933, 2122, 2123)],
+                         [12, 8, 8, 0, 0, 8])
+
+    def test_both_rims_crossed_before_ground_loss(self):
+        name = "Boat01/Boat01.sna"
+        if not (boat.ROOT/"patched/local.json").exists() or not (boat.retail.levels()/name).exists():
+            self.skipTest("Retail Boat01 not installed")
+        data = boat.read_level(boat.retail.levels(), name, {name: boat.retail.IMAGES["Boat01"][0]})
+        _, ptr = boat.cage_readers(data)
+
+        def offset(t, i, j):
+            x, y, _ = boat.pose(self.frames[t])[1]
+            (a, c), (u, v) = [struct.unpack_from("<2f", data, ptr(0x376c4)+12*k) for k in (i, j)]
+            self.assertTrue(c < y < v)
+            return x-(a+(u-a)*(y-c)/(v-c))
+
+        self.assertLess(offset(1784, 2, 13), 0)
+        self.assertGreater(offset(1785, 2, 13), 0)
+        self.assertAlmostEqual(offset(1795, 2, 13), .7961, places=4)
+        self.assertGreater(offset(1815, 0, 15), 0)
+        self.assertLess(offset(1816, 0, 15), 0)
+        self.assertAlmostEqual(offset(1820, 0, 15), -4.0489, places=4)
+
+    def test_sprint_wires_split_deltas_and_no_relabel(self):
+        owners = self.frames[1]["OWNERS"]
+        received, commits = boat.relay_inputs(SPRINT, owners)
+        polls = boat.mailboxes(SPRINT, len(self.frames), complete=True)
+        for seat in boat.SEATS:
+            args = (2122, [0, 0, 0], polls, received[seat], commits)
+            opts = dict(death=1933 if seat == 2 else None, survivor=True)
+            peer = boat.socket_proof(SPRINT, seat, self.frames, self.plan, *args, **opts)
+            self.assertEqual(peer["samples"], 1928 if seat == 2 else 2118)
+            self.assertEqual(peer["arrival_samples"], 82)
+            p = boat.Pilot(self.split, seat)
+            sent = {int(r[3]): int(r[2]) for r in boat.rows(SPRINT/f"p{seat}.log")
+                    if r[0] == "INPUTT" and 0 < int(r[3]) <= 2122}
+            self.assertEqual(len(sent), 707)
+            new = {t: p.command(t, self.frames[t]) for t in sent}
+            if seat > 2:
+                self.assertEqual(new, sent)
+                continue
+            first = 102 if seat == 1 else 30
+            with self.assertRaisesRegex(ValueError, f"P{seat} wrong timed command at {first}"):
+                boat.socket_proof(SPRINT, seat, self.frames, self.split, *args, **opts)
+            if seat == 1:
+                self.assertEqual([t for t in sent if sent[t] != new[t]], list(range(102, 168, 3)))
+                self.assertEqual(p.jumps, peer["jumps"])
+            else:
+                self.assertEqual(peer["jumps"], {1: 207, 7: 573, 20: 1491, 23: 1608})
+                self.assertEqual(p.jumps, {1: 207, 7: 573, 16: 1248, 20: 1491})
+                self.assertEqual((new[30], new[45], new[1248], new[1608]), (18, 2, 18, 4))
+
+    def test_p1_exit_with_p2_casualty_fails(self):
+        result = boat.inspect(SPRINT)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["errors"], ["ValueError: Interrupted Boat01 life"])
+        self.assertEqual(result["life"], [(1, "0"), (1933, "2"), (2123, "0")])
+        self.assertEqual([(t, k, v) for t, _, _, k, v in result["calls"] if k.startswith("ECO_")],
+                         [(2079, boat.OWNER, 1), (2122, boat.EXIT, 1)])
+        self.assertNotIn("guest_transfer_verified", result)
+
+
+class Trim(unittest.TestCase):
+    def setUp(self):
+        self.plan = boat.manifest("Boat01", 2, False, 3400, "a"*64, "trim")
+
+    def test_only_direct_boat01_p2(self):
+        for level, seat, retreat in (("Boat02", 2, False), ("Boat01", 3, False), ("Boat01", 2, True)):
+            with self.assertRaisesRegex(ValueError, "launch"):
+                boat.manifest(level, seat, retreat, 3400, "a"*64, "trim")
+
+    def test_release_depends_on_both_axes_and_preserves_west_recovery(self):
+        east = boat.DOWN | boat.LEFT
+        west = boat.DOWN | boat.RIGHT
+        point = (5.74, -238.68)
+        self.assertEqual(boat.trim_east(point, (5.29, -240.33), east), boat.DOWN)
+        for prev in ((5.29, -240.6), (5.44, -240.33), (6.2, -240.33), point):
+            self.assertEqual(boat.trim_east(point, prev, east), east)
+        self.assertEqual(boat.trim_east(point, (5.29, -240.33), west), west)
+
+    def test_projected_touchdown_splits_inside_the_strip_then_rejoins(self):
+        # Same central line, opposite corrections. Do not stay east on rollout.
+        point, prev = (-2, -130), (-1.64, -132.1)
+        self.assertEqual(boat.trim_landing(point, prev, True), boat.DOWN | boat.LEFT)
+        self.assertEqual(boat.trim_landing(point, prev, False), boat.DOWN | boat.RIGHT)
+        for prev in ((-1.1, -132.1), (-2.3, -132.1)):
+            self.assertEqual(boat.trim_landing(point, prev, True), boat.trim_landing(point, prev, False))
+        for point in ((-4.7, -109), (-6.3, -109), (2, -152)):
+            prev = (point[0]+.33, point[1]-2)
+            for lead in (True, False):
+                self.assertEqual(boat.trim_landing(point, prev, lead), boat.second_bank(point, prev))
+
+    def replay(self, folder, seat, frames, end):
+        sent = {int(r[3]): int(r[2]) for r in boat.rows(folder/f"p{seat}.log")
+                if r[0] == "INPUTT" and 0 < int(r[3]) <= end}
+        self.assertEqual(list(sent), list(range(3, end+1, 3)))
+        old = boat.Pilot(json.loads((folder/"route.json").read_bytes()), seat)
+        if folder == LEAD and seat == 2:
+            old.split = True  # original pace launch + 16/30, as in boat_interrupt
+        self.assertEqual({t: old.command(t, frames[t]) for t in sent}, sent)
+        new = boat.Pilot(self.plan, seat)
+        keys = {t: new.command(t, frames[t]) for t in sent}
+        return sent, keys, new
+
+    @unittest.skipUnless((SPLIT/"route.json").exists(), "Archived split unavailable")
+    def test_split_rebound_and_early_host_release_before_uncommanded_takeoff(self):
+        frames = boat.host_frames(SPLIT)
+        sent, keys, host = self.replay(SPLIT, 1, frames, 2149)
+        self.assertEqual((host.rebound, host.jumps), (102, {1: 222, 7: 567}))
+        self.assertEqual([t for t in sent if sent[t] != keys[t]], list(range(429, 444, 3)))
+        self.assertEqual((sent[429], keys[429]), (6, 2))
+        self.assertEqual(int(frames[509]["KEYS"][8]) >> 16, 80)
+        self.assertEqual(int(frames[509]["KEYS"][0]), 10)
+        self.assertEqual(boat.hp(frames[592])[0], 7)
+        for seat in (2, 3, 4):
+            sent, keys, pilot = self.replay(SPLIT, seat, frames, 2149)
+            self.assertEqual(set(pilot.jumps), {1, 7, 20})
+            self.assertEqual([t for t in keys if keys[t] & boat.JUMP and t >= 170],
+                             [t+j for t in pilot.jumps.values() for j in range(0, 15, 3)])
+            self.assertTrue(all(keys[t] == sent[t] for t in keys if t >= 750))
+        self.assertEqual(boat.inspect(SPLIT)["errors"], ["ValueError: Interrupted Boat01 life"])
+
+    @unittest.skipUnless((LEAD/"route.json").exists(), "Archived interruption unavailable")
+    def test_both_guests_release_before_ground_loss_and_p2_keeps_straights(self):
+        frames = boat.host_frames(LEAD)
+        path = next(LEAD.glob("*.movement.log"))
+        for seat in (3, 4):
+            sent, keys, pilot = self.replay(LEAD, seat, frames, 2073)
+            self.assertEqual([t for t in sent if sent[t] != keys[t]], list(range(531, 552, 3)))
+            self.assertEqual((sent[531], keys[531]), (6, 2))
+            self.assertEqual(pilot.jumps, {1: 324, 7: 675})
+            moves = [r for r in boat.rows(path) if r[0] == "MOVE1" and int(r[2]) == seat]
+            self.assertEqual(boat.changes((int(r[1]), int(r[9])) for r in moves if 407 <= int(r[1]) <= 677),
+                             [(407, 1), (608, 0)])
+            self.assertEqual([int(frames[t]["KEYS"][seat-1]) for t in (607, 677)], [10, 26])
+        sent, keys, lead = self.replay(LEAD, 2, frames, 2067)
+        self.assertEqual(lead.jumps, {1: 198, 7: 558, 16: 1245, 20: 1473, 30: 1914})
+        self.assertTrue(all(keys[t] == sent[t] for t in keys if t >= 615))
+        self.assertEqual((sent[567], keys[567]), (18, 22))
+
+    @unittest.skipUnless((R20/"route.json").exists(), "Archived rolling launch unavailable")
+    def test_roll_into_first_lip_with_no_opening_pulse(self):
+        sent, keys, lead = self.replay(R20, 2, boat.host_frames(R20), 552)
+        self.assertEqual(lead.jumps, {1: 180, 7: 552})
+        self.assertTrue(all(keys[t] == boat.DOWN for t in range(30, 180, 3)))
+        self.assertTrue(all(sent[t] == keys[t] for t in range(66, 553, 3)))
+
+    @unittest.skipUnless((PACE/"route.json").exists(), "Archived pace unavailable")
+    def test_all_live_pace_cannot_be_relabeled_trim(self):
+        read = Path.read_bytes
+        plan = dict(json.loads((PACE/"route.json").read_bytes()), launch="trim")
+
+        def relabeled(path):
+            return json.dumps(plan).encode() if path == PACE/"route.json" else read(path)
+
+        with patch.object(Path, "read_bytes", relabeled):
+            result = boat.inspect(PACE)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["errors"], ["ValueError: P1 wrong timed command at 102"])
+
+
+class Arc(unittest.TestCase):
+    def test_opt_in_only_for_direct_boat01_p2(self):
+        for level, seat, retreat in (("Boat02", 2, False), ("Boat01", 3, False), ("Boat01", 2, True)):
+            with self.assertRaisesRegex(ValueError, "launch"):
+                boat.manifest(level, seat, retreat, 3000, "a"*64, "arc")
+        for launch in ("trim", "arc"):
+            plan = boat.manifest("Boat01", 2, False, 3000, "a"*64, launch)
+            self.assertEqual([s for s in boat.SEATS if boat.Pilot(plan, s).arc],
+                             [1] if launch == "arc" else [])
+
+    def test_lead_the_outer_corner_without_cutting_the_inner_bank(self):
+        point = (-122, 653)
+        # Approaching 33 too high, on line, or sliding off the outside.
+        self.assertEqual(boat.final_arc(point, (-120.5, 651.8)), boat.RIGHT)
+        self.assertEqual(boat.final_arc(point, (-120.5, 652.3)), boat.DOWN | boat.RIGHT)
+        self.assertEqual(boat.final_arc(point, (-120.5, 652.7)), boat.DOWN)
+        self.assertEqual(boat.final_arc((-140, 659), (-138.5, 658.3)), boat.DOWN)
+        self.assertEqual(boat.final_arc((-140, 659), (-138.5, 657.8)), boat.DOWN | boat.RIGHT)
+        for point in ((-110, 648), (-159, 665), (-150, 672)):
+            self.assertIsNone(boat.final_arc(point, (point[0]+1.6, point[1]-.6)))
+        self.assertIsNone(boat.final_arc((-140, 659), (-140, 658)))
+
+    @unittest.skipUnless((TRIM/"route.json").exists(), "Archived trim interruption unavailable")
+    def test_only_host_changes_between_last_landing_and_ground_loss(self):
+        from qa import boat_interrupt as q
+        frames = boat.host_frames(TRIM)
+        plan = json.loads((TRIM/"route.json").read_bytes())
+        arc = dict(plan, launch="arc")
+        for seat, fresh in ((1, False), (2, False), (3, False), (4, False), (2, True)):
+            log = "fresh-p2.log" if fresh else f"p{seat}.log"
+            sent = {int(r[3]): int(r[2]) for r in boat.rows(TRIM/log) if r[0] == "INPUTT" and int(r[3])}
+            self.assertEqual(list(sent), list(range(2082 if fresh else 3,
+                                                     2037 if seat == 2 and not fresh else 3000, 3)))
+            old, new = q.Pilot(plan, seat, fresh), q.Pilot(arc, seat, fresh)
+            self.assertEqual({t: old.command(t, frames[t]) for t in sent}, sent)
+            keys = {t: new.command(t, frames[t]) for t in sent}
+            self.assertEqual(old.route.jumps, new.route.jumps)
+            if seat != 1:
+                self.assertEqual(keys, sent)
+                if fresh:
+                    self.assertEqual(set(keys.values()), {0})
+                continue
+            self.assertEqual(new.route.jumps, {1: 222, 7: 582, 20: 1494})
+            self.assertTrue(new.route.lead)
+            self.assertFalse(new.route.pace)
+            self.assertEqual([t for t in keys if sent[t] != keys[t]],
+                             [t for start, stop in ((2013, 2040), (2046, 2055), (2061, 2082))
+                              for t in range(start, stop, 3)])
+            self.assertEqual(boat.changes((t, keys[t]) for t in keys if 2013 <= t < 2082),
+                             [(2013, boat.DOWN | boat.RIGHT), (2037, boat.DOWN)])
+        self.assertEqual(frames[2022]["SAMPLES"][:2], ["1", "696"])
+        self.assertEqual(frames[2022]["KEYS"][0], str(boat.UP))
+        with self.assertRaisesRegex(ValueError, "Unpaired close or late replacement"):
+            q.turnover(TRIM, frames)
+
+    @unittest.skipUnless((TRIM/"route.json").exists(), "Archived trim interruption unavailable")
+    def test_replacement_started_from_the_outside_line(self):
+        frames = boat.host_frames(TRIM)
+        self.assertEqual(boat.hp(frames[2053])[:4], (12, 12, 12, 12))
+        self.assertEqual(frames[2079]["OWNERS"][1], "0")
+        x, y, z = boat.pose(frames[2079])[0]
+        # Segment 32->54 at the last host position before replacement.
+        self.assertLess(y, 654.428+(-144.555-x)*10.546/12.235)
+        moves = [r for r in boat.rows(next(TRIM.glob("*.movement.log")))
+                 if r[0] == "MOVE1" and r[2] == "2" and 2080 <= int(r[1]) <= 2094]
+        self.assertEqual(moves[0][3], "5")
+        self.assertLess(math.dist(tuple(map(float, moves[0][-3:])), (x, y, z)), .001)
+        self.assertEqual(boat.changes((int(r[1]), int(r[9])) for r in moves), [(2080, 1), (2087, 0)])
+        self.assertEqual([int(v) >> 16 for v in frames[2086]["KEYS"][8:10]], [80, 80])
+        self.assertEqual([boat.hp(frames[t])[:2] for t in (2080, 2094, 2188)], [(12, 30), (8, 26), (0, 0)])
+        self.assertEqual([r[1:] for r in boat.rows(next(TRIM.glob("*.life.log"))) if r[0] == "DEATH"],
+                         [["2187", "1"], ["2187", "2"]])
+
+
+class Order(unittest.TestCase):
+    def setUp(self):
+        self.plan = boat.manifest("Boat01", 2, False, 3000, "a"*64, "order")
+
+    def test_only_direct_boat01_p2(self):
+        for level, seat, retreat in (("Boat02", 2, False), ("Boat01", 3, False), ("Boat01", 2, True)):
+            with self.assertRaisesRegex(ValueError, "launch"):
+                boat.manifest(level, seat, retreat, 3000, "a"*64, "order")
+
+    def test_west_release_depends_on_projected_line(self):
+        west = boat.DOWN | boat.RIGHT
+        point = (-35, 30)
+        self.assertEqual(boat.trim_west(point, (-34.7, 28.5), west), boat.DOWN)
+        for prev in ((-34.7, 28), (-34.8, 28.5), (-35.3, 28.5), point):
+            self.assertEqual(boat.trim_west(point, prev, west), west)
+        east = boat.DOWN | boat.LEFT
+        self.assertEqual(boat.trim_west(point, (-34.7, 28.5), east), east)
+
+    def test_host_yields_only_with_room_then_leads_through_replacement(self):
+        from qa import boat_interrupt as q
+        host = q.Pilot(self.plan, 1)
+
+        def frame(guest, hp=12):
+            return dict(SCENE=["0"], EGATE=["0"], LIFE=["0"], WORLD=["12", str(hp)],
+                        STATE=[-140, 659, -329, 1, *guest], EXTRA=[12]*11, MAXHP=[30, 30])
+
+        def turn(f, prev=(-138.5, 657.8, -328)):
+            host.route.previous = (2097, prev)
+            return host.command(2100, f)
+
+        close = frame((-141, 660, -330))
+        normal = boat.DOWN | boat.RIGHT
+        self.assertEqual(turn(frame((-154, 674, -340))), normal)
+        self.assertEqual(turn(close), boat.RIGHT)
+        self.assertEqual(turn(close, (-138.5, 658.5, -328)), boat.DOWN)  # low: protect rim
+        self.assertEqual(turn(frame((-140, 659, -329), 0)), normal)
+        self.assertEqual(turn(frame((-140, 659, -329), -1)), boat.DOWN)
+        self.assertEqual(turn(frame((-141, 660, -330), 30)), boat.DOWN)
+        self.assertEqual(q.Pilot(self.plan, 2, fresh=True).command(2100, close), 0)
+
+    @unittest.skipUnless((ARC/"route.json").exists(), "Archived arc interruption unavailable")
+    def test_arc_p2_releases_before_ground_loss_without_a_jump(self):
+        from qa import boat_interrupt as q
+        frames = boat.host_frames(ARC)
+        plan = json.loads((ARC/"route.json").read_bytes())
+        for s in boat.SEATS:
+            sent = {int(r[3]): int(r[2]) for r in boat.rows(ARC/f"p{s}.log")
+                    if r[0] == "INPUTT" and int(r[3])}
+            self.assertEqual(list(sent), list(range(3, 2130 if s == 2 else 2133, 3)))
+            old, new = q.Pilot(plan, s), q.Pilot(dict(plan, launch="order"), s)
+            self.assertEqual({t: old.command(t, frames[t]) for t in sent}, sent)
+            keys = {t: new.command(t, frames[t]) for t in sent}
+            self.assertEqual(old.route.jumps, new.route.jumps)
+            if s != 2:
+                self.assertEqual(keys, sent)
+                continue
+            self.assertEqual(new.route.jumps, {1: 180, 7: 552})
+            changed = [t for t in sent if keys[t] != sent[t]]
+            self.assertEqual(changed, list(range(846, 870, 3)))
+            self.assertEqual({(sent[t], keys[t]) for t in changed}, {(10, 2)})
+        self.assertEqual(frames[848]["SAMPLES"][2:4], ["2", "307"])
+        self.assertEqual(int(frames[891]["KEYS"][9]) >> 16, 80)
+        moves = boat.rows(next(ARC.glob("*.movement.log")))
+        self.assertEqual([(r[1], r[5], r[9]) for r in moves if r[0] == "MOVE1" and r[2] == "2"
+                          and r[1] in ("891", "892")], [("891", "2", "1"), ("892", "2", "0")])
+        self.assertEqual([boat.hp(frames[t])[1] for t in (1018, 1019, 1123)], [12, 7, 0])
+        self.assertEqual(q.inspect(ARC)["errors"], ["ValueError: Missing original P2 close"])
+
+    @unittest.skipUnless((PACE/"route.json").exists(), "Archived close finish unavailable")
+    def test_close_finish_changes_the_host_line_only(self):
+        frames = boat.host_frames(PACE)
+        for s in boat.SEATS:
+            arc, order = boat.Pilot(dict(self.plan, launch="arc"), s), boat.Pilot(self.plan, s)
+            delta = []
+            for t in range(3, 2095, 3):
+                old, new = arc.command(t, frames[t]), order.command(t, frames[t])
+                if old != new:
+                    delta.append((t, old, new))
+            self.assertEqual(delta, [(t, 10, 8) for t in range(2043, 2058, 3)] if s == 1 else [])
 
 
 if __name__ == "__main__":

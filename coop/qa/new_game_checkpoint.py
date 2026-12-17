@@ -22,7 +22,7 @@ from campaign.upper_scene_probe import approach
 from net.campaign import Campaign
 from net.checkpoints import registered_awards, registered_world, valid_entry, weighted_items
 from net.progress import Progress, _load
-from qa import cage_restart, hub_controls, hub_destination, marker_receipt
+from qa import cage_restart, hub_controls, hub_destination, marker_receipt, new_game_jail
 from qa.cage_persistence import ROUTE
 from qa.checkpoint_live import world_fields
 from qa.progress_events import FLAGS, WORDS
@@ -124,6 +124,8 @@ def timeline(folder, summary, levels, start, *, players=4):
                 "Unconfirmed native departure from "+name)
     tokens = [s for i, (_, _, s, *_) in enumerate(frames) if s and (not i or frames[i-1][2] != s)]
     require(tokens and summary["votes"] == [tokens]*players, "Missing or repeated party votes")
+    if tuple(levels[:3]) == ROUTE:
+        visits[1]["departure"] = new_game_jail.audit(paths[1], summary, frames, starts, visits, players)
     return frames, starts, visits, learn
 
 
@@ -252,19 +254,15 @@ def fresh(folder, record):
     path, _, clocks = learn
     _, jail, first = starts
     require((folder/"jail_20/checkpoint.log").read_text().splitlines() == ["ENTRY Jail_20 PLAYER"]
-            and not (folder/"jail_10/checkpoint.log").exists() and
-            list(visits[0]["automatic"].values()) == [("SCENE", 15, 1)] and
-            list(visits[1]["automatic"].values()) == [("SCENE", 15, jail), ("END_SCENE", 15, jail)] and
-            list(visits[2]["applied"].values()) == [("SCENE", 3, first), ("END_SCENE", 3, first)],
+            and not (folder/"jail_10/checkpoint.log").exists(),
             "Unexpected entry or opening sequence")
-    release, = [t for line, t, _ in visits[1]["rows"]
-                if visits[1]["automatic"].get(line) == ("END_SCENE", 15, jail)]
-    grille, = [t for _, t, k in visits[1]["rows"] if k[1:] == (28, 17, 21, 0, 2, 3)]
-    pipe, = [t for _, t, k in visits[1]["rows"] if k[1:6] == (18, 13, 14, 0, 3) and k[6] in (4, 5)]
-    slide = audit_slide(sorted(folder.glob("*.trace"))[1], release, first-1)[0]
-    require(release < grille < pipe and any(f[4][0] & early.FIRE for f in frames[jail+release-2:jail+grille-1])
-            and slide["status"] == "reached pipe end" and slide["arrival"] <= jail+pipe-1,
-            "Missing P1 grille or pipe traversal")
+    if not visits[1]["departure"]:
+        release, = [t for line, t, _ in visits[1]["rows"]
+                    if visits[1]["automatic"].get(line) == ("END_SCENE", 15, jail)]
+        pipe, = [t for _, t, k in visits[1]["rows"] if k[1:] == (18, 13, 14, 0, 3, 4)]
+        slide = audit_slide(sorted(folder.glob("*.trace"))[1], release, first-1, frames=frames)[0]
+        require(slide["status"] == "reached pipe end" and slide["arrival"] <= jail+pipe-1,
+                "Missing P1 grille or pipe traversal")
     rewards, lums = (early.read_receipts(folder/name) for name in ("rewards.jsonl", "lum.jsonl"))
     require(list(rewards) == list(lums) == list(range(first, len(frames)+1)), "Incomplete peer inventory")
     with (folder/"rewards.jsonl").open() as receipts:
@@ -303,7 +301,8 @@ def fresh(folder, record):
     snapshots = {1: prior, jail: prior, first: incoming, at: earned[2], tick: record[2]}
     owners, history, _ = party(folder, frames, rewards, snapshots, lums=lums, checkpoint=tick)
     marker(life, history, record)
-    return dict(new_game=True, starts=starts, owners=owners, first_cage=at, p2_contacts=contacts,
+    return dict(new_game=True, starts=starts, jail_departure=visits[1]["departure"],
+                owners=owners, first_cage=at, p2_contacts=contacts,
                 stop=summary["stop"], shared_ticks=len(frames), host_sha256=summary["host_sha256"])
 
 

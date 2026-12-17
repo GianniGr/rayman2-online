@@ -2,7 +2,10 @@
  * and input history; model only the existing engine/level readers. */
 #include <assert.h>
 #include "../actors/oso_actor_io.h"
+#include "../world/oso_respawn.h"
 
+enum { GAM_C_CustBitNoMechanic=0x8000, GAM_C_CustBitNoAnimPlayer=0x2000,
+       HIE_C_Flag_ulHidden=2, eProc_ChangeOneCustomBit=174, eProc_ActChangeSpoFlag=312 };
 enum { GAM_C_Always=16, GAM_C_DesactivateAtAll=1, eDsgVarType_Boolean=0,
        eDsgVarType_Perso=9, E_ti_MetaAction=5, eMetaAction_FrozenWait=0, E_ti_Constant=12,
        E_ti_Operator=2, eOperator_Dot=12, E_ti_PersoRef=23, E_ti_DsgVarRef=11,
@@ -17,7 +20,7 @@ typedef struct {
 typedef struct Macro AI_tdstMacro;
 typedef struct {
     int eType;
-    struct { int eProcedureId; } uId;
+    struct { int eProcedureId,eCondId; void *hInputAction; } uId;
     union { AI_tdstMacro *p_stMacro; long lValue; void *p_stEngObjValue; } uParam;
     unsigned ucDepth;
 } AI_tdstNodeInterpret;
@@ -32,6 +35,7 @@ typedef struct {
     unsigned char mounted;
     Intel *p_stIntelligence;
     Dsg *p_stDsgMem;
+    Intel *p_stReflex;
 } AI_tdstMind;
 typedef struct { AI_tdstMind *p_stMind; } Brain;
 typedef struct { Brain *h_Brain; } tdstEngineObject;
@@ -42,14 +46,17 @@ struct Actor {
     Brain brain;
     tdstEngineObject obj;
     int attached,linked,interaction,removed,reflex;
+    unsigned long ulFlags;
 };
 typedef struct {
     const char *level;
     unsigned actor,family,model,reflex,from,to;
+    unsigned group;
+    char event[16],destination[16];
 } OsoRule;
 typedef struct { double xX,xY,xZ; } MTH3D_tdstVector;
 typedef struct { MTH3D_tdstVector pos; void *sector; unsigned long tick; unsigned hp; } OsoStand;
-static AI_tdstNodeInterpret nodes[32],death[10],*g_p_stTreeMacro;
+static AI_tdstNodeInterpret nodes[40],death[10],*g_p_stTreeMacro;
 static Rule rule={nodes};
 static Rule macro_tree={death};
 static AI_tdstMacro death_macro={&macro_tree,&macro_tree};
@@ -74,6 +81,7 @@ static unsigned host=1,wipe,mask,dead,spawned,dropped,fail,ground;
 static unsigned long owner[4],generation[4];
 static void *SECT_hFatherSector=&root,*sector;
 static OsoSeats seats;
+static FILE *oso_life_log;
 static uint64_t serial;
 static int oso_director_host(void) { return host; }
 static int oso_life_wiped(void) { return wipe; }
@@ -143,8 +151,11 @@ static int oso_mine_movie_rule(AI_tdstMind *m,unsigned r)
 }
 static char world_data[770];
 static Dsg world_mem={world_data};
+static char c2_data[4147];
+static Dsg c2_mem={c2_data};
 static const char *oso_poloc_field(AI_tdstMind *m,unsigned i,unsigned type,size_t bytes)
 {
+    if (m==&a[51].mind && i==48 && type==23 && bytes<=28) return c2_data+2356;
     assert(m==&a[3].mind && i==29 && type==9 && bytes==sizeof(void *));
     return m->p_stDsgMem ? world_data+80 : NULL;
 }
@@ -157,10 +168,14 @@ static int oso_mine_movie_byte(AI_tdstMind *m,unsigned i,unsigned type,unsigned 
 {
     if (m==&a[51].mind) return type==2 && i==14 && offset==4141 && value==24;
     if (m==&a[18].mind) return !type && !i && offset==4 && !value;
+    if (m==&a[20].mind) return type==2 && i==34 && offset==350 && value==3;
     return !type && ((i==1 && offset==188 && value==1) || (i==17 && offset==185 && value==1) ||
                      (i==32 && offset==183 && value==m->mounted));
 }
+static unsigned long oso_rc_token(void);
+#define OSO_RAZOR_MOVIE oso_rc_token
 #include "oso_razor_recovery.h"
+#undef OSO_RAZOR_MOVIE
 
 static void *spawn(void *ctx,unsigned seat,uint64_t lease)
 {
@@ -340,7 +355,9 @@ static void crash(void)
     for (unsigned i=0;i<15;i++) tick();
     assert(oso_razor_recovery_active() && !spawned);
 }
+#define oso_shell_vehicle() NULL
 #include "razor_flight_cases.inc"
+#include "razor_movie_cases.inc"
 
 /* R20: I13 -> I15, then I15 -> I12 -> I20 in one dispatch. Distinguish
  * the native null-position callback from a wrong-type or missing link. */
@@ -408,11 +425,117 @@ static void default_crash(enum CrashCase fault)
     assert(!oso_razor_recovery_native_loss(a+24,nodes+15,NULL,NULL,1));
 }
 
+enum ReturnCase {
+    CLEAN, HIDDEN_BEFORE, RETRY, OLD_MECHANIC, OLD_ANIM, WRONG_BIT, BAD_CURSOR, NO_EDGE,
+    NOT_MAIN, NO_P92, BAD_P92, BAD_ARGS, OLD_OWNER, OLD_LEASE, VACANT, NOT_COMMITTED,
+    STALE_VISIT, RIDE, PENDING, MOVIE, WRONG_BEHAVIOR, WRONG_REFLEX, NO_HP, MISSING_FLAG,
+    GUEST, RETURN_CASES
+};
+static void survivor(enum ReturnCase fault)
+{
+    AI_tdstNodeInterpret body[47]={0};
+    Rule entry={body};
+    AI_tdstMacro m7={&entry,&entry};
+    struct Actor *ray=a+1;
+    OsoLife life={0};
+    OsoLifeFrame frame={15,1,12,12,1};
+    OsoDecision d;
+    unsigned long before=0x80000010ul;
+    int ok=fault<=RETRY;
+    setup(15);
+    life.roster=mask;
+    a[51].mind.to=1;
+    ray->st.ucHitPoints=0;
+    ray->reflex=1;
+    ray->mind.to=22;
+    ray->ulFlags=8|(fault==HIDDEN_BEFORE ? 2 : 0);
+    if (fault==OLD_MECHANIC) before|=0x8000;
+    if (fault==OLD_ANIM) before|=0x2000;
+    ray->st.ulCustomBits=before;
+    assert(oso_razor_recovery_physical()==(fault!=OLD_ANIM));
+    g_ucIsInMacro=1;
+    g_p_stTreeMacro=nodes+32;
+    nodes[32]=(AI_tdstNodeInterpret){39,{0},{&m7},3};
+    body[38]=(AI_tdstNodeInterpret){4,{174}};
+    body[41]=(AI_tdstNodeInterpret){4,{312}};
+    for (int i=39;i<=43;i++) if (i!=41)
+        body[i]=(AI_tdstNodeInterpret){12,{0},{.lValue=i==39 ? (fault==WRONG_BIT ? 17 : 14) : 1}};
+    ray->st.ulCustomBits|=0x8000;
+    oso_razor_death_bit(fault==NOT_MAIN ? guest+1 : ray,body+(fault==BAD_CURSOR ? 37 : 38),before);
+    ray->st.ulCustomBits|=0x2000;
+    ray->ulFlags|=2;
+    if (fault!=NO_EDGE) edge(1,22,44,1);
+    assert(!oso_razor_recovery_physical());
+    observe(-1,0,0);
+    tick();
+    edge(1,44,45,1);
+    tick();
+    g_p_stTreeMacro=nodes+27;
+    nodes[27]=(AI_tdstNodeInterpret){39,{0},{&death_macro}};
+    death[6]=(AI_tdstNodeInterpret){4,{92}};
+    if (fault!=NO_P92)
+        assert(!oso_razor_recovery_native_loss(ray,death+(fault==BAD_P92 ? 8 : 9),
+                                               &ray->obj,NULL,fault!=BAD_ARGS));
+    g_ucIsInMacro=0;
+    assert(!oso_razor_recovery_active() && !oso_rr.loss);
+    d=oso_life_step(&life,frame,(OsoCheckpoint){0});
+    assert(d.action==OSO_SPECTATE && life.dead==1);
+    dead=life.dead;
+    frame.deaths=0;
+    for (unsigned i=0;i<OSO_RESPAWN_TICKS;i++) {
+        if (fault==VACANT && i==2) presence(0,100,0);
+        if (fault==VACANT && i==3) presence(0,100,150);
+        tick();
+        d=oso_life_step(&life,frame,(OsoCheckpoint){0});
+        assert(oso_rr_death_held() && !ray->st.ucHitPoints);
+    }
+    if (fault==RETRY) {
+        assert(oso_life_commit(&life,d,0,OSO_FREE_PLAY,0) && life.dead==1);
+        tick();
+        assert(oso_rr_death_held() && !oso_razor_recovery_physical());
+        d=oso_life_step(&life,frame,(OsoCheckpoint){0});
+    }
+    assert(d.action==OSO_RESPAWN_NEXT_TO_SURVIVOR && d.dead==1 && d.follow==4);
+    /* Model only the already-successful placement and life-owned HP write. */
+    ray->mind.from=fault==WRONG_BEHAVIOR ? 22 : 45;
+    ray->mind.to=2;
+    ray->reflex=fault==WRONG_REFLEX ? 3 : 4;
+    ray->st.ucHitPoints=fault==NO_HP ? 0 : 17;
+    ray->st.ulCustomBits|=0x400;
+    ray->ulFlags|=0x40;
+    if (fault==OLD_OWNER) owner[0]++;
+    if (fault==OLD_LEASE) seats.slot[0].lease++;
+    if (fault==NOT_COMMITTED) oso_rr.committed=0;
+    if (fault==STALE_VISIT) seats.session++;
+    if (fault==RIDE) a[24].mind.mounted=1;
+    if (fault==PENDING) NEXT=a+24;
+    if (fault==MOVIE) a[51].mind.to=6;
+    if (fault==MISSING_FLAG) ray->ulFlags&=~2ul;
+    assert(oso_life_commit(&life,d,1,OSO_FREE_PLAY,0));
+    dead=life.dead;
+    oso_razor_death_return(fault==GUEST ? guest+1 : ray);
+    assert(oso_rr.returned==(ok ? STEP : 0));
+    assert(ray->st.ulCustomBits==(0x80000410ul|(ok ? 0 : 0xa000)));
+    assert(ray->ulFlags==(0x48ul|((ok && fault!=HIDDEN_BEFORE) || fault==MISSING_FLAG ? 0 : 2)));
+    assert(ray->st.ucHitPoints==(fault==NO_HP ? 0 : 17) && ray->st.ucHitPointsMax==30);
+    assert(guest[1].st.ucHitPoints==30 && !guest[1].st.ulCustomBits);
+    assert(oso_razor_recovery_physical()==ok && !oso_razor_recovery_vehicle());
+    observe(ok ? 0 : -1,0,0);
+    assert(!oso_rr.death.st && !oso_rr.phase && !oso_razor_party.phase);
+    ray->st.ulCustomBits|=0xa000;
+    ray->ulFlags|=2;
+    oso_razor_death_return(ray);
+    assert(oso_rr_death_held()); /* No replay. */
+    nodes[32]=(AI_tdstNodeInterpret){0};
+}
+
 int main(void)
 {
     OsoSeatFrame f;
     uint64_t lease;
     void *checkpoint;
+    for (int fault=0;fault<RETURN_CASES;fault++) survivor(fault);
+    movie_cases();
     flight_roundtrip();
     for (int fault=0;fault<CRASH_CASES;fault++) default_crash(fault);
     for (unsigned roster=3;roster<=15;roster=roster*2+1) {

@@ -45,9 +45,25 @@ static struct {
     int started,replay,signal,consumed;
 } oso_glob;
 
+/* One native #27 d4. The pool readers check slot address, generator and
+ * unowned serial; the allocation reader also checks the creation frame. */
+extern uint64_t oso_bast_barrel_serial(unsigned long,void *,void *);
+extern uint64_t oso_jano_contact_serial(unsigned long,void *,void *);
+typedef struct {
+    HIE_tdstSuperObject *world,*inactive,*main,*plant,*child;
+    AI_tdstMind *mind;
+    AI_tdstScriptAI *script;
+    void *model,*point[2];
+    unsigned long rank,connection,stamp;
+    uint64_t serial;
+    OsoGlobHero rider;
+} OsoGlobFlower;
+static OsoGlobFlower oso_flower;
+
 static void oso_glob_reset(void)
 {
     memset(&oso_glob,0,sizeof oso_glob);
+    oso_flower=(OsoGlobFlower){0};
 }
 
 static const OsoGlobActor *oso_glob_spec(int uid)
@@ -240,6 +256,146 @@ static int oso_glob_shape(const OsoGlobSite *s,AI_tdstNodeInterpret *n)
     return !n[i].ucDepth && n[i].eType==8 && sig==s->signature;
 }
 
+static void *oso_flower_point(AI_tdstMind *m,unsigned i)
+{
+    const char *f=oso_poloc_field(m,i,eDsgVarType_WayPoint,sizeof(void *));
+    void *wp=NULL;
+    if (f && f==m->p_stDsgMem->p_cDsgMemBuffer+4*i) memcpy(&wp,f,sizeof wp);
+    return wp;
+}
+
+/* F66, immediately after AllocateAlways and before native assignment to
+ * d4. Authenticate the executing I4 (not I1's similar replay allocation),
+ * the relocated template, both casts and the actual new pool occupant. */
+void oso_glob_flower_spawn(void *actor,void *model,void *child,void *next)
+{
+    OsoGlobFlower f={0};
+    tdstEngineObject *obj=model;
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *plant,*source;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    const char *name;
+    if (!child || !actor || !obj || !oso_glob_level() || !oso_glob_ready() ||
+        oso_cut || oso_scene_id() || actor!=oso_glob_find(27) ||
+        !(plant=oso_ly_mind(actor,4,5,17,2,4)) || !oso_ly_rule(plant,1) ||
+        !oso_glob_links(27,plant)) return;
+    c=g_p_stIntelligence->p_stCurrentComport;
+    if (c->ucNbRules!=1 || !c->p_stRules || !(n=c->p_stRules->p_stNodeInterpret) ||
+        next!=n+20 || !oso_glob_shape(oso_glob_flowers,n) ||
+        n[13].uParam.p_stEngObjValue!=obj || n[47].uParam.pComport!=c-1 ||
+        !(st=obj->h_StandardGame) || st->otObjectPersonalType!=11 ||
+        st->otObjectFamilyType!=11 || st->otObjectModelType!=11 || !(st->ucMiscFlags&GAM_C_Always) ||
+        !(name=fn_szFindPersonalTypeNameOfPersonalType(11)) || strcmp(name,"ALW_Fleur") ||
+        !obj->h_Brain || !(source=obj->h_Brain->p_stMind) || !(f.model=source->p_stAIModel) ||
+        n[27].uParam.p_stModel!=f.model || n[34].uParam.p_stModel!=f.model ||
+        !(f.point[0]=oso_flower_point(plant,1)) || !(f.point[1]=oso_flower_point(plant,2)) ||
+        f.point[0]==f.point[1] || !(st=oso_std(child)) || st->otObjectPersonalType<C_AlwaysObjectType ||
+        st->h_SuperObject!=child || st->otObjectFamilyType!=11 || st->otObjectModelType!=11 ||
+        !(st->ucMiscFlags&GAM_C_Always)) return;
+    f.rank=(unsigned long)(st->otObjectPersonalType-C_AlwaysObjectType);
+    f.serial=oso_bast_barrel_serial(f.rank,child,actor);
+    if (!f.serial || !(f.mind=oso_mine_movie_mind(child,8,0,0,9,60)) ||
+        f.mind->p_stAIModel!=f.model || !source->p_stIntelligence || !source->p_stDsgMem ||
+        f.mind->p_stIntelligence==source->p_stIntelligence || f.mind->p_stDsgMem==source->p_stDsgMem ||
+        f.mind->p_stIntelligence->p_p_stScriptAI!=source->p_stIntelligence->p_p_stScriptAI ||
+        f.mind->p_stDsgMem->p_p_stDsgVar!=source->p_stDsgMem->p_p_stDsgVar) return;
+    f.script=*f.mind->p_stIntelligence->p_p_stScriptAI;
+    f.world=gp_stDynamicWorld;
+    f.inactive=gp_stInactiveDynamicWorld;
+    f.main=g_stEngineStructure.g_hMainActor;
+    f.plant=actor;
+    f.child=child;
+    oso_flower=f;
+}
+
+static int oso_flower_current(OsoGlobFlower *f)
+{
+    return f->serial && f->world==gp_stDynamicWorld && f->inactive==gp_stInactiveDynamicWorld &&
+        f->main==g_stEngineStructure.g_hMainActor && oso_visit_started && oso_glob_level() &&
+        oso_director_host() && oso_jano_contact_serial(f->rank,f->child,f->plant)==f->serial;
+}
+
+/* A brain may skip a poll. Also check the native parent and complex
+ * dynamics after each host poll, before the next mechanics/AI pass. */
+static int oso_flower_attached(OsoGlobFlower *f,unsigned live)
+{
+    unsigned seat=f->rider.seat;
+    return seat && oso_glob_body(&f->rider,seat,live,0) && oso_live_support(seat)==f->child;
+}
+
+static void oso_glob_flower_tick(void)
+{
+    OsoGlobFlower *f=&oso_flower;
+    if (!f->child) return;
+    if (!oso_flower_current(f)) *f=(OsoGlobFlower){0};
+    else if (f->rider.seat && (!oso_glob_ready() || oso_cut || oso_scene_id() ||
+             !oso_flower_attached(f,oso_campaign_live(1)&~oso_fresh_clones())))
+        f->rider=(OsoGlobHero){0};
+}
+
+/* Validate the native return link and both waypoint copies only after
+ * I4 has executed its assignments. Never follow a stale pooled mind. */
+static int oso_flower_wait(OsoGlobFlower *f,AI_tdstNodeInterpret *tree)
+{
+    HIE_tdstSuperObject *so=f->child;
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *m,*plant;
+    AI_tdstComport *c;
+    if (!oso_flower_current(f) || !oso_glob_ready() || oso_cut || oso_scene_id() ||
+        so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix || !(st=oso_std(so)) ||
+        st->h_SuperObject!=so || st->otObjectPersonalType!=(long)(C_AlwaysObjectType+f->rank) ||
+        st->otObjectFamilyType!=11 || st->otObjectModelType!=11 ||
+        (st->ucMiscFlags&(GAM_C_Always|GAM_C_Active|GAM_C_DesactivateAtAll))!=(GAM_C_Always|GAM_C_Active) ||
+        (st->ulCustomBits&GAM_C_CustBitNoAI) ||
+        !(m=oso_mine_movie_mind(so,8,0,3,9,60)) || m!=f->mind || m->p_stAIModel!=f->model ||
+        !oso_ly_rule(m,1) || *g_p_stIntelligence->p_p_stScriptAI!=f->script ||
+        g_p_stIntelligence->p_stCurrentSchedule) return 0;
+    c=g_p_stIntelligence->p_stCurrentComport;
+    return (g_p_stIntelligence->p_stPrevComport==c+4 || g_p_stIntelligence->p_stPrevComport==c+3) &&
+        c->ucNbRules==1 && c->p_stRules && tree==c->p_stRules->p_stNodeInterpret &&
+        oso_glob_shape(oso_glob_flowers+1,tree) && tree[57].uParam.pComport==c-1 &&
+        oso_poloc_field(m,6,eDsgVarType_Float,4)==m->p_stDsgMem->p_cDsgMemBuffer+48 &&
+        oso_poloc_field(m,8,eDsgVarType_Integer,4)==m->p_stDsgMem->p_cDsgMemBuffer+56 &&
+        f->plant==oso_glob_find(27) && (plant=oso_mine_movie_mind(f->plant,4,0,3,5,17)) &&
+        oso_ly_link(plant,4,12,so) && oso_flower_point(plant,1)==f->point[0] &&
+        oso_flower_point(plant,2)==f->point[1] && oso_flower_point(m,0)==f->point[0] &&
+        oso_flower_point(m,1)==f->point[1];
+}
+
+/* Only n25 of the original I3r1. Keep P1's native path. For a new rider,
+ * let native C104 fail on the unattached Ray once: n59..61 must refresh
+ * d8 to this sample's engine time before a guest can own the next read.
+ * Neither elapsed time nor the angle nor the outgoing phase is emulated. */
+static void *oso_flower_operand(OsoGlobRun *r)
+{
+    OsoGlobFlower *f=&oso_flower;
+    DNM_tdstDynamics *dyn;
+    unsigned seat,live;
+    unsigned long connection;
+    if (r->actor!=f->child || !oso_flower_wait(f,r->nodes)) goto clear;
+    dyn=oso_life_dyn(f->main);
+    if (f->main->hFatherDyn==f->child || (dyn && DNM_M_bDynamicsIsComplexSize(dyn) &&
+        DNM_M_hDynamicsGetPlatformSO(dyn)==f->child)) goto clear;
+    live=oso_campaign_live(1)&~oso_fresh_clones();
+    if (oso_flower_attached(f,live) && f->connection==oso_direct_connection(f->rider.seat) &&
+        GAM_g_ulAccumulatedTime>=f->stamp &&
+        !memcmp(f->mind->p_stDsgMem->p_cDsgMemBuffer+56,&f->stamp,4)) return f->rider.object;
+    for (seat=2;seat<=4;seat++) {
+        OsoGlobHero trial;
+        if (oso_glob_body(&trial,seat,live,1) && oso_live_support(seat)==f->child &&
+            (connection=oso_direct_connection(seat))) {
+            f->rider=trial;
+            f->connection=connection;
+            f->stamp=GAM_g_ulAccumulatedTime;
+            return NULL;
+        }
+    }
+clear:
+    f->rider=(OsoGlobHero){0};
+    return NULL;
+}
+
 /* Route diagnostics only. A retired guard can also have been restored
  * from a checkpoint. Do not require a second kill, or feed a log event
  * back into IsValidObject, the switch, the grille or the finish. */
@@ -317,6 +473,11 @@ void *oso_glob_operand(void *actor,AI_tdstNodeInterpret *node)
     main=node->eType==0 && node->uParam.lValue==12;
     literal=node->eType==23 && node->uParam.p_stEngObjValue==
         HIE_fn_hGetSuperObjectObject((HIE_tdstSuperObject *)g_stEngineStructure.g_hMainActor);
+    if (s==oso_glob_flowers+1) {
+        if (k!=25 || !literal || r->reads) return NULL;
+        ++r->reads;
+        return oso_flower_operand(r);
+    }
     if (s->id==74) {
         if (node->eType==11 && node->uParam.lValue==3) {
             if (s->phase==6 ? !(k==86 || k==95 || k==101 || k==105 || k==110) :
@@ -454,6 +615,15 @@ int oso_glob_due(void *actor)
     return body.seat>1 && oso_glob_square(so,body.so,1)<(id==27 ? 36.0f : 900.0f);
 }
 
+static void oso_glob_evaluate(OsoGlobRun *run,AI_tdstNodeInterpret *tree,AI_tdstGetSetParam *value)
+{
+    oso_glob_run=run;
+    oso_glob_running=run->actor;
+    fn_p_stIntelligenceEvalTreeEngine(run->actor,tree,value);
+    oso_glob_running=NULL;
+    oso_glob_run=NULL;
+}
+
 /* 0 pass through, -1 leave this poll pending, 1 evaluated once. */
 int oso_glob_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
                   AI_tdstNodeInterpret *tree,AI_tdstGetSetParam *value,int start)
@@ -467,6 +637,22 @@ int oso_glob_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
     OsoGlobRun run={0};
     unsigned i;
     int id,phase=0;
+    if (so && so==oso_flower.child) {
+        if (!start || !tree || !ai || ai!=g_p_stIntelligence || oso_glob_run ||
+            !oso_flower_wait(&oso_flower,tree)) {
+            oso_flower.rider=(OsoGlobHero){0};
+            return 0;
+        }
+        c=ai->p_stCurrentComport;
+        run.actor=so;
+        run.ai=ai;
+        run.nodes=tree;
+        run.site=oso_glob_flowers+1;
+        oso_glob_evaluate(&run,tree,value);
+        if (run.reads!=1 || !oso_flower_current(&oso_flower) || ai->p_stCurrentComport!=c)
+            oso_flower.rider=(OsoGlobHero){0};
+        return 1;
+    }
     if (!oso_glob_level() || !so || !(st=oso_std(so)) || !(p=oso_glob_spec(st->otObjectPersonalType+1)) ||
         !oso_director_host() || !ai || !tree || ai!=g_p_stIntelligence || !g_ucNRule ||
         ucIsInSchedule || g_ucIsInMacro || !ai->p_p_stScriptAI || !(table=*ai->p_p_stScriptAI) ||
@@ -527,11 +713,7 @@ int oso_glob_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
     run.site=s;
     run.actor=so;
     run.ai=ai;
-    oso_glob_run=&run;
-    oso_glob_running=so;
-    fn_p_stIntelligenceEvalTreeEngine(so,tree,value);
-    oso_glob_running=NULL;
-    oso_glob_run=NULL;
+    oso_glob_evaluate(&run,tree,value);
     if (id==46 && run.raised && oso_glob_gate(phase==2) && oso_glob_key(1143)==(phase==2) &&
         (phase==3 ? (st->ulCustomBits&GAM_C_CustBitNoAI)!=0 :
                     !(oso_std(oso_glob_find(82))->ulCustomBits&GAM_C_CustBitNoAI))) {
