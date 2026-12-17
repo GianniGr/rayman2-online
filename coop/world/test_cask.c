@@ -128,6 +128,7 @@ static int fn_bThisZdeFromOneVsThisZdeFromTwo(SO *o,int m,int c,SO *h,int n,int 
 void oso_ri_event(const char *s,void *a,void *b,void *c,int i,long v) {}
 void oso_prelude_wait(void *a,void *b,long t) {}
 void oso_razor_wait(void *a,long t) {}
+void oso_rf_wait(void *a,void *node,long t) {}
 void oso_mine_loss_wait(void *a,void *b,long t) {}
 void oso_razor_recovery_wait(void *a,void *b,long t) {}
 int oso_air_collider(void *a,void *b,void *c,void *d,int i,int j) { abort(); }
@@ -148,6 +149,36 @@ AI_tdstIntelligence *g_p_stIntelligence;
 static void oso_observe_reaction(SO *,int);
 #include "deps.inc"
 #include <oso_cask.h>
+
+/* Installed unseen-AI gate; only the main and carrier sectors are supplied. */
+#include <oso_sector_set.h>
+static SO native,shore_sector,*carrier_sector=&shore_sector;
+static OsoSectorSet oso_sectors={{&native,&shore_sector},2};
+static int paused,terminal,hidden;
+#define HIE_fn_SO_bIsHidden(h) hidden
+#define g_hSOCurrentMainSector (&native)
+#define oso_impact_online() 1
+#undef GAM_g_bEngineFrozen
+#define GAM_g_bEngineFrozen 0
+#define GAM_g_bInGameMenu 0
+#define oso_party_paused() paused
+#define oso_scene_active() 0
+#define oso_encounter_kind() 0
+#define OSO_FREE_PLAY 0
+#define oso_team_wipe() 0
+#define oso_reconnecting() 0
+#define oso_campaign_deaths() oso_life.dead
+#define oso_roster() roster
+#define oso_combat_roster() roster
+#define oso_hero_terminal(h) terminal
+#define oso_scripted_entry() 0
+#define oso_native_puzzle_due(h) 0
+#define oso_ly_guest_due(h) 0
+#define oso_sector_retained(h) 0
+#define oso_sector_covered(set,j,end,s) ((set)->root[j]==(s))
+#define GAM_fn_hGetCurrentSector(h) ((h)==&a[7].so ? &shore_sector : carrier_sector)
+#define fn_h_SectInfoGetCurrentSector(s) (&shore_sector)
+#include "flame.inc"
 
 /* Feed the native communication procedure its evaluated Ultra and PC constants. */
 static SO *ultra;
@@ -185,13 +216,15 @@ static Node *argument(SO *so,Node *n,AI_tdstGetSetParam *v) {
 #include "tables.inc"
 #undef READ
 static void nodes(int map) {
-    FILE *f=fopen(map==10?"nodes10.bin":"nodes30.bin","rb");
+    FILE *f=fopen(map==CASK_MORB?"morb.bin":map==10?"nodes10.bin":"nodes30.bin","rb");
     assert(f);
-#define READ(name,size) assert(fread(name,sizeof(Node),size,f)==size); \
+#define READ(name,size) if (map!=CASK_MORB || strncmp(#name,"spray",5)) { \
+    assert(fread(name,sizeof(Node),size,f)==size); \
     for (int j=0;j<size;j++) if (name[j].eType==23 && name[j].uParam.lValue==0x1a22d8) \
-        name[j].uParam.p_stEngObjValue=&a[0].obj;
+        name[j].uParam.p_stEngObjValue=&a[0].obj; }
 #include "tables.inc"
 #undef READ
+    assert(fgetc(f)==EOF);
     fclose(f);
     i4[123].uParam.pComport=heroR+10;
     i4[126].uParam.pComport=heroI+19;
@@ -232,7 +265,7 @@ static void actor(int j,int id,int f,int m,int count,AI_tdstComport *it,AI_tdstC
     h->st.ucHitPoints=10;
     h->st.ucMiscFlags=14;
     h->st.eInitFlagWhenOutOfZone=OI_NeverBackWhenTaken;
-    h->st.eInitFlagWhenDeadOrTaken=id==40?OI_WhenMapJustLoaded:OI_WhenPlayerIsDead;
+    h->st.eInitFlagWhenDeadOrTaken=id==40 || id==71?OI_WhenMapJustLoaded:OI_WhenPlayerIsDead;
     h->obj.h_CollSet=&h->coll;
     h->obj.h_StandardGame=&h->st;
     h->obj.h_3dData=&h->data;
@@ -274,7 +307,7 @@ static void setup(int map,int index) {
     memset(&oso_carried,0,sizeof oso_carried);
     memset(oso_modules,0,sizeof oso_modules);
     oso_barrel_cycle=(OsoBarrelCycle){0};
-    strcpy(engine.szLevelName,map==10?"Cask_10":"Cask_30");
+    strcpy(engine.szLevelName,map==CASK_MORB?"Morb_10":map==10?"Cask_10":"Cask_30");
     engine.eEngineMode=1;
     engine.g_hMainActor=&a[0].so;
     roster=15; guest=fresh=stores=ordinary=turns=oso_barrel_returned=0;
@@ -291,19 +324,27 @@ static void setup(int map,int index) {
     }
     for (int j=0;j<3;j++) {
         Actor *h=a+4+j;
-        actor(4+j,(map==10?40:23)+j,map==10?19:15,map==10?28:20,9,barI,barR);
+        if (map==CASK_MORB) actor(4+j,j==0?71:j==1?80:83,11,35,9,barI,barR);
+        else actor(4+j,(map==10?40:23)+j,map==10?19:15,map==10?28:20,9,barI,barR);
         h->info[0]=(AI_tdstDsgVarInfo){40,2};
         h->info[1]=(AI_tdstDsgVarInfo){0,5};
         h->info[6]=(AI_tdstDsgVarInfo){28,5};
         h->st.ulCustomBits=128;
-        INT(h,0)=fuel[(map==10?0:3)+j];
+        INT(h,0)=map==CASK_MORB?10000:fuel[(map==10?0:3)+j];
         phase(h,6,6);
     }
-    actor(7,map==10?43:20,map==10?20:14,map==10?29:19,3,flame,flame);
+    if (map==CASK_MORB) actor(7,200,20,25,3,flame,flame);
+    else actor(7,map==10?43:20,map==10?20:14,map==10?29:19,3,flame,flame);
     actor(8,map==10?37:28,map==10?18:17,map==10?25:22,5,gerbe,gerbe);
     a[7].info[2]=(AI_tdstDsgVarInfo){8,9};
     a[8].info[4]=(AI_tdstDsgVarInfo){24,9};
     phase(a+7,2,1);phase(a+8,2,1);
+    if (map==CASK_MORB) {
+        a[7].st.ulCustomBits=0x201800;
+        a[7].st.ucTransparencyZoneMin=50;a[7].st.ucTransparencyZoneMax=60;
+        a[7].mind.p_stReflex=NULL;
+        a[7].obj.h_SectInfo=(void *)&shore_sector;
+    }
     rule(barR+4,1,r5);rule(barR+5,2,r6);rule(barI+3,3,i4);rule(barR+1,4,r2);
     rule(flame+1,5,fire);rule(gerbe+1,6,spray);rule(gerbe+2,7,spray3);
     rule(barR+2,8,r3);
@@ -360,6 +401,27 @@ static void copy(void) {
     if (mode!=WRONG_COPY)
         assert(!memcmp(&bar->pose.stTranslationVector,&player->module.stTranslationVector,sizeof(MTH3D_tdstVector)));
 }
+static void unseen(SO *so) {
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    assert(!oso_sector_controller_due(so)); /* not this turn's stamp */
+    st->ulLastTrame=GAM_g_ulEngineTrameNumber;
+    if (player==a) {assert(!oso_sector_controller_due(so));return;}
+    assert(oso_sector_controller_due(so));
+    phase(a+7,1,1);assert(oso_sector_controller_due(so));phase(a+7,2,1);
+    paused=1;assert(!oso_sector_controller_due(so));paused=0;
+    hidden=1;assert(!oso_sector_controller_due(so));hidden=0;
+    terminal=1;assert(!oso_sector_controller_due(so));terminal=0;
+    staged=&player->so;assert(!oso_sector_controller_due(so));staged=NULL;
+    carrier_sector=&native;assert(!oso_sector_controller_due(so));carrier_sector=&shore_sector;
+    st->ulCustomBits|=GAM_C_CustBitNoAI;assert(!oso_sector_controller_due(so));
+    st->ulCustomBits=0x201800;
+    st->ucMiscFlags|=GAM_C_TooFar;assert(!oso_sector_controller_due(so));st->ucMiscFlags=14;
+    owners[touch]++;assert(!oso_sector_controller_due(so));owners[touch]--;
+    lease[touch]+=UINT64_C(0x100000000);assert(!oso_sector_controller_due(so));
+    lease[touch]-=UINT64_C(0x100000000);
+    a[7].pose.stTranslationVector.xX=50;assert(!oso_sector_controller_due(so));
+    a[7].pose.stTranslationVector.xX=0;assert(oso_sector_controller_due(so));
+}
 static void oso_observe_reaction(SO *so,int seat) {
     long result;
     ++turns;
@@ -387,6 +449,7 @@ static void oso_observe_reaction(SO *so,int seat) {
     case COPY:case WRONG_COPY: copy(); break;
     case IGNITE:case WRONG_LIST:
         assert(oso_cask_turn->barrel==pin);
+        if (pin->id==71 && mode==IGNITE) unseen(so);
         assert(!oso_cask_step(fire) && resolve(fire+3,player) && resolve(fire+10,player));
         LINK(a+7,8)=mode==WRONG_LIST?&a[8].so:&bar->so;
         ultra=LINK(a+7,8);
@@ -421,7 +484,7 @@ static void oso_observe_reaction(SO *so,int seat) {
             assert(!oso_cask_step(i4+16) && !oso_cask_step(i4+118) && !pin->wait);
         } else wait_end(i4+112,0);
         if (mode==LOSS) {owners[touch]++;assert(oso_cask_step(i4+121)<0);break;}
-        if (player->channels[14].hSupObject==&a->leaf) {assert(oso_cask_step(i4+121)<0);break;}
+        if (player!=a && player->channels[14].hSupObject==&a->leaf) {assert(oso_cask_step(i4+121)<0);break;}
         assert(!oso_cask_step(i4+121) && resolve(i4+122,player));
         fn_ucChangeComportIntell(player->ai+1,i4[123].uParam.pComport);
         assert(!oso_cask_step(i4+124) && resolve(i4+125,player));
@@ -452,7 +515,8 @@ static void oso_observe_reaction(SO *so,int seat) {
         assert(fn_p_stCollideCommunicationProc(so,r3+26)==r3+28);
         assert(fn_p_stCollideCommunicationProc(so,r3+51)==r3+54);
         assert(fn_p_stCollideCommunicationProc(so,r3+57)==r3+60);
-        assert(!a->coll.stColliderInfo.ucColliderPriority && player->coll.stColliderInfo.ucColliderPriority==10 &&
+        assert((player==a || !a->coll.stColliderInfo.ucColliderPriority) &&
+               player->coll.stColliderInfo.ucColliderPriority==10 &&
                player->coll.stColliderInfo.a_xColliderReals[0]==3);
         store(&bar->obj);break;
     case EMPTY:
@@ -615,7 +679,83 @@ static void controllers(int map) {
     assert(!stores && !first->seat && !last->seat && !oso_cask_spray);
 }
 
+/* Morb_10 #71 is not a Cask_30 opening or a generic fixed take. Drive
+ * the same no-waypoint branch seen at 8453 and keep the main SO fixed. */
+static void shore(void) {
+    setup(CASK_MORB,0);
+    assert(oso_puzzle_kind("Morb_10",71,"tonneau_boum","BNT_TonneauFuse")==OSO_PUZZLE_BARREL);
+    assert(!oso_cask_id("Morb_20",71) && !oso_cask_id("Water_10",33) &&
+           !oso_fixed_barrel("Morb_10:71:tonneau_boum:BNT_TonneauFuse",1));
+    assert(oso_puzzle_kind("Water_10",33,"tonneau_boum","BNT_TonneauFuse")==OSO_PUZZLE_BARREL);
+    oso_cask_react(&a[5].so);oso_cask_react(&a[6].so);
+    a[7].st.otObjectPersonalType=29;oso_cask_react(&a[7].so);
+    oso_cask_react(&a[8].so); /* Cask_30 spray tuple in the wrong map */
+    assert(ordinary==4 && !turns);
+    guest=2;turn(TAKE);assert(!turns && !pin->seat);
+    guest=0;INT(bar,0)++;turn(TAKE);assert(!turns);
+    INT(bar,0)--;bar->st.eInitFlagWhenDeadOrTaken=OI_WhenPlayerIsDead;
+    turn(TAKE);assert(!turns);
+
+    for (int j=0;j<4;j++) {
+        setup(CASK_MORB,0);
+        player=a+j;touch=j;
+        phase(bar,6,5);
+        place(bar,-13577.4f,4857.68f,13325.9f);
+        place(player,-13578.8f,4857.68f,13324.8f);
+        turn(SEARCH);assert(!pin->seat && !LINK(player,260));
+        phase(bar,6,6);
+        phase(player,37,4);turn(TAKE);assert(!pin->seat);
+        phase(player,2,4);
+        if (j) {
+            staged=&player->so;turn(TAKE);assert(!pin->seat && !(tested&(1u<<j)));
+            staged=NULL;
+        }
+        take();turn(COPY);
+        assert(pin->owner==owners[j] && pin->lease==lease[j] && pin->id==71);
+        assert(oso_world_interaction(&bar->so,0)==16*(j+1));
+        phase(player,30,13);
+        assert(!!oso_cask_template_busy()==!j);
+        place(a+7,0,0,0);place(player,0,0,0);
+        turn(WRONG_LIST);turn(START);assert(pin->phase==CASK_HELD);
+        ++GAM_g_ulEngineTrameNumber;
+        turn(IGNITE);turn(NOWAIT);
+        assert(!oso_sector_controller_due(&a[7].so));
+        assert(pin->phase==CASK_FLIGHT && !pin->wait && INT(bar,28)==10000);
+        ++GAM_g_ulEngineTrameNumber;
+        turn(COPY);assert(oso_world_interaction(&bar->so,0)==16*(j+1));
+        assert(engine.g_hMainActor==&a->so && (!j || (!LINK(a,260) && !a->buf[500] &&
+               oso_barrel_rule(a->ai)==2 && oso_barrel_rule(a->ai+1)==4)));
+        if (j==2) turn(EMPTY);
+        else if (j==3) {owners[j]++;oso_cask_tick();}
+        else turn(IMPACT);
+        assert(!pin->seat && stores==1 && oso_world_interaction(&bar->so,0)==OSO_RELEASED_FIXED);
+    }
+
+    for (int j=0;j<6;j++) {
+        setup(CASK_MORB,0);
+        take();turn(COPY);
+        switch(j) {
+        case 0: lease[1]+=UINT64_C(0x100000000);break;
+        case 1: owners[1]++;break;
+        case 2: LINK(player,260)=&a[5].so;break;
+        case 3: oso_cask_forget(&player->so);break;
+        case 4: oso_life.dead=2;break;
+        case 5: fresh=2;break;
+        }
+        assert(!flame_pick());
+        int before=turns;
+        oso_cask_react(&a[7].so);
+        assert(turns==before && !pin->lit);
+        oso_cask_tick();
+        assert(!pin->seat && !oso_modules[1].id && stores==1 && !LINK(a,260));
+    }
+    setup(CASK_MORB,0);launch();turn(LOSS);
+    assert(!pin->seat && stores==1 && oso_barrel_rule(player->ai)==29);
+    puts("PASS x86 Morb_10: #71/#200 P1-P4, R5/M5, vetoes, I30, no-waypoint I3/R3, owner/lease loss");
+}
+
 int main(void) {
+    shore();
     approach();
     controllers(10);
     controllers(30);

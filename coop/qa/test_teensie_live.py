@@ -1,4 +1,4 @@
-"""T71/T90/T97 disposable journals, PC geometry and optional raw r20 replay. No engine."""
+"""T71/T90/T97/T127 journals, PC geometry and optional raw replay. No engine."""
 import asyncio
 from collections import defaultdict
 from dataclasses import replace
@@ -172,11 +172,21 @@ def trajectory(single_column=False, revision=live.REVISION):
     anchors.extend((255+15*i, p) for i, p in enumerate(live.LOWER))
     if revision >= 3:
         anchors.extend([(381, live.RUN), (408, (-100.5, 203.7, -30.5))])
-        anchors.extend((429+18*i, aim) for i, (_, _, _, aim) in enumerate(live.VENTS))
+        if revision >= 4:
+            anchors.append((423, live.AIMS[0]))
+            for aim, (entry, z, top) in zip(live.AIMS[1:], (
+                    (429, -11, 441), (450, 16, 462), (468, 32, 480), (488, 58, 501), (508, 87, 519))):
+                anchors.extend([(entry, (*aim[:2], z)), (top, aim)])
+        else:
+            anchors.extend((429+18*i, aim) for i, (_, _, _, aim) in enumerate(live.VENTS))
     else:
         anchors.extend((390+30*i, p) for i, p in enumerate(live.WINDS))
-    anchors.extend([(546, live.BANK), (561, live.STAND), (579, (-130, 178, 116)),
-                    (600, live.PATH[0]), (645, live.DANCE), (777, live.DANCE),
+    if revision >= 4:
+        anchors.extend([(533, live.FLANK), (537, live.LAND), (546, live.FIRING), (549, live.FIRING),
+                        (579, (-129, 179.5, 116))])
+    else:
+        anchors.extend([(546, live.BANK), (561, live.STAND), (579, (-130, 178, 116))])
+    anchors.extend([(600, live.PATH[0]), (645, live.DANCE), (777, live.DANCE),
                     (CENTER, live.PORTAL), (END, live.PORTAL)])
     for (a, start), (b, stop) in zip(anchors, anchors[1:]):
         for t in range(a+1, b+1):
@@ -185,12 +195,19 @@ def trajectory(single_column=False, revision=live.REVISION):
         yield (0, 5, 2)
 
 
-def capture(root, single_column=False, revision=live.REVISION, no_hover=False):
+def capture(root, single_column=False, revision=live.REVISION, no_hover=False, unfinished=False):
     logs = defaultdict(list)
-    controllers(logs)
-    persistence(root, logs)
+    if unfinished:
+        ticks = 522
+        logs["a.trace"] = ["VISIT 1 Learn_60"]
+        logs["a.trace.ai"] = []
+        logs["launch.log"] = [f"Learn_60 {EPOCH} 1 15 {IDS} {IDS}"]
+    else:
+        ticks = TICKS
+        controllers(logs)
+        persistence(root, logs)
     (root/live.MARKER).touch()
-    (root/"route.json").write_text(json.dumps(live.manifest(TICKS, "c"*64, revision)))
+    (root/"route.json").write_text(json.dumps(live.manifest(ticks, "c"*64, revision)))
     logs["shot.log"] = [f"SHOT Learn_60 580 ALLOC 3 17 0 2 {LEASE+2} 1 projectiles Alw_Projectile_",
                         f"SHOT Learn_60 599 RELEASE 3 17 0 2 {LEASE+2} 1 _ _"]
     logs["a.impact.log"] = ["IMPACT Learn_60 599 43 14 18 CWRITE 10 2 1"]*3+[
@@ -203,6 +220,8 @@ def capture(root, single_column=False, revision=live.REVISION, no_hover=False):
                              "ROSTER 15", "GENERATIONS "+IDS, "LEVEL 1 Learn_60"]
     pilot, key, prev = live.Pilot(revision), 0, live.SPAWN
     for t, p in enumerate(trajectory(single_column, revision), 1):
+        if t > ticks:
+            break
         src = t <= END
         prefix, level, local = ("a", "Learn_60", t) if src else ("b", "Raycap", t-END)
         interaction = logs[prefix+".interaction.log"]
@@ -219,14 +238,15 @@ def capture(root, single_column=False, revision=live.REVISION, no_hover=False):
         anim = (164 << 16)+t-LOCK+1 if LOCK <= t < RELEASE else 1
         if revision >= 3 and 382 <= t <= 408:
             anim = (81 << 16)+1
-        if revision >= 3 and not no_hover and 409 <= t < 546:
+        if revision >= 3 and not no_hover and 409 <= t < (537 if revision >= 4 else 546):
             anim = ((21 if t < 417 else 22) << 16)+1
+        yaw = 8193 if 549 <= t < 580 else 0
         idle = text(live.SPAWN if src else p)
         world = "12 12 0 0" if src else "12 12 1 0 12,Gen_NIK,NIK_Gen_Raycap,78,3,3,0,1,1"
         f = dict(CREDIT="0 0 -1", FLAGS=f"0 0 0 {int(t >= GRANT)} 0 0 0", CELLS=text(cells),
                  MAXHP="30 30", SCENE="0", EGATE="0", EXTRA=f"12 {idle} 12 30 {idle} 12 30",
-                 KEYS=f"0 {key} 0 0 0 0 0 0 1 {anim} 1 1", STATE=f"{idle} 1 {text(p)}", WORLD=world)
-        send = t % 3 == 0 and t < TICKS
+                 KEYS=f"0 {key} 0 0 0 {yaw} 0 0 1 {anim} 1 1", STATE=f"{idle} 1 {text(p)}", WORLD=world)
+        send = t % 3 == 0 and t < ticks
         socket = {k: v.split() for k, v in f.items()}
         socket["LIFE"] = ["0", "0"]
         mask = pilot.command(t, socket) if send and src else 0
@@ -242,8 +262,9 @@ def capture(root, single_column=False, revision=live.REVISION, no_hover=False):
                 logs["native.input.log"].append(f"POLL {t} {s} {seq} {gen} {applied} 0 OK 0")
             if src and s != 1 and not (s == 2 and (LOCK < t < RELEASE or t > CENTER)):
                 pos = text(prev) if s == 2 else idle
+                ground = int(s != 2 or not (382 < t <= 537 or 550 < t < 599))
                 logs["a.movement.log"].append(
-                    f"MOVE1 {t} {s} {LEASE+s} Learn_60 {applied} 29439 {applied} 767 1 0 {pos}")
+                    f"MOVE1 {t} {s} {LEASE+s} Learn_60 {applied} 29439 {applied} 767 {ground} 0 {pos}")
             if applied & 15 and t <= CENTER:
                 logs["a.heading.log"].append(
                     f"HEADING1 {t} {s} {LEASE+s} Learn_60 {applied} {gen} {seq} 16385 0 1")
@@ -266,6 +287,10 @@ def capture(root, single_column=False, revision=live.REVISION, no_hover=False):
         logs["native.input.log"].append(f"FRAME {t} {t}")
         logs["host.world.log"].extend([f"OWNERS {t} {IDS}", f"SAMPLES {t} {text(samples)}", f"LIFE {t} 0 0 0 0 0"])
         logs["host.world.log"].extend(f"{k} {t} {v}" for k, v in f.items())
+    if unfinished:
+        logs["a.life.log"] = ["PAUSE 1 1 0"]
+        for name in ("shot.log", "a.impact.log", "b.life.log"):
+            del logs[name]
     for name, lines in logs.items():
         (root/name).write_text("".join(line+"\n" for line in lines), encoding="ascii")
 
@@ -273,6 +298,26 @@ def capture(root, single_column=False, revision=live.REVISION, no_hover=False):
 def glide_frame(x, y, z):
     return dict(SCENE=["0"], EGATE=["0"], LIFE=["0", "0"], WORLD=["12", "12"],
                 MAXHP=["30", "30"], EXTRA=["12"]*11, KEYS=["0"]*12, STATE=[0, 0, 0, 1, x, y, z])
+
+
+class EscortStartup(unittest.TestCase):
+    def test_only_exact_wait_reentry_before_first_walk(self):
+        begin = ["eProc_ChangeCurrentObjectTable", "eProc_SetCapabilities", live.ACTION,
+                 live.SPEED, live.CHANGE]
+        def prefix(t):
+            return [(t, 1, op, -1) for op in begin] + [
+                (t, 1, "eCond_IsValidObject", 1), (t, 1, "eProc_DesactivateObject", -1),
+                (t, 2, "eMetaAction_FrozenWait", -1)]
+        tail = [(4671, 2, "eCond_IsValidObject", 1), (4671, 2, "eCond_Equal", 0),
+                (4671, 2, "eCond_Et", 0), (4671, 3, "eCond_IsValidObject", 1),
+                (4671, 3, "eCond_Not", 0), (4671, 3, live.CUSTOM, 0),
+                (4671, 3, "eCond_Ou", 0), (4671, 4, live.EDGE, -1)]
+        first, second = prefix(4663), prefix(4671)
+        live.escort_start(first+second+tail, 4671, 10007)
+        for bad in (prefix(4664)+second, first[:-1]+second, first+second[1:],
+                    first+second+second, second+first, first+second[::-1]):
+            with self.assertRaises(ValueError):
+                live.escort_start(bad+tail, 4671, 10007)
 
 
 class Shaft(unittest.TestCase):
@@ -422,7 +467,7 @@ class Shaft(unittest.TestCase):
                 self.assertEqual(child["OSO_HEALTH_EPOCH"], epoch)
                 self.assertEqual(child["OSO_PROFILE"], str(work/"profile"))
                 self.assertEqual(child["OSO_INPUT_AUDIT"], str(folder))
-                self.assertEqual(child["OSO_AI_WATCH"], "24,25,43,46,47" if level == live.MAP else "43,46,47")
+                self.assertEqual(child["OSO_AI_WATCH"], "24,25,42,43,46,47" if level == live.MAP else "43,46,47")
                 self.assertEqual(child["OSO_SHOT_LOG"], str(folder/"shot.log"))
                 self.assertEqual(child["OSO_SAVE_SURVEY"], str(folder/"survey.log"))
                 if vent_log and level == live.MAP:
@@ -567,6 +612,7 @@ class Updraft(unittest.TestCase):
                            for k in (0, 12)]
         for i, (uid, lo, hi, aim) in enumerate(live.VENTS):
             self.assertTrue(live.inside(aim, i))
+            self.assertTrue(live.inside(live.AIMS[i], i))
             for measured, anchor in zip(bounds[uid], (lo, hi)):
                 self.assertLess(math.dist(measured, anchor), .001)
         self.assertLess(bounds[26][1][2]-bounds[38][0][2], .18)
@@ -587,7 +633,7 @@ class Updraft(unittest.TestCase):
         # Sensitivity check through the last vent only. The positive rate
         # is hypothetical; the terminal glide loss is measured in i8r5fr6u.
         for delay, speed in ((1, .081), (3, .082), (6, .079), (9, .078)):
-            pilot = live.Pilot()
+            pilot = live.Pilot(3)
             pilot.phase = "wind"
             x, y, z = live.CORE
             vx = vy = 0.
@@ -611,6 +657,265 @@ class Updraft(unittest.TestCase):
                 z += .066 if zone is not None else -1/15
             self.assertEqual(entered, list(range(len(live.VENTS))))
             self.assertEqual(pilot.phase, "glide")
+
+
+class Upper(unittest.TestCase):
+    def test_r22_two_tick_timeout_and_first_changed_command(self):
+        root = live.ROOT/"buildlogs/evidence/diagnostic-teensie-7c4y7m3y"
+        if not root.is_dir():
+            self.skipTest("T97 r22 diagnostic unavailable")
+        result = live.inspect(root)
+        self.assertFalse(result["passed"] or result["earned"])
+        self.assertEqual((result["revision"], result["phase"], result["stage"]), (3, "wind", "no_owner"))
+        self.assertEqual(result["high"], (69.0716705, 7722))
+        self.assertEqual(result["updraft"]["first_presses"], [5219, 5247, 8040, 8066])
+        self.assertEqual(result["updraft"]["zdd_checks"], [0, 725])
+        frames = live.host_frames(root)
+        old, new = live.Pilot(3), live.Pilot()
+        commands, revised = {0: (0, 0)}, {}
+        for t in range(3, len(frames), 3):
+            commands[t] = 2, old.command(t, frames[t])
+            revised[t] = new.command(t, frames[t])
+        self.assertEqual(next(t for t, key in revised.items() if key != commands[t][1]), 5331)
+        self.assertEqual((commands[5331][1], revised[5331]), (UP | RIGHT | live.JUMP, UP | RIGHT))
+        self.assertTrue(all(not revised[t] & live.JUMP for t in range(5331, 7851, 3)))
+        self.assertTrue(all(commands[t][1] & live.JUMP for t in range(5244, 8007, 3)))
+        self.assertEqual([int(frames[t]["KEYS"][9]) >> 16 for t in (7838, 7839, 7840, 7852)],
+                         [22, 22, 23, 8])
+        path, = root.glob("*.trace")
+        flight = live.flight(root, path, frames, commands)
+        self.assertEqual([flight["peers"][s]["samples"] for s in live.SEATS], [9595, 9595, 9593, 9593])
+        self.assertEqual(flight["unsampled"][-2:], [(7838, True), (7840, False)])
+        self.assertEqual(flight["grapple"], [(1, False)])
+        self.assertEqual([(leg["uid"], leg["rise"]) for leg in flight["climbs"]],
+                         [(24, 5328), (26, 5788), (27, 6570), (38, 7242)])
+
+    def test_ly_feedback_shaft_recovery_and_hook_window(self):
+        root = live.ROOT/"buildlogs/evidence/diagnostic-teensie-ly-xalb1a68"
+        if not (root/"handoff.json").exists():
+            self.skipTest("T97 Ly continuation unavailable")
+        frames = live.host_frames(root)
+        pilot = live.Pilot()
+        revised = {t: pilot.command(t, frames[t]) for t in range(3, len(frames), 3)}
+        self.assertTrue(all(not key & live.FIRE for key in revised.values()))
+        self.assertEqual((revised[531], revised[534]), (UP | live.JUMP, UP))
+        self.assertEqual(int(frames[546]["KEYS"][9]) >> 16, 8)
+        # Respond only to an acknowledged release. Reuse the measured
+        # position, yaw, clip and World; these are not new engine frames.
+        released = lambda f: dict(f, KEYS=[f["KEYS"][0], str(int(f["KEYS"][1]) & ~live.JUMP),
+                                           *f["KEYS"][2:]])
+        shaft = live.Pilot()
+        for t in range(3, 546, 3):
+            shaft.command(t, frames[t])
+        self.assertTrue(shaft.command(546, released(frames[546])) & live.JUMP)
+        self.assertTrue(revised[2388] & live.JUMP)
+        self.assertTrue(all(not revised[t] & live.JUMP for t in range(2391, 2445, 3)))
+        self.assertEqual([i for t, phase, i, _ in pilot.reached if phase == "wind" and 7104 <= t < 10842],
+                         [1, 2, 3, 4, 5])
+        self.assertEqual([i for t, phase, i, _ in pilot.reached if phase == "wind" and 11247 <= t < 11361],
+                         [4])
+        glide = live.Pilot(4)
+        glide.phase, glide.leg = "wind", 5
+        shots = [t for t in range(10842, 11046, 3) if glide.command(t, released(frames[t])) & live.FIRE]
+        self.assertEqual(shots, [10959, 10962, 10965, 10968])
+        self.assertIsNone(glide.swing)
+
+    def test_upper_reversal_with_delay_and_neutral_gap(self):
+        # Sensitivity only, not a game simulation. Start inside #38 at
+        # the r22 rest pose. Include gravity, the speed cap, attenuation,
+        # compass inertia and the two neutral ticks. Assume toggle stays on.
+        rates = {38: (33.7173, 18.9), 39: (67.6398, 17.6), 41: (117.905, 21.6)}
+        for delay, speed in ((1, .081), (3, .082), (6, .079), (9, .078)):
+            pilot = live.Pilot()
+            pilot.phase, pilot.leg = "wind", 3
+            x, y, z = -106.705719, 203.254196, 65.384
+            vx, vy, vz = 0., 0., 4.
+            sent, key, entered = {}, 0, {}
+            for t in range(7662, 9600):
+                if t % 3 == 0:
+                    frame = glide_frame(x, y, z)
+                    frame["KEYS"][9] = str((22 << 16)+1)
+                    sent[t+delay] = pilot.command(t, frame)
+                    self.assertFalse(sent[t+delay] & live.JUMP)
+                    if pilot.phase == "glide":
+                        break
+                lift = 0
+                for i in range(3, 6):
+                    if live.inside((x, y, z), i):
+                        uid = live.VENTS[i][0]
+                        base, cut = rates[uid]
+                        lift = cut/max(z-base, cut)
+                        entered.setdefault(uid, z)
+                key = sent.get(t, key)
+                applied = 0 if t in (7838, 7839) else key
+                dx = bool(applied & LEFT)-bool(applied & RIGHT)
+                dy = bool(applied & DOWN)-bool(applied & UP)
+                scale = speed/max(1., math.hypot(dx, dy))
+                vx += .08*(dx*scale-vx)
+                vy += .08*(dy*scale-vy)
+                vz = min(4, max(-4, vz+lift-25/60))
+                x, y, z = x+vx, y+vy, z+vz/60
+            self.assertEqual(list(entered), [38, 39, 41])
+            self.assertGreater(entered[39], 56)
+            self.assertGreater(entered[41], 83)
+            self.assertEqual(pilot.phase, "glide")
+
+    def test_recover_from_closed_clip_without_pulsing_at_loop_seams(self):
+        pilot = live.Pilot()
+        pilot.phase, pilot.leg = "wind", 4
+        for t, clip, held, jump in [(7839, 22, 0, False), (7842, 23, 20, False), (7851, 0, 4, False),
+                                    (7854, 8, 4, True), (7857, 8, 20, True), (7860, 21, 20, False),
+                                    (7890, 0, 4, False), (7893, 22, 4, False)]:
+            frame = glide_frame(-98, 199, 61)
+            frame["KEYS"][1], frame["KEYS"][9] = str(held), str(clip << 16)
+            self.assertEqual(bool(pilot.command(t, frame) & live.JUMP), jump)
+
+    def test_signed_side_entry_arch_and_cage_line(self):
+        from qa.earned_drop import intersections, triangles
+        from qa.mask_profiles import levels, nodes
+        from qa.test_astro_route import clearance
+        name = "Learn_60/Learn_60.sna"
+        if not (live.ROOT/"patched/local.json").exists() or not (levels()/name).exists():
+            self.skipTest("Learn_60 unavailable")
+        fix = live.read_level(levels(), "Fix.sna")
+        nodes(fix, 0x6b491d, (1, 46), (14, 0x199114), (0, 8), (2, 11), (11, 46), (12, 1))
+        data = live.read_level(levels(), name, {name: live.LEVELS[live.MAP]})
+        _, p = live.cage_readers(data)
+        faces = list(triangles(data, p, 0x224ac))
+        self.assertEqual(p(0x224ac+28), 0x223a8)
+        for target in (live.LAND, live.FIRING, live.PATH[0], live.DANCE, live.PORTAL):
+            x, y = target[:2]
+            _, face, q = min(intersections(faces, (x, y, 111), (x, y, 109)))
+            self.assertEqual(face[0], 0x3c81c)
+            self.assertAlmostEqual(q[2], 110, delta=.15)
+        self.assertTrue(list(intersections(faces, (-120, 199, 118), (-128.7, 179, 112))))
+        self.assertTrue(list(intersections(faces, (-132, 176, 115), live.CAGE)))
+        above = lambda q, h: (*q[:2], h)
+        for a, b in ((above(live.ANCHOR, 119), live.FLANK), (live.FLANK, above(live.LAND, 113)),
+                     (above(live.LAND, 111.5), above(live.FIRING, 111.5)),
+                     (above(live.FIRING, 115), live.CAGE),
+                     (above(live.FIRING, 111.5), above(live.PATH[0], 111.5)),
+                     (above(live.PATH[0], 111.5), above(live.DANCE, 111.5))):
+            self.assertFalse(list(intersections(faces, a, b)))
+            for i in range(21):
+                pos = tuple(x+(y-x)*i/20 for x, y in zip(a, b))
+                self.assertGreater(min(clearance(pos, tri) for _, tri, _ in faces), 1.3)
+
+    def test_only_real_unlock_and_live_anchor_can_request_hook(self):
+        f = glide_frame(-108, 207, 120)
+        f["KEYS"][9] = str((22 << 16)+1)
+        f["KEYS"][5] = "57345"
+        f["CELLS"] = ["0"]*45
+        anchor = "42,Lums,BNT_grappinable,14,0,0,-119.898,199.224,123.539"
+        pilot = live.Pilot(4)
+        pilot.phase = "glide"
+        for tick, cell, actor, fire in ((60, "0", anchor, False), (63, "64", anchor.replace("14,", "0,"), False),
+                                        (66, "64", anchor.replace("119.", "114."), False),
+                                        (69, "64", anchor, True)):
+            f["CELLS"][34] = cell
+            f["WORLD"] = ["12", "12", "1", "0", actor]
+            self.assertEqual(bool(pilot.command(tick, f) & live.FIRE), fire)
+        f["KEYS"][9] = str((65 << 16)+1)
+        f["STATE"][4:] = [-118, 200, 113]
+        self.assertFalse(pilot.command(102, f) & live.JUMP)
+        f["STATE"][4:] = [-124, 195, 123]
+        self.assertTrue(pilot.command(144, f) & live.JUMP)
+
+
+class Hook(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = live.ROOT/"buildlogs/evidence/diagnostic-teensie-ly-1qpw7l9a"
+        if not (root/"handoff.json").exists():
+            raise unittest.SkipTest("Revision 4 Ly continuation unavailable")
+        cls.frames = live.host_frames(root)
+
+    def test_four_recoveries_on_recorded_feedback(self):
+        # Compare responses on the same poses. After the first difference
+        # these are proposed commands, not new applications or game states.
+        old, new = live.Pilot(4), live.Pilot()
+        ticks = range(3, len(self.frames), 3)
+        actual = {t: old.command(t, self.frames[t]) for t in ticks}
+        proposed = {t: new.command(t, self.frames[t]) for t in ticks}
+        self.assertEqual(next(t for t in ticks if actual[t] != proposed[t]), 9330)
+        starts = [9264, 11088, 12906, 14733]
+        self.assertEqual([t for t in ticks if actual[t] & live.FIRE],
+                         [s+i for s in starts for i in range(0, 12, 3)])
+        self.assertEqual([t for t in ticks if proposed[t] & live.FIRE],
+                         [s+j+i for s in starts for j in (0, 66) for i in range(0, 12, 3)])
+        self.assertIsNone(new.swing)
+        self.assertIsNone(new.detach)
+        self.assertFalse(any(proposed[t] & live.JUMP for t in ticks if t >= 9168))
+        turns = [t for t, phase, leg, _ in new.reached if phase == "wind" and leg == 5 and t > 9168]
+        self.assertEqual(turns, [9408, 11232, 13050, 14877])
+        for t in turns:
+            self.assertEqual(proposed[t], DOWN | LEFT)
+            self.assertGreater(live.pose(self.frames[t])[1][2], 113)
+
+    def test_no_retry_without_released_recovered_aim_and_observed_fire(self):
+        for change in ("unapplied", "held", "jump", "seam", "attack", "locked", "missing", "steep", "yaw"):
+            pilot = live.Pilot()
+            pilot.phase = "glide"
+            for t in range(9264, 9345, 3):
+                f = self.frames[t]
+                k = f["KEYS"].copy()
+                if change == "unapplied":
+                    k[1] = str(int(k[1]) & ~live.FIRE)
+                if t >= 9330:
+                    if change in ("held", "jump"):
+                        k[1] = str(live.FIRE if change == "held" else live.JUMP)
+                    if change in ("seam", "attack"):
+                        k[9] = str(0 if change == "seam" else 210 << 16)
+                    if change == "locked":
+                        f = dict(f, CELLS=["0"]*45)
+                    if change == "missing":
+                        f = dict(f, WORLD=f["WORLD"][:4])
+                    if change == "steep":
+                        f = dict(f, STATE=[*f["STATE"][:6], 118])
+                    if change == "yaw":
+                        k[5] = "0"
+                key = pilot.command(t, dict(f, KEYS=k))
+                self.assertEqual(bool(key & live.FIRE), t < 9276, (t, change))
+            self.assertFalse(pilot.retried)
+
+    def test_release_requires_applied_shot_and_rising_far_side(self):
+        # Response vectors only, retaining the actual unlock and #42.
+        for applied in (False, True):
+            pilot = live.Pilot()
+            pilot.phase = "glide"
+            self.assertTrue(pilot.command(9264, self.frames[9264]) & live.FIRE)
+            if applied:
+                pilot.command(9267, self.frames[9267])
+
+            def sample(t, clip, xyz, held=0):
+                f = self.frames[t]
+                k = f["KEYS"].copy()
+                k[1], k[9] = str(held), str(clip << 16)
+                return pilot.command(t, dict(f, KEYS=k, STATE=[*f["STATE"][:4], *xyz]))
+
+            for t, clip, point, held in ((9306, 66, (-112, 204, 121), 0),
+                                         (9330, 66, (-120, 199, 114), 0),
+                                         (9342, 65, (-118, 195, 123), 0),
+                                         (9345, 65, (-124, 195, 122.8), 0),
+                                         (9348, 65, (-124, 195, 123), live.JUMP)):
+                self.assertFalse(sample(t, clip, point, held) & (live.FIRE | live.JUMP))
+            key = sample(9351, 65, (-124, 195, 123.5))
+            self.assertEqual(bool(key & live.JUMP), applied)
+            if not applied:
+                self.assertIsNone(pilot.swing)
+                continue
+            self.assertEqual((pilot.swing, pilot.detach), (9306, 9351))
+            self.assertFalse(sample(9366, 99, (-126, 193, 126), live.JUMP) & live.JUMP)
+            self.assertTrue(sample(9387, 100, (-129, 190, 126)) & live.JUMP)
+            self.assertFalse(sample(9390, 21, (-129, 190, 126), live.JUMP) & live.JUMP)
+            self.assertFalse(sample(9393, 22, (-130, 189, 125)) & live.JUMP)
+            self.assertEqual(pilot.aim, live.FLANK)
+            sample(9510, 22, live.FLANK)
+            self.assertEqual(pilot.aim, live.LAND)
+            sample(9570, 22, live.LAND)
+            self.assertEqual(pilot.phase, "glide")
+            sample(9573, 3, live.LAND)
+            self.assertEqual((pilot.phase, pilot.aim), ("cage", live.FIRING))
 
 
 class Transfer(unittest.TestCase):
@@ -639,8 +944,9 @@ class Transfer(unittest.TestCase):
         self.assertFalse(result["earned"])
         self.assertEqual(result["arrival"], END+1)
         self.assertEqual(result["motion"]["leases"][2], LEASE+2)
-        self.assertEqual(result["motion"]["updraft"], (382, 409, 418))
-        self.assertEqual(result["rescue"]["contacts"][0]["fire"], 574)
+        self.assertEqual(result["motion"]["updraft"], (382, 409, 415))
+        self.assertEqual([a["uid"] for a in result["motion"]["climbs"]], [24, 26, 27, 38, 39, 41])
+        self.assertEqual(result["rescue"]["contacts"][0]["fire"], 571)
         self.assertEqual(result["save"]["checkpoint"], CP)
         self.assertEqual(result["peers"][4]["through"], TICKS)
 
@@ -649,8 +955,8 @@ class Transfer(unittest.TestCase):
             capture(Path(tmp), single_column=True)
             with self.assertRaisesRegex(ValueError, "shaft approach"):
                 live.audit(Path(tmp))
-        self.reject("route.json", '"revision": 3', '"revision": 2', "diagnostic manifest")
-        self.reject("route.json", '"revision": 3', '"revision": 4', "pilot revision")
+        self.reject("route.json", '"revision": 5', '"revision": 4', "diagnostic manifest")
+        self.reject("route.json", '"revision": 5', '"revision": 6', "pilot revision")
 
     def test_t90_still_replays_and_requires_both_lanes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -664,6 +970,48 @@ class Transfer(unittest.TestCase):
             capture(Path(tmp), single_column=True, revision=2)
             with self.assertRaisesRegex(ValueError, "shaft approach"):
                 live.audit(Path(tmp))
+
+    def test_t97_still_replays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            capture(Path(tmp), revision=3)
+            self.assertEqual(live.audit(Path(tmp))["motion"]["updraft"], (382, 409, 418))
+
+    def test_unauthenticated_prefix_is_not_flight_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            capture(root, unfinished=True)
+            result = live.inspect(root)
+            self.assertEqual(result["stage"], "no_owner")
+            self.assertIn("P2 receipt", result["errors"][0])
+            self.assertFalse(result["passed"] or result["earned"])
+            self.assertEqual(len(result["flight"]["climbs"]), 6)
+            for name, old, new in (("p4.log", "INPUTT 2 0 3", "INPUTT 2 4 3"),
+                                   ("a.movement.log", f"MOVE1 471 2 {LEASE+2}", "MOVE1 471 2 2"),
+                                   ("native.input.log", "POLL 471 2 157 12", "POLL 471 2 157 13")):
+                path = root/name
+                original = path.read_bytes()
+                self.assertIn(old.encode(), original)
+                path.write_bytes(original.replace(old.encode(), new.encode(), 1))
+                result = live.inspect(root)
+                self.assertNotIn("flight", result)
+                self.assertFalse(result["passed"] or result["earned"])
+                path.write_bytes(original)
+
+    def test_reject_grounded_upper_passage_or_missing_cage_footing(self):
+        path = self.root/"a.movement.log"
+        original = path.read_bytes()
+        try:
+            for start, stop, flag, reason in ((413, 413, "1", "helicopter lift"),
+                                              (480, 503, "1", "vent climbs"), (537, 601, "0", "footing")):
+                rows = [r.split() for r in original.decode().splitlines()]
+                for r in rows:
+                    if r[2] == "2" and start <= int(r[1]) <= stop:
+                        r[9] = flag
+                path.write_text("".join(text(r)+"\n" for r in rows))
+                with self.assertRaisesRegex(ValueError, reason):
+                    live.audit(self.root)
+        finally:
+            path.write_bytes(original)
 
     def test_no_lift_despite_complete_synthetic_rescue(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -693,9 +1041,13 @@ class Transfer(unittest.TestCase):
             self.assertEqual(report["updraft"]["stream_speed"], 1)
             with self.assertRaisesRegex(ValueError, "Foreign actor"):
                 live.watched(path, live.MAP, 4, 2)
-            path.with_suffix(".trace.ai").write_text("Raycap 1 25 1 eCond_Equal 0\n")
+            path.with_suffix(".trace.ai").write_text("Learn_60 1 42 1 eFunc_DistanceToPerso -1\n")
+            self.assertEqual(live.watched(path, live.MAP, 4, 5), [(1, 42, 1, live.DIST, -1)])
             with self.assertRaisesRegex(ValueError, "Foreign actor"):
-                live.watched(path, live.TARGET, 4, 3)
+                live.watched(path, live.MAP, 4, 4)
+            path.with_suffix(".trace.ai").write_text("Raycap 1 42 1 eCond_Equal 0\n")
+            with self.assertRaisesRegex(ValueError, "Foreign actor"):
+                live.watched(path, live.TARGET, 4, 5)
 
     def test_socket_private_life_and_neutral_companions(self):
         raw = (self.root/"p2.log").read_text().splitlines()

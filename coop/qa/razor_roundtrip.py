@@ -3,14 +3,17 @@ from collections import defaultdict
 
 from campaign.compile_events import require
 from qa.razor_intermission import (Edge, Frame, Loss, PROFILE, RETURN_SITE,
-                                   body_check, event_check, groups)
+                                   arena_subget, body_check, event_check, groups, movie_cleanup,
+                                   movie_token, movie_window)
 
 
-def verify(visit, setup, report, world, scenes, living, calls, hits, returns, first, native, scales):
+def verify(visit, setup, report, world, scenes, living, calls, hits, returns, first, native, scales,
+           *, contacts=None):
     """Return only the validated inactive range. All clocks except WORLD are local."""
     require(native is not None and scales is not None, "missing native C2 evidence")
     start, reset, last = setup["activation"], report["arena"], setup["paired"]
     death = (report.get("terminal") or {}).get("frame")
+    window = movie_window(visit)
     require(reset and reset+1 <= last and len(returns) == 3 and not visit["applied"] and
             not visit["releases"] and not any(r["actor"] == 20 and r["frame"] <= reset+1
             for r in visit["removed"] + visit["retired"]), "missing earned arena")
@@ -52,11 +55,15 @@ def verify(visit, setup, report, world, scenes, living, calls, hits, returns, fi
         require((rule, op, -1) in watches[t, actor], f"missing #{actor} {op} at {t}")
 
     for t, rows, frame, shell, speaker, movie, c in groups(native):
+        token = movie_token(window, t)
+        actor = 51 if token else 50 if t < start else 55
         require(t <= last and frame == Frame(first+t-1, scenes[t],
-                (50 if t < start else 55) if scenes[t] else 0, 0, 1), f"wrong OSRI1 pair at {t}")
+                actor if scenes[t] else 0, 0, 1), f"wrong OSRI1 pair at {t}")
+        if window and t == window["play"]:
+            require(movie.custom & (1 << 27), "unarmed #51 self bit")
         require([e for e in rows if isinstance(e, Edge)] == trace[t], f"edge mismatch at {t}")
         if start <= t <= (death or last):
-            require(living[t] and not scenes[t] and
+            require(living[t] and scenes[t] == token and (not token or t not in hits) and
                     (t > reset+1 or world[t]["owners"] == world[start]["owners"]),
                     f"lost roster or unexpected scene at {t}")
         if t in (start+1, reset+1):
@@ -65,6 +72,8 @@ def verify(visit, setup, report, world, scenes, living, calls, hits, returns, fi
         forced = {}
         sector = []
         for e in rows:
+            if pending and t not in returns:
+                require(isinstance(e, Loss), f"interrupted SUBGET at {t}")
             if isinstance(e, Loss):
                 require(pending and not observed and e.same == 1 and hits.get(t) == e[:6] and
                         e.cause == (2 if e.owner else 0) and e.life == life, f"unmatched loss at {t}")
@@ -170,9 +179,9 @@ def verify(visit, setup, report, world, scenes, living, calls, hits, returns, fi
                         require(op == "SUB" and e.intel == returns[t].phase and
                                 site == (*RETURN_SITE[e.intel], 2), "wrong rebound site")
                     else:
-                        require(op == "SUBGET" and t > reset+1 and e.rule == 1 and
-                                ((e.intel, e.cursor, e.arg, e.reflex) == (15, 100, 1, 4) if hits[t][-1]
-                                 else (e.intel, e.cursor, e.arg) == (9, 128, 2)), "wrong arena loss")
+                        require(t > reset+1 and contacts is not None, f"unbound arena loss at {t}")
+                        arena_subget(t, hits[t], contacts.get(t, []), watches[t, 20],
+                                     trace[t], living[t], e)
                     pending, expected_hp = True, hits[t][2]
                 elif op == "CHANGE_CALL" and third <= t <= reset:
                     if e.intel == 24:
@@ -209,7 +218,13 @@ def verify(visit, setup, report, world, scenes, living, calls, hits, returns, fi
                         and e.before & 7 == (0 if on else 6) and e.after == e.before ^ 6
                         and e.arg == int(on), f"missing paired toggle at {t}")
                 watched(caller, e.rule, "eProc_ActivateObject" if on else "eProc_DesactivateObject")
-                if target == 20:
+                if target == 20 and caller == 55:
+                    require(death and t >= death and not on and scenes[t] and
+                            (e.intel, e.rule, e.cursor, e.signal, e.hp) == (4, 3, 891, 1501, 0) and
+                            phases.get((55, 0)) == 4 and report.get("flash") and t <= report["flash"],
+                            "wrong THX_Fin shell shutdown")
+                    mark("outro_off", "outro")
+                elif target == 20:
                     require(caller == 51 and e.rule == 3 and e.before == previous.flags and
                             (e.intel, e.cursor, e.signal) == ((2, 6, 104) if on else (4, 891, 1501)),
                             "wrong shell dispatch")
@@ -315,5 +330,9 @@ def verify(visit, setup, report, world, scenes, living, calls, hits, returns, fi
     require(t == last and all(key in marks for key in ("init_max", "clear", "R1")) and
             marks["off"] < marks["clear"] < marks["finish"] < marks["on"] < marks["handoff"],
             "incomplete C2 lifecycle")
-    require(not death or "outro" in marks, "missing native ending activation")
+    require(not death or "outro_off" in marks, "missing native ending activation or shutdown")
+    if window:
+        movie_cleanup(window, dict(marks, controller_on=marks["controller"], speaker_on=marks["speaker"],
+                                   deactivate=marks["off"], end=marks["finish"], reactivate=marks["on"],
+                                   controller_killed=marks["killed"]), calls, watches)
     return range(marks["off"], marks["on"])

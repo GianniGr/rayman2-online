@@ -224,6 +224,7 @@ static FILE *oso_actor_file(const char *file, const char *mode)
     char path[4096];
     if (!dir || !*dir || strlen(dir) + strlen(file) + 2 > sizeof path) return NULL;
     sprintf(path, "%s/%s", dir, file);
+    if (!strcmp(mode,"rb")) return oso_read_snapshot(path);
     return fopen(path, mode);
 }
 

@@ -47,6 +47,39 @@ SITES = {
     74: [(6,1,0x105d9f),(4,3,0x1027f3)],
     75: [(2,1,0x10a60b)],
 }
+# Separate from fixed-actor dispatch: a template's personal type is not
+# the generated actor's identity. Only the I4 rain path is in scope.
+FLOWER = (0xe40eb, 0xd76ef)
+
+
+def flower(data, plant):
+    w,p = cage_readers(data)
+    spawn,wait = FLOWER
+    require(plant.rule(4)==spawn and data[plant.table+44]==1 and not w(plant.table+40),
+            "plant I4r1")
+    nodes(data,spawn+10*8,(2,11),(11,4),(3,66),(23,0x7e50b38),(2,16),(3,1))
+    template = p(spawn+13*8)
+    require(template==0xc19 and p(template+4)==0xd71 and
+            struct.unpack_from("<3I",data,0xd71)==(11,11,11) and
+            data.startswith(b"ALW_Fleur\0",0xd71+80), "Always template")
+    m = p(p(template+12))
+    intel = p(p(m))
+    table = p(intel)
+    schema = p(p(p(m+12)))
+    require(w(p(m+4))==w(m) and w(p(m+12))==w(m)+8 and w(intel+4)==8 and
+            p(p(table+24))==wait and data[table+32]==1 and
+            not w(table+28) and w(schema+8)==60 and data[schema+12]==9, "flower I3r1")
+    for i,layout in enumerate(((0,8),(4,8),(8,11),(20,11),(32,11),(44,7),(48,7),(52,7),(56,5))):
+        require(struct.unpack_from("<II",data,p(schema+4)+16*i)==layout, f"flower d{i}")
+    plant.field(4,12,9)
+    for i,wp in enumerate((0x118b87,0x118b9f)):
+        plant.field(i+1,4*(i+1),8)
+        require(all(p(p(plant.mem+slot)+4*(i+1))==wp for slot in (4,8)), "flower endpoint")
+        nodes(data,spawn+(24+7*i)*8,(2,11),(2,12),(2,25),(35,w(m)),(11,4),(11,i),(11,i+1))
+    nodes(data,spawn+46*8,(4,69),(28,plant.target(3)))
+    nodes(data,wait+23*8,(0,0),(2,24),(23,0x1a22d8),(1,104),(0,11),(0,8))
+    nodes(data,wait+31*8,(1,48),(11,8),(12,1500),(1,7),(11,6),(13,0x432a0000))
+    nodes(data,wait+56*8,(4,69),(28,w(intel)+12),(0,9),(2,11),(11,8),(3,60))
 
 
 def verify(base, emit=False):
@@ -139,15 +172,21 @@ def verify(base, emit=False):
     at(75,2,1,21,(4,139),(11,1))
     at(75,2,1,107,(4,1),(23,0x1a22d8),(3,43),(23,0x1a22d8),(4,86))
     destination(data,p,0x10a60b+112*8,"glob_20")
-    for uid,sites in SITES.items():
+    flower(data,s[27])
+    for uid,sites in [*SITES.items(), (0,[(4,1,FLOWER[0]),(3,1,FLOWER[1])])]:
+        if not uid:
+            out += ["};","static const OsoGlobSite oso_glob_flowers[]={"]
         for phase,rule,start in sites:
-            ai=p(s[uid].model+(4 if phase<0 else 0))
-            c=p(ai)+(abs(phase)-1)*12
-            require(rule<=data[c+8] and p(p(c)+4*(rule-1))==start, "wrong rule start")
-            require(bool(w(c+4))==(uid==35 and phase==17),"unexpected parallel schedule")
-            if w(c+4):
-                require(p(p(c+4))==0xee3f3,"Globox I17 schedule")
-                nodes(data,0xee3f3,(5,0),(12,1000),(4,341),(12,8))
+            count=1
+            if uid:
+                ai=p(s[uid].model+(4 if phase<0 else 0))
+                c=p(ai)+(abs(phase)-1)*12
+                count=data[c+8]
+                require(rule<=count and p(p(c)+4*(rule-1))==start, "wrong rule start")
+                require(bool(w(c+4))==(uid==35 and phase==17),"unexpected parallel schedule")
+                if w(c+4):
+                    require(p(p(c+4))==0xee3f3,"Globox I17 schedule")
+                    nodes(data,0xee3f3,(5,0),(12,1000),(4,341),(12,8))
             sig=2166136261
             length=0
             xy=0
@@ -163,7 +202,7 @@ def verify(base, emit=False):
                 for v in (depth,tag,value):
                     sig=((sig^v)*16777619)&0xffffffff
                 length+=1
-            out.append(f"    {{{uid},{phase},{rule},{data[c+8]},{length},0x{sig:08x}u,{xy}}},")
+            out.append(f"    {{{uid},{phase},{rule},{count},{length},0x{sig:08x}u,{xy}}},")
     out.append("};\n")
     path=HERE/"oso_glob_sites.h"
     if emit:
@@ -174,7 +213,8 @@ def verify(base, emit=False):
     require(staged.PROFILES["GLob_10"]==profile and staged.SITES["GLob_10",82]==profile,
             "conflicting replay profile")
     staged.verify(base,row,staged.shapes((ROOT/"campaign/oso_staged_teleport.h").read_text()),refs)
-    print("PASS PC GLob_10",DIGESTS[NAME],sum(map(len,SITES.values())),"rules; Fix R4, holds and shot")
+    print("PASS PC GLob_10",DIGESTS[NAME],sum(map(len,SITES.values())),
+          "fixed rules + plant I4/flower I3; Fix R4, holds and shot")
 
 
 if __name__=="__main__":

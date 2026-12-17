@@ -330,7 +330,52 @@ def check_game(build, compare=None):
     print("The build and installed level data match.", flush=True)
 
 
+def launcher_v1(action, game="", *options):
+    """Non-interactive RayTogether entry point. Slot inspection never runs setup."""
+    from net import host_slots
+    saves = ROOT / "coop-saves"
+    if action == "slots":
+        rows = [host_slots.describe(host_slots.slot_path(saves, i)) for i in (1, 2, 3)]
+        print(json.dumps(rows), flush=True)
+        return 0
+    if not game or action not in ("play", "server") or len(options) != (6 if action == "server" else 0):
+        raise ValueError("Expected play GAME or server GAME ADDRESS PORT CAPACITY SLOT STOP IDENTITY.")
+    build = check_files()
+    setup(game)
+    code = check_game(build)
+    if action == "play":
+        # Keep the caller alive so a launcher can guard against updating a running kit.
+        return subprocess.call([sys.executable, "-B", "play.py", "--compatibility", code])
+    import asyncio
+    from net import host
+    address, port, capacity, slot, stop, expected = options
+    ip = select_address(ROOT / "server-ip.txt", address)[0]
+    if not 1 <= int(port) <= 65535 or capacity not in ("2", "3", "4"):
+        raise ValueError("Invalid server port or capacity.")
+    if slot == "0":
+        mode = ["--level", "Water_10", "--persistent"]
+    else:
+        path = host_slots.select_slot(saves, int(slot))
+        info = host_slots.describe(path)
+        if info["State"] not in ("new", "continue") or info.get("Identity", "new") != expected:
+            raise ValueError("The selected story changed. Please select your save again.")
+        mode = ["--story", "--campaign", str(path)]
+    args = host.parse_args(mode + ["--bind", ip, "--port", port, "--capacity", capacity,
+                                   "--players", "2", "--stop-file", stop])
+    args.compatibility = code
+    args.session_status = True
+    args.include_loopback = True
+    if not Path(stop).exists():
+        asyncio.run(host.run(args))
+    return 0
+
+
 def main():
+    from sys import argv
+    if argv[1:2] == ["--launcher-v1"]:
+        if len(argv) < 3:
+            raise ValueError("Expected slots, play, or server.")
+        return launcher_v1(*argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("setup", "server", "play"))
     parser.add_argument("--game")

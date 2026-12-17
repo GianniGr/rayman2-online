@@ -255,6 +255,41 @@ static int oso_morb_deck_idle(MS_tdxHandleToStandardGame st)
             st->ulCustomBits==(decks[i].bits|GAM_C_CustBitOutOfVisibility)) return decks[i].idle;
     return 0;
 }
+
+/* PC OLD_ponton has no retail reflex. RumbleAfterLoad attaches an empty
+ * R1 and inserts ChangeMyReflex(R2) in I2r1 after the rider test. Admit
+ * only that idle pair on the two pontons, never an executing reflex. */
+static int oso_morb_deck_reflex_ok(AI_tdstMind *mind,int idle)
+{
+    if (!mind->p_stReflex) return 1;
+#ifdef RAYMAN2_RUMBLE
+    AI_tdstIntelligence *r=mind->p_stReflex;
+    AI_tdstScriptAI *script,*intel;
+    AI_tdstComport *rc,*ic;
+    AI_tdstNodeInterpret *n;
+    if (idle!=2 || !mind->p_stAIModel || mind->p_stAIModel->p_stScriptAIReflex ||
+        !r->p_p_stScriptAI || !(script=*r->p_p_stScriptAI) ||
+        script->ulNbComport!=2 || script->ucActionTableNbEntry!=3 ||
+        !(rc=script->p_stComport) || r->p_stCurrentComport!=rc || r->p_stCurrentSchedule ||
+        rc->ucNbRules || rc->p_stSchedule || rc->p_stRules ||
+        rc[1].ucNbRules!=2 || !rc[1].p_stRules || rc[1].p_stSchedule ||
+        !mind->p_stIntelligence || !mind->p_stIntelligence->p_p_stScriptAI ||
+        !(intel=*mind->p_stIntelligence->p_p_stScriptAI) ||
+        intel!=mind->p_stAIModel->p_stScriptAIIntell || intel->ulNbComport!=3 ||
+        !(ic=intel->p_stComport) || ic[1].ucNbRules!=1 || !ic[1].p_stRules ||
+        !(n=ic[1].p_stRules->p_stNodeInterpret)) return 0;
+    static const unsigned char prefix[][3]={
+        {1,0,0},{2,2,24},{3,0,12},{3,1,104},{4,0,11},{1,0,8},{2,4,70}
+    };
+    for (unsigned i=0;i<sizeof prefix/sizeof *prefix;i++)
+        if (n[i].ucDepth!=prefix[i][0] || n[i].eType!=prefix[i][1] ||
+            n[i].uParam.ulValue!=prefix[i][2]) return 0;
+    return n[7].ucDepth==3 && n[7].eType==28 && n[7].uParam.pComport==rc+1;
+#else
+    (void)idle;
+    return 0;
+#endif
+}
 #endif
 
 /* These Morb_10 decks have no actor CollSet: their physical modules need the
@@ -284,7 +319,7 @@ int oso_morb_deck_near(void *actor)
         !(sector=GAM_fn_hGetCurrentSector(so))) return 0;
     obj=HIE_fn_hGetSuperObjectObject(so);
     if (!obj->h_3dData || !obj->h_Dynam || obj->h_CollSet || !obj->h_Brain ||
-        !obj->h_Brain->p_stMind || obj->h_Brain->p_stMind->p_stReflex) return 0;
+        !obj->h_Brain->p_stMind || !oso_morb_deck_reflex_ok(obj->h_Brain->p_stMind,idle)) return 0;
     rule=oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
     if (rule!=1 && rule!=idle) return 0;
     radius=(float)st->ucTransparencyZoneMin;
@@ -310,6 +345,89 @@ int oso_morb_deck_near(void *actor)
 #endif
     return 0;
 }
+
+#if defined(RAYMAN2_REGRESS) && defined(OSO_PICKUPS_H)
+/* Learn_60 #42 starts with an ordinary ZDE. Its stationary I11/R3 must
+ * run before a shot can reach the grapple material. Only admit the
+ * selected guest's own Lum reaction; the script still tests MainActor
+ * against d11, changes action and controls when the ZDE is live. */
+static int oso_learn_anchor_due(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st,unsigned live)
+{
+    HIE_tdstSuperObject *hero=oso_pickup_owner,*sector;
+    tdstEngineObject *obj;
+    AI_tdstMind *mind;
+    MTH3D_tdstVector delta;
+    float distance;
+    int rule,reflex;
+    unsigned seat;
+    if (so!=oso_running_pickup || oso_reaction_kind!=1 || !hero ||
+        st->otObjectPersonalType!=41 || st->otObjectFamilyType!=9 || st->otObjectModelType!=21 ||
+        _stricmp(g_stEngineStructure.szLevelName,"Learn_60") || oso_seat() || oso_scripted_entry() ||
+        !gp_stDynamicWorld || fn_h_StandardGameGetSuperObject(st)!=so ||
+        st->ulLastTrame!=GAM_g_ulEngineTrameNumber || fn_ucStandardGameGetPlatFormType(st)!=1 ||
+        st->ucTransparencyZoneMin!=40 || st->ucTransparencyZoneMax!=50 ||
+        (st->ucMiscFlags&(GAM_C_Active|GAM_C_Activable|GAM_C_DesactivateAtAll|GAM_C_Always|
+                          GAM_C_AlwaysActive|GAM_C_TooFar))!=(GAM_C_Active|GAM_C_Activable) ||
+        !oso_grapple_lum(so)) return 0;
+    seat=oso_interaction_seat(hero);
+    live &= oso_combat_roster() & ~oso_fresh_clones();
+    if (seat<2 || seat>4 || hero==g_stEngineStructure.g_hMainActor ||
+        oso_sector_hero(seat-1,0,live)!=hero || !oso_owner_id(seat-1) || !oso_actor_generation(seat) ||
+        oso_hero_terminal(hero) || HIE_fn_SO_bIsSuperimposed(hero) ||
+        fn_h_StandardGameGetSuperObject(oso_std(hero))!=hero || !g_hSOCurrentMainSector ||
+        !oso_sectors.count || oso_sectors.root[0]!=g_hSOCurrentMainSector ||
+        !(sector=GAM_fn_hGetCurrentSector(so)) || sector!=GAM_fn_hGetCurrentSector(hero) ||
+        !oso_sector_set_contains(&oso_sectors,sector)) return 0;
+    obj=HIE_fn_hGetSuperObjectObject(so);
+    if (!obj->h_3dData || !obj->h_CollSet || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind)) return 0;
+    rule=oso_barrel_rule(mind->p_stIntelligence);
+    reflex=oso_barrel_rule(mind->p_stReflex);
+    MTH3D_M_vSubVector(&delta,POS_fn_p_stGetTranslationVector(hero->hGlobalMatrix),
+                      POS_fn_p_stGetTranslationVector(so->hGlobalMatrix));
+    distance=MTH_fn_fSquareRootOpt(MTH3D_M_xSqrVector(&delta));
+    /* Allow the native leave test. In-range R1 and held R2 remain the
+     * responsibility of oso_grapple_due and the live projectile. */
+    if (rule==9 && reflex==1) return distance>40.f;
+    return ((rule==1 && (reflex==1 || reflex==3)) || (rule==11 && reflex==4) ||
+            (rule==9 && reflex==3)) && distance<40.f;
+}
+#endif
+
+#if defined(RAYMAN2_REGRESS) && defined(OSO_CASK_H)
+/* #200 has a CollSet and freezes unseen. Admit its normal I1/I2 only
+ * inside a held #71 turn. Its own distance, list and collider tests
+ * decide ignition. Never awaken a sibling flame or the whole sector. */
+static int oso_morb_flame_due(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st,unsigned live)
+{
+    OsoCaskTurn *t=oso_cask_turn;
+    OsoCask *b;
+    HIE_tdstSuperObject *root,*sector;
+    tdstEngineObject *obj;
+    int rule;
+    float d;
+    if (!t || t->actor!=so || t->role!=CASK_FIRE || !(b=t->barrel) ||
+        b->id!=71 || b->seat<2 || b->seat>4 || t->recipient!=b->player ||
+        st->otObjectPersonalType!=199 || st->otObjectFamilyType!=20 || st->otObjectModelType!=25 ||
+        st->ulLastTrame!=GAM_g_ulEngineTrameNumber || st->ucTransparencyZoneMin!=50 ||
+        st->ucTransparencyZoneMax!=60 || oso_scripted_entry() ||
+        (st->ucMiscFlags&(7u|GAM_C_Always|GAM_C_AlwaysActive|GAM_C_TooFar))!=6u ||
+        !(obj=HIE_fn_hGetSuperObjectObject(so)) || obj->h_Dynam || !obj->h_CollSet ||
+        !obj->h_3dData || !obj->h_SectInfo || !t->mind || t->mind->p_stReflex ||
+        oso_cask_controller(so,0)!=b || oso_barrel_rule(b->mind->p_stIntelligence)!=4 ||
+        oso_barrel_rule(b->mind->p_stReflex)!=2 ||
+        !(live & oso_combat_roster() & (1u<<(b->seat-1))) || oso_hero_terminal(b->hero) ||
+        oso_skip_character_collision(so,b->hero) || HIE_fn_SO_bIsSuperimposed(b->hero) ||
+        !g_hSOCurrentMainSector || !oso_sectors.count || oso_sectors.root[0]!=g_hSOCurrentMainSector ||
+        !(sector=GAM_fn_hGetCurrentSector(so)) || !(root=GAM_fn_hGetCurrentSector(b->hero))) return 0;
+    rule=oso_barrel_rule(t->mind->p_stIntelligence);
+    if (rule!=1 && rule!=2) return 0;
+    d=fn_xExtendedDistanceBetweenPerso(so,b->hero,C_DISTANCE_XYZ);
+    if (!(d>=0 && d<st->ucTransparencyZoneMin)) return 0;
+    for (int j=0;j<oso_sectors.count;j++)
+        if (oso_sectors.root[j]==root && oso_sector_covered(&oso_sectors,j,j+1,sector)) return 1;
+    return 0;
+}
+#endif
 
 /* A host camera can leave the out-of-visibility bit set on a stationary
  * controller in another player's sector. Only admit its ordinary AI pass.
@@ -337,6 +455,10 @@ int oso_sector_controller_due(void *actor)
     if (!live || so->hFatherDyn != gp_stDynamicWorld || !so->hGlobalMatrix ||
         HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so)) return 0;
     st = oso_std(so);
+#ifdef OSO_CASK_H
+    if (st && (st->ulCustomBits&required)==required && !(st->ulCustomBits&blocked) &&
+        oso_morb_flame_due(so,st,live)) return 1;
+#endif
 #ifdef OSO_MEGASHOOT_H
     if (st && oso_mega_due(so) &&
         (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll|GAM_C_Always|GAM_C_TooFar))==GAM_C_Active &&
@@ -345,6 +467,8 @@ int oso_sector_controller_due(void *actor)
            (GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility)) return 1;
 #endif
 #ifdef OSO_PICKUPS_H
+    if (st && (st->ulCustomBits&required)==required && !(st->ulCustomBits&blocked) &&
+        oso_learn_anchor_due(so,st,live)) return 1;
     /* Outside P1's camera the normal reaction would be frozen. Limit the
        exception to the selected Lum, inside this host reaction only. */
     if (!oso_seat() && st && so==oso_gate_candidate && so==oso_running_pickup &&

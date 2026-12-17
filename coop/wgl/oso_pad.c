@@ -24,6 +24,7 @@ static Pad pads[8];
 static SDL_JoystickID owner;
 static Uint64 next_scan;
 static LONG volatile lost;
+static LONG volatile blur_generation;
 static int initialized, context=-1;
 
 int oso_pad_enabled(void)
@@ -35,7 +36,13 @@ int oso_pad_enabled(void)
 
 void oso_pad_blur(void)
 {
+    InterlockedIncrement(&blur_generation);
     InterlockedExchange(&lost,1);
+}
+
+LONG oso_blur_generation(void)
+{
+    return InterlockedCompareExchange(&blur_generation,0,0);
 }
 
 static void release(Pad *p)

@@ -7,7 +7,38 @@
 #include <string.h>
 #if defined(_WIN32) && defined(_MSC_VER)
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 #endif
+
+/* Relay snapshots are closed before publication, then renamed into place.
+   The rename's DELETE handle can outlive the name change. CRT fopen denies
+   delete sharing and would turn that valid sample into a one-tick release.
+   Read the name once, allowing a concurrent rename but no in-place writer. */
+static inline FILE *oso_read_snapshot(const char *path)
+{
+#if defined(_WIN32) && defined(_MSC_VER)
+    HANDLE handle=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,
+                              NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if (handle==INVALID_HANDLE_VALUE) {
+        DWORD error=GetLastError();
+        _set_doserrno(error);
+        errno=(error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND) ? ENOENT :
+              (error==ERROR_SHARING_VIOLATION || error==ERROR_ACCESS_DENIED) ? EACCES : EIO;
+        return NULL;
+    }
+    int fd=_open_osfhandle((intptr_t)handle,_O_RDONLY|_O_BINARY|_O_NOINHERIT);
+    if (fd<0) {
+        CloseHandle(handle);
+        return NULL;
+    }
+    FILE *stream=_fdopen(fd,"rb");
+    if (!stream) _close(fd);
+    return stream;
+#else
+    return fopen(path,"rb");
+#endif
+}
 
 /* The PC analog read subtracts the calibrated center even with no key
    held. Clones receive digital input and a zero analog sample. Give each

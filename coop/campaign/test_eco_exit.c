@@ -6,6 +6,8 @@
 
 static const char *eco_name(long id);
 static void eco_eval(HIE_tdstSuperObject *,AI_tdstNodeInterpret *,AI_tdstGetSetParam *);
+static void eco_reinit(AI_tdstIntelligence *);
+static void eco_recovery_cases(void);
 static void eco_observe(void *actor,unsigned rule,const char *label,int seat)
 {
     assert(actor==gates && rule==(unsigned)g_ucNRule && label);
@@ -14,7 +16,9 @@ static void eco_observe(void *actor,unsigned rule,const char *label,int seat)
 #define oso_ai_observe eco_observe
 #define fn_szFindPersonalTypeNameOfPersonalType eco_name
 #define fn_p_stIntelligenceEvalTreeEngine eco_eval
+#define fn_vReinitComport eco_reinit
 #include "oso_eco_exit.h"
+#undef fn_vReinitComport
 
 static AI_tdstNodeInterpret starts[12],outer[22],radial[22],local[37],back[2][18],dispatch[8][12];
 static Rule eco_rules[5][12];
@@ -284,6 +288,8 @@ static int finish(void)
     return 0;
 }
 
+#include "eco_recovery_cases.inc"
+
 static void contact(int index)
 {
     start(index,10);
@@ -423,5 +429,6 @@ int main(void)
     contact(1); extra=BAD_SELECTOR; assert(evaluate(1)==1 && !finish());
     contact(1); fault=POLICY_VETO; assert(evaluate(1)==1 && !finish() && attempts==1 &&
         evaluate(1)<0 && hp_calls==1 && restores==1);
+    eco_recovery_cases();
     return 0;
 }

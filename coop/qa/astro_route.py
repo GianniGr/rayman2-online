@@ -709,10 +709,11 @@ def story_poll(writes, ns, tick, seat, seq, gen, mask, age, status, error):
     return seq, gen, mask
 
 
-def mailboxes(folder, stop, *, complete=False, writes=None):
+def mailboxes(folder, stop, *, complete=False, writes=None, paired=None):
     """Track the final poll before each native FRAME, including staged seats."""
     polls, pending, tick = {}, {}, 0
     previous = 0
+    last_read, missed = {}, {}
     for kind, ns, *fields in rows(folder/"native.input.log"):
         if writes is not None:
             require(int(ns) >= previous, "Reversed native input clock")
@@ -730,7 +731,33 @@ def mailboxes(folder, stop, *, complete=False, writes=None):
             seat, seq, gen, mask, age = map(int, fields[:5])
             if writes is not None:
                 require(seat in SEATS, "Wrong native seat")
+                if paired is not None and seat > 1 and fields[5] == "OPEN":
+                    # A Windows replace can overlap the last reopen. Prove a
+                    # single missed step, not an accepted command: require
+                    # the prior read, a pending replacement and a clean read
+                    # of that exact replacement on the following tick.
+                    prev = last_read.get(seat)
+                    history = writes[seat]
+                    f = paired[tick+1]
+                    i = seat-1
+                    require(seat not in pending and seat not in missed and prev and prev[0] == tick
+                            and fields[6] == "13" and seq == gen == mask == 0
+                            and age == prev[1]+1 < INPUT_LIFETIME and len(history) >= 2
+                            and history[0][2] == prev[2] and history[0][0] < previous < history[1][0]
+                            and history[1][1] == tick and history[1][2][0] == prev[2][0]+1
+                            and history[1][2][1] == prev[2][1] == int(f["OWNERS"][i]) > 0
+                            and f["SAMPLES"][2*i:2*i+2] == ["0","0"] and f["KEYS"][i] == "0",
+                            f"Invalid guest mailbox gap at {tick+1}")
+                    missed[seat] = tick+2, history[1][2]
+                    pending[seat] = "OPEN"
+                    continue
                 pending[seat] = story_poll(writes, previous, tick+1, seat, seq, gen, mask, age, *fields[5:])
+                if paired is not None:
+                    if seat in missed:
+                        require(missed.pop(seat) == (tick+1, pending[seat]) and age == 0,
+                                f"Unmatched guest mailbox recovery at {tick+1}")
+                    if isinstance(pending[seat], tuple):
+                        last_read[seat] = tick+1, age, pending[seat]
                 continue
             pending.pop(seat, None)
             # oso_poll_input also reports OK 13 after a successful Windows
@@ -738,6 +765,7 @@ def mailboxes(folder, stop, *, complete=False, writes=None):
             if fields[5] == "OK" and fields[6] in ("0", "13") and 0 <= age < INPUT_LIFETIME:
                 pending[seat] = seq, gen, mask
     require(tick == stop, "Short mailbox timeline")
+    require(not missed, "Unresolved guest mailbox gap")
     return polls
 
 

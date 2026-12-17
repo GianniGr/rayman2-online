@@ -2,6 +2,7 @@
  * bounded DSG readers. The script owns all locks, commands, bits and exits. */
 #ifndef OSO_CLARK_MOVIE_H
 #define OSO_CLARK_MOVIE_H
+#include "oso_movie_audience.h"
 
 typedef struct {
     long id,family,model;
@@ -22,8 +23,12 @@ static const OsoClarkProfile oso_clark_profiles[]={
     {"Ski_10",{74,23,31,"MOM_OLD_THX2"},{75,23,34,"MOM_THX_BlaBla2"},
      {73,25,33,"MOM_RaySki10bis"},{71,28,37,"MOM_JanoC_ski10"},1189,20162,9,119,8,1,6},
     {"Ski_10",{77,23,31,"MOM_OLD_THX3"},{80,23,34,"MOM_THX_BlaBla3"},
-     {78,25,33,"MOM_RayJano3"},{79,28,37,"MOM_JanoC_Jano3"},1123,20210,9,140,9,0,0}
+     {78,25,33,"MOM_RayJano3"},{79,28,37,"MOM_JanoC_Jano3"},1123,20210,9,140,9,0,0},
+    {"Ski_10",{68,23,31,"MOM_OLD_THX"},{70,23,34,"MOM_THX_BlaBla"},
+     {69,25,33,"MOM_RaySki10"},{71,28,37,"MOM_JanoC_ski10"},1121,20157,4,115,4,0,0}
 };
+enum { OSO_CLARK_74=2, OSO_CLARK_68=4,
+       OSO_CLARK_COUNT=sizeof oso_clark_profiles/sizeof oso_clark_profiles[0] };
 
 typedef struct {
     HIE_tdstSuperObject *world,*inactive,*actor;
@@ -31,8 +36,18 @@ typedef struct {
     unsigned from;
 } OsoClarkInit;
 
+typedef struct {
+    HIE_tdstSuperObject *world,*inactive,*gate,*actor,*other,*ray,*contact;
+    AI_tdstMind *hero;
+    void *wp;
+    unsigned long frame,approved,owner[4],connection[4];
+    uint64_t lease[4];
+    unsigned mask,seat,returned;
+} OsoClarkSki;
+
 static struct {
-    OsoClarkInit init[4],bound;
+    OsoClarkInit init[OSO_CLARK_COUNT],bound;
+    OsoClarkSki ski;
     const OsoClarkProfile *p;
     HIE_tdstSuperObject *ray,*speaker,*proxy,*partner;
     AI_tdstMind *reader;
@@ -67,6 +82,7 @@ static int oso_clark_route(long id,unsigned from)
     case 103: return from==6 && oso_clark_bit(1123)==0;
     case 104: return from==6 && oso_clark_bit(1123)==1 &&
                      oso_clark_bit(1172)==0 && oso_clark_bit(1171)==0;
+    case 68:  return from==3 && oso_clark_bit(1101)==0;
     case 74:  return oso_clark_bit(1101)==1 &&
                      ((from==3 && oso_clark_bit(1189)==0) || (from==9 && oso_clark_bit(1189)==1));
     case 77:  return from==6 && oso_clark_bit(1120)==1 && oso_clark_bit(1123)==0;
@@ -106,11 +122,10 @@ static int oso_clark_owns(void)
            !oso_cut_group && !oso_scene_destination;
 }
 
-/* Reserve Enter even between captions. The two timed movies instead use
- * the ordinary unanimous native skip, including their separate I8 plan. */
+/* #68 has timed captions but needs an exact, eligible I4r2 skip poll. */
 static unsigned long oso_clark_movie_prompt(void)
 {
-    return oso_clark_owns() && oso_clark_movie.p->holds &&
+    return oso_clark_owns() && (oso_clark_movie.p->holds || oso_movie_actor==68) &&
            oso_clark_visit(&oso_clark_movie.bound,oso_clark_movie.p) ? oso_cut : 0;
 }
 
@@ -123,7 +138,7 @@ static int oso_clark_cast(void)
     const char *field;
     const tdstArray *partners;
     int i;
-    if (p->thx.id==74) gate=oso_ly_find(72,29,38,"MOM_ski10");
+    if (p->thx.id==74 || p->thx.id==68) gate=oso_ly_find(72,29,38,"MOM_ski10");
     if (p->thx.id==77) gate=oso_ly_find(76,29,39,"MOM_Jano3");
     /* #72 and #76 can already have called KillPerso(Me). Their fixed
      * wrappers, not active AI or a new message, are the d2 identities. */
@@ -140,7 +155,7 @@ static int oso_clark_cast(void)
         !oso_ly_value(m,12,4143,eDsgVarType_Boolean,1) ||
         !oso_ly_value(m,14,4141,eDsgVarType_0To255,p->plans) ||
         !oso_ly_value(m,49,2384,eDsgVarType_Integer,p->key) ||
-        !oso_ly_value(m,115,4113,eDsgVarType_Boolean,p->thx.id!=77)) return 0;
+        !oso_ly_value(m,115,4113,eDsgVarType_Boolean,p->thx.id!=77 && p->thx.id!=68)) return 0;
     field=oso_poloc_field(m,0,eDsgVarType_PersoArray,offsetof(tdstArray,d_ArrayElement)+sizeof(void *));
     partners=(const tdstArray *)field;
     if (field!=m->p_stDsgMem->p_cDsgMemBuffer || partners->eType!=eDsgVarType_Perso ||
@@ -198,6 +213,124 @@ static void oso_clark_finish(OsoRule *r)
     }
 }
 
+/* Morb's seat reader excludes dead, unbound, aliased and recycled heroes. */
+extern float fn_xDistanceBetweenPersoAndWP(HIE_tdstSuperObject *,void *);
+
+static int oso_clark_wp(AI_tdstMind *m,unsigned i,unsigned offset,void *wp)
+{
+    const char *f=oso_poloc_field(m,i,eDsgVarType_WayPoint,sizeof wp);
+    return wp && f && f==m->p_stDsgMem->p_cDsgMemBuffer+offset && !memcmp(f,&wp,sizeof wp);
+}
+
+static int oso_clark_radius(AI_tdstMind *m,unsigned i,unsigned offset,float radius)
+{
+    const char *f=oso_poloc_field(m,i,eDsgVarType_Float,sizeof radius);
+    return f && f==m->p_stDsgMem->p_cDsgMemBuffer+offset && !memcmp(f,&radius,sizeof radius);
+}
+
+static AI_tdstNodeInterpret *oso_clark_nodes(AI_tdstMind *m,unsigned rule,unsigned count)
+{
+    AI_tdstComport *c;
+    if (!rule || rule>count || !oso_ly_rule(m,rule)) return NULL;
+    c=g_p_stIntelligence->p_stCurrentComport;
+    return c->ucNbRules==count && c->p_stRules ? c->p_stRules[rule-1].p_stNodeInterpret : NULL;
+}
+
+static float oso_clark_nearest_wp(void *wp,unsigned *winner)
+{
+    unsigned seat,eligible=oso_campaign_live(1)&~oso_fresh_clones();
+    float best=MTH_C_InfinitPlus;
+    for (seat=1;seat<=4;seat++) {
+        HIE_tdstSuperObject *hero=oso_morb_hero(seat,eligible);
+        float d;
+        if (!hero) continue;
+        d=fn_xDistanceBetweenPersoAndWP(hero,wp);
+        if (d>=0 && d<best) {
+            best=d;
+            if (winner) *winner=seat;
+        }
+    }
+    return best;
+}
+
+/* #72 is allowed to retire. Require its actual selection and the same
+ * fixed wrappers, not a live selector or the 1121 playback receipt. */
+static int oso_clark_ski_selected(void *actor,AI_tdstMind *m)
+{
+    OsoClarkSki *s=&oso_clark_movie.ski;
+    return s->world && s->world==gp_stDynamicWorld && s->inactive==gp_stInactiveDynamicWorld &&
+           actor==s->actor && s->ray==oso_clark_ray() && oso_clark_route(68,3) &&
+           s->gate==oso_ly_find(72,29,38,"MOM_ski10") &&
+           (oso_std(s->gate)->ulCustomBits&GAM_C_CustBitAIUser1) &&
+           s->other==oso_clark_find(&oso_clark_profiles[OSO_CLARK_74].thx) &&
+           (oso_std(s->other)->ulCustomBits&GAM_C_CustBitNoAI) &&
+           oso_ly_cast_link(m,2,s->gate) && oso_ly_cast_link(m,3,s->ray) &&
+           oso_clark_wp(m,1,88,s->wp) && oso_clark_radius(m,6,108,15.f) &&
+           oso_ly_value(m,49,2384,eDsgVarType_Integer,1121) &&
+           oso_ly_value(m,115,4113,eDsgVarType_Boolean,0);
+}
+
+static int oso_clark_ski_connections(unsigned long *voters)
+{
+    OsoClarkSki *s=&oso_clark_movie.ski;
+    return oso_movie_connections(s->ray,oso_clark_movie.token,&s->mask,s->owner,s->lease,s->connection,voters);
+}
+
+/* The selector and the actual movie can be far apart. Sample the live
+ * relay independently at each successful distance test. */
+static int oso_clark_ski_sample(unsigned seat)
+{
+    OsoClarkSki *s=&oso_clark_movie.ski;
+    s->mask=oso_active_roster();
+    if (!seat || !(s->mask&(1u<<(seat-1)))) return 0;
+    memset(s->connection,0,sizeof s->connection);
+    for (unsigned i=0;i<4;i++) {
+        s->owner[i]=oso_owner_id(i);
+        s->lease[i]=oso_actor_generation(i+1);
+    }
+    return oso_clark_ski_connections(NULL);
+}
+
+static int oso_clark_ski_start(void)
+{
+    OsoClarkSki *s=&oso_clark_movie.ski;
+    AI_tdstMind *m=oso_clark_movie.bound.movie,*speaker,*proxy;
+    const tdstArray *skip;
+    /* I3r1 P88 may suspend for one frame after locking the fixed hero.
+     * Recheck the winning lease, not a new nearest body after placement. */
+    if (!s->seat || !s->frame || g_stEngineStructure.stEngineTimer.ulTrameNumber-s->frame>1 ||
+        oso_entry_actor || oso_cut_group || !oso_clark_ski_selected(oso_clark_movie.bound.actor,m) ||
+        !oso_clark_ski_connections(NULL) ||
+        s->contact!=oso_morb_hero(s->seat,oso_campaign_survivors()&~oso_fresh_clones()) ||
+        !(s->hero=oso_mine_movie_mind(s->ray,46,0,0,115,523)) ||
+        !(proxy=oso_mine_movie_mind(oso_clark_movie.proxy,2,0,0,14,72)) ||
+        !oso_ly_link(proxy,3,12,s->actor) || !(oso_std(oso_clark_movie.proxy)->ucMiscFlags&GAM_C_Active) ||
+        !(speaker=oso_mine_movie_mind(oso_clark_movie.speaker,3,0,0,15,1026)) ||
+        !oso_ly_value(m,47,4139,eDsgVarType_0To255,0) ||
+        !oso_ly_value(m,83,4128,eDsgVarType_0To255,0)) return 0;
+    for (unsigned i=0;i<4;i++) if (!oso_ly_text(speaker,0,0,i,115+i)) return 0;
+    skip=(const tdstArray *)oso_poloc_field(m,48,eDsgVarType_TextArray,
+        offsetof(tdstArray,d_ArrayElement)+5*sizeof(C_TypeOfArrayElement));
+    return (const char *)skip==m->p_stDsgMem->p_cDsgMemBuffer+2356 &&
+           skip->eType==eDsgVarType_Text && skip->ucMaxSize==5 && skip->d_ArrayElement[0].lValue==20161;
+}
+
+/* E104 sets d110, restores fixed Ray I10/R14 and clears the lock. The
+ * controller reaches I2 before Ray's material selector restores control. */
+static int oso_clark_ski_return(unsigned intel,unsigned reflex)
+{
+    OsoClarkSki *s=&oso_clark_movie.ski;
+    AI_tdstMind *m=oso_clark_movie.bound.movie;
+    return oso_clark_movie_prompt() && !oso_clark_movie.invalid && !oso_life_wiped() &&
+           !g_stEngineStructure.g_hNextMainActor &&
+           s->actor==oso_clark_find(&oso_clark_movie.p->thx) && s->ray==oso_clark_ray() &&
+           m==oso_mine_movie_mind(s->actor,9,oso_clark_movie.skip ? 8 : 4,2,120,4147) &&
+           oso_ly_cast_link(m,3,s->ray) && oso_ly_value(m,49,2384,eDsgVarType_Integer,1121) &&
+           s->hero==oso_mine_movie_mind(s->ray,46,intel==10 ? 0 : 10,intel,115,523) &&
+           oso_reflex(s->ray,reflex) && oso_ly_value(s->hero,8,28,eDsgVarType_Integer,0) &&
+           (oso_std(s->ray)->ucMiscFlags&GAM_C_Active) && !(oso_std(s->ray)->ulCustomBits&0x12000ul);
+}
+
 /* After EDGE, before reviewed/shared fallback. A d1 waypoint takes I3,
  * or I9 on a replay (the separate JustPressed #21 stays native). */
 static int oso_clark_movie_edge(void *actor,OsoRule *r,unsigned long count)
@@ -206,19 +339,28 @@ static int oso_clark_movie_edge(void *actor,OsoRule *r,unsigned long count)
     OsoClarkInit *s;
     AI_tdstMind *m;
     unsigned i;
+    if (r->reflex && r->from==14 && oso_clark_movie.token &&
+        oso_clark_movie.p->thx.id==68 && actor==g_stEngineStructure.g_hMainActor) {
+        if (oso_clark_movie.ski.returned && actor==oso_clark_movie.ray && count==16 &&
+            r->actor==1 && !r->family && !r->model && !r->group && !r->event[0] && !r->destination[0] &&
+            oso_director_map_equal(r->level,"Ski_10") &&
+            ((r->to==4 && oso_clark_ski_return(2,4)) || (r->to==15 && oso_clark_ski_return(39,15))))
+            oso_clark_finish(r);
+        return 1;
+    }
     if (r->reflex)
         return oso_clark_owns() && r->from==14 && actor==oso_clark_movie.ray &&
                oso_clark_visit(&oso_clark_movie.bound,oso_clark_movie.p);
-    if (oso_clark_movie_prompt() && r->actor==oso_clark_movie.p->speaker.id &&
+    if (oso_clark_movie_prompt() && oso_clark_movie.p->holds && r->actor==oso_clark_movie.p->speaker.id &&
         oso_director_map_equal(r->level,oso_clark_movie.p->level)) {
         oso_clark_caption(actor,r,count);
         return 1;
     }
-    for (i=0;i<4;i++) {
+    for (i=0;i<OSO_CLARK_COUNT;i++) {
         p=oso_clark_profiles+i;
         if (p->thx.id==r->actor && oso_director_map_equal(r->level,p->level)) break;
     }
-    if (i==4) return 0;
+    if (i==OSO_CLARK_COUNT) return 0;
     s=&oso_clark_movie.init[i];
     if (!actor || !oso_visit_started || !oso_director_host() ||
         !oso_director_map_equal(g_stEngineStructure.szLevelName,p->level) ||
@@ -229,6 +371,22 @@ static int oso_clark_movie_edge(void *actor,OsoRule *r,unsigned long count)
         s=&oso_clark_movie.bound;
         if (p!=oso_clark_movie.p || actor!=s->actor || m!=s->movie ||
             !oso_clark_visit(s,p) || !oso_clark_owns()) return 1;
+        if (p->thx.id==68) {
+            OsoClarkSki *ski=&oso_clark_movie.ski;
+            if (!oso_clark_movie.skip && r->from==4 && r->to==8 && oso_ly_rule(m,2) &&
+                ski->approved && ski->approved==g_stEngineStructure.stEngineTimer.ulTrameNumber) {
+                unsigned long before[4];
+                memcpy(before,ski->connection,sizeof before);
+                if (ski->mask==oso_active_roster() && oso_clark_ski_connections(NULL) &&
+                    !memcmp(before,ski->connection,sizeof before)) oso_clark_movie.skip=1;
+            } else if (r->to==2 && (oso_clark_movie.skip ? r->from==8 && oso_ly_rule(m,2) :
+                                                        r->from==4 && oso_ly_rule(m,3)) &&
+                     oso_ly_value(m,83,4128,eDsgVarType_0To255,oso_clark_movie.skip ? 0 : 3) &&
+                     oso_ly_value(m,96,2520,eDsgVarType_Integer,104) &&
+                     oso_ly_value(m,110,2608,eDsgVarType_Integer,1) && oso_clark_ski_return(10,14))
+                ski->returned=1;
+            return 1;
+        }
         if (!p->holds && r->from==4 && r->to==8 && oso_ly_rule(m,2)) oso_clark_movie.skip=1;
         if (r->to==2 && (oso_clark_movie.skip ? r->from==8 && oso_ly_rule(m,2) :
                                                 r->from==4 && oso_ly_rule(m,3))) oso_clark_finish(r);
@@ -236,7 +394,8 @@ static int oso_clark_movie_edge(void *actor,OsoRule *r,unsigned long count)
     }
     if (r->from==1) {
         memset(s,0,sizeof *s);
-        if (oso_ly_rule(m,4) && (p->thx.id==74 ? r->to==3 || r->to==9 : r->to==6)) {
+        if (oso_ly_rule(m,4) && (p->thx.id==74 ? r->to==3 || r->to==9 :
+                                p->thx.id==68 ? r->to==3 && oso_clark_ski_selected(actor,m) : r->to==6)) {
             s->world=gp_stDynamicWorld;
             s->inactive=gp_stInactiveDynamicWorld;
             s->actor=actor;
@@ -256,12 +415,43 @@ static int oso_clark_movie_edge(void *actor,OsoRule *r,unsigned long count)
     oso_clark_movie.speaker=oso_clark_find(&p->speaker);
     oso_clark_movie.proxy=oso_clark_find(&p->proxy);
     oso_clark_movie.partner=oso_clark_find(&p->partner);
-    if (!oso_clark_cast()) return 1;
+    if (!oso_clark_cast() || (p->thx.id==68 && !oso_clark_ski_start())) return 1;
     oso_movie_actor=r->actor;
     strcpy(r->event,"SCENE");
     oso_dispatch(r);
     if (oso_cut && oso_scene_id()==oso_cut) oso_clark_movie.token=oso_cut;
     else oso_movie_actor=0;
+    return 1;
+}
+
+/* #68 has no held pages. Never send a vote to Space, or use guest Enter
+ * as an approval. Keep the two original replay/time predicates intact. */
+static long oso_clark_ski_skip(void *actor,void *entry,void *next)
+{
+    extern int oso_campaign_bound_vote(unsigned long,int (*)(unsigned long *));
+    OsoClarkSki *s=&oso_clark_movie.ski;
+    AI_tdstMind *m=oso_clark_movie.bound.movie;
+    AI_tdstNodeInterpret *n;
+    unsigned i;
+    if (oso_seat() || !oso_clark_movie_prompt() || oso_movie_actor!=68 || actor!=s->actor ||
+        oso_clark_movie.skip || oso_clark_movie.invalid || !oso_clark_ready() || !oso_campaign_survivors() ||
+        !oso_clark_cast() || !oso_clark_ski_selected(actor,m) || !(n=oso_clark_nodes(m,2,6))) return 0;
+    i=next==n+10 ? 8 : 106;
+    if (next!=n+i+2 || n[i].eType!=E_ti_Condition || n[i].uId.eCondId!=eCond_JustPressedBut ||
+        n[i+1].eType!=E_ti_Button || n[i+1].uId.hInputAction!=entry ||
+        oso_clark_bit(1188)!=(i==106)) return 0;
+    if (i==8) {
+        if (oso_clark_bit(1121)!=1 || !oso_ly_value(m,11,4144,eDsgVarType_Boolean,1)) return 0;
+    } else {
+        unsigned long then,now=GAM_g_ulAccumulatedTime;
+        const char *time=oso_poloc_field(m,93,eDsgVarType_Integer,sizeof then);
+        if (!oso_ly_value(m,119,4112,eDsgVarType_Boolean,0) ||
+            time!=m->p_stDsgMem->p_cDsgMemBuffer+2512) return 0;
+        memcpy(&then,time,sizeof then);
+        if ((now>=then ? now-then : then-now)<1000) return 0;
+    }
+    if (!oso_campaign_bound_vote(oso_cut,oso_clark_ski_connections)) return 0;
+    s->approved=g_stEngineStructure.stEngineTimer.ulTrameNumber;
     return 1;
 }
 
@@ -273,6 +463,12 @@ long oso_clark_movie_button(void *actor,void *entry,void *next,int just,long nat
     AI_tdstNodeInterpret *n;
     int page=oso_clark_movie.page;
     unsigned long token;
+    if (just && actor && entry && IPT_g_hInputStructure.d_stEntryElementArray &&
+        IPT_g_hInputStructure.ulNumberOfEntryElement>20 &&
+        entry==IPT_g_hInputStructure.d_stEntryElementArray+20 &&
+        oso_director_map_equal(g_stEngineStructure.szLevelName,"Ski_10") &&
+        (oso_seat() || oso_director_host()) && actor==oso_clark_find(&oso_clark_profiles[OSO_CLARK_68].thx))
+        return oso_clark_ski_skip(actor,entry,next);
     if (!actor || !oso_clark_movie.token || !p || !p->holds || !entry ||
         !IPT_g_hInputStructure.d_stEntryElementArray ||
         IPT_g_hInputStructure.ulNumberOfEntryElement<=(just ? 20u : 21u) ||
@@ -308,6 +504,17 @@ static void oso_clark_movie_flush(void)
         oso_clark_movie_reset();
         return;
     }
+    if (oso_movie_actor==68) {
+        OsoClarkSki *s=&oso_clark_movie.ski;
+        /* Director teardown owns cancellation. A wipe is not a native
+         * END_SCENE and must not emit one against an unrelated EDGE. */
+        if (oso_life_wiped() || !oso_clark_visit(&oso_clark_movie.bound,oso_clark_movie.p))
+            oso_clark_movie.invalid=1;
+        s->mask&=oso_active_roster()|1u;
+        for (unsigned i=1;i<4;i++)
+            if (s->owner[i]!=oso_owner_id(i)) s->mask&=~(1u<<i);
+        return;
+    }
     if (oso_director_host() && (oso_life_wiped() ||
         !oso_clark_visit(&oso_clark_movie.bound,oso_clark_movie.p))) {
         end.actor=oso_movie_actor;
@@ -315,49 +522,10 @@ static void oso_clark_movie_flush(void)
     }
 }
 
-/* Exact Function.c operands, after the engine has evaluated the argument.
- * Morb's seat reader already excludes dead, unbound, aliased and recycled
- * heroes. No cached winner survives a frame, disconnect or submap. */
-extern float fn_xDistanceBetweenPersoAndWP(HIE_tdstSuperObject *,void *);
-
 static int oso_clark_free(void)
 {
     return !oso_cut && !oso_movie_actor && !oso_scene_id() && !oso_entry_actor &&
            oso_clark_ready() && oso_clark_ray()!=NULL;
-}
-
-static int oso_clark_wp(AI_tdstMind *m,unsigned i,unsigned offset,void *wp)
-{
-    const char *f=oso_poloc_field(m,i,eDsgVarType_WayPoint,sizeof wp);
-    return wp && f && f==m->p_stDsgMem->p_cDsgMemBuffer+offset && !memcmp(f,&wp,sizeof wp);
-}
-
-static int oso_clark_radius(AI_tdstMind *m,unsigned i,unsigned offset,float radius)
-{
-    const char *f=oso_poloc_field(m,i,eDsgVarType_Float,sizeof radius);
-    return f && f==m->p_stDsgMem->p_cDsgMemBuffer+offset && !memcmp(f,&radius,sizeof radius);
-}
-
-static AI_tdstNodeInterpret *oso_clark_nodes(AI_tdstMind *m,unsigned rule,unsigned count)
-{
-    AI_tdstComport *c;
-    if (!rule || rule>count || !oso_ly_rule(m,rule)) return NULL;
-    c=g_p_stIntelligence->p_stCurrentComport;
-    return c->ucNbRules==count && c->p_stRules ? c->p_stRules[rule-1].p_stNodeInterpret : NULL;
-}
-
-static float oso_clark_nearest_wp(void *wp)
-{
-    unsigned seat,eligible=oso_campaign_live(1)&~oso_fresh_clones();
-    float best=MTH_C_InfinitPlus;
-    for (seat=1;seat<=4;seat++) {
-        HIE_tdstSuperObject *hero=oso_morb_hero(seat,eligible);
-        float d;
-        if (!hero) continue;
-        d=fn_xDistanceBetweenPersoAndWP(hero,wp);
-        if (d>=0 && d<best) best=d;
-    }
-    return best;
 }
 
 /* #109 removes Clark on 1172, but keeps him on a 1171-only revisit.
@@ -623,7 +791,7 @@ int oso_clark_movie_due(void *actor)
         so->hFatherDyn!=gp_stDynamicWorld ||
         !oso_director_map_equal(g_stEngineStructure.szLevelName,"Ski_10")) return 0;
     id=st->otObjectPersonalType+1;
-    if (id==75 || id==80)
+    if (id==70 || id==75 || id==80)
         return oso_clark_owns() && so==oso_clark_movie.speaker &&
                oso_clark_visit(&oso_clark_movie.bound,oso_clark_movie.p) &&
                oso_clark_ready() && oso_campaign_survivors() && oso_clark_cast() &&
@@ -633,18 +801,18 @@ int oso_clark_movie_due(void *actor)
                oso_campaign_survivors() && oso_clark_route(77,6) &&
                so==oso_ly_find(76,29,39,"MOM_Jano3") &&
                (oso_ly_mind(so,2,3,6,1,1) || oso_ly_mind(so,2,3,6,1,2));
-    if (id!=72 || !oso_clark_free() || oso_clark_bit(1101)!=1 ||
+    if (id!=72 || !oso_clark_free() || oso_clark_bit(1101)<0 ||
         so!=oso_ly_find(72,29,38,"MOM_ski10")) return 0;
     m=oso_ly_mind(so,2,7,25,1,1);
     if (!m) {
         m=oso_ly_mind(so,2,7,25,1,2);
-        if (!m || !oso_ly_value(m,6,24,eDsgVarType_Boolean,1)) return 0;
+        if (!m || !oso_ly_value(m,6,24,eDsgVarType_Boolean,oso_clark_bit(1101))) return 0;
     }
     field=oso_poloc_field(m,4,eDsgVarType_WayPoint,sizeof wp);
     if (!field || field!=m->p_stDsgMem->p_cDsgMemBuffer+16 ||
         !oso_ly_link(m,0,0,oso_clark_ray()) || !oso_clark_radius(m,3,12,25.0f)) return 0;
     memcpy(&wp,field,sizeof wp);
-    return wp && oso_clark_nearest_wp(wp)<25.0f;
+    return wp && oso_clark_nearest_wp(wp,NULL)<25.0f;
 }
 
 /* In I4 a nearby bystander fails the FIRST test. Prefer the nearest
@@ -728,7 +896,10 @@ int oso_clark_movie_waypoint(void *actor,void *origin,void *wp,void *next,float 
     MS_tdxHandleToStandardGame st;
     AI_tdstMind *m;
     AI_tdstNodeInterpret *n;
-    int gate;
+    OsoClarkSki *ski=&oso_clark_movie.ski;
+    HIE_tdstSuperObject *movie=NULL,*other=NULL;
+    unsigned cursor,seat=0;
+    int gate,route;
     if (!actor || !wp || !out || !next || !origin || origin!=g_stEngineStructure.g_hMainActor ||
         !(st=oso_std(actor)) || g_ucNRule!=1) return 0;
     if (st->otObjectPersonalType==52) {
@@ -738,33 +909,76 @@ int oso_clark_movie_waypoint(void *actor,void *origin,void *wp,void *next,float 
         return 1;
     }
     gate=st->otObjectPersonalType==71;
-    if ((!gate && st->otObjectPersonalType!=73) ||
+    if ((!gate && st->otObjectPersonalType!=73 && st->otObjectPersonalType!=67) ||
         !oso_director_map_equal(g_stEngineStructure.szLevelName,"Ski_10") ||
-        !oso_clark_free() || oso_clark_bit(1101)!=1) return 0;
+        !oso_clark_free() || (route=oso_clark_bit(1101))<0) return 0;
     if (gate) {
         if (actor!=oso_ly_find(72,29,38,"MOM_ski10") || !(m=oso_ly_mind(actor,2,7,25,1,2)) ||
-            !oso_ly_link(m,0,0,origin) || !oso_ly_value(m,6,24,eDsgVarType_Boolean,1) ||
+            !oso_ly_link(m,0,0,origin) || !oso_ly_value(m,6,24,eDsgVarType_Boolean,route) ||
             !oso_clark_wp(m,4,16,wp) || !oso_clark_radius(m,3,12,25.0f)) return 0;
+        cursor=route ? 7 : 35;
+        if (!route) {
+            static const uint32_t point[]={0x42cf24ec,0x4323d72e,0x414e24c4,0x41200000};
+            const char *initial=m->p_stDsgMem->p_cDsgMemBufferInit;
+            movie=oso_clark_find(&oso_clark_profiles[OSO_CLARK_68].thx);
+            other=oso_clark_find(&oso_clark_profiles[OSO_CLARK_74].thx);
+            if (!oso_ly_link(m,1,4,other) || !oso_ly_link(m,2,8,movie) ||
+                !(oso_std(movie)->ulCustomBits&GAM_C_CustBitNoAI) ||
+                !initial || memcmp(initial+16,&wp,sizeof wp) || memcmp(wp,point,sizeof point)) return 0;
+        }
     } else {
-        OsoClarkInit *s=oso_clark_movie.init+2;
-        if (actor!=s->actor || actor!=oso_clark_find(&oso_clark_profiles[2].thx) ||
-            !oso_clark_visit(s,oso_clark_profiles+2) || !oso_clark_route(74,s->from) ||
+        unsigned index=route ? OSO_CLARK_74 : OSO_CLARK_68;
+        OsoClarkInit *s=oso_clark_movie.init+index;
+        const OsoClarkProfile *p=oso_clark_profiles+index;
+        if (actor!=s->actor || actor!=oso_clark_find(&p->thx) ||
+            !oso_clark_visit(s,p) || !oso_clark_route(p->thx.id,s->from) ||
             !(m=oso_ly_mind(actor,9,120,4147,1,s->from)) || m!=s->movie ||
             !oso_ly_cast_link(m,2,oso_ly_find(72,29,38,"MOM_ski10")) ||
             !oso_ly_cast_link(m,3,origin) || !oso_clark_wp(m,1,92-sizeof(void *),wp) ||
-            !oso_clark_radius(m,6,92+4*sizeof(void *),15.0f)) return 0;
+            !oso_clark_radius(m,6,92+4*sizeof(void *),15.0f) ||
+            (!route && !oso_clark_ski_selected(actor,m))) return 0;
+        cursor=s->from==9 ? 7 : 6;
     }
-    /* #72 n33 is the non-quest branch. #74 I9 also has n5; leave
-     * JustPressed(21), ZDM, Ray.d16, HP and all positioning native. */
+    /* F17 at #72 n5 / n33, then independently at #74 or #68.
+     * JustPressed(21), ZDM, Ray.d16, HP and all positioning stay native. */
     n=oso_clark_nodes(m,1,1);
-    if (!n || next!=n+(gate || oso_clark_movie.init[2].from==9 ? 7 : 6)) return 0;
+    if (!n || next!=n+cursor) return 0;
     n=(AI_tdstNodeInterpret *)next-5;
     if (n[0].eType!=1 || n[0].uParam.lValue!=6 || n[1].eType!=2 || n[1].uParam.lValue!=24 ||
         n[2].eType!=11 || n[2].uParam.lValue!=(gate ? 0 : 3) ||
         n[3].eType!=3 || n[3].uParam.lValue!=17 || n[4].eType!=11 ||
         n[4].uParam.lValue!=(gate ? 4 : 1) || n[5].eType!=11 || n[5].uParam.lValue!=(gate ? 3 : 6))
         return 0;
-    *out=oso_clark_nearest_wp(wp);
+    if (gate && !route && (n[6].eType!=1 || n[6].uParam.lValue!=4 ||
+        n[7].eType!=11 || n[7].uParam.lValue!=6 || n[8].eType!=12 || n[8].uParam.lValue)) return 0;
+    *out=oso_clark_nearest_wp(wp,&seat);
+    if (!route && gate) {
+        *ski=(OsoClarkSki){0};
+        if (*out<25.f) {
+            ski->ray=origin;
+            if (!oso_clark_ski_sample(seat)) {
+                *out=MTH_C_InfinitPlus;
+                return 1;
+            }
+            ski->world=gp_stDynamicWorld;
+            ski->inactive=gp_stInactiveDynamicWorld;
+            ski->gate=actor;
+            ski->actor=movie;
+            ski->other=other;
+            ski->wp=wp;
+        }
+    } else if (!route) {
+        ski->seat=0;
+        if (*out<15.f) {
+            if (!oso_clark_ski_sample(seat)) {
+                *out=MTH_C_InfinitPlus;
+                return 1;
+            }
+            ski->seat=seat;
+            ski->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
+            ski->contact=oso_player_actor(seat);
+        }
+    }
     return 1;
 }
 

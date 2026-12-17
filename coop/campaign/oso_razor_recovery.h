@@ -20,6 +20,14 @@ typedef struct {
     uint64_t lease[4];
     unsigned roster;
 } OsoRazorWait;
+/* Separate from vehicle loss. This proof dies with the visit/allocator. */
+typedef struct {
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *mind;
+    uint64_t lease;
+    unsigned long owner,step,unhide;
+    int entered,marked;
+} OsoRazorDeath;
 typedef struct {
     OsoSeats *seats;
     HIE_tdstSuperObject *world,*inactive,*ray,*vehicle;
@@ -29,6 +37,9 @@ typedef struct {
     OsoStand floor;
     OsoRazorReserve saved[4];
     OsoRazorWait wait;
+    OsoRazorDeath death;
+    unsigned long returned,return_owner;
+    uint64_t return_lease;
 } OsoRazorRecovery;
 static OsoRazorRecovery oso_rr;
 
@@ -68,12 +79,25 @@ void oso_razor_recovery_pilot_lost(void)
     oso_rr.stable=0;
 }
 
-static int oso_rr_play(void)
+static int oso_rr_running(void)
 {
     return oso_visit_started && !oso_life_wiped() && !oso_outer && !oso_final_group &&
-           !oso_entry_actor && !oso_control_sequence() && !oso_scene_id() &&
+           !oso_entry_actor &&
            !oso_party_paused() && !oso_reconnecting() && !oso_encounter_waiting() &&
            !GAM_g_bEngineFrozen && !GAM_g_bInGameMenu;
+}
+
+static int oso_rr_play(void)
+{
+    return oso_rr_running() && !oso_control_sequence() && !oso_scene_id();
+}
+
+static int oso_rr_skip_running(void)
+{
+#ifdef OSO_RAZOR_MOVIE
+    if (OSO_RAZOR_MOVIE()) return oso_rr_running();
+#endif
+    return oso_rr_play();
 }
 
 void *oso_razor_recovery_vehicle(void)
@@ -153,6 +177,13 @@ unsupported:
     oso_rr_stop(OSO_RR_BLOCKED);
 }
 
+static int oso_rr_death_held(void)
+{
+    MS_tdxHandleToStandardGame st=oso_std(oso_rr.ray);
+    unsigned long mask=GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAnimPlayer;
+    return st && (st->ulCustomBits&mask)==mask && (oso_rr.ray->ulFlags&HIE_C_Flag_ulHidden);
+}
+
 static void oso_razor_recovery_edge(void *actor,const OsoRule *e,unsigned long count)
 {
     OsoRazorRecovery *s=&oso_rr;
@@ -160,6 +191,12 @@ static void oso_razor_recovery_edge(void *actor,const OsoRule *e,unsigned long c
     AI_tdstMind *m;
     if (!actor || !e || strcmp(e->level,"Rhop_10") || !oso_rr_bound() ||
         !oso_visit_started || s->phase==OSO_RR_END) return;
+    if (actor==s->ray && s->death.st && !e->reflex) {
+        OsoRazorDeath *d=&s->death;
+        if (!d->entered && e->from==22 && e->to==44 && d->step==s->step &&
+            count==46 && oso_rr_death_held()) d->entered=1;
+        else if (!d->entered || e->from!=44 || e->to!=45) *d=(OsoRazorDeath){0};
+    }
     if (e->reflex) {
         if (!s->phase && e->actor==18 && e->family==15 && e->model==17 && count==3 &&
             e->from==1 && e->to==3 && actor==oso_mine_movie_find(18,15,17,1))
@@ -206,7 +243,7 @@ static void oso_razor_recovery_edge(void *actor,const OsoRule *e,unsigned long c
             if (!p->seats) oso_razor_party_template(s->seats,s->ray);
         } else if (actor!=p->controller || !oso_rp_bound()) goto unsupported;
         else if (e->to==8 || s->phase==OSO_RR_SKIP) {
-            if (!oso_rr_play() || g_stEngineStructure.g_hMainActor!=s->ray ||
+            if (!oso_rr_skip_running() || g_stEngineStructure.g_hMainActor!=s->ray ||
                 g_stEngineStructure.g_hNextMainActor ||
                 !(m=oso_rp_controller(e->from,e->to)) || !oso_mine_movie_rule(m,2))
                 goto unsupported;
@@ -355,6 +392,97 @@ static int oso_rr_ray_death(void *next,void *first,void *second)
            n[6].uId.eProcedureId==eProc_PlayerIsDeadWithPlacement;
 }
 
+/* Only the fixed, on-foot P1 before the real C2. Never borrow a vacant
+ * template, a movie hold or the M58 issued after a vehicle crash. */
+static int oso_rr_death_bound(const OsoRazorDeath *d)
+{
+    OsoRazorRecovery *s=&oso_rr;
+    HIE_tdstSuperObject *v,*controller;
+    AI_tdstMind *m;
+    return !s->phase && !oso_razor_party.phase && oso_rr_bound() && oso_rr_play() &&
+           s->step==g_stEngineStructure.stEngineTimer.ulTrameNumber &&
+           s->committed && s->committed==s->seats->tick &&
+           d->owner && d->owner==oso_owner_id(0) && d->lease &&
+           d->lease==s->seats->localLease && d->lease==oso_actor_generation(1) &&
+           (oso_active_roster()&1u) && s->ray==oso_player_actor(1) &&
+           s->ray==g_stEngineStructure.g_hMainActor && !g_stEngineStructure.g_hNextMainActor &&
+           s->ray==oso_mine_movie_find(1,0,0,1) && d->st==oso_std(s->ray) &&
+           !HIE_fn_SO_bIsSuperimposed(s->ray) && !oso_rider_linked(oso_life_dyn(s->ray)) &&
+           (controller=oso_mine_movie_find(51,15,39,0)) &&
+           oso_mine_movie_mind(controller,9,0,1,120,4147) &&
+           (v=oso_mine_movie_find(24,17,22,0)) && (m=oso_mine_movie_mind(v,21,0,0,46,190)) &&
+           oso_mine_movie_byte(m,32,eDsgVarType_Boolean,183,0);
+}
+
+/* After the self write at Fix I22r1 -> M7 n35, before n38 and n41.
+ * The PC loader can insert a rumble at either site independently. */
+void oso_razor_death_bit(void *actor,void *next,unsigned long before)
+{
+    extern AI_tdstNodeInterpret *g_p_stTreeMacro;
+    OsoRazorRecovery *s=&oso_rr;
+    OsoRazorDeath d={0};
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *root,*site,*n;
+    AI_tdstMacro *macro;
+    if (!actor || actor!=s->ray || s->phase) return;
+    s->death=d;
+    d.st=oso_std(s->ray);
+    d.owner=oso_owner_id(0);
+    d.lease=oso_actor_generation(1);
+    if (!d.st || !oso_rr_death_bound(&d) || (oso_campaign_deaths()&1u) ||
+        d.st->ucHitPoints || (before&(GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAnimPlayer)) ||
+        d.st->ulCustomBits!=(before|GAM_C_CustBitNoMechanic) || !oso_reflex(actor,1) ||
+        !(d.mind=oso_mine_movie_mind(actor,46,0,22,115,523)) ||
+        d.mind->p_stIntelligence!=g_p_stIntelligence || ucIsInSchedule ||
+        g_ucIsInMacro!=1 || g_ucNRule!=1 ||
+        !(c=g_p_stIntelligence->p_stCurrentComport) || c->ucNbRules!=1 || !c->p_stRules ||
+        !(root=c->p_stRules[0].p_stNodeInterpret)) return;
+    site=root+32;
+#ifdef RAYMAN2_REGRESS
+    if (oso_water_rumble(root+30,45,2)) site+=4;
+#endif
+    if (site!=g_p_stTreeMacro || site->eType!=E_ti_MacroRef || !(macro=site->uParam.p_stMacro) ||
+        !macro->p_stInitTree || !(n=macro->p_stInitTree->p_stNodeInterpret)) return;
+#ifdef RAYMAN2_REGRESS
+    if (oso_water_rumble(n,30,0)) n+=4;
+#endif
+    if (next!=n+38 || n[38].eType!=E_ti_Procedure || n[38].uId.eProcedureId!=eProc_ChangeOneCustomBit ||
+        n[39].eType!=E_ti_Constant || n[39].uParam.lValue!=14 ||
+        n[40].eType!=E_ti_Constant || n[40].uParam.lValue!=1 ||
+        n[41].eType!=E_ti_Procedure || n[41].uId.eProcedureId!=eProc_ActChangeSpoFlag ||
+        n[42].eType!=E_ti_Constant || n[42].uParam.lValue!=1 ||
+        n[43].eType!=E_ti_Constant || n[43].uParam.lValue!=1) return;
+    d.unhide=HIE_C_Flag_ulHidden & ~s->ray->ulFlags;
+    d.step=s->step;
+    s->death=d;
+    if (oso_life_log)
+        fprintf(oso_life_log,"RAZOR_M7 %lu %lu %llu %lu %lu\n",d.step,d.owner,
+                (unsigned long long)d.lease,before,s->ray->ulFlags);
+}
+
+/* Called only after life commits a successful survivor placement. I45
+ * must actually have been replaced by I2/R4 on this same mind. */
+void oso_razor_death_return(void *actor)
+{
+    OsoRazorDeath d=oso_rr.death;
+    unsigned long bits,flags;
+    oso_rr.death=(OsoRazorDeath){0};
+    if (!d.marked || actor!=oso_rr.ray || !oso_rr_death_bound(&d) ||
+        (oso_campaign_deaths()&1u) || !d.st->ucHitPoints || !oso_rr_death_held() ||
+        d.mind!=oso_mine_movie_mind(actor,46,45,2,115,523) || !oso_reflex(actor,4)) return;
+    bits=d.st->ulCustomBits;
+    flags=oso_rr.ray->ulFlags;
+    d.st->ulCustomBits&=~(GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAnimPlayer);
+    oso_rr.ray->ulFlags&=~d.unhide;
+    oso_rr.returned=oso_rr.step;
+    oso_rr.return_owner=d.owner;
+    oso_rr.return_lease=d.lease;
+    if (oso_life_log)
+        fprintf(oso_life_log,"RAZOR_RETURN %lu %lu %llu %lu %lu %lu %lu\n",oso_rr.step,
+                d.owner,(unsigned long long)d.lease,bits,flags,
+                (unsigned long)d.st->ulCustomBits,oso_rr.ray->ulFlags);
+}
+
 /* The no-checkpoint case has no placement actor to corroborate. Bind the
  * actual I20 FrozenWait to its rule and the committed party instead. It can
  * start in the handback dispatch itself, before Ray is installed. */
@@ -441,6 +569,15 @@ int oso_razor_recovery_native_loss(void *actor,void *next,void *first,void *seco
     AI_tdstNodeInterpret *n;
     HIE_tdstSuperObject *world;
     tdstEngineObject *obj;
+    if (!s->phase && actor==s->ray && s->death.st) {
+        OsoRazorDeath *d=&s->death;
+        if (d->entered && !d->marked && both_perso && oso_rr_death_bound(d) &&
+            !(oso_campaign_deaths()&1u) && oso_reflex(actor,1) && oso_rr_death_held() &&
+            d->mind==oso_mine_movie_mind(actor,46,44,45,115,523) &&
+            oso_rr_ray_death(next,first,second)) d->marked=1;
+        else *d=(OsoRazorDeath){0};
+        return 0; /* The original P92 still owns checkpoint capture and death. */
+    }
     if (s->phase!=OSO_RR_WAIT || (actor!=s->vehicle && actor!=s->ray) || !oso_rr_bound()) return 0;
     oso_rr_stop(OSO_RR_BLOCKED); /* consume even a mismatched attempt */
     if (!oso_rr_play() || s->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
@@ -686,6 +823,10 @@ int oso_razor_recovery_apply(OsoSeats *n,const OsoSeatFrame *f)
         }
     }
     result=oso_seats_apply(n,&physical);
+    if (s->death.st && (result!=1 || s->phase || !s->death.entered ||
+        s->death.owner!=oso_owner_id(0) || s->death.lease!=oso_actor_generation(1) ||
+        s->ray!=oso_player_actor(1) || s->death.st!=oso_std(s->ray) || !oso_rr_death_held() ||
+        !!(oso_campaign_deaths()&1u)!=s->death.marked)) s->death=(OsoRazorDeath){0};
     if (result==1) {
         s->absent=deferred;
         s->committed=f->tick;

@@ -20,28 +20,29 @@ import struct
 import tempfile
 from unittest.mock import patch
 
-from abilities.early_route import COMPASS, FIRE, JUMP, UP
+from abilities.early_route import COMPASS, DOWN, FIRE, JUMP, LEFT, RIGHT, UP
 from campaign import morb_profiles as retail
 from net import host
 from net.client import Client
 from net.server import life_for_slot
-from qa.astro_route import mailboxes, relay_inputs
+from qa.astro_route import INPUT_LIFETIME, mailboxes, relay_inputs
 from qa.first_cage import cage_readers
 from qa.grapple_script import ROOT, matches, read_level, require
 from qa.learn30_route import steer
 from qa.parallel_live import HOST, host_hash
-from qa.projectile_heading import MODEL, bearing, error, facing
+from qa.projectile_heading import MODEL, bearing, error, facing, trajectories
 from qa.shell_flight import SEATS, SHARED, changes, host_frames, hp, pose, rows
 from qa.temple_route import AXIS, relay_samples
+from world.barrel_route import item as world_item
 
 
 MAP = "Morb_10"
-REVISION = 7
+REVISION = 10
 ARCHIVE_WATCH = "128,129,130"
 BARREL_WATCH = ARCHIVE_WATCH+",22,21,20"
 WATCH = BARREL_WATCH+",53,54"
-WATCHES = {1: ARCHIVE_WATCH, 2: BARREL_WATCH, 3: WATCH, 4: WATCH, 5: WATCH, 6: WATCH, 7: WATCH}
-TICKS = 5400
+WATCHES = {1: ARCHIVE_WATCH, 2: BARREL_WATCH, **dict.fromkeys(range(3, REVISION+1), WATCH)}
+TICKS = 9000
 START = 90
 SWITCH = {128: (-13592.411, 4975.732, 13326.831),
           129: (-13467.661, 4982.546, 13325.135),
@@ -81,9 +82,18 @@ PLANKS = {26: (-13679.5, 4920, 13332.9), 27: (-13670.5, 4905.5, 13329)}
 LOWER = {28: (-13664.65, 4892.84, 13321.12), 56: (-13668.91, 4877.85, 13319.80),
          29: (-13664, 4866.38, 13320.54)}
 DOCK_END = (-13601.623, 4834.43)
+# The waypoint is not the coasting stop. P1 NET1 crossed via the net
+# southeast of the barrel (0x44690), not the top of the high post.
+STOP = (-13603.1, 4833.87, 13319.5)
+CASK = ["71", "tonneau_boum", "BNT_TonneauFuse"]
+FLAME = ["200", "flamme", "BNT_EnferDeDant"]
+PIPE = (-13592.25, 4956, 13338.5)
 # Static targets after the last network barrel. Neither has a rider mask.
 FOOTING = {"post": (-13593.7, 4835.9, 13326.08), "shore": (-13585.25, 4844.75, 13324.8)}
 BRIDGE = (26, 27, 28, 56, 29, "post", "shore")
+NET_BRIDGE = (*BRIDGE[:5], "net", "shore")
+INIT_EDGE = {26: (19, 24, 0, 1, 2), 27: (19, 24, 0, 1, 2),
+             28: (15, 20, 0, 1, 3), 56: (15, 20, 0, 1, 3), 29: (15, 19, 0, 2, 3)}
 
 
 def packed(uid):
@@ -300,7 +310,7 @@ class JumpPilot:
         self.released = False
         self.settled = 0
 
-    def jump(self, t, p, held, direction, glide):
+    def jump(self, t, p, held, direction, glide, *, deploy=36):
         # Count from the first observed press; never toggle the helicopter
         # on a missing release, failed lift or already completed jump.
         start, _, _, launch = self.events[-1]
@@ -313,7 +323,7 @@ class JumpPilot:
             return direction | JUMP
         if not held:
             self.released = True
-        if (glide and self.released and 36 <= age < 54 and p[2] > launch[2]+2):
+        if (glide and self.released and deploy <= age < deploy+18 and p[2] > launch[2]+2):
             return direction | JUMP
         return direction
 
@@ -476,11 +486,112 @@ def crossing_decks(frame):
     return result
 
 
+def docked(deck):
+    return deck and math.dist(deck[:2], STOP[:2]) <= .35 and abs(deck[2]-STOP[2]) <= .6
+
+
+def net_contact(p):
+    x, y, z = p
+    return -13605 < x < -13595 and 4827 < y < 4835 and 13320 < z < 13327
+
+
+def net_lip(p):
+    x, y, z = p
+    return -13588.5 <= x < -13585 and 4838.3 <= y < 4842 and 13329 <= z < 13332
+
+
 class Crossing(JumpPilot):
     """The ramp ends at 0x636f4:14. Two posts each carry two falling planks."""
     def __init__(self, revision=6):
         super().__init__("ramp", 26)
         self.bridge = revision >= 7
+        self.guarded = revision >= 8
+        self.net = revision >= 9
+        self.dock = self.stride = self.side_start = None
+        self.side = LEFT
+        self.beam = self.run = None
+
+    def depart(self, t, p, frame, deck, clip):
+        key = int(frame["KEYS"][1])
+        if (not docked(deck) or riders(frame, 29) != 2 or not on_deck(p, deck) or key & JUMP):
+            self.dock = self.stride = None
+            return 0
+        # Six significant digits can hide a moving deck. Check the rider's
+        # higher precision XY as well, over four consecutive observations.
+        prior = self.dock
+        if (not prior or t != prior[0]+3 or deck[:2] != prior[1]
+                or self.stride is None and math.dist(p[:2], prior[2]) > .01):
+            self.dock = t, deck[:2], p[:2], t
+            self.stride = None
+            return 0
+        self.dock = t, *prior[1:]
+        if not int(frame["KEYS"][9]):
+            return 0
+        if self.stride is None:
+            if t-prior[3] < 9 or key or clip not in GROUND:
+                return 0
+            self.stride = t
+        direction = UP | LEFT
+        if (t-self.stride > 45 or math.dist(p[:2], deck[:2]) > 2.1
+                or clip not in (*GROUND, 12, 159)):
+            return 0
+        if key != direction or clip != 2 or p[0]-deck[0]-(p[1]-deck[1]) < .75:
+            return direction
+        self.uid = "net"
+        self.enter("jump", t, p)
+        return self.jump(t, p, 0, direction, False)
+
+    def traverse(self, t, p, frame, clip, held):
+        # The short catch needs no helicopter. Wait for a real climb clip,
+        # not the 43/39 transition or just a position near the net.
+        if self.stage == "jump":
+            age = t-self.events[-1][0]
+            if (self.applied is None and age > 12) or age > 120 or p[2] < STOP[2]-1:
+                self.stage = "miss"
+                return 0
+            if clip not in range(30, 35):
+                return self.jump(t, p, held, UP | LEFT, False)
+            if (not self.applied or not self.released or held or riders(frame, 29) != 0
+                    or not net_contact(p)):
+                return 0
+            self.enter("climb", t, p)
+        if clip not in range(30, 43):
+            self.side_start = None
+            return 0
+        if p[2] < 13329:
+            self.side_start = None
+            return UP
+        if net_lip(p):
+            if held or clip not in range(30, 35):
+                return 0
+            self.uid, self.aim = "shore", FOOTING["shore"]
+            self.enter("jump", t, p)
+            return self.jump(t, p, held, DOWN | LEFT, False)
+        # Wall-side input can invert around the bend. Judge progress only
+        # while the single-axis command is echoed.
+        if int(frame["KEYS"][1]) != self.side:
+            self.side_start = None
+        elif not self.side_start or p[0] > self.side_start[1]+.15:
+            self.side_start = t, p[0]
+        elif (t-self.side_start[0] >= 24 or
+              t-self.side_start[0] >= 9 and p[0] < self.side_start[1]-.15):
+            self.side ^= LEFT | RIGHT
+            self.side_start = None
+        return self.side
+
+    def runway(self, t, frame):
+        # #97 swept across the first #28 departure in the charge control.
+        # Sample only while supported, and start the run on a rising edge.
+        center, _ = world_item(frame["WORLD"], ["97", "boite_laser", "MIC_BoiteDisco"])
+        prior = self.beam
+        self.beam = (t, center[2]) if center else None
+        if (not center or not prior or prior[0] != t-3 or
+                not 13326.2 <= center[2] <= 13329.6 or prior[1] > center[2]):
+            self.run = None
+            return False
+        if self.run is None and prior[1] < center[2] <= 13327.4:
+            self.run = t
+        return self.run is not None and t-self.run < 45
 
     def step(self, t, p, frame):
         decks = crossing_decks(frame)
@@ -491,6 +602,10 @@ class Crossing(JumpPilot):
             decks.update(FOOTING)
         clip = int(frame["KEYS"][9]) >> 16
         held = int(frame["KEYS"][1]) & JUMP
+        if self.stage == "miss":
+            return 0
+        if self.net and self.uid == "net":
+            return self.traverse(t, p, frame, clip, held)
         if self.stage == "ramp":
             # Stay north of the side edge 3--14 until the takeoff.
             if p[0] < -13697.5:
@@ -502,25 +617,52 @@ class Crossing(JumpPilot):
             if deck:
                 self.aim = deck
             distance = math.dist(p[:2], self.aim[:2])
+            if self.guarded:
+                # A missed first press must not bind to a much later echo.
+                # Once below the landing envelope, stop steering towards a
+                # post base. A later ground clip on the lethal sheet is not
+                # a second chance to transfer.
+                late = self.applied is None and t-self.events[-1][0] > 12
+                below = (self.applied and t-self.applied > 45 and p[2] < self.aim[2]-2
+                         and (self.uid in FOOTING or riders(frame, self.uid) == 0))
+                if late or below:
+                    self.stage = "miss"
+                    return 0
             # r21 advanced leg 6 nearly 28 units above the post origin.
             if self.uid in FOOTING:
                 landed = (self.applied and t-self.applied > 30 and clip in GROUND
+                          and (not self.net or int(frame["KEYS"][9]))
                           and distance < .85 and abs(p[2]-deck[2]) < .4)
             else:
                 landed = (deck and self.applied and t-self.applied > 45
                           and riders(frame, self.uid) == 2 and clip in GROUND
                           and distance < 4 and abs(p[2]-deck[2]) < 1.5)
+            if self.guarded:
+                landed = landed and self.released and not held
             self.settled = self.settled+1 if landed else 0
             if self.settled < 2:
                 brake = .5 if self.uid in FOOTING else .85
-                return self.jump(t, p, held, steer(p, self.aim) if distance > brake else 0, True)
+                early = self.guarded and self.uid in (56, 29, "post", "shore")
+                return self.jump(t, p, held, steer(p, self.aim) if distance > brake else 0, True,
+                                 deploy=27 if early else 36)
             self.enter("ride", t, p)
         target = self.uid
         if self.stage == "ride":
             if self.uid == "shore":
                 return None
+            if self.net and self.uid == 29:
+                return self.depart(t, p, frame, decks.get(29), clip)
             if self.uid not in FOOTING and (self.uid not in decks or riders(frame, self.uid) != 2):
                 return 0
+            if self.guarded:
+                # Revalidate support after a wait for a missing target. A
+                # transient animation or a fall may outlast the ride cue.
+                here = decks[self.uid]
+                if (clip not in (*GROUND, 12, 159) or
+                        (self.uid in FOOTING and math.dist(p, here) >= 1) or
+                        (self.uid not in FOOTING and
+                         (math.dist(p, here) >= 4 or abs(p[2]-here[2]) >= 1.5))):
+                    return 0
             if self.uid == 29:
                 if not self.bridge:
                     return None if decks[29][0] >= -13604 else 0
@@ -532,12 +674,18 @@ class Crossing(JumpPilot):
         aim = decks[target]
         if target == 29 and math.dist(aim, LOWER[29]) > 1:
             return 0
+        if self.guarded and target == 56 and not self.runway(t, frame):
+            return 0
         direction = steer(p, aim)
         if self.stage == "ride":
             gap = ({27: 14.6, 28: 14, 56: 13.9, 29: 11, "post": 6.55, "shore": 13.5}
                    if self.bridge else {27: 15, 28: 12.5, 56: 13.5, 29: 10.8})[target]
+            if self.guarded and target in (56, 29):
+                gap = 13.7 if target == 56 else 10.75
             # Do not keep running off a small barrel during a turn.
             limit = (2.5 if self.uid in POSTS else 1.95) if self.bridge else 3.5
+            if self.guarded and self.uid in (28, 56):
+                limit = 2.6  # #28's supported south stride was 2.49 in the P1 control
             if math.dist(p[:2], aim[:2]) > gap or clip in (12, 159):
                 return direction if math.dist(p[:2], decks[self.uid][:2]) < limit else 0
         if clip not in GROUND:
@@ -547,12 +695,70 @@ class Crossing(JumpPilot):
         return self.jump(t, p, held, direction, True)
 
 
+class PipeGuide:
+    """PIPE1 controls, using only the flying seat's own socket view."""
+    def __init__(self, seat):
+        self.seat = seat
+        self.vector = self.detach = self.ejected = self.free = self.aim = None
+
+    def step(self, t, frame):
+        i = self.seat-1
+        p = x, y, z = pose(frame)[i]
+        held, clip = int(frame["KEYS"][i]), int(frame["KEYS"][8+i]) >> 16
+        _, owner = world_item(frame["WORLD"], CASK)
+        if self.detach is not None:
+            if self.ejected is None:
+                if t-self.detach > 12:
+                    return 0
+                if held == JUMP:
+                    self.ejected = t
+                return JUMP if self.ejected is None and owner == self.seat and clip == 92 else 0
+            if self.free is None:
+                # 8 is the *released* barrel. A missing WORLD entry is
+                # neither an ownership change nor a successful ejection.
+                if (held & JUMP or owner != 8 or clip not in (98, 8, 215)
+                        or not (4956 < y < 4984 and abs(x-PIPE[0]) < 3.8 and z > 13337)):
+                    return 0
+                self.free = t
+            center, _ = world_item(frame["WORLD"], ["128", "Gen_XAP", "DS1_Change_Map"])
+            if not switches(frame).get(128) or not center or math.dist(center, SWITCH[128]) > .15:
+                return 0
+            self.aim = self.aim or t
+            if y < 4972 and abs(x-SWITCH[128][0]) > .8:
+                return DOWN | (LEFT if x < SWITCH[128][0] else RIGHT)
+            return steer(p, SWITCH[128]) if math.dist(p[:2], SWITCH[128][:2]) >= .65 else 0
+
+        prior = self.vector
+        self.vector = (t, p) if owner == self.seat and clip in (0, 96, 92) else None
+        if not self.vector or not prior or prior[0]+3 != t or not .85 < math.dist(p, prior[1]) < 1.15:
+            return 0
+        dx, dy, dz = (a-b for a, b in zip(p, prior[1]))
+        if dy <= 0:
+            return 0
+        if (4956.5 <= y < 4966 and abs(x-PIPE[0]) < 2 and 13339 < z < 13343.5
+                and not held & JUMP and clip == 92):
+            self.detach = t
+            return JUMP
+        # Fix I20 rotates the flight vector, not the walking axis. As in
+        # charge_live.guide, subtract the echoed turn still in flight.
+        lead = 3 if held & 3 and held & 12 else 4
+        forward = max(11, 4946-y)
+        yaw = math.degrees(math.atan2(PIPE[0]-x, forward)-math.atan2(dx, dy))
+        pitch = math.degrees(math.atan2(PIPE[2]+2-z, forward)-math.atan2(dz, math.hypot(dx, dy)))
+        yaw -= lead*(bool(held & RIGHT)-bool(held & LEFT))
+        pitch -= .7*lead*(bool(held & DOWN)-bool(held & UP))
+        return ((RIGHT if yaw > 2 else LEFT if yaw < -2 else 0)
+                | (DOWN if pitch > 1.5 else UP if pitch < -1.5 else 0))
+
+
 class Pilot:
     """Replayed identically on each socket and later on the host journal."""
     def __init__(self, revision=REVISION):
         self.entrance = Entrance(revision) if revision >= 2 else None
         self.passenger = Entrance(revision, 1) if revision >= 5 else None
         self.crossing = Crossing(revision) if revision >= 6 else None
+        self.pipe = PipeGuide(2) if revision >= 10 else None
+        self.carry = self.powered = None
         self.interrupted = False
         self.leg = None
         self.target = self.arrived = self.release = None
@@ -561,6 +767,45 @@ class Pilot:
         self.attempts = []
         self.blocked = set()
         self.best = math.inf
+
+    def onward(self, t, p, frame):
+        # Walk via #62 to the inside of the edge. Never chase #71 off
+        # the walk or infer a pickup from XY, the pickup clip or a timer.
+        barrel, owner = world_item(frame["WORLD"], CASK)
+        if self.powered is None:
+            if owner != 2:
+                self.carry = None
+                if owner != 0 or not barrel or math.dist(barrel, (-13577.38, 4857.685, 13325.77)) > 1:
+                    return 0
+                return steer(p, (-13578.8, barrel[1])) if math.dist(p[:2], barrel[:2]) > 1.8 else 0
+            self.carry = self.carry or t
+            if int(frame["KEYS"][9]) >> 16 in (96, 92):
+                self.powered = t
+            else:
+                flame, _ = world_item(frame["WORLD"], FLAME)
+                if not flame or t-self.carry < 33:
+                    return 0
+                # NET1 went west into the bank after igniting diagonally.
+                # Align south of the flame before approaching northward.
+                if p[1] < flame[1]-2 and abs(p[0]-flame[0]) > .4:
+                    return steer(p, (flame[0], p[1]))
+                return DOWN
+        if self.pipe:
+            key = self.pipe.step(t, frame)
+            if self.pipe.aim and self.target is None:
+                self.target = 128
+                self.attempts.append((t, 128))
+            return key
+        if p[1] < 4942:
+            return 0
+        if p[1] < 4955.4 or abs(p[0]-PIPE[0]) > 4 or p[2] < 13337 and p[1] < 4972:
+            return steer(p, PIPE) | (JUMP if owner == 2 else 0)
+        if not switches(frame).get(128):
+            return 0
+        if self.target is None:
+            self.target = 128
+            self.attempts.append((t, 128))
+        return steer(p, SWITCH[128]) if math.dist(p[:2], SWITCH[128][:2]) >= .65 else 0
 
     def inputs(self, t, frame):
         driver, key = self.command(t, frame)
@@ -616,6 +861,8 @@ class Pilot:
             if mask is not None:
                 return 2, mask
             self.leg, self.best = 11, math.inf
+        if self.crossing and self.crossing.net and self.crossing.uid == "shore" and self.leg >= 12:
+            return 2, self.onward(t, p, frame)
         active = switches(frame)
         candidates = [u for u in SWITCH if active.get(u, True) and u not in self.blocked]
         # Distant sectors can be asleep until a hero approaches. Keep
@@ -719,12 +966,14 @@ async def session(work, folder, ticks):
         await asyncio.gather(*(p.close() for p in peers), return_exceptions=True)
 
 
-def peer_check(folder, seat, frames, commands, polls, commits, revision, *, rider_feed=False):
+def peer_check(folder, seat, frames, commands, polls, commits, revision, *, rider_feed=False,
+               received=None, delays=None):
     log = rows(folder/f"p{seat}.log", socket=True)
     require(next(log, None) == ["ID", str(seat)], "Wrong socket")
     owners = frames[1]["OWNERS"]
     hello = dict(TIMED=["1"], HEADING=["1"], ROSTER=["15"], GENERATIONS=owners, LEVEL=["1", MAP])
     sent, seen, t, last = {}, set(), 1, 0
+    late = []
     i = seat-1
     for kind, *fields in log:
         if kind == "INPUTT":
@@ -749,8 +998,10 @@ def peer_check(folder, seat, frames, commands, polls, commits, revision, *, ride
                 if seq:
                     src, raw, commit = commits.get((seat, seq), (0, 0, 0))
                     require(gen == int(owners[i]) and seq >= last and sent.get(seq) == (src, key)
-                            and raw == key and 0 < src <= commit < t <= src+15
+                            and raw == key and 0 < src <= commit < t
                             and polls.get((t, seat)) == (seq, gen, key), f"P{seat} unbound input at {t}")
+                    if t-src > INPUT_LIFETIME:
+                        late.append((t, seq, key, src, commit, t-src))
                     last = seq
                 else:
                     require(not key, f"P{seat} unsampled keys at {t}")
@@ -769,6 +1020,15 @@ def peer_check(folder, seat, frames, commands, polls, commits, revision, *, ride
     require(not seen and t == len(frames)+1 and sent.get(1) == (0, 0)
             and [u for u, _ in sent.values() if u] == list(range(3, len(frames), 3)),
             f"P{seat} short journal")
+    if received is not None:
+        require(sent == {n: row[:2] for n, row in received[seat].items()},
+                f"P{seat} relay does not match socket")
+    if late:
+        # Native age starts at first read. Source age starts at the WORLD
+        # that caused the send. Even a late neutral sample fails the audit.
+        if delays is not None:
+            delays[seat] = late
+        raise ValueError(f"P{seat} unbound input at {late[0][0]}")
     return sent
 
 
@@ -828,6 +1088,9 @@ def approach(trace, frames, points, clock, report):
                 crossing[uid] = dict(
                     samples=len(ticks), first=ticks[0],
                     last=ticks[-1],
+                    init=[t for t, actor, *edge in report["platform_edges"]
+                          if t in window and actor == uid and tuple(edge) == INIT_EDGE[uid]],
+                    first_r2=next((t for t in ticks if riders(frames[t], uid) == 2), None),
                     flags=changes((t, int(item.split(",")[3])) for t in ticks
                                   for item in frames[t]["WORLD"][4:] if item.startswith(f"{uid},")),
                     first_inside_40=next((t for t in ticks if math.dist(points[t][1], origin) < 40), None),
@@ -918,12 +1181,36 @@ def approach(trace, frames, points, clock, report):
 def barrier_evidence(trace, clock, report):
     """Keep the per-seat impact witness separate from the #128..130 switches."""
     path = trace.with_suffix(".impact.log")
-    report["impacts"] = [(clock[int(r[2])], r[6]) for r in rows(path)
-                         if r[:2] == ["IMPACT", MAP] and r[3:6] == ["25", "18", "23"]
-                         and r[7:] == ["10", "2", "1"]] if path.exists() else []
-    report["p2_shots"] = [(clock[int(r[2])], int(r[8])) for r in rows(trace.parent/"shot.log")
-                          if r[:2] == ["SHOT", MAP] and r[3] == "ALLOC" and r[7] == "2"
-                          and r[9] == "1" and tuple(r[10:]) == MODEL]
+    impacts = report["impacts"] = []
+    for r in rows(path) if path.exists() else ():
+        if r[:2] == ["IMPACT", MAP] and r[3] == "25":
+            valid = r[4:6] == ["18", "23"] and r[7:] == ["10", "2", "1"]
+            if valid or report["revision"] >= 8:
+                impacts.append((clock[int(r[2])], r[6] if valid else "conflict"))
+    shots = [r for r in rows(trace.parent/"shot.log") if r[:2] == ["SHOT", MAP]
+             and r[7] == "2" and r[9] == "1"]
+    report["p2_shots"] = [(clock[int(r[2])], int(r[8])) for r in shots
+                          if r[3] == "ALLOC" and tuple(r[10:]) == MODEL]
+    if report["revision"] >= 7:
+        report["p2_releases"] = [(clock[int(a[2])], clock[int(b[2])]) for a in shots
+                                  if a[3] == "ALLOC" and tuple(a[10:]) == MODEL
+                                  for b in shots if b[3] == "RELEASE" and a[4:10] == b[4:10]]
+    if report["revision"] >= 8:
+        # Pool generations and shot serials are independent. Join the pool
+        # by native slot + first frame, and the release by the full handle.
+        tracks = trajectories(trace.parent)
+        flights = report["barrier_flights"] = []
+        for a in shots:
+            if a[3] != "ALLOC" or tuple(a[10:]) != MODEL:
+                continue
+            start, slot, serial, lease = map(int, (a[2], a[4], a[5], a[8]))
+            release = [int(b[2]) for b in shots if b[3] == "RELEASE" and a[4:10] == b[4:10]]
+            if len(release) != 1 or (clock[release[0]], "SWRITE") not in impacts:
+                continue
+            track = tracks.get((slot, start), [])
+            if (1 < release[0]-start < 60 and [n for n, _ in track] == list(range(start, release[0]))
+                    and all(.1 < math.dist(p, q) < 1 for (_, p), (_, q) in zip(track, track[1:]))):
+                flights.append((clock[start], clock[release[0]], slot, serial, lease, track[0][1], track[-1][1]))
 
 
 def native_approach(trace, points, report, frames):
@@ -1013,6 +1300,15 @@ def native_approach(trace, points, report, frames):
         approach(trace, frames, points, clock, report)
     if report["revision"] >= 6 and report.get("crossing"):
         barrier_evidence(trace, clock, report)
+    if report["revision"] >= 9:
+        # All eight AI watch slots already have required roles. Preserve
+        # native #71 edges and WORLD ownership even if P2 cannot take it.
+        cask = {t: world_item(frames[t]["WORLD"], CASK) for t in range(START, report["approach_end"])}
+        report["cask"] = dict(
+            edges=[(clock[int(r[1])], *map(int, r[4:])) for r in events
+                   if r[0] == "EDGE" and r[3] == "71"],
+            owners=changes((t, owner) for t, (_, owner) in cask.items()),
+            nearest=min(((math.dist(points[t][1], p), t) for t, (p, _) in cask.items() if p), default=None))
     for t, f in frames.items():
         require(f["OWNERS"] == frames[1]["OWNERS"] and f["STATE"][3] == "1" and f["EXTRA"][0] == "12"
                 and f["LIFE"] == ["0"]*5 and min(hp(f)[:4]) > 0, f"Lost hero or owner at {t}")
@@ -1092,6 +1388,33 @@ def carrier_delta(sample, before, old, new):
     return math.hypot(*residual) < .02
 
 
+def landing_brake(t, r, frames, points, report, linked):
+    """#20: clip 124 carries two diminishing steps after the NE release."""
+    deck = report["decks"][20]
+    latch = deck["latch"]
+    if (report["revision"] < 9 or t-latch not in (3, 4) or r[9] != "25"
+            or not set(range(latch+1, t)) <= linked[20]
+            or report["barrel_ai"][20]["through"] < t or t >= deck["grounded"]):
+        return False
+    seq = int(frames[latch+2]["SAMPLES"][3])
+    for u in range(latch+1, t+1):
+        f = frames[u]
+        released = u > latch+2
+        if (riders(f, 20) != 2 or not on_deck(points[u][1], entrance_actors(f)[20])
+                or int(f["KEYS"][1]) != (0 if released else DOWN | LEFT)
+                or divmod(int(f["KEYS"][9]), 65536) != (124, u-latch)
+                or not seq or f["SAMPLES"][2:4] != [f["OWNERS"][1], str(seq+released)]):
+            return False
+    # Measure travel after the parent's translation, not inertial drift
+    # in WORLD space. The clone must still be slowing in the same direction.
+    sample = tuple(map(float, r[11:]))
+    dx, dy, dz = (a-b for a, b in zip(points[t][1], sample))
+    vx, vy = (a-b for a, b in zip(points[t-1][1][:2], points[t-2][1][:2]))
+    return (0 < dx < vx and 0 < dy < vy and abs(dz) < .01
+            and math.hypot(dx, dy) < (.07 if t == latch+3 else .04)
+            and abs(math.atan2(dy, dx)-math.atan2(vy, vx)) < .1)
+
+
 def carrier_step(t, r, frames, points, report, linked):
     """The parent can move the clone before its own MOVE1 input step."""
     flags = int(r[9])
@@ -1099,8 +1422,8 @@ def carrier_step(t, r, frames, points, report, linked):
         return None
     before = points[t-1][1]
     sample = tuple(map(float, r[11:]))
-    if not (math.dist(before, sample) < 1 and
-            math.dist(sample, points[t][1]) < (.4 if int(r[7]) else .03)):
+    travel = math.dist(sample, points[t][1])
+    if not (math.dist(before, sample) < 1 and travel < .4):
         return None
     old, new = entrance_actors(frames[t-1]), entrance_actors(frames[t])
     for uid in (22, 20):
@@ -1115,6 +1438,9 @@ def carrier_step(t, r, frames, points, report, linked):
                     or not takeoff(t, uid, r, frames, points, report)):
                 continue
         elif report["revision"] >= 4 and not all((riders(frames[u], uid) or 0) & 2 for u in (t-1, t)):
+            continue
+        if not int(r[7]) and travel >= .03 and not (
+                uid == 20 and landing_brake(t, r, frames, points, report, linked)):
             continue
         if carrier_delta(sample, before, old[uid], new[uid]):
             return uid
@@ -1137,12 +1463,15 @@ def ferry_step(t, r, frames, points, report, previous):
                 and math.dist(sample, points[t][1]) < (.4 if int(r[7]) else .03))
     # Do not extend a translation allowance into free flight.
     jump = t if r[9] == "25" else t-1
+    net = report.get("revision", 0) >= 9
     return (rider == 0 and t-1 in previous and r[9] in ("24", "25") and t+1 in frames
-            and math.dist(old[:2], DOCK_END) < 1 and math.dist(sample, points[t][1]) < .4
+            and (docked(old) if net else math.dist(old[:2], DOCK_END) < 1)
+            and math.dist(sample, points[t][1]) < .4
             and jump in report["p2_jump_presses"] and int(r[7]) & JUMP
             and int(frames[jump]["KEYS"][9]) >> 16 in (4, 80)
             and .1 < points[jump+1][1][2]-points[jump][1][2] < .3
-            and any(s == "jump" and u == "post" and 0 < jump-n <= 12 for n, s, u, _ in report["crossing"]))
+            and any(s == "jump" and u == ("net" if net else "post") and 0 < jump-n <= 12
+                    for n, s, u, _ in report["crossing"]))
 
 
 def movement(trace, frames, points, arrival, report, *, prefix=False):
@@ -1287,13 +1616,69 @@ def bound_motion(trace, frames, points, keys, arrival, report, *, prefix=False):
     return leases, steps, axes
 
 
+def firing(t, top, frames, points, moves, axes, report):
+    if int(frames[t]["KEYS"][1]) & FIRE:
+        return True
+    # As in both r22 controls, the running shot spawns on the second
+    # publication of clip 192 frame 3. In r24 this is the release sample.
+    # Do not search backwards for a convenient FIRE.
+    if report["revision"] < 8 or t-7 <= top or len(report["barrier_flights"]) != 1:
+        return False
+    start, write, _, _, lease, origin, last = report["barrier_flights"][0]
+    target, _ = world_item(frames[write]["WORLD"], ["25", "interrupteur", "OLD_interrupteu"])
+    if (start != t or lease != report["actor_leases"][2] or not target
+            or [a for a, b in report["p2_releases"] if b == write] != [t]
+            or math.dist(points[t][1], origin) >= 3 or math.dist(last, target) >= 2.5
+            or int(frames[t-7]["KEYS"][9]) >> 16 != 2 or int(frames[t-7]["KEYS"][1]) & FIRE):
+        return False
+    for u, frame in enumerate((1, 1, 1, 2, 2, 3, 3), t-6):
+        keys = frames[u]["KEYS"]
+        if (moves[u] != 1 or (u, 2) not in axes or int(keys[1]) != (LEFT if u == t else LEFT | FIRE)
+                or divmod(int(keys[9]), 65536) != (192, frame)):
+            return False
+    return int(frames[t]["SAMPLES"][3]) > int(frames[t-1]["SAMPLES"][3]) > 0
+
+
+def east_wall(frames, points, moves, start, top):
+    # 0x5f3a0: the eastern face extends beyond the steering waypoint.
+    # Require a driven climb up this strip and a breakout at the lip.
+    contact = next((t for t in range(start, top) if int(frames[t]["KEYS"][9]) >> 16 in range(30, 35)), None)
+    if contact is None:
+        return None
+    x, y, z = points[contact][1]
+    if not (-13801 < x < -13799 and 4934 < y < 4936 and 13335 < z < 13338):
+        return None
+    rise = 0
+    for t in range(contact, top):
+        f = frames[t]
+        clip = int(f["KEYS"][9]) >> 16
+        x, y, height = points[t][1]
+        if clip == 4:
+            return contact if not moves[t] and rise >= 80 and height-z > 9 and height > 13346 else None
+        if (moves[t] or not (-13801 < x < -13798.7 and 4934 < y < 4936)
+                or clip not in (0, 31, 34) or f["SAMPLES"][2] != f["OWNERS"][1]
+                or int(f["SAMPLES"][3]) <= 0 or int(f["KEYS"][1]) not in (UP, UP | RIGHT)):
+            return None
+        rise += clip == 31 and int(f["KEYS"][1]) == UP and height-points[t-1][1][2] > .05
+
+
 def wall_and_barrier(frames, points, moves, axes, report):
     wall = next(t for t, uid in report["departures"] if uid == 20)
     top = next(t for t, stage, _, _ in report["entrance"] if stage == "upper")
     contact = next((t for t in range(wall+1, top) if int(frames[t]["KEYS"][9]) >> 16 in range(30, 35)
                     and math.dist(points[t][1][:2], WALL) < 1), None)
+    if not contact and report["revision"] >= 9:
+        contact = east_wall(frames, points, moves, wall+1, top)
+    # MOVE1 samples before mechanics. At a 6 -> 215 touchdown the first
+    # grounded STATE can precede the first grounded MOVE1 by one step.
+    ground = top
+    if (report["revision"] >= 7 and moves[top] == 0
+            and [int(frames[t]["KEYS"][9]) >> 16 for t in (top-1, top, top+1)] == [6, 215, 215]
+            and all(moves[t] == 0 for t in (top-1, top))
+            and all(abs(points[t][1][2]-points[top][1][2]) < .05 for t in (top-1, top+1))):
+        ground += 1
     require(contact and top > contact+12 and points[top][1][2]-points[contact][1][2] > 9
-            and all(moves[t] == 1 and points[t][1][2] > 13348 for t in range(top, top+12)),
+            and all(moves[t] == 1 and points[t][1][2] > 13348 for t in range(ground, ground+12)),
             "Missing native wall clearance")
     ramp = report["crossing"][0][0]
     cross = next((t for t in range(top+1, ramp) if points[t-1][1][0] < -13762.19 <= points[t][1][0]), None)
@@ -1305,19 +1690,32 @@ def wall_and_barrier(frames, points, moves, axes, report):
             and edges[0] <= changes[0][0] <= edges[0]+5, "Missing #25 edge or #24 opening")
     hit = edges[0]
     writes = {t for t, kind in report["impacts"] if kind == "SWRITE" and hit-8 <= t <= hit}
+    if report["revision"] >= 8:
+        burst = [(t, op) for t, op in report["impacts"] if hit-8 <= t <= hit]
+        # A collider report has multiple field writes. They are not three
+        # projectiles, and a competing writer cannot be filtered away.
+        require(len(writes) == 1 and burst == [(min(writes), "SWRITE")]*3 + [(hit, "SREAD"), (hit, "SIGHT")],
+                "Conflicting or incomplete #25 impact")
     shot = next((t for t, lease in report["p2_shots"] if lease == report["actor_leases"][2]
-                 and top < t < hit and (t, 2) in axes and int(frames[t]["KEYS"][1]) & FIRE
-                 and any(0 <= w-t < 60 for w in writes)), None)
+                 and top < t < hit and (t, 2) in axes and firing(t, top, frames, points, moves, axes, report)
+                 and any(0 <= w-t < 60 and (report["revision"] < 7 or (t, w) in report["p2_releases"])
+                         for w in writes)), None)
     require(shot and all((hit, op) in report["impacts"] for op in ("SREAD", "SIGHT")),
             "Missing leased P2 impact on #25")
     report["passage"] = dict(wall_contact=contact, upper=top, shot=shot, writes=sorted(writes),
                              hit=hit, opened=changes[0][0], crossed=cross)
+    if report["revision"] >= 7:
+        report["passage"]["first_ground"] = ground
+    if report["revision"] >= 8:
+        report["passage"]["last_fire"] = shot if int(frames[shot]["KEYS"][1]) & FIRE else shot-1
 
 
 def bridge_checks(trace, frames, points, axes, end, report, *, complete):
     """Audit the intact approach even on a miss. Only controls can certify the whole run."""
     events = report["crossing"]
-    expected = [(s, uid) for uid in BRIDGE for s in ("jump", "ride")]
+    net = report["revision"] >= 9
+    expected = [(s, uid) for uid in (NET_BRIDGE if net else BRIDGE)
+                for s in ("jump", "climb" if uid == "net" else "ride")]
     require(events and [(s, uid) for _, s, uid, _ in events] == expected[:len(events)]
             and (not complete or len(events) == len(expected)), "Incomplete or reordered bridge")
     first = next(t for t, uid in report["departures"] if uid == 20)
@@ -1342,19 +1740,50 @@ def bridge_checks(trace, frames, points, axes, end, report, *, complete):
         require(presses and presses[0] <= start+12 and report["press_sources"][presses[0]] == start,
                 f"Unbound bridge launch {uid}")
         jump = presses[0]
-        require(moves[jump] == (1 if uid in (26, "shore") else 25)
-                and int(frames[jump-1]["KEYS"][9]) >> 16 in GROUND
+        from_net = net and uid == "shore"
+        launch_flags = 0 if from_net else 1 if uid in (26, "shore") else 25
+        require(moves[jump] == launch_flags
+                and int(frames[jump-1]["KEYS"][9]) >> 16 in (range(30, 35) if from_net else GROUND)
                 and int(frames[jump]["KEYS"][9]) >> 16 in (4, 80)
                 and any((t, 2) in axes and int(frames[t]["KEYS"][1]) & JUMP for t in range(jump, jump+4))
                 and .1 < points[jump+1][1][2]-points[jump][1][2] < .3,
                 f"Unsupported bridge launch {uid}")
-        if i and events[i-1][2] not in FOOTING:
+        if from_net:
+            catch = events[i-1][0]
+            # Wall-relative controls do not run the horizontal heading
+            # routine. Join the leased MOVE1 mask to SAMPLES and actual
+            # climb animation + displacement, as on the Learn_31 wall.
+            climb = lateral = 0
+            for t in range(catch, jump):
+                f = frames[t]
+                key = int(f["KEYS"][1])
+                require(f["SAMPLES"][2] == f["OWNERS"][1] and int(f["SAMPLES"][3]) > 0,
+                        f"Unsampled net traverse at {t}")
+                if int(f["KEYS"][9]) >> 16 in range(30, 35):
+                    climb += key == UP and points[t][1][2]-points[t-1][1][2] > .01
+                    lateral += key in (LEFT, RIGHT) and points[t][1][0]-points[t-1][1][0] > .01
+            require(net_lip(points[start][1]) and net_lip(points[jump-1][1])
+                    and points[start][1][2] > points[catch][1][2]+2
+                    and points[start][1][0] > points[catch][1][0]+6
+                    and all(moves[t] == 0 and riders(frames[t], 29) == 0
+                            and int(frames[t]["KEYS"][9]) >> 16 in (0, *range(30, 43))
+                            and not int(frames[t]["KEYS"][1]) & JUMP for t in range(catch, jump))
+                    and min(climb, lateral) >= 12,
+                    "Unbound net traverse")
+            receipts["net"].update(climb_steps=climb, lateral_steps=lateral)
+        elif i and events[i-1][2] not in FOOTING:
             prev = events[i-1][2]
             off = jump if riders(frames[jump], prev) == 0 else jump+1
             require(all(riders(frames[t], prev) == 2 for t in range(events[i-1][0], off))
                     and all(moves[t] == 25 for t in range(events[i-1][0], jump+1))
                     and riders(frames[off], prev) == 0 and moves[off] == (25 if off == jump else 24)
                     and moves[off+1] == 0, f"Broken dismount #{prev}")
+            if uid == "net":
+                board = receipts[29]["board"]
+                require(docked(crossing_decks(frames[jump-1]).get(29))
+                        and set(range(board+2, off+1)) <= set(report["ferry_steps"])
+                        and int(frames[jump]["KEYS"][1]) == UP | LEFT | JUMP and (jump, 2) in axes,
+                        "Incomplete #29 ride to net")
         if uid == 26:
             require(len(presses) == 2 and jump+30 < presses[1] < jump+50
                     and moves[presses[1]] == 0 and (presses[1], 2) in axes
@@ -1365,7 +1794,21 @@ def bridge_checks(trace, frames, points, axes, end, report, *, complete):
                                   next_contact=next((t for t in range(jump+1, stop+1) if moves[t]), None))
         if not landed:
             break
+        if uid == "net":
+            require(jump+12 < stop < min(end, jump+121) and len(presses) == 1
+                    and all(moves[t] == 0 and riders(frames[t], 29) == 0 for t in range(jump+2, stop+1))
+                    and net_contact(points[stop][1]) and int(frames[stop]["KEYS"][9]) >> 16 in range(30, 35)
+                    and not int(frames[stop]["KEYS"][1]) & JUMP, "Missing net catch")
+            receipts[uid] = dict(jump=jump, catch=stop)
+            continue
         require(jump+30 < stop < end and len(presses) <= 2, f"Bad bridge timing {uid}")
+        if report["revision"] >= 8 and uid not in FOOTING:
+            require(len(presses) == 2 and jump+24 <= presses[1] < jump+50
+                    and jump < report["press_sources"][presses[1]] < presses[1]
+                    and moves[presses[1]] == 0 and (presses[1], 2) in axes
+                    and int(frames[presses[1]]["KEYS"][9]) >> 16 == 21
+                    and points[presses[1]][1][2] > points[jump][1][2]+2,
+                    f"Unbound bridge glide #{uid}")
         if uid in FOOTING:
             require(all(moves[t] == 1 and math.dist(points[t][1], FOOTING[uid]) < 1
                         and not any((riders(frames[t], u) or 0) & 2 for u in (*POSTS, *LOWER))
@@ -1373,7 +1816,7 @@ def bridge_checks(trace, frames, points, axes, end, report, *, complete):
             receipts[uid] = dict(jump=jump, settled=stop)
             continue
         board = next((t for t in range(jump, stop+1) if riders(frames[t], uid) == 2), None)
-        spec = (19, 24, 0, 1, 2) if uid in POSTS else (15, 19, 0, 2, 3) if uid == 29 else (15, 20, 0, 1, 3)
+        spec = INIT_EDGE[uid]
         init = [t for t, actor, *edge in report["platform_edges"] if actor == uid and tuple(edge) == spec]
         require(board and jump+30 < board <= stop-4 and riders(frames[board-1], uid) == 0
                 and len(init) == 1 and init[0] < board and moves[board+1] == 24
@@ -1488,6 +1931,85 @@ def controls(trace, frames, points, pilot, uid, arrival, report):
                 f"P{seat} did not independently resume movement")
 
 
+def check_inputs(folder, frames, commands, owners, report):
+    revision = report["revision"]
+    polls = mailboxes(folder, len(frames), complete=True)
+    commits = relay_samples(folder, owners)
+    bridge = revision >= 6 and report.get("crossing")
+    received = None
+    if bridge:
+        writes = {seat: deque() for seat in SEATS}
+        # A final, unframed P1 poll can follow the last WORLD. Only allow
+        # neutral shutdown cleanup after that poll and every other read.
+        last_ns = max(int(row[1]) for row in rows(folder/"native.input.log"))
+        received, _ = relay_inputs(folder, owners, writes=writes, terminal=(len(frames), last_ns))
+    problems, delays = [], {}
+    for seat in SEATS:
+        try:
+            peer_check(folder, seat, frames, commands, polls, commits, revision,
+                       received=received if revision >= 7 else None, delays=delays)
+        except ValueError as exc:
+            problems.append(f"ValueError: {exc}")
+    if delays:
+        report["late_samples"] = delays
+    report["peer_agreement"] = not problems
+    report["errors"].extend(problems)
+    if bridge:
+        end = report["approach_end"]
+        report["press_sources"] = {t: commits[2, int(frames[t]["SAMPLES"][3])][0]
+                                   for t in report["p2_jump_presses"]}
+        # A later OPEN can abort the strict mailbox join. Report earlier
+        # unsampled bridge ticks independently; never credit a RELEASE.
+        try:
+            bound = mailboxes(folder, end-1, writes=writes, paired=frames)
+            for t in range(bridge[0][0], end):
+                gen, seq = frames[t]["SAMPLES"][2:4]
+                require(gen == owners[1] and bound.get((t, 2)) == (int(seq), int(gen), int(frames[t]["KEYS"][1])),
+                        f"Unbound bridge sample at {t}")
+        except ValueError as exc:
+            report["errors"].append(f"ValueError: {exc}")
+            if revision >= 9:
+                gaps = [t for t in range(bridge[0][0], end)
+                        if frames[t]["SAMPLES"][2] != owners[1] or int(frames[t]["SAMPLES"][3]) <= 0]
+                if gaps:
+                    report["bridge_sample_gaps"] = gaps
+                    if str(exc) != f"Unbound bridge sample at {gaps[0]}":
+                        report["errors"].append(f"ValueError: Unbound bridge sample at {gaps[0]}")
+            return False
+    return not problems
+
+
+def missed_route(trace, frames, points, report, inputs_ok):
+    # Never promote a movement observation to a verified transfer when a
+    # socket, relay or native poll failed. Keep its failure and the raw
+    # landing diagnostics together, even if a later step also fails.
+    revision = report["revision"]
+    if (revision < 3 or report.get("switch_edges")
+            or not any(d["ride"] for d in report.get("decks", {}).values())):
+        return
+    if not inputs_ok:
+        raw = report["unverified_motion"] = {}
+        report = dict(report, decks={u: dict(d) for u, d in report["decks"].items()})
+    try:
+        if revision >= 5 and all(report["decks"].get(u, {}).get("ride") for u in (22, 20)):
+            end = report["approach_end"]
+            keys = {t: tuple(map(int, f["KEYS"][:4])) for t, f in frames.items()}
+            _, steps, axes = bound_motion(trace, frames, points, keys, end, report, prefix=True)
+            if inputs_ok:
+                report["transfer_prefix_through"] = end-1
+            if revision >= 6 and report.get("crossing"):
+                if revision >= 8 and len(report["crossing"]) >= 4:
+                    pontoon_transfers(keys, axes, steps, end, report)
+                bridge_checks(trace, frames, points, axes, end, report, complete=False)
+        movement(trace, frames, points, len(frames)+1, report)
+    finally:
+        if not inputs_ok:
+            for name in ("follow", "departures", "passage", "ramp", "bridge_landings", "plank_support",
+                         "ferry_steps"):
+                if name in report:
+                    raw[name] = report[name]
+
+
 def inspect(folder):
     folder = Path(folder)
     report = dict(scope="direct Morb_10", passed=False, errors=[])
@@ -1525,6 +2047,9 @@ def inspect(folder):
                       closest={u: min((math.dist(xyz[1], pos), t) for t, xyz in points.items()
                                       if not pilot.arrived or t < pilot.arrived)
                                for u, pos in SWITCH.items()})
+        if pilot.pipe:
+            report["pipe_cues"] = dict(carry=pilot.carry, powered=pilot.powered, detach=pilot.pipe.detach,
+                                       ejected=pilot.pipe.ejected, free=pilot.pipe.free, aim=pilot.pipe.aim)
         require(len(traces) == 1 and len(frames) == plan["ticks"], "Restart or short capture")
         trace = traces[0]
         owners = frames[1]["OWNERS"]
@@ -1534,36 +2059,9 @@ def inspect(folder):
         except ValueError as exc:
             # A missed entrance still needs all four peer/relay checks.
             report["errors"].append(f"ValueError: {exc}")
-        polls = mailboxes(folder, len(frames))
-        commits = relay_samples(folder, owners)
-        for seat in SEATS:
-            peer_check(folder, seat, frames, commands, polls, commits, revision)
-        report["peer_agreement"] = True
-        if revision >= 6 and report.get("crossing"):
-            end = report["approach_end"]
-            writes = {seat: deque() for seat in SEATS}
-            relay_inputs(folder, owners, writes=writes)
-            bound = mailboxes(folder, end-1, writes=writes)
-            for t in range(report["crossing"][0][0], end):
-                gen, seq = frames[t]["SAMPLES"][2:4]
-                require(gen == owners[1] and bound.get((t, 2)) == (int(seq), int(gen), int(frames[t]["KEYS"][1])),
-                        f"Unbound bridge sample at {t}")
-            report["press_sources"] = {t: commits[2, int(frames[t]["SAMPLES"][3])][0]
-                                       for t in report["p2_jump_presses"]}
+        inputs_ok = check_inputs(folder, frames, commands, owners, report)
         if report["errors"]:
-            # A missed switch can still establish (or falsify) a ride.
-            if (revision >= 3 and not report.get("switch_edges")
-                    and any(d["ride"] for d in report.get("decks", {}).values())):
-                # Diagnose the intact approach even if death clears KEYS on
-                # the last MOVE1. Still check the complete movement journal.
-                if revision >= 5 and all(report["decks"].get(u, {}).get("ride") for u in (22, 20)):
-                    end = report["approach_end"]
-                    keys = {t: tuple(map(int, f["KEYS"][:4])) for t, f in frames.items()}
-                    _, _, axes = bound_motion(trace, frames, points, keys, end, report, prefix=True)
-                    report["transfer_prefix_through"] = end-1
-                    if revision >= 6 and report.get("crossing"):
-                        bridge_checks(trace, frames, points, axes, end, report, complete=False)
-                movement(trace, frames, points, len(frames)+1, report)
+            missed_route(trace, frames, points, report, inputs_ok)
             return report
         controls(trace, frames, points, pilot, uid, arrival, report)
         require(not (folder/"failure.txt").exists(), "Host recording failed")

@@ -1,6 +1,70 @@
 /* Exercise the actual secondary-sector decision without a renderer or a map. */
 #define OSO_TEST_GATE
+#include <math.h>
+#define MTH_fn_fSquareRootOpt sqrtf
+static int grapple_identity;
+#define oso_grapple_lum(so) grapple_identity
 #include "test_sector_fixture.h"
+
+static void anchor_checks(void)
+{
+    HIE_tdstSuperObject anchor={0}, *p=&heroes[1];
+    Mind mind={1,1};
+    Brain brain={&mind};
+    float x=0, y=13.974f;
+    Standard *s=&anchor.health;
+    memcpy(g_stEngineStructure.szLevelName,"Learn_60",sizeof "Learn_60");
+    g_stEngineStructure.g_hMainActor=heroes;
+    active=participants=owners=leases=15;
+    g_hSOCurrentMainSector=&native;
+    oso_sectors=(OsoSectorSet){{&native,&remote},2};
+    *p=(HIE_tdstSuperObject){0};
+    p->object.h_SectInfo=anchor.object.h_SectInfo=&remote;
+    p->hGlobalMatrix=&y;
+    p->health.self=p;
+    p->health.ucMiscFlags=14;
+    p->health.ucHitPoints=12;
+    anchor.object.h_Brain=&brain;
+    anchor.object.h_Dynam=anchor.object.h_3dData=anchor.object.h_CollSet=1;
+    anchor.hGlobalMatrix=&x;
+    anchor.hFatherDyn=gp_stDynamicWorld;
+    s->self=&anchor;
+    s->otObjectPersonalType=41; s->otObjectFamilyType=9; s->otObjectModelType=21;
+    s->platform=1; s->ucMiscFlags=14; s->ulCustomBits=0x201821;
+    s->ulLastTrame=tick=9304;
+    s->ucTransparencyZoneMin=40; s->ucTransparencyZoneMax=50;
+    oso_running_pickup=&anchor; oso_pickup_owner=p; oso_reaction_kind=grapple_identity=1;
+    Standard before=*s;
+    assert(oso_sector_controller_due(&anchor));
+#define REJECT(type,field,v) do { type old=(field); (field)=(v); \
+    assert(!oso_sector_controller_due(&anchor)); (field)=old; assert(oso_sector_controller_due(&anchor)); \
+} while (0)
+    REJECT(float,y,40.f); REJECT(float,y,-41.f);
+    REJECT(char,g_stEngineStructure.szLevelName[6],'4');
+    REJECT(int,s->otObjectPersonalType,42); REJECT(int,s->otObjectModelType,33);
+    REJECT(int,s->otObjectFamilyType,8); REJECT(int,grapple_identity,0);
+    REJECT(int,s->platform,0); REJECT(int,s->ucMiscFlags,142); REJECT(int,s->ucMiscFlags,10);
+    REJECT(unsigned long,s->ulLastTrame,9303); REJECT(unsigned long,s->ulCustomBits,0x201021);
+    REJECT(unsigned long,s->ulCustomBits,0x211821); REJECT(int,anchor.hidden,1);
+    REJECT(int,anchor.object.h_CollSet,0); REJECT(int,oso_reaction_kind,2);
+    REJECT(struct Actor *,oso_running_pickup,p); REJECT(struct Actor *,oso_pickup_owner,heroes);
+    REJECT(struct Actor *,p->object.h_SectInfo,&native); REJECT(int,oso_sectors.count,1);
+    REJECT(int,scene,1); REJECT(int,local,2); REJECT(int,paused,1); REJECT(int,scripted,1);
+    REJECT(unsigned,owners,13); REJECT(unsigned,leases,13); REJECT(unsigned,participants,13);
+    REJECT(unsigned,active,13); REJECT(unsigned,host_dead,2); REJECT(unsigned,fresh,2);
+    REJECT(int,p->terminal,1); REJECT(int,p->health.ucHitPoints,0);
+    assert(!memcmp(s,&before,sizeof before));
+    mind=(Mind){11,4}; assert(oso_sector_controller_due(&anchor));
+    mind=(Mind){9,3}; s->ulCustomBits=0xa0b801;
+    assert(oso_sector_controller_due(&anchor));
+    REJECT(int,mind.p_stIntelligence,7); REJECT(int,mind.p_stReflex,1); REJECT(int,mind.p_stReflex,2);
+    mind=(Mind){9,1}; s->ulCustomBits|=32; y=40.1f;
+    assert(oso_sector_controller_due(&anchor));
+    REJECT(float,y,40.f); REJECT(int,mind.p_stReflex,2); REJECT(int,mind.p_stReflex,3);
+#undef REJECT
+    oso_running_pickup=oso_pickup_owner=NULL; oso_reaction_kind=0;
+    puts("PASS Learn_60 #42 selected guest startup, range polling and tether isolation");
+}
 
 static void guide_checks(void)
 {
@@ -274,6 +338,7 @@ int main(void)
     assert(oso_sector_changed(&native) && oso_sectors.count == 1);
     puts("PASS stationary controller visibility and vetoes");
     deck_checks();
+    anchor_checks();
     guide_checks();
     return 0;
 }

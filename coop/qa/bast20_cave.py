@@ -16,10 +16,11 @@ import os
 import tempfile
 from contextlib import nullcontext
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
-from abilities.early_route import FIRE, JUMP, LEFT, RIGHT, UP
+from abilities.early_route import DOWN, FIRE, JUMP, LEFT, RIGHT, UP
 from campaign.compile_events import parse_trace
 from campaign.hub_resume_probe import DestinationControls
 from net import checkpoints as cp, host
@@ -56,8 +57,8 @@ R21 = "bast20-cave-66n1xaeb"
 SAVE76 = ("b6b9b137f0744ccc5bc41b0ff1f575b9bb97915144bb61b04152ff12718945e3",
           "92a124b8769ec5b2aa2135cc63af13865ff831a31890d1b5c2013636123337bd",
           "caa71fe02dd172b4316aaf9ee600919b5e5ee1d70d480724795cc003ce4db453")
-REVISION = 9
-REVISIONS = (1, 2, 3, 4, 5, 6, 7, 8, REVISION)
+REVISION = 15
+REVISIONS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, REVISION)
 # R19 entered range at 761 and first steered off #110 at 867. A CP2
 # starts inside range; use the beginning of the uninterrupted release.
 RANGE_HOLD = 106
@@ -121,6 +122,36 @@ COURSES = {110: CAVE, 75: PADS, 99: TOWER, 76: FORT}
 LEAPS = {"island", "loft", "sill", *(p[0] for p in PADS[1::2])}
 WALLS = {"notch", "west", "shaft", "crown", "extend"}
 GROUND = (*wall.GROUND, 70)
+# R10: a stationary release still travelled .545 west, with no change
+# in Y. Keep the ceiling aim and the supported landing circle separate.
+SILL_FOOT = (135.81, -53.7)
+SPRING_LIP = (127.9737, -61.2, 16.8672)
+# Brake before the south turn, then leave a separate north run-up.
+GALLERY = (("line43", 71.65, -60.95, 5.61), ("aim43", 71.462, -63.5, 5.61),
+           ("runup", 69.65, -64.25, 5.61))
+GUARD27 = (76.1379, -66.2038, 5.743)
+
+
+def spring_launch(previous, pos, clip):
+    # R11: all seven #58 impulses began on 0x7d538. The four clip 127
+    # damage recoveries only rose .100/tick, even when close to the mat.
+    return (clip == 4 and abs(previous[2]-.0561) < .05
+            and .34 < pos[2]-previous[2] < .50)
+
+
+def on_ramp(pos):
+    # 0x56c74 slopes down west from the opening to (122.895, 15.923).
+    x, y, z = pos
+    lip, centre, top = SPRING_LIP
+    return (123.5 < x < 126.6 and abs(y-centre) < 1.2
+            and abs(z-(top+.186*(x-lip))) < .12)
+
+
+def over_sill(pos):
+    # Ceiling release window, with >= .52 clearance to either
+    # Y edge of the upper lip (0x5421c). R9 blocked at radius .218.
+    _, x, y, _ = FORT[7]
+    return math.dist(pos[:2], (x, y)) <= .25 and abs(pos[1]-y) <= .18
 
 
 def driver(origin):
@@ -167,10 +198,10 @@ def source_proof(source, depth=0, revision=REVISION):
         # A recorded #99 still replays from #75 under revision 3.
         # Check both pins even when the revision changes only at #99.
         if source.name in R20:
-            check(revision in (3, 4, 5, 6, 7, 8, 9) and proof["pilot_revision"] == 3 and origin in (75, 99)
+            check(revision in REVISIONS[2:] and proof["pilot_revision"] == 3 and origin in (75, 99)
                   and pinned(source, files, R20[source.name]), "Unexpected R20 revision handoff")
         elif source.name == R21:
-            check(revision in (5, 6, 7, 8, 9) and proof["pilot_revision"] == 5 and origin == 76
+            check(revision in REVISIONS[4:] and proof["pilot_revision"] == 5 and origin == 76
                   and pinned(source, files, SAVE76), "Unexpected R21 revision handoff")
         else:
             check(proof["pilot_revision"] == revision, "Unexpected cave revision handoff")
@@ -208,8 +239,20 @@ class Pilot(wall.Pilot):
         self.course = LEGACY_TOWER if origin == 99 and revision < 5 else COURSES[origin]
         self.tower79 = revision >= 8 and origin == 76
         self.ceiling = revision >= 9 and origin == 76
+        self.crossing = revision >= 10 and origin == 76
+        self.neutral_sill = revision >= 11 and origin == 76
+        self.ride58 = revision >= 12 and origin == 76
+        self.well_run = revision >= 13 and origin == 76
+        self.clearance = revision >= 14 and origin == 76
+        self.recover81 = revision >= 15 and origin == 76
+        self.seen_retired81 = self.recoil81 = self.walk81 = None
+        self.live27 = self.down27 = self.retired27 = None
+        self.glide58 = None
+        self.regrip = None
         if self.tower79:
             self.course = FORT[:5]+TELESCOPE+FORT[7:]
+        if self.clearance:
+            self.course = self.course[:-4]+GALLERY+self.course[-3:]
         self.guard_live = self.guard_down = self.retired81 = self.active79 = self.ready79 = None
         self.approach = bast.Pilot(True, revision=1 if revision == 1 else 2)
         self.approach.course = bast.ONWARD
@@ -272,6 +315,7 @@ class Pilot(wall.Pilot):
                         self.retired81 = None
                     elif flags == 3 and self.guard_down and not hp:
                         self.retired81 = self.retired81 or t
+                        self.seen_retired81 = t
                 elif item.startswith(b"79,"):
                     a = item.split(b",")
                     check(a[1:3] == [b"telescop", b"STN_pontlevis"]
@@ -283,6 +327,21 @@ class Pilot(wall.Pilot):
                 self.ready79 = self.ready79 or t
             else:
                 self.ready79 = None
+        if self.clearance and "foot" in self.reached and "gunner" not in self.reached:
+            actors = [v.split(b",") for v in world[4:] if v.startswith(b"27,")]
+            if actors:
+                a, = actors
+                check(a[1:3] == [b"pirate_sbire", b"OLD_SBIRE_shoot"] and a[5] == b"3"
+                      and math.dist(tuple(map(float, a[6:9])), GUARD27) < .002,
+                      "Changed #27 identity")
+                flags, hp = int(a[3]) & 0x17, int(a[4])
+                if flags == 6 and 0 < hp <= 3:
+                    self.live27, self.down27, self.retired27 = t, None, None
+                elif flags == 6 and self.live27 and hp == 0:
+                    self.down27 = self.down27 or t
+                    self.retired27 = None
+                elif flags == 3 and self.down27 and hp == 0:
+                    self.retired27 = t
         if self.origin == 110 and "rim" not in self.approach.reached:
             self.visible[t] = bast.actors(world)
         if self.origin != 76:
@@ -406,8 +465,9 @@ class Pilot(wall.Pilot):
             self.depart = t
         start = next(reversed(self.reached.values()), self.depart or self.landing or self.started)
         age = t-start
-        if age > (1800 if name in WALLS else 900 if name == "spring" else
-                  600 if self.tower79 and name == "guard81" else 360):
+        spring_limit = 1200 if self.ride58 else 900
+        guard = (self.tower79 and name == "guard81") or (self.clearance and name == "gunner")
+        if age > (1800 if name in WALLS else spring_limit if name == "spring" else 600 if guard else 360):
             return self.halt("blocked_"+name)
         if pos[2] < (-82.65 if self.origin in (110, 75, 99) else -5):
             return self.halt("fell_"+name)
@@ -418,10 +478,20 @@ class Pilot(wall.Pilot):
         # coast south into the marker cannot supply the prior floor sample.
         close = .3 if name in ("island", "save75") else .45
         direction = route.steer(pos, (x, y)) if d > close else 0
+        if name == "portal" and math.dist(pos, PORTAL) < RADIUS:
+            self.contact = t
+            return 0
+        if self.crossing and name in ("throat", "portal"):
+            # Centre before the jambs (68.32..71.21), then keep running
+            # south until the first strict 3D range crossing.
+            if name == "throat" and d <= .45 and grounded and abs(dz) < .2:
+                self.advance(t)
+                return self.navigate(frame, pos, pose)
+            lead = pos[0]+4*(pos[0]-self.previous[0])
+            if pos[1] > y:
+                return UP | (LEFT if lead < x-.35 else RIGHT if lead > x+.35 else 0)
+            return direction
         if name == "portal":
-            if math.dist(pos, PORTAL) < RADIUS:
-                self.contact = t
-                return 0
             return direction
         if name.startswith("save"):
             if self.precision and name == "save75" and age < 90:
@@ -474,6 +544,24 @@ class Pilot(wall.Pilot):
             mask = self.cross_ceiling(frame, pos, pose, age, grounded, d, dz)
             if mask is not None:
                 return mask
+        elif self.crossing and name == "well":
+            # The gallery ends in a raised rim at Y -58.1, Z 7.2..8.0.
+            # Turn north after #43 and launch on a supported running echo.
+            if name not in self.jumps:
+                if pos[1] > -60.9 or abs(pos[2]-5.61) > .3:
+                    return self.halt("missed_well_run")
+                if self.well_run:
+                    # I37 still accepts JUMP during the post-shot run (193).
+                    # Do not jump on 192, the wrap blank or a turning echo.
+                    if not well_stride(self.previous, pos, clip, frame.held[0]):
+                        return DOWN
+                elif not (grounded and clip == 2 and frame.held[0] == DOWN
+                          and pos[1]-self.previous[1] >= .08 and pos[1] >= -62.3):
+                    return DOWN
+            if "released" not in self.jumps.get(name, {}) or pos[1] < -56:
+                return self.jump(frame, DOWN)
+            if not grounded or abs(dz) > .2 or d > .45 or frame.held != IDLE or math.dist(pos, self.previous) > .04:
+                return self.approach_stop(frame, pos, d, .45, airborne=not grounded or dz > .2)
         elif name in LEAPS:
             leap = self.jumps.get(name, {})
             loft = self.wide_loft and name == "loft"
@@ -545,12 +633,29 @@ class Pilot(wall.Pilot):
                 return mask
         elif self.tower79 and name == "threshold":
             if d > .45 or not grounded or abs(dz) > .2:
+                if self.neutral_sill and pos[1] > y:
+                    # Start the south turn from the west half of the lip.
+                    # Lead the lateral correction through the run transition;
+                    # never pulse east alone on the landing animation.
+                    lead = pos[0]+6*(pos[0]-self.previous[0])
+                    return UP | (LEFT if lead < x-.28 else RIGHT if lead > x+.28 else 0)
                 if self.ceiling and pos[1] > y+.25:
                     # Turn south from a west-facing stop, leading the
                     # lateral drift inside the 3.34-wide aperture.
                     lead = pos[0]+4*(pos[0]-self.previous[0])
                     return UP | (LEFT if lead < x-.42 else RIGHT if lead > x+.42 else 0)
                 return direction
+        elif self.ride58 and name == "spring":
+            if spring_launch(self.previous, pos, clip):
+                self.bounces.append(t)
+                self.glide58 = None
+            if not self.bounces:
+                # Preserve the R11 descent and west shot at #116.
+                return self.spring(frame, pos)
+            landed = grounded and on_ramp(pos) and d < 1.6 and not frame.held[0] & JUMP
+            self.still = self.still+1 if landed else 0
+            if self.still < 2:
+                return self.ride_trampoline(frame, pos)
         elif name == "spring":
             # Face the switch while crossing its height. Re-press jump on
             # each new bounce, and steer through the west opening on ascent.
@@ -569,11 +674,53 @@ class Pilot(wall.Pilot):
                 if 5 < pos[2] < 11:
                     mask |= RIGHT | FIRE
                 return mask
+        elif name in ("line43", "runup"):
+            # A firing timer is not a takeoff position. Drain the turn and
+            # require a fresh standstill even after a late displacement.
+            if abs(dz) > .25 or not -67 < pos[1] < -59:
+                return self.halt("lost_"+name)
+            if not grounded or d > .28 or frame.held != IDLE or math.dist(pos, self.previous) > .005:
+                return self.approach_stop(frame, pos, d, .28)
+            self.coasting = None
+        elif self.clearance and name == "aim43":
+            # #43 is high on the south wall. R13 stopped the turn with
+            # yaw 62035; R12 hit from (71.465,-63.462), yaw 64215.
+            if abs(dz) > .25 or pos[1] < -64.2:
+                return self.halt("lost_aim43")
+            if name not in self.firing:
+                if pos[1] > -63:
+                    lead = pos[0]+5*(pos[0]-self.previous[0])
+                    return UP | (LEFT if lead < x-.55 else RIGHT if lead > x+.55 else 0)
+                if frame.held != IDLE or math.dist(pos, self.previous) > .005 or not grounded:
+                    return 0
+                if abs(pos[0]-x) > .55 or not (0 < frame.yaw[0] <= 1800 or 63736 <= frame.yaw[0] <= 65536):
+                    return self.halt("misaligned_aim43")
+                self.firing[name] = t
+            elapsed = t-self.firing[name]
+            if elapsed < 125:
+                return FIRE if elapsed % 30 < 7 else 0
+            if frame.held != IDLE or math.dist(pos, self.previous) > .005 or clip in (128, 135):
+                return 0
         elif name in ("aim42", "aim43", "guard", "guard81", "gunner"):
             if name not in self.firing and (d > .68 or not grounded):
                 return direction | (FIRE if name in ("guard", "guard81", "gunner") and age % 30 < 7 else 0)
             elapsed = t-self.firing.setdefault(name, t)
-            if self.tower79 and name == "guard81" and self.guard_down:
+            if self.clearance and name == "gunner" and self.down27:
+                if self.retired27 != t or not grounded or frame.held != IDLE:
+                    return 0
+            elif self.clearance and name == "gunner" and elapsed >= 125:
+                # Both timed departures left #27 at one HP. From the
+                # displaced position the old waypoint points due west;
+                # turn toward the live actor, stopping short of its root.
+                if self.live27 != t:
+                    return 0
+                face = route.steer(pos, GUARD27) if math.dist(pos[:2], GUARD27[:2]) > 6.5 else 0
+                return face | (FIRE if elapsed % 30 < 7 else 0)
+            elif self.recover81 and name == "guard81" and (self.guard_down or self.walk81):
+                mask = self.leave_guard(frame, pos, clip, elapsed, grounded)
+                if mask is not None:
+                    return mask
+            elif self.tower79 and name == "guard81" and self.guard_down:
                 if elapsed < 125 or not self.ready79 or self.active79 != t or not grounded or frame.held != IDLE:
                     return 0
             elif self.tower79 and name == "guard81" and elapsed >= 125:
@@ -581,6 +728,8 @@ class Pilot(wall.Pilot):
                 return (direction if d > .68 else 0) | (FIRE if elapsed % 30 < 7 else 0)
             elif elapsed < 125:
                 mask = LEFT if name == "aim42" else UP
+                if self.crossing and name == "aim43" and elapsed < 7:
+                    return UP | (FIRE if (frame.held[0] & 15) == UP else 0)
                 return (mask if elapsed < 4 else 0) | (FIRE if elapsed % 30 < 7 else 0)
         elif d > (.45 if name.startswith("launch") or name in ("lip", "base", "threshold") else 1.05) or abs(dz) > 1.15:
             return direction
@@ -588,6 +737,54 @@ class Pilot(wall.Pilot):
             return 0
         self.advance(t)
         return self.navigate(frame, pos, pose)
+
+    def leave_guard(self, frame, pos, clip, elapsed, grounded):
+        """Recover from the last hit without counting clip 135 as a landing."""
+        t = frame.tick
+        ready = (elapsed >= 125 and self.ready79 and self.active79 == self.seen_retired81 == t)
+        settled = frame.held == IDLE and math.dist(pos, self.previous) < .005
+        x, y, z = pos
+        lane = 137.8 < x < 143.5 and -50 < y < -43 and abs(z-3) < .10
+        if not self.walk81:
+            if ready and grounded and frame.held == IDLE:
+                return None
+            # R14: I19 -> I2 left Ray stationary in 135 for 189 ticks.
+            # Require the preceding recoil and eight consecutive idle samples.
+            if clip == 128:
+                self.recoil81 = t
+            if not (self.recoil81 and clip == 135 and settled and lane
+                    and t == self.recoil81+self.still+1):
+                self.still = 0
+                return 0
+            self.still += 1
+            if not ready or self.still < 8:
+                return 0
+            self.walk81 = dict(rest=self.recoil81+1, request=t, y=y)
+            return UP
+
+        walk = self.walk81
+        age = t-walk["request"]
+        if not ready or not lane or age > 45 or frame.held not in (IDLE, (UP, 0, 0, 0)):
+            return self.halt("lost_guard81_recovery")
+        if "brake" in walk:
+            if frame.held == IDLE:
+                walk.setdefault("release", t)
+            elif "release" in walk or t-walk["brake"] >= 12:
+                return self.halt("held_guard81_recovery")
+            return None if settled and grounded and t > walk["release"] else 0
+        if frame.held == IDLE:
+            if "echo" in walk or age >= 12 or clip != 135 or not settled:
+                return self.halt("unapplied_guard81_recovery")
+            return UP
+        walk.setdefault("echo", t)
+        # A short south walk on 0x502ac, then coast to an ordinary idle
+        # before starting line79. No FIRE or JUMP in this transition.
+        if clip not in (135, 12, 159, 2) or t-walk["echo"] > 24 or y > walk["y"]+.05:
+            return self.halt("blocked_guard81_recovery")
+        if clip == 2 and y < walk["y"]-.4 and self.previous[1]-y > .04:
+            walk["brake"] = t
+            return 0
+        return UP
 
     def cross_ceiling(self, frame, pos, pose, age, grounded, d, dz):
         """One wall jump, a west traverse on 0x50614, then a separate drop."""
@@ -612,10 +809,28 @@ class Pilot(wall.Pilot):
             if (not 19.5 < pos[2] < 21.3 or frame.held[0] & JUMP or
                     (clip not in (10, 11, 14, 16) and self.still != 1)):
                 return self.halt("lost_ceiling")
-            if pos[0] > x+.75:
-                return RIGHT | (UP if south else 0)
-            if abs(pos[0]-x) > .20 or abs(pos[1]-(y+.1)) > .18:
-                return route.steer(pos, (x, y+.1))
+            if self.crossing:
+                if clip == 10:
+                    self.regrip = None
+                if not over_sill(pos):
+                    # I32 GiBlock sets d45. I31 clears it on a null pad;
+                    # holding the blocked diagonal never restarts the hands.
+                    if clip in (11, 14) and self.regrip is None:
+                        if frame.held != IDLE:
+                            return 0
+                        self.regrip = t
+                    if self.regrip is not None and t-self.regrip >= 12:
+                        return self.halt("blocked_ceiling")
+                    if self.regrip and pos[1] < -53.65:
+                        return DOWN | (RIGHT if pos[0] > x+.2 else 0)
+                    if pos[0] > x+.75:
+                        return RIGHT | (UP if south else 0)
+                    return route.steer(pos, (x, y+.08))
+            else:
+                if pos[0] > x+.75:
+                    return RIGHT | (UP if south else 0)
+                if abs(pos[0]-x) > .20 or abs(pos[1]-(y+.1)) > .18:
+                    return route.steer(pos, (x, y+.1))
             if clip not in (11, 14) or frame.held != IDLE or math.dist(pos, self.previous) > .005:
                 return 0
             leap["drop"] = t
@@ -640,10 +855,18 @@ class Pilot(wall.Pilot):
         if not grounded or abs(dz) > .15:
             self.still = 0
             return 0
+        if self.neutral_sill:
+            # At 9603 clip 8 reached floor height; actual landing was
+            # clip 3 at 9604. Do not walk back to the overhead aim.
+            d = math.dist(pos[:2], SILL_FOOT)
         landed = (t-leap["applied"] >= 40 and frame.held == IDLE and d <= .3
                   and math.dist(pos, self.previous) < .04)
+        if self.neutral_sill and not self.still and clip != 3:
+            landed = False
         self.still = self.still+1 if landed else 0
         if self.still < 4:
+            if self.neutral_sill:
+                return 0
             return self.approach_stop(frame, pos, d, .3)
         return None
 
@@ -651,7 +874,7 @@ class Pilot(wall.Pilot):
         # #58 needs actual floor contact. Pulse on the low reversal,
         # not on the way down (a premature hover delays the bounce).
         t, (x, y, z) = frame.tick, pos
-        if (z < 2 and z > self.previous[2]+.03 and
+        if (not self.ride58 and z < 2 and z > self.previous[2]+.03 and
                 (not self.bounces or t-self.bounces[-1] > 28)):
             self.bounces.append(t)
         mask = JUMP if self.bounces and t-self.bounces[-1] < 14 else 0
@@ -668,6 +891,41 @@ class Pilot(wall.Pilot):
             return (mask & JUMP) | RIGHT | (FIRE if west else 0)
         if not self.ceiling and abs(y+61.2) < 1.1 and 5 < z < 11:
             mask |= RIGHT | FIRE
+        return mask
+
+    def ride_trampoline(self, frame, pos):
+        x, y, z = pos
+        vx, vy, vz = (a-b for a, b in zip(pos, self.previous))
+        lip, centre, top = SPRING_LIP
+        error = y+7*vy-centre
+        mask = UP if error > .42 else DOWN if error < -.42 else 0
+        if x < lip:
+            # Brake on the far side, leaving a supported run to hall.
+            lead = x+9*vx
+            return mask | (RIGHT if lead > 125.5 else LEFT if x < 124 else 0)
+
+        # R11 lost almost the whole impulse to M33 -> M32 (hover).
+        # Stage a few units east of the jamb during the short arcs. At
+        # 20/60^2 deceleration the remaining rise is about 90*vz^2.
+        close = z >= top or (z > 12 and vz > 0 and z+90*vz*vz > top)
+        if self.clearance and close and z < 15:
+            # R13 accelerated west for 23 ticks below hand clearance.
+            # Keep the vertical impulse and centre Y until the late rise.
+            return mask
+        if close or x+9*vx > 131.1:
+            mask |= RIGHT
+        elif z < 10 and x+9*vx < 129.6:
+            mask |= LEFT
+
+        # Only feather above the lip, at most once per launch. Release
+        # on echo; never turn a low reversal into a new JUMP.
+        if self.glide58 is None and z >= 17.03 and vz > 0 and frame.held[0] & RIGHT:
+            self.glide58 = dict(request=frame.tick)
+        if self.glide58 is not None and "echo" not in self.glide58:
+            if frame.held[0] & JUMP:
+                self.glide58["echo"] = frame.tick
+            elif frame.tick-self.glide58["request"] < 6 and z > top:
+                mask |= JUMP
         return mask
 
     def snapshot(self):
@@ -861,11 +1119,31 @@ def native_exit(visit, path, clock, frames, pilot, active, axes, grounded):
     call = clock[tick]
     check(opened <= trigger < launch < finish < call, "Invalid #107 stage order")
     wire, = [t for t in frames if clock[t] == trigger]
-    check(pilot.index == 0 and pilot.reached["throat"] < pilot.contact <= wire and pilot.contact in grounded
+    check(pilot.index == 0 and pilot.contact and pilot.reached["throat"] < pilot.contact <= wire
+          and pilot.contact in grounded
           and any(t in active and math.dist(frames[t].xyz[0], PORTAL) < RADIUS
                   and all(math.dist(pos, PORTAL) >= RADIUS for pos in frames[t].xyz[1:])
                   for t in (wire-1, wire)), "Missing unique P1 #107 contact")
     travel(pilot, frames, axes, grounded, pilot.reached["throat"], pilot.contact, "portal")
+    if pilot.crossing:
+        throat, contact = pilot.reached["throat"], pilot.contact
+        # #21's lower opening is centred at (69.764, -61.939).
+        # Motion on the upper gallery cannot substitute for this passage.
+        passage = []
+        for t in range(throat+1, contact):
+            x, y, z = frames[t].xyz[0]
+            if (t in axes and t in grounded and frames[t].held[0] & UP
+                    and 68.32 < x < 71.21 and -62.78 < y < -61.10 and abs(z+3.82) < .2
+                    and frames[t-1].xyz[0][1]-y > .01):
+                passage.append(y)
+        check(throat in grounded and abs(frames[throat].xyz[0][2]+3.82) < .2
+              and len(passage) >= 3 and passage[0] > -61.939 > passage[-1],
+              "Missing supported #21 passage to #107")
+        check(abs(frames[contact].xyz[0][2]+3.82) < .2
+              and all(math.dist(frames[t].xyz[0], PORTAL) >= RADIUS for t in range(throat, contact))
+              and all(math.dist(frames[t].xyz[0], PORTAL) < RADIUS
+                      and all(math.dist(pos, PORTAL) >= RADIUS for pos in frames[t].xyz[1:])
+                      for t in range(contact, wire+1)), "Unbound P1 #107 range crossing")
     owners, calls, follow, events = [], [], [], {}
     with path.with_suffix(".trace.ai").open() as stream:
         for line in stream:
@@ -880,18 +1158,18 @@ def native_exit(visit, path, clock, frames, pilot, active, axes, grounded):
                 events.setdefault((local, rule), []).append((node, value))
                 if node == "eProc_SetPersoAbsolutePosition":
                     follow.append(local)
-    check(owners == [(trigger, "107", "1", "1")] and events[trigger, "1"][:2] == [
+    check(owners == [(trigger, "107", "1", "1")] and events.get((trigger, "1"), [])[:2] == [
           ("eFunc_DistanceToPerso", "-1"), ("eCond_Lesser", "1")], "Missing native range owner")
-    check(("eFunc_GenerateObject", "-1") in events[launch, "1"]
+    check(("eFunc_GenerateObject", "-1") in events.get((launch, "1"), ())
           and ("eCond_Alw_IsMine", "1") in events[launch, "1"]
           and len(follow) >= 3 and launch < follow[0] and follow[-1] == finish
-          and all(("eCond_Alw_IsMine", "1") in events[t, "1"] for t in follow)
+          and all(("eCond_Alw_IsMine", "1") in events.get((t, "1"), ()) for t in follow)
           and ("eCond_Equal", "1") in events[finish, "1"]
           and any(launch <= t <= finish and key[1] > 65536 and key[2:] == (0, 16, 0, 3, 9)
                   for _, t, key in visit["rows"]), "Missing owned #107 child ride")
     check(calls == [(call, "107", "21", "eProc_ChangeMap", "-1")]
           and events[call, "21"] == [("eCond_Equal", "1"), ("eProc_ChangeMap", "-1")]
-          and ("eProc_SetUsedExitIdentifier", "-1") in events[call, "1"], "Wrong #107 selector or ChangeMap")
+          and ("eProc_SetUsedExitIdentifier", "-1") in events.get((call, "1"), ()), "Wrong #107 selector or ChangeMap")
     return dict(actor=107, seat=1, trigger=wire, native_call=call, ride_ticks=len(follow))
 
 
@@ -919,17 +1197,21 @@ def committed(folder, before, tick, rows):
     return game.revision
 
 
-def gates(path, visit, clock, pilot, frames):
-    """Require the retail hit, write and downstream action, not just fire inputs."""
-    pairs = ((42, 22),) if pilot.origin == 99 else ((116, 32), (43, 21))
+def gate_events(path, ride58):
+    """Local AI ticks only. A complete #58 rule is needed on the launch tick."""
+    calls = ["eProc_ChangeComport", "eProc_ChangeComportReflex"]
+    conditions = ["eCond_CmtIdentifierContainsMask", "eCond_CollideWithGround"]
+    nodes = conditions+calls if ride58 else calls
+    expected = list(zip(nodes, ("1", "1", "-1", "-1"))) if ride58 else calls
     hits, writes, reads, changes, springs = set(), {}, set(), set(), {}
     with path.with_suffix(".trace.ai").open() as stream:
         for line in stream:
             level, local, actor, rule, node, value = line.split()
             check(level == MAP, "Wrong gate visit")
             uid, t = int(actor), int(local)
-            if uid == 58 and rule == "1" and node in ("eProc_ChangeComport", "eProc_ChangeComportReflex"):
-                springs.setdefault(t, []).append(node)
+            if uid == 58 and rule == "1" and node in nodes:
+                # Through R11 only the names and order of the two calls mattered.
+                springs.setdefault(t, []).append((node, value) if ride58 else node)
             if uid == 32 and rule == "1":
                 if (node, value) == ("eCond_IsCustomBitSet", "1"):
                     reads.add(t)
@@ -940,11 +1222,17 @@ def gates(path, visit, clock, pilot, frames):
             if (uid, t, rule) in hits and node == ("eProc_ChangeManyCustomBits" if uid == 42
                                                     else "eProc_ChangeOneCustomBit"):
                 writes.setdefault(uid, set()).add(t)
+    return writes, changes, [t for t, ops in springs.items() if ops == expected]
+
+
+def gates(path, visit, clock, pilot, frames):
+    """Require the retail hit, write and downstream action, not just fire inputs."""
+    pairs = ((42, 22),) if pilot.origin == 99 else ((116, 32), (43, 21))
+    writes, changes, springs = gate_events(path, pilot.ride58)
     result = {}
     if pilot.origin == 76:
-        result[58] = [t for t, ops in springs.items()
-                      if clock[pilot.reached["threshold"]] < t < clock[pilot.reached["spring"]]
-                      and ops == ["eProc_ChangeComport", "eProc_ChangeComportReflex"]]
+        result[58] = [t for t in springs
+                      if clock[pilot.reached["threshold"]] < t < clock[pilot.reached["spring"]]]
         check(result[58], "Missing native #58 bounce")
     for uid, door in pairs:
         start = pilot.reached[{42: "loft", 116: "threshold", 43: "gunner"}[uid]]
@@ -959,6 +1247,8 @@ def gates(path, visit, clock, pilot, frames):
         check(valid and any(min(valid) <= local <= clock[end] for local in replies),
               f"Unproven #{uid} hit or #{door} response")
         result[uid] = min(valid)
+        if pilot.ride58 and door == 32:
+            result[32] = min(t for t in replies if t >= result[uid])
     return result
 
 
@@ -993,6 +1283,26 @@ def approach_proof(pilot, frames, axes, grounded, clock, events, result):
     result.update(trapdoor=proof["trapdoor"], driven=proof["driven"])
 
 
+def recovery_proof(pilot, frames, axes, grounded, edges, clock):
+    walk = pilot.walk81
+    rest, request, echo, brake, release = (walk[k] for k in ("rest", "request", "echo", "brake", "release"))
+    end = pilot.reached["guard81"]
+    check(pilot.guard_down < rest <= request-7 and pilot.retired81 <= request < echo <= brake < release <= end
+          and all(t in grounded for t in range(rest, end+1))
+          and all(frames[t].held == IDLE for t in range(rest, echo))
+          and all(frames[t].held == (UP, 0, 0, 0) for t in range(echo, release))
+          and all(frames[t].held == IDLE for t in range(release, end+1))
+          and brake in axes and frames[request].xyz[0][1]-frames[brake].xyz[0][1] > .4
+          and sum(t in axes and frames[t-1].xyz[0][1]-frames[t].xyz[0][1] > .02
+                  for t in range(echo, brake+1)) >= 3,
+          "Missing supported #81 recovery walk")
+    ray = [(t, k[4:]) for t, k in edges if k[:4] == (1, 0, 0, 0) and clock[rest] <= t <= clock[end]]
+    check([edge for _, edge in ray] == [(19, 2), (2, 37), (37, 2)] and ray[0][0] == clock[rest]
+          and clock[echo] <= ray[1][0] <= clock[brake] and clock[release] <= ray[2][0],
+          "Missing native #81 recovery")
+    return walk
+
+
 def telescope_proof(pilot, frames, axes, grounded, visit, clock):
     """#79's stationary WORLD root cannot prove its panels have descended."""
     line, run, grab, top = (pilot.reached[name] for name, *_ in TELESCOPE)
@@ -1008,7 +1318,10 @@ def telescope_proof(pilot, frames, axes, grounded, visit, clock):
     panels = [(t, k[4:]) for t, k in edges if k[:4] == (79, 31, 45, 0)]
     check([edge for _, edge in panels[-2:]] == [(5, 2), (2, 4)]
           and panels[-2][0]+68 <= panels[-1][0] < clock[run], "Missing extended #79 at takeoff")
-    return dict(defeat=pilot.guard_down, retired=pilot.retired81, extended_local=panels[-1][0], run=run)
+    proof = dict(defeat=pilot.guard_down, retired=pilot.retired81, extended_local=panels[-1][0], run=run)
+    if pilot.walk81:
+        proof["recovery"] = recovery_proof(pilot, frames, axes, grounded, edges, clock)
+    return proof
 
 
 def ceiling_proof(pilot, frames, rows, axes, grounded, visit, clock):
@@ -1036,7 +1349,118 @@ def ceiling_proof(pilot, frames, rows, axes, grounded, visit, clock):
                   if kind == 0 and grabs[0] < t < clock[echo])
           and (clock[echo], (0, 31, 3)) in edges and (clock[echo], (1, 6, 3)) in edges,
           "Missing native ceiling attachment or release")
+    if pilot.crossing:
+        changes = [(t, a, b) for t, (kind, a, b) in edges if not kind and grabs[0] < t < clock[echo]]
+        check(changes and changes[-1][1:] == (32, 31) and changes[-1][0] <= clock[request]
+              and all(frames[t].held == IDLE and over_sill(frames[t].xyz[0])
+                      and math.dist(frames[t].xyz[0], frames[t-1].xyz[0]) <= .005
+                      for t in range(request, echo)), "Missing stationary ceiling drop over sill")
+        if not pilot.neutral_sill:
+            check(all(abs(frames[t].xyz[0][2]-17.7) <= .15
+                      and math.dist(frames[t].xyz[0][:2], FORT[7][1:3]) <= .3
+                      for t in range(end-3, end+1)), "Wrong ceiling landing")
+    if pilot.neutral_sill:
+        touchdown_proof(frames, rows, grounded, visit, clock, off, end)
+        threshold = pilot.reached["threshold"]
+        check(sum(t in axes and t in grounded and bool(frames[t].held[0] & UP)
+                  and frames[t-1].xyz[0][1]-frames[t].xyz[0][1] > .01
+                  and 134.633 < frames[t].xyz[0][0] < 137.972 and abs(frames[t].xyz[0][2]-17.7) <= .2
+                  for t in range(end+1, threshold+1)) >= 5, "Missing supported south sill crossing")
     return dict(grab_local=grabs[0], west=west, drop=echo)
+
+
+def touchdown_proof(frames, rows, grounded, visit, clock, off, end):
+    """Neutral descent to the upper lip; a floor-height flight pose is not support."""
+    first = end-3
+    check(rows[first]["pose"][0] >> 16 == 3 and all(frames[t].held == IDLE for t in range(off, end+1))
+          and all(t not in grounded for t in range(off, first))
+          and all(t in grounded and abs(frames[t].xyz[0][2]-17.7) <= .15
+                  and math.dist(frames[t].xyz[0][:2], SILL_FOOT) <= .3
+                  and math.dist(frames[t].xyz[0], frames[t-1].xyz[0]) < .04
+                  for t in range(first, end+1)), "Missing neutral ceiling touchdown")
+    edges = [key[4:] for _, local, key in visit["rows"]
+             if local == clock[first] and key[1:4] == (1, 0, 0)]
+    check(edges == [(0, 3, 41), (1, 3, 1), (0, 41, 2), (1, 1, 4)], "Missing native sill landing")
+
+
+def well_stride(previous, pos, clip, held):
+    x, y, z = pos
+    dx, dy = x-previous[0], y-previous[1]
+    return (held == DOWN and clip in (2, 193) and abs(z-5.61) < .3 and abs(z-previous[2]) < .04
+            and -62.3 <= y <= -61.45 and .12 <= dy <= .18 and abs(dx) <= .035
+            and 67 < x+8*dx < 72.5)
+
+
+def well_proof(pilot, frames, rows, axes, grounded):
+    end = pilot.reached["well"]
+    flight = wall.jump_proof(pilot, "well", frames, rows, axes, grounded, end)
+    leap = pilot.jumps["well"]
+    if pilot.well_run:
+        first, echo = leap["request"], leap["applied"]
+        check(first in axes and echo in axes and well_stride(
+              frames[first-1].xyz[0], frames[first].xyz[0], rows[first]["pose"][0] >> 16, frames[first].held[0])
+              and frames[echo].held[0] == (DOWN | JUMP)
+              and all(t in grounded and t in axes and frames[t].held[0] == DOWN
+                      and frames[t].xyz[0][1] > frames[t-1].xyz[0][1] for t in range(first, echo)),
+              "Missing supported north well run")
+    rim = [frames[t].xyz[0][1] for t in range(leap["applied"], end)
+           if t in axes and t not in grounded and frames[t].held[0] & DOWN
+           and frames[t].xyz[0][2] > 8 and frames[t].xyz[0][1]-frames[t-1].xyz[0][1] > .01]
+    check(pilot.reached["aim43"] <= leap["request"] and abs(frames[leap["request"]].xyz[0][2]-5.61) < .3
+          and rim and rim[0] < -58.65 and rim[-1] > -57.39 and end in grounded
+          and abs(frames[end].xyz[0][2]+3.82) < .2, "Missing jump over well rim")
+    return flight
+
+
+def spring_proof(pilot, frames, rows, axes, grounded, visit, clock, signals):
+    """Bind the final launch to #58, the airborne passage and the dry west ramp."""
+    begin, end = pilot.reached["threshold"], pilot.reached["spring"]
+    check(pilot.bounces and begin < pilot.bounces[-1] < end, "Missing #58 impulse")
+    kick = pilot.bounces[-1]
+    local = clock[kick]
+    edges = [key[4:] for _, t, key in visit["rows"] if t == local and key[1:4] == (1, 0, 0)]
+    # #58 acts on the floor collision before Ray acquires a dry standing
+    # sample. Its rule and the same-tick P1 launch edges are mandatory.
+    check(signals[58] and local == max(signals[58])
+          and edges[-4:] == [(0, 10, 25), (1, 14, 16), (0, 25, 4), (1, 16, 5)]
+          and spring_launch(frames[kick-1].xyz[0], frames[kick].xyz[0], rows[kick]["pose"][0] >> 16),
+          "Unbound native #58 launch")
+    lip, _, top = SPRING_LIP
+    crossing = next((t for t in range(kick+1, end) if frames[t-1].xyz[0][0] >= lip > frames[t].xyz[0][0]), None)
+    check(crossing and signals[116] <= signals[32] < clock[crossing] and any(
+          t in axes and frames[t].held[0] == (RIGHT | FIRE) and 5 < frames[t].xyz[0][2] < 11
+          for t in range(begin, crossing) if clock[t] <= signals[116]), "Missing west shot before spring exit")
+    _, y, z = frames[crossing].xyz[0]
+    if pilot.clearance:
+        check(crossing in axes and frames[crossing].held[0] & RIGHT and not any(
+              clock[begin] <= t <= clock[end] and key[1:5] == (1, 0, 0, 0) and key[-1] == 38
+              for _, t, key in visit["rows"]), "Undriven spring crossing or native grab")
+    west = sum(frames[t-1].xyz[0][0]-frames[t].xyz[0][0] for t in range(kick+1, end)
+               if t in axes and t not in grounded and frames[t].held[0] & RIGHT and frames[t].xyz[0][2] > 12)
+    check(-63.2722 < y < -59.1789 and top <= z < 21.5223 and west > 1
+          and all(t not in grounded for t in range(kick, crossing+1))
+          and all(not frames[t].held[0] & JUMP or frames[t].xyz[0][2] >= top for t in range(begin, crossing+1))
+          and all(t in grounded and on_ramp(frames[t].xyz[0]) for t in (end-1, end)),
+          "Missing driven #58 clearance or supported ramp")
+    return dict(launch=kick, crossing=crossing, west=west)
+
+
+def gallery_proof(pilot, frames, axes, grounded, visit, clock, hit):
+    gunner, line, aim, run = (pilot.reached[k] for k in ("gunner", "line43", "aim43", "runup"))
+    check(pilot.live27 and pilot.down27 and pilot.retired27
+          and pilot.live27 < pilot.down27 < pilot.retired27 == gunner
+          and any(clock[pilot.down27] <= t <= clock[gunner] and key[1:5] == (27, 18, 25, 0)
+                  and key[-1] == 8 for _, t, key in visit["rows"]), "Missing native #27 defeat")
+    fire = pilot.firing["aim43"]
+    check(gunner < line < fire < aim < run < pilot.jumps["well"]["request"]
+          and all(t in grounded and frames[t].held == IDLE for t in (gunner, line, fire, run))
+          and any(t in axes and t in grounded and frames[t].held[0] == UP
+                  for t in range(line, fire))
+          and any(t in grounded and frames[t].held[0] == FIRE and clock[t] <= hit
+                  for t in range(fire, aim))
+          and hit < clock[aim] and any(hit <= t < clock[run] and key[1:] == (21, 14, 20, 0, 4, 3)
+                                      for _, t, key in visit["rows"]), "Unbound #43 shot or #21 opening")
+    return dict(defeat=pilot.down27, retired=gunner, fire=fire, runup=run)
 
 
 def traversal(pilot, frames, rows, axes, grounded, path, visit, clock, result):
@@ -1074,14 +1498,18 @@ def traversal(pilot, frames, rows, axes, grounded, path, visit, clock, result):
                                for t in range(begin+1, end+1))
             check(driven[name] >= 3, "Missing driven wall travel to "+name)
         elif name == "spring":
-            check(pilot.bounces and end in grounded and any(
-                  frames[t].held[i] & JUMP and frames[t].xyz[i][2] < 5 for t in range(begin, end)),
-                  "Missing trampoline approach and recovery")
+            # R12 checks the actual native launch after reading the gate signals.
+            if not pilot.ride58:
+                check(pilot.bounces and end in grounded and any(
+                      frames[t].held[i] & JUMP and frames[t].xyz[i][2] < 5 for t in range(begin, end)),
+                      "Missing trampoline approach and recovery")
         elif name in ("slide", "foot", "well"):
             driven[name] = sum(t in axes and math.dist(frames[t].xyz[i][:2], frames[t-1].xyz[i][:2]) > .01
                                for t in range(begin+1, end+1))
             check(driven[name] >= 5 and (name != "well" or end in grounded),
                   "Missing controlled descent to "+name)
+            if pilot.crossing and name == "well":
+                flights[name] = well_proof(pilot, frames, rows, axes, grounded)
         else:
             driven[name] = travel(pilot, frames, axes, grounded, begin, end, name)
         begin = end
@@ -1092,6 +1520,86 @@ def traversal(pilot, frames, rows, axes, grounded, path, visit, clock, result):
         result["ceiling"] = ceiling_proof(pilot, frames, rows, axes, grounded, visit, clock)
     if pilot.origin in (99, 76):
         result["gates"] = gates(path, visit, clock, pilot, frames)
+    if pilot.ride58:
+        result["spring"] = spring_proof(pilot, frames, rows, axes, grounded, visit, clock, result["gates"])
+    if pilot.clearance:
+        result["gallery"] = gallery_proof(pilot, frames, axes, grounded, visit, clock, result["gates"][43])
+
+
+def stopped_writes(folder, rows, *, result=None):
+    """Only for a #76 replay without an exit. Never admit a tail sequence as input."""
+    with (folder/"inputs.jsonl").open() as stream:
+        records = list(map(json.loads, stream))
+    last = max(rows)
+    if not any(t is not None and t > last and cmd.startswith("INPUTT ") and int(cmd.split()[2])
+               for _, t, cmd in records):
+        return exit30.checked_writes(records, rows)
+
+    # Party.send snapshots the current command before the driver can stop.
+    # LoggedWriter stamps each socket with its latest WORLD, which may be
+    # ahead of the last processed peer frame. Require a complete heartbeat
+    # identical to the last applied quartet and immediate four-seat release.
+    check(len(records) >= 12 and last-1 in rows, "Short shutdown journal")
+    sent = exit30.checked_writes(records[:-8], rows)
+    prior, stamp = records[-12][1], records[-8][1]
+    seq = int(records[-12][2].split()[1])
+    held = tuple(rows[last]["held"])
+    check(type(stamp) is int and last < stamp <= last+2 and type(prior) is int and last-3 <= prior < last
+          and all(t is None or t <= last for _, t, _ in records[:-8])
+          and held[0] in (UP, DOWN, LEFT, RIGHT) and held[1:] == IDLE[1:] and tuple(rows[last]["sent"]) == IDLE
+          and all(tuple(rows[t]["sent"]) == held for t in range(prior, last))
+          and sent.get((1, seq)) == (prior, held[0]), "Unrequested player input")
+    expected = [[seat, tick, f"INPUTT {number} {mask} {tick} 16385"]
+                for number, tick, masks in ((seq, prior, held), (seq+1, stamp, held), (seq+2, stamp, IDLE))
+                for seat, mask in enumerate(masks, 1)]
+    check(records[-12:] == expected and all(type(i) is int and type(t) is int for i, t, _ in records[-12:]),
+          "Invalid shutdown heartbeat or release")
+    world, = folder.glob("session-*.world.log")
+    with world.open("rb") as stream:
+        tail = (parts for t, parts in enumerate(hub.host_frames(stream, min(rows), math.inf), min(rows))
+                if t >= last)
+        owner = shutdown_samples(tail, stamp-last, seq, held)
+    path, = folder.glob("*.trace")
+    clock = {}
+    with path.with_suffix(".interaction.log").open() as stream:
+        for line in stream:
+            if line.startswith("LEVEL "):
+                _, wire, native, level = line.split()
+                if last <= int(wire) <= stamp:
+                    check(int(wire) == last+len(clock) and level == MAP, "Invalid shutdown clock")
+                    clock[int(wire)] = int(native)
+    check(len(set(clock.values())) == stamp-last+1, "Missing shutdown clock")
+    headings = exit30.headings(path, LEVEL, clock)
+    check(all(headings.get(t) == {(1, held[0], owner, seq)} for t in range(last, stamp+1)),
+          "Changed shutdown heading")
+    if result is not None:
+        result["shutdown"] = dict(last=last, stamp=stamp, owner=owner, mask=held[0],
+                                  applied=seq, unapplied=seq+1, neutral=seq+2)
+    return sent
+
+
+def shutdown_samples(tail, lead, seq, held):
+    """Prove continued old samples through the stamp, then neutral disconnect."""
+    leases = None
+    closed = False
+    for offset, parts in enumerate(tail):
+        owners = tuple(map(int, parts[b"OWNERS"]))
+        samples = tuple(map(int, parts[b"SAMPLES"]))
+        keys = tuple(map(int, parts[b"KEYS"][:4]))
+        if offset <= lead:
+            leases = leases or owners
+            check(owners == leases and len(set(owners)) == 4 and min(owners) > 0 and keys == held
+                  and samples == tuple(v for owner in owners for v in (owner, seq))
+                  and not any(map(int, parts[b"LIFE"]+parts[b"EGATE"]+parts[b"SCENE"])),
+                  "Changed shutdown sample")
+        else:
+            check(keys == IDLE and len(owners) == 4 and len(samples) == 8
+                  and (not closed or owners == IDLE and not any(samples))
+                  and all(owner in (0, leases[i]) and samples[2*i:2*i+2] in ((0, 0), (leases[i], seq+2))
+                          for i, owner in enumerate(owners)), "Applied shutdown heartbeat")
+            closed = owners == IDLE and not any(samples)
+    check(closed, "Missing shutdown disconnect")
+    return leases[0]
 
 
 def analyze(folder, start, before, result=None):
@@ -1114,7 +1622,12 @@ def analyze(folder, start, before, result=None):
             lake, SOURCE=LEVEL, TARGET=TARGET, visible=visible):
         paths, visit, boundary, clock = exit30.visits(folder, first, max(rows))
         record = restored(folder, before, boundary)
-        frames, dest, axes, active = lake.replay(folder, rows, start, pilot, paths, clock, boundary, None, result)
+        # Only a failed #76 visit can have this shutdown race. Checkpoints
+        # and all two-visit replays always use the full strict journal.
+        journal = (patch.object(exit30, "writes", partial(stopped_writes, result=result))
+                   if pilot.ride58 and not boundary else nullcontext())
+        with journal:
+            frames, dest, axes, active = lake.replay(folder, rows, start, pilot, paths, clock, boundary, None, result)
         check(pilot.stop, "Truncated visit")
         result.update(pilot.snapshot(), exit_tick=boundary)
         end = pilot.contact or max(frames)

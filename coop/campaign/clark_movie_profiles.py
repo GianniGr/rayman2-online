@@ -37,6 +37,8 @@ ACTORS = {
     ),
     "Ski_10": (
         (0x11bf9, 68, 23, 31, "MOM_OLD_THX", 0xed15b, *THX),
+        (0x11dfd, 69, 25, 33, "MOM_RaySki10", 0xf794f, (1, 2), 72, 14),
+        (0x12361, 70, 23, 34, "MOM_THX_BlaBla", 0xf8f27, *SPEAKER),
         (0x12545, 71, 28, 37, "MOM_JanoC_ski10", 0xfef7b, (1, 1), 60, 15),
         (0x14379, 72, 29, 38, "MOM_ski10", 0x10091f, (1, 1), 25, 7),
         (0x14611, 73, 25, 33, "MOM_RaySki10bis", 0xf794f, (1, 2), 72, 14),
@@ -55,6 +57,7 @@ MOVIES = (
     (104, 104, 110, 105, 107, 1102, 20334, 11, 244, 6, 0, 0),
     (74, 72, 73, 75, 71, 1189, 20162, 9, 119, 8, 1, 6),
     (77, 76, 78, 80, 79, 1123, 20210, 9, 140, 9, 0, 0),
+    (68, 72, 69, 70, 71, 1121, 20157, 4, 115, 4, 0, 0),
 )
 
 
@@ -77,7 +80,7 @@ def fixed(data):
     for movie, _, _, speaker, _, _, plan, length, caption, pages, first, holds in MOVIES:
         for i in range(pages):
             events = commands(caption+i)
-            end = 2 if movie == 74 and i < 7 else 1
+            end = 2 if movie in (68, 74) and i < pages-1 else 1
             require(events == ([5, 4, end] if first <= i < first+holds else [end]),
                     f"Wrong English #{speaker} page {caption+i}")
         waits = {i: [e for e in commands(i) if e in (120, 102)] for i in range(plan, plan+length+1)}
@@ -88,10 +91,13 @@ def fixed(data):
             104: {20336: [120], 20338: [120, 120], 20341: [120], 20342: [120], 20343: [120]},
             74: {20162: [120], 20163: [120], 20164: [120, 102, 120]+[120, 102]*5},
             77: {20214: [120], 20215: [120, 120], 20216: [120], 20217: [120]},
+            68: {i: [120] for i in range(20157, 20161)},
         }
         require({i: e for i, e in waits.items() if e} == expected[movie], f"Wrong #{movie} waits")
         for i in (plan+length-1, plan+length):
             require(commands(i)[-1:] == [104], f"Wrong plan end {i}")
+    require(commands(20160)[-5:] == [93, 90, 1301, 1451, 104] and
+            commands(20161) == [1301, 1451, 93, 90, 104], "Wrong #68 handback")
     for i, signal in ((20332, 1499), (20333, 1499), (20344, 1498), (20345, 1475),
                       (20170, 1498), (20171, 1498), (20218, 1499), (20219, 1499)):
         cmds = commands(i)
@@ -109,7 +115,7 @@ def scripts(data, level, ray, header):
         ai = ptr(mind(data, ptr, row[:5])+4)
         require(s.table == table == ptr(s.intel+8) == ptr(ai+8) and
                 tuple(data[table+12*i+8] for i in range(len(rules))) == rules, f"Wrong AI #{uid}")
-        if uid in (72, 75, 76, 80):
+        if uid in (70, 72, 75, 76, 80):
             require(word(std+36) == 0x201001 and data[std+41] == (74 if uid in (76, 80) else 10),
                     f"Wrong unseen-freeze profile #{uid}")
         if uid in (53, 102, 103, 104, 105, 74, 77):
@@ -160,13 +166,13 @@ def scripts(data, level, ray, header):
         field(uid, 48, 2356, 23, (14, 5, plan+length))
         field(uid, 49, 2384, 5, key)
         field(uid, 83, 4128, 2, 0)
-        field(uid, 115, 4113, 0, int(uid != 77))
+        field(uid, 115, 4113, 0, int(uid not in (68, 77)))
         field(speaker, 0, 0, 23, (14, 40, *range(caption, caption+pages), *([0]*(40-pages))))
         field(speaker, 8, 1025, 2, 0)
         field(speaker, 9, 1024, 0, 0)
         check(uid, 1, 0, (0, 0), (1, 50), (11, 1), (0, 8), (0, 0), (1, 0), (3, 248),
               (2, 12), (23, WORLD), (11, 42), (11, 49), (11, 115), rule=4)
-        if uid == 74:
+        if uid in (68, 74):
             for b, shift, start, lock in ((3, 1, 283, 207), (9, 2, 186, 110)):
                 check(uid, b, shift, (1, 6), (2, 24), (11, 3), (3, 17), (11, 1), (11, 6))
                 edge(uid, 1, 4, 18 if b == 3 else 15, b)
@@ -214,7 +220,7 @@ def scripts(data, level, ray, header):
     if level == "Ski_10":
         for i, target in enumerate((1, 74, 68)):
             link(72, i, target)
-        for uid, i, offset, radius in ((72, 4, 16, 25), (74, 1, 88, 15)):
+        for uid, i, offset, radius in ((72, 4, 16, 25), (74, 1, 88, 15), (68, 1, 88, 15)):
             field(uid, i, offset, 8, 0x7937108)
             field(uid, 3 if uid == 72 else 6, 12 if uid == 72 else 108, 7, radius)
         field(72, 6, 24, 0, 0)
@@ -228,6 +234,31 @@ def scripts(data, level, ray, header):
                   (1, 4), (11, 6), (12, branch), (0, 8), (4, 174), (12, 28), (12, 1),
                   (2, 24), (11, disabled), (4, 174), (12, 17), (12, 1),
                   (2, 24), (11, enabled), (4, 174), (12, 17), (12, 0), (4, 139), (0, 11))
+        require(word(0x11bf9+36) == 0x10000 and not word(0x14b75+36) & 0x10000,
+                "Expected #68 initially NoAI, #74 enabled")
+        require(ptr(ptr(scripts_by_id[68].mem+4)+88) == 0x10b323 and
+                struct.unpack_from("<4I", data, 0x10b323) ==
+                (0x42cf24ec, 0x4323d72e, 0x414e24c4, 0x41200000), "Wrong #68 waypoint")
+        link(69, 3, 68)
+        check(69, 2, 198, (0, 0), (1, 4), (11, 0), (12, 93), (0, 8),
+              (4, 200), (0, 11), (3, 18), (11, 7))
+        check(69, 2, 140, (0, 0), (1, 4), (11, 0), (12, 90), (0, 8))
+        check(69, 2, 151, (4, 139), (0, 11))
+        field(68, 11, 4144, 0, 1)
+        field(68, 47, 4139, 2, 0)
+        field(68, 119, 4112, 0, 0)
+        for i, offset in ((93, 2512), (96, 2520), (110, 2608)):
+            scripts_by_id[68].field(i, offset, 5)
+        check(68, 4, 1, *world(1188), rule=2)
+        check(68, 4, 13, *world(1121)[:-1], (11, 49), (11, 11), rule=2)
+        check(68, 4, 101, (0, 1), (11, 119), (0, 8), (0, 0), (1, 0), (1, 45),
+              (14, 0x19920c), (1, 48), (11, 93), (12, 1000), rule=2)
+        for b, r, delta in ((4, 3, 0), (8, 2, 28)):
+            check(68, b, 157-delta, (0, 0), (1, 4), (11, 96), (12, 104), rule=r)
+            check(68, b, 172-delta, (2, 11), (11, 110), (12, 1), rule=r)
+            check(68, b, 217-delta, (4, 84), (11, 3), (4, 67), (23, HERO), (28, 0x2280c4c),
+                  (4, 68), (23, HERO), (28, 0x229023c), (2, 24), (11, 3), (4, 174),
+                  (12, 14), (12, 0), (2, 24), (11, 3), (4, 174), (12, 17), (12, 0), rule=r)
         link(73, 3, 74)
         link(73, 11, 71)
         link(78, 3, 77)
@@ -286,4 +317,4 @@ def verify(base=None):
 if __name__ == "__main__":
     verify()
     print("PASS Rodeo_40 #103/#102 236-240, #104/#105 timed, #53 escort; "
-          "Ski_10 #72, #74/#75 120-125, #77/#80 timed; native selectors and handoffs")
+          "Ski_10 #72, #68/#70 timed, #74/#75 120-125, #77/#80 timed; native selectors and handoffs")

@@ -16,7 +16,7 @@ class MenuHostLive(unittest.TestCase):
         self.assertEqual(commands(live.host_keys(True)), common+["ENTER", "DOWN", "ENTER"])
         for size in (3, 4):
             self.assertEqual(commands(live.host_keys(True, size)),
-                             common+["ENTER"]+["DOWN"]*5+["ENTER"]*(size-2)+["UP"]*4+["ENTER"])
+                             common+["ENTER"]+["DOWN"]*3+["ENTER"]*(size-2)+["UP"]*2+["ENTER"])
         with self.assertRaises(ValueError):
             live.host_keys(False, 5)
         join = commands(live.join_keys(31760))
@@ -24,9 +24,9 @@ class MenuHostLive(unittest.TestCase):
         self.assertEqual(join[-7:], ["0x04", "0x02", "0x08", "0x07", "0x0b", "DOWN", "ENTER"])
 
     def test_four_players_requires_visible_limits_and_complete_placement(self):
-        actions = ["OSO:HostGame", "host-title", "2 CONTINUE WATER 10", "MAX PLAYERS - 2",
+        actions = ["OSO:HostGame", "host-title", "2 WATER AND ICE", "MAX PLAYERS - 2",
                    "OSO:Capacity", "MAX PLAYERS - 3", "OSO:Capacity", "MAX PLAYERS - 4",
-                   "MAP START - 1 MAP VISITED", "OSO:Slot2", "host-start", "host-join", "start-session", "Water_10"]
+                   "MAP START", "OSO:Slot2", "host-start", "host-join", "start-session", "Water_10"]
         with tempfile.TemporaryDirectory() as work:
             out = Path(work)
             menu = "".join(f"{i} {event} 127.0.0.1 31760 ok\n" for i,event in enumerate(actions))
@@ -85,7 +85,7 @@ class MenuHostLive(unittest.TestCase):
                         live.verify(out, seat, 31760)
 
     def test_continue_needs_saved_slot_and_gameplay_on_both_clients(self):
-        host = ["OSO:HostGame", "host-title", "2 CONTINUE WATER 10", "MAP START - 1 MAP VISITED", "OSO:Slot2", "host-start", "host-join"]
+        host = ["OSO:HostGame", "host-title", "2 WATER AND ICE", "MAP START", "OSO:Slot2", "host-start", "host-join"]
         join = ["OSO:JoinGame", "join-title", "OSO:Join"]
         with tempfile.TemporaryDirectory() as work:
             out = Path(work)
@@ -99,7 +99,7 @@ class MenuHostLive(unittest.TestCase):
                 (out/"view").write_text(pose*100)
                 self.assertEqual(live.verify(out, seat, 31760, True), ({100},100))
                 if seat == 1:
-                    for old, new in (("CONTINUE WATER 10","NEW GAME"), ("Slot2","Slot1")):
+                    for old, new in (("WATER AND ICE","NEW GAME"), ("Slot2","Slot1")):
                         (out/"menu").write_text(menu.replace(old,new))
                         with self.assertRaisesRegex(RuntimeError, "menu action"):
                             live.verify(out, seat, 31760, True)

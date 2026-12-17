@@ -161,7 +161,10 @@ static int sink_move(const char *from,const char *to)
 #define MoveFileExA(a,b,flags) sink_move(a,b)
 #define rename(a,b) (!sink_move(a,b))
 #define GAM_g_bInGameMenu 0
+static unsigned long owned_c2;
+#define OSO_RAZOR_MOVIE() (oso_movie_actor==51 && oso_cut==published && oso_cut==owned_c2 ? oso_cut : 0)
 #include "oso_razor_victory.h"
+#undef OSO_RAZOR_MOVIE
 #undef FILE
 #undef fopen
 #undef fprintf
@@ -301,7 +304,12 @@ static void init(void)
     put(&thx,96,5,2520,0);
     put(&thx,110,5,2608,0);
     intro.data=(Data){49,15,39,0,0,46};
-    movie.data=(Data){54,15,39,0,0,46};
+    cast(&movie,OSRI_OUTRO,9,0,46);
+    movie.desc.ucNbDsgVar=120;
+    movie.desc.ulSize=4147;
+    put(&movie,44,9,2344,(uintptr_t)&body);
+    put(&movie,83,2,4128,0);
+    put(&movie,96,5,2520,1501);
     flash.data=(Data){60,35,44,0,0,46};
     hero.data=(Data){0,0,0,12,12,6};
     other=body;
@@ -330,7 +338,9 @@ enum Fault {
     CHANGED_NONCE,FORCE,WRONG_TARGET,WRONG_TICK,GROUP,NO_OFF,BAD_OFF,BAD_SITE,OFF_HP,
     OFF_TRACKER,OFF_CLONE,OFF_ROOT,OFF_INIT,OFF_LEASE,OFF_PAUSE,OFF_LINK,OFF_TABLE,
     OFF_DSG,OFF_DUP,OFF_COLD,BAD_PLAN,BAD_FINISH,NO_CLEAN,NO_ON,NO_KILL,BAD_SCALE,
-    NO_R3,BAD_MAILBOX,NO_WAIT30,BAD_WAIT10,READY_TRACKER,LAST_FAULT
+    NO_R3,BAD_MAILBOX,NO_WAIT30,BAD_WAIT10,READY_TRACKER,
+    UNOWNED_C2,REPLACED_C2,EARLY_RELEASE_C2,OUTRO_REUSES_C2,
+    NO_OUTRO_OFF,OUTRO_SIGNAL,OUTRO_LINK,OUTRO_SITE,OUTRO_GAP,OUTRO_SKIP,OUTRO_SWAP,LAST_FAULT
 };
 
 static void toggle(HIE_tdstSuperObject *src,HIE_tdstSuperObject *dst,int on,
@@ -354,7 +364,11 @@ static void intermission(int fault)
     toggle(&gate,&gate,0,7,-1,0);
     change(&thx,4,25); edge(&thx,1,6); pair();
     toggle(&thx,&speaker,1,54,5,0);
-    change(&thx,1,159); edge(&thx,6,4); pair();
+    change(&thx,1,159); edge(&thx,6,4);
+    oso_movie_actor=51;
+    oso_cut=published=9;
+    owned_c2=fault==UNOWNED_C2 ? 0 : 9;
+    pair();
     put(&thx,96,5,2520,fault==BAD_OFF ? 1502 : 1501);
     if (fault!=NO_OFF) toggle(&thx,&body,0,891,44,fault==BAD_SITE);
     edge(&speaker,1,2);
@@ -376,6 +390,8 @@ static void intermission(int fault)
     if (fault==OFF_DSG) body.mem.p_cDsgMemBuffer=other.buffer;
     if (fault==OFF_DUP) gate.hNextBrotherDyn=&other;
     if (fault==OFF_COLD) oso_razor_reset();
+    if (fault==REPLACED_C2) owned_c2=oso_cut=published=10;
+    if (fault==EARLY_RELEASE_C2) owned_c2=oso_cut=published=oso_movie_actor=0;
     pair();
     if (fault==OFF_HP) ++body.data.ucHitPoints;
     if (fault==OFF_TRACKER) --victim.life;
@@ -421,6 +437,7 @@ static void intermission(int fault)
     dispatch("KILL_CALL",&thx,&thx,0,6,22,4,139,139,-1,-1);
     thx.data.ucMiscFlags=11;
     if (fault!=NO_KILL) oso_ri_event("KILLED",NULL,&thx,NULL,14,3);
+    owned_c2=oso_cut=published=oso_movie_actor=0;
     pair();
     change(&body,1,21);
 }
@@ -498,10 +515,22 @@ static unsigned long run(int fault,int contact,unsigned cap)
     edge(&movie,1,6); pair();
     if (fault!=NO_PLAYBACK) edge(&movie,6,4);
     oso_movie_actor=55;
-    oso_cut=fault==REUSED_TOKEN ? 7 : 8;
+    oso_cut=fault==REUSED_TOKEN ? 7 : fault==OUTRO_REUSES_C2 ? 9 : 8;
     published=fault==NO_SCENE ? 0 : oso_cut;
+    if (fault!=NO_OUTRO_OFF) {
+        int before=(int)body.data.ucMiscFlags;
+        movie.ai[0].p_stCurrentComport=movie.intel+3;
+        if (fault==OUTRO_SIGNAL) put(&movie,96,5,2520,1502);
+        if (fault==OUTRO_LINK) put(&movie,44,9,2344,(uintptr_t)&other);
+        body.data.ucMiscFlags^=6;
+        oso_ri_event("FORCED_OFF",NULL,&body,NULL,before,0);
+        dispatch("DEACTIVATE",&movie,&body,0,3,fault==OUTRO_SITE ? 903 : 891,4,85,0,before,44);
+    }
     pair();
+    if (fault==OUTRO_SKIP) edge(&movie,4,8);
+    if (fault==OUTRO_GAP) published=oso_cut=0;
     edge(&flash,1,2); pair();
+    if (fault==OUTRO_GAP) published=oso_cut=8;
     if (fault!=NO_WAIT) oso_razor_wait(&flash,500);
     for (i=0;i<(fault==EARLY ? 1u : 10u);i++) pair();
     n=g_stEngineStructure.stEngineTimer.ulTrameNumber;
@@ -511,6 +540,7 @@ static unsigned long run(int fault,int contact,unsigned cap)
                       fault==WRONG_LITERAL ? "staff_10" : "end_10");
     if (fault==DUPLICATE) oso_razor_request(&flash,1,"end_10");
     if (fault!=NO_PAIR) oso_razor_pair(1000+n,fault==SKIP);
+    if (fault==OUTRO_SWAP) published=oso_cut=9;
     if (fault==FOREIGN_WORLD) gp_stDynamicWorld=&other;
     if (fault==RESET) oso_razor_reset();
     if (fault==DEAD) live=0;

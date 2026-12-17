@@ -20,7 +20,8 @@ class ViewStepTests(unittest.TestCase):
         files = {}
         with tarfile.open(ROOT / "base.tar") as archive:
             for name in ("GAM/GameEng.c", "GAM/Always.c", "GAM/Collisio.c",
-                          "GAM/Objinit.c", "AI/Procedur.c", "HIE/HieDraw.c", "SCT/Sectdraw.c", "INO/INO.c"):
+                          "GAM/Objinit.c", "AI/Procedur.c", "AI/CAM_Fnct.c", "AI/CAM_Proc.c",
+                          "AI/Operator.c", "HIE/HieDraw.c", "SCT/Sectdraw.c", "INO/INO.c"):
                 path = source / name
                 with archive.extractfile(path.as_posix()) as stream:
                     files[path] = stream.read()

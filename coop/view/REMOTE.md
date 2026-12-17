@@ -79,6 +79,19 @@ adding the preceding display's lead. This softens the return to the host
 if the 12-step window expires. A path already using continuous correction
 does not switch midway. This never renews the receipt or resends input.
 
+On steps 7–12 of a receipt, a continuous ground preview can also build
+up just before expiry. Require a complete pending sequence of the held
+direction (idle heartbeats may precede the press), matching measured
+steps and continued native travel along the lead. Limit the blend about
+the midpoint of the host segment, or a quarter step back from the new
+host position for opposing travel. The radius normally approaches 0.25
+units, easing larger leads down by quarters. Growth is bounded using
+the last native step and host progress, with a 0.125 minimum radius.
+Accept only a shorter offset within 30 degrees of the original and
+still along native travel. The jitter audit reconstructs these `LIMIT`
+suffixes on ground `PREVIEW` records. The first response, expiry and
+release rules still use the same receipt and measured path.
+
 On release, the client can split a backward correction across two
 displays. The host must still be sampling the same held direction.
 After subtracting host travel, the remaining correction must be shorter

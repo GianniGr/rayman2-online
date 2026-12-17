@@ -577,6 +577,86 @@ static unsigned long oso_view_step;
 static int oso_view_slot;
 static void *oso_view_actors[4];
 
+#ifdef OSO_SKI_VIEW_H
+/* Ski_60 #19 I2/r1 n4 reads fixed Rayman.Position, not MainActor.
+ * The pilot STATE can be the installed #36 instead. Supply just this
+ * expression with the authored #36 M16 fixed-body operand. No transform,
+ * script memory, comparison or contact is written here. */
+void oso_ski_water_read(void *caller,void *target,void *site,MTH3D_tdstVector *value)
+{
+    static const OsoSkiType school={19,13,18};
+    OsoSkiView s;
+    HIE_tdstSuperObject *hero=target;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    AI_tdstMacro *macro;
+    const OsoVehicleFrame *f;
+    float xyz[3];
+    if (!oso_ski_view.valid || oso_ski_view.pair!=oso_ski_view_60 ||
+        !caller || !hero || !value || hero!=GAM_g_hMainCharacterSO ||
+        !oso_ski_view_match(caller,&school)) return;
+    s=oso_ski_view;
+    /* Poll precedes dynamics, view_apply follows it. Validate the new
+     * companion against the last placed identities, including repeats. */
+    if (!s.local || s.local>4 || s.frame.pilot!=s.local || oso_view_slot!=(int)s.local ||
+        oso_view_actors[s.local-1]!=hero || s.world!=gp_stDynamicWorld ||
+        ((HIE_tdstSuperObject *)caller)->hFatherDyn!=s.world ||
+        !(f=oso_vehicle_frame(oso_snapshot_tick())) || f->tick<s.frame.tick ||
+        f->phase!=2 || f->id!=36 || f->family!=20 || f->model!=26 ||
+        f->pilot!=s.local || !f->owner || f->owner!=s.frame.owner ||
+        f->passengers!=s.frame.passengers || !f->hp || f->hp>f->maxhp ||
+        (f->tick==s.frame.tick && !oso_ski_view_same(&s.frame,f)) ||
+        !oso_position(s.local,xyz) || memcmp(xyz,f->xyz,sizeof xyz) ||
+        GAM_g_bInGameMenu || GAM_g_bEngineFrozen || oso_link_stalled() ||
+        oso_party_paused() || oso_encounter_held() || oso_control_sequence()) return;
+    s.frame=*f;
+    if (!oso_ski_view_context(&s) || !oso_ski_view_ready(&s) ||
+        !oso_ski_view_world(&s) || !oso_std(hero)->ucHitPoints ||
+        (s.frame.tick==oso_ski_view.frame.tick &&
+         memcmp(&s.body[1].to,&oso_ski_view.body[1].to,sizeof s.body[1].to))) return;
+    m=oso_key_mind(caller);
+    if (!m || !(c=oso_mushroom_table(m->p_stIntelligence,3)) ||
+        (*m->p_stIntelligence->p_p_stScriptAI)->ulNbComport!=3 ||
+        m->p_stIntelligence->p_stCurrentComport!=c+1 ||
+        c[1].ucNbRules!=1 || !c[1].p_stRules || !(n=AI_M_GetNodeInterpret(c[1].p_stRules)) ||
+        site!=n+4 || n[0].eType!=E_ti_Operator || n[0].uParam.lValue!=eOperator_Affect ||
+        n[1].eType!=E_ti_DsgVarRef || n[1].uParam.lValue ||
+        n[2].eType!=E_ti_Operator || n[2].uParam.lValue!=eOperator_Dot ||
+        n[3].eType!=E_ti_PersoRef || n[3].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(hero) ||
+        n[4].ucDepth!=3 || n[4].eType!=E_ti_Field || n[4].uParam.lValue!=eField_Position ||
+        n[5].eType!=E_ti_KeyWord || n[5].uParam.lValue!=eKeyWord_If ||
+        n[6].eType!=E_ti_Condition || n[6].uParam.lValue!=eCond_Lesser ||
+        n[7].eType!=E_ti_Operator || n[7].uParam.lValue!=eOperator_GetVectorZ ||
+        n[8].eType!=E_ti_DsgVarRef || n[8].uParam.lValue ||
+        n[9].eType!=E_ti_DsgVarRef || n[9].uParam.lValue!=1 ||
+        n[10].eType!=E_ti_KeyWord || n[10].uParam.lValue!=eKeyWord_Then) return;
+    /* I2/r1 starts with the shared hold macro. d0 is the host's
+     * reciprocal serpent link; use the validated WORLD #37, never a
+     * guest DSG pointer (the guest does not run the launch). */
+    m=oso_key_mind(s.body[0].actor);
+    if (!m || !(c=oso_mushroom_table(m->p_stIntelligence,14)) ||
+        (*m->p_stIntelligence->p_p_stScriptAI)->ulNbComport!=14 ||
+        c[1].ucNbRules!=3 || !c[1].p_stRules || !(n=AI_M_GetNodeInterpret(c[1].p_stRules)) ||
+        n->eType!=E_ti_MacroRef || !(macro=n->uParam.p_stMacro) ||
+        !AI_M_GetMacroInitTree(macro) || !(n=AI_M_GetNodeInterpret(AI_M_GetMacroInitTree(macro))))
+        return;
+#define OSO_HOLD(i,d,k) (n[i].ucDepth==(d) && n[i].eType==E_ti_##k)
+    if (!OSO_HOLD(0,1,Procedure) || n[0].uParam.lValue!=eProc_FixePositionPerso ||
+        !OSO_HOLD(1,2,PersoRef) || n[1].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(hero) ||
+        !OSO_HOLD(2,2,Operator) || n[2].uParam.lValue!=eOperator_VectorPlusVector ||
+        !OSO_HOLD(3,3,Operator) || n[3].uParam.lValue!=eOperator_Dot ||
+        !OSO_HOLD(4,4,DsgVarRef) || n[4].uParam.lValue ||
+        !OSO_HOLD(5,4,Field) || n[5].uParam.lValue!=eField_Position ||
+        !OSO_HOLD(6,3,Vector) || !OSO_HOLD(7,4,Real) || n[7].uParam.xValue!=0 ||
+        !OSO_HOLD(8,4,Real) || n[8].uParam.xValue!=0 ||
+        !OSO_HOLD(9,4,Real) || n[9].uParam.xValue!=3) return;
+#undef OSO_HOLD
+    *value=s.body[1].to;
+    value->xZ+=n[9].uParam.xValue;
+}
+#endif
+
 /* The camera reads the global transform. The renderer pushes the local
    matrix on its stack. Borrow both only during one of those calls, then
    restore them byte-for-byte before any simulation or world capture. */

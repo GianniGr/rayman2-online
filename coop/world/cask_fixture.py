@@ -17,9 +17,11 @@ def profiles(work):
     fix = pc.read_level(root, "Fix.sna")
     first = pc.read_level(root, "Cask_10/Cask_10.sna", pc.FILES)
     second = pc.read_level(root, "Cask_30/Cask_30.sna", pc.FILES)
+    morb = pc.read_level(root, "Morb_10/Morb_10.sna", pc.FILES)
     tables = pc.fixed(fix)
     pc.verify("Cask_10", first, tables)
     pc.verify("Cask_30", second, tables)
+    pc.verify("Morb_10", morb, tables)
     # One-bit faults in the interpreted data only. Include both approach rules.
     faults = (
         (fix, (0x6ba021+75*8, 0x6c29e9+27*8)),
@@ -27,6 +29,9 @@ def profiles(work):
                  0xc134b+28*8, 0xbed13+113*8, 0xbed13+123*8, 0xbeb27+54*8)),
         (second, (0xea6c3+4*8, 0xea6c3+16*8, 0xec3c3+161*8, 0xea49f+55*8,
                   0xeafd3+61*8, 0xebd73+28*8)),
+        (morb, (0x154ad+20, 0x2d8ed+36, 0x14c493+13*8, 0x15b613+28*8, 0x15cde7+4*8, 0x15d5d3+19*8,
+                0x15d4c3+2*8, 0x14c517+12*8, 0x14c517+37*8, 0x14c517+50*8,
+                0x15bdcf+123*8, 0x15bdcf+143*8, 0x15bbe3+10*8, 0x15cbc3+55*8)),
     )
     with contextlib.redirect_stdout(io.StringIO()):
         for data, offsets in faults:
@@ -35,6 +40,8 @@ def profiles(work):
                 try:
                     if data is fix:
                         pc.fixed(data)
+                    elif data is morb:
+                        pc.verify("Morb_10", data, tables)
                     else:
                         pc.verify("Cask_10" if data is first else "Cask_30", data, tables)
                 except ValueError:
@@ -62,6 +69,7 @@ def profiles(work):
         return data[addr:end+8]
 
     with (work/"nodes10.bin").open("wb") as left, (work/"nodes30.bin").open("wb") as right, \
+            (work/"morb.bin").open("wb") as shore, \
             (work/"tables.inc").open("w") as out:
         for name, (addr, other) in roots.items():
             a = tree(fix if name in shared else first, addr)
@@ -70,6 +78,12 @@ def profiles(work):
                 raise ValueError(f"Cask node layout differs: {name}")
             left.write(a)
             right.write(b)
+            if name in barrels or name == "fire" or name in shared:
+                base, _, flame = pc.LAYOUT["Morb_10"]
+                c = a if name in shared else tree(morb, flame[3] if name == "fire" else addr+base-0xbe94f)
+                if a[6::8] != c[6::8] or a[7::8] != c[7::8]:
+                    raise ValueError(f"Morb_10 node layout differs: {name}")
+                shore.write(c)
             out.write(f"READ({name},{len(a)//8})\n")
 
 
@@ -105,6 +119,7 @@ def helpers(work, src):
                                   "fn_vCollSetSetColliderType fn_vCollSetSetColliderVector fn_vCollSetSetColliderReal"),
     ))
     extract(src, work/"coll.inc", (("AI/Procedur.c", "fn_p_stCollideCommunicationProc"),))
+    extract(src, work/"flame.inc", (("oso_sector_union.h", "oso_morb_flame_due oso_sector_controller_due"),))
     proc = (src/"AI/Procedur.c").read_bytes()
     start = proc.index(b"POS_fn_vCopyMatrix(hGLobalMovedMatrix, HIE_fn_hGetSuperObjectGlobalMatrix(hChannelSuperObject));")
     (work/"copy.inc").write_bytes(proc[start:proc.index(b"goto label_UpdateRelativeMatrix;", start)])

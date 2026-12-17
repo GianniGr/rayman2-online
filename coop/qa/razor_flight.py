@@ -26,7 +26,8 @@ from qa import boss_evidence, razor_intermission as ri, razor_live as live, razo
 
 ZERO = [b"0"] * 19
 INTRO = ["PAUSE 3 1 0", "PAUSE 5007 0 0"]
-Frame = namedtuple("Frame", "vehicle xyz guests health limits keys samples dead shell")
+Frame = namedtuple("Frame", "vehicle xyz guests health limits keys samples dead shell seconds",
+                   defaults=[None])
 ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, OverflowError)
 
 
@@ -116,7 +117,7 @@ def snapshots(r, stream):
             r.frames[t] = Frame(rows.get(b"VEHICLE"), tuple(map(float, s[:3])),
                                 tuple(map(float, s[4:]+x[1:4]+x[6:9])), hp, limits,
                                 tuple(map(int, rows[b"KEYS"][:4])), tuple(map(int, rows[b"SAMPLES"])),
-                                int(rows[b"LIFE"][0]), shell)
+                                int(rows[b"LIFE"][0]), shell, tuple(map(int, rows[b"LIFE"][1:])))
             rows = {}
         yield raw
     require(not rows, "unfinished WORLD")
@@ -233,7 +234,7 @@ def continuity(r, out, sidecar):
     check.round_trip(advances)
 
 
-def native(r, out, sidecar):
+def native(r, out, sidecar, *, shared_required=False):
     h = out["observed"]
     pauses = [s for s in r.ledger if s.startswith("PAUSE ")]
     require(pauses[:2] == INTRO, "wrong intro LIFE pause history")
@@ -244,7 +245,7 @@ def native(r, out, sidecar):
     require(not r.death or all(t <= r.death for t, uid in r.ops) and
             all(t <= r.death for _, t, _ in r.visit["rows"]), "native action during wiped display")
     require(not r.death or all(t < r.death for t in r.hits), "combat in wipe")
-    ri.check_timeline(r, h, r.death)
+    ri.check_timeline(r, h, r.death, shared_required=shared_required)
     if sidecar is None:
         files = set(r.folder.glob("*intermission*.log")) | set(r.folder.glob("*.osri1"))
         require(len(files) == 1, "missing or ambiguous OSRI1")
@@ -315,14 +316,124 @@ def branch(r, start, ready, out):
     return main_queue(r, out, *boarding(r, start, ready, out))
 
 
+def guest_damage(r):
+    """Direct-start P2: bind each three-point step to its actor and the settled wire."""
+    hits = [(t, r.frames[t-1].health[1], r.frames[t].health[1])
+            for t in range(2, r.death) if r.frames[t-1].health[1] != r.frames[t].health[1]]
+    require([(a, b) for _, a, b in hits] == [(12, 9), (9, 6), (6, 3), (3, 0)]
+            and hits[0][0] > 5012, "wrong P2 damage history")
+    zero = hits[-1][0]
+    actor = "65537 rayman YLT_RaymanModel"
+    # Two same-step HURTs (3->0, 12->0), just one settled HP transition.
+    hurt = [s for s in ri.lines(r.folder/"hurt.log") if s.split()[3] == "2"]
+    require(hurt == [f"HURT Rhop_10 {t} 2 {a} {b} {actor}" for t, a, b in hits+[(zero, 12, 0)]],
+            "unpaired P2 HURT")
+    incoming = [s for s in ri.lines(r.folder/"incoming.log") if s.split()[3] == "2"]
+    for t, _, _ in hits:
+        require([s for s in incoming if int(s.split()[2]) == t] ==
+                [f"INCOMING Rhop_10 {t} 2 100 20 Rhop SUN_Rhop_MK1 0 0 1"]*3 +
+                [f"INCOMING Rhop_10 {t} 2 255 {actor} 2 1 1"], f"wrong P2 contact at {t}")
+    require(not any(int(s.split()[2]) > zero for s in incoming), "contact after P2 zero")
+    return zero
+
+
+def death_views(seat, zero, m7, placed, death):
+    """Loaded PC presentation sites, including both rules on transition ticks."""
+    for t in range(zero, death+1):
+        if t <= m7:
+            for site in ((0, 5, 127) if t < m7 else (0, 5)):
+                yield f"DEATH_VIEW {t} {seat} 22 {site}"
+        if m7 <= t <= placed:
+            for site in ((7, 66) if t < placed else (7,)):
+                yield f"DEATH_VIEW {t} {seat} 44 {site}"
+        if placed <= t:
+            for site in (0, 21):
+                yield f"DEATH_VIEW {t} {seat} 45 {site}"
+
+
+def casualty(r, start, chain):
+    """Only the witnessed P1 return -> P2 zero -> paused casualty -> wipe route.
+
+    Guest clones have no AI watch. Match the complete terminal-site sequence
+    and durations to the independently watched, recovered Ray in this visit.
+    """
+    require(r.plan.get("pilot") == live.REARM and r.death and r.visit["boundary"],
+            "unsupported casualty route")
+    zero = guest_damage(r)
+    ray = [chain[k] for k in ("zero_hp", "m7", "i45", "p92")]
+    delta = zero-ray[0]
+    guest = [t+delta for t in ray]
+    _, m7, placed, dead = guest
+    # Observed direct-run intervals, not a conversion from retail milliseconds.
+    require((m7-zero, placed-m7, dead-placed) == (104, 340, 62)
+            and chain["returned"] < zero and dead < start < dead+600
+            and start < r.death, "wrong P2 casualty timing")
+    require([s for s in r.ledger if s.startswith("DEATH_VIEW ")] ==
+            [*death_views(1, *ray), *death_views(2, *guest)], "wrong P1/P2 death views")
+    require([s for s in r.ledger if s.startswith("DEATH ")] ==
+            [f"DEATH {ray[-1]-1} 1", f"DEATH {dead-1} 2", f"DEATH {r.death-1} 15"]
+            and all(s.split()[2] == "1" and int(s.split()[1]) == chain["returned"]
+                    for s in r.ledger if s.startswith("RECOVER ")), "wrong casualty receipts")
+    i = r.ledger.index(f"DEATH {dead-1} 2")
+    require(r.ledger[i-1] == f"DEATH_VIEW {dead} 2 45 21"
+            and r.ledger[i+1].startswith(f"LIFE {dead} 2 10 ")
+            and r.ledger[i+1].endswith(" 1"), "unpaired P2 death commit")
+    require([s for s in r.ledger if s.startswith("PAUSE ")] == INTRO+[f"PAUSE {start} 1 0"]
+            and not any(s.startswith(("VACANT ", "UNOWNED ", "WIPE ")) for s in r.ledger),
+            "wrong casualty pause")
+    before, after = r.frames[zero].guests[:3], r.frames[dead].guests[:3]
+    # M58 parks both actors at their common initial point. P2's watch is
+    # absent, so join the published move to P1's watched placement instead.
+    require(before != after == r.frames[1].guests[:3] == r.frames[1].xyz == r.frames[ray[-1]].xyz
+            and r.ops[ray[-1], 1][-4:] == [(1, "eProc_"+name, -1) for name in
+                ("FixePositionPerso", "ChangePersoSighting", "ForcePersoAveragePosition",
+                 "PlayerIsDeadWithPlacement")], "wrong P2 placement or reference dispatch")
+    anchor = r.frames[start-1]
+    require(not any(r.frames[start].keys) and r.frames[start].guests == anchor.guests
+            and r.frames[start].health == anchor.health and r.frames[start].limits == anchor.limits,
+            "wrong casualty staging")
+    for t in range(1, r.death):
+        f = r.frames[t]
+        # New deaths start at 600. The first paused tick consumes no time.
+        elapsed = min(t, start-1)-dead
+        left = (600-elapsed+59)//60 if t >= dead else 0
+        p1 = (chain["returned"]-t+59)//60 if ray[-1] <= t < chain["returned"] else 0
+        require(f.dead == (2 if left else int(bool(p1))) and f.seconds == (p1, left, 0, 0)
+                and f.limits[1] == 30 and all(0 < hp <= cap for hp, cap in zip(f.health[2:], f.limits[2:])),
+                f"wrong casualty LIFE or survivor HP at {t}")
+        if t >= zero:
+            require(f.health[1] == 0 and f.guests[:3] == (before if t < dead else after)
+                    and (t < dead or not any(f.samples[2:4]+f.keys[1:2]))
+                    and (t >= start or f.vehicle == ZERO), f"wrong terminal P2 state at {t}")
+    for row in r.ledger:
+        if row.startswith("LIFE "):
+            t, _, left, ground, _, action = map(int, row.split()[1:])
+            if zero <= t < r.death:
+                require((t == dead or t % 60 == 0) and left == r.frames[t].seconds[1]
+                        and action == int(t >= dead) and not ground & 2,
+                        f"wrong P2 life clock at {t}")
+    return dict(seat=2, zero_hp=zero, i44=m7, i45=placed, dead=dead, pause=start,
+                seconds=r.frames[start].seconds[1], survivor=chain)
+
+
+def mount_prefix(r):
+    return live.MOUNT if not getattr(r, "casualty", None) else b"24 17 22 2 1 1 12".split()
+
+
 def staged_guests(r, play, first, stop):
     anchor = r.frames[play]
+    dead = 2 if getattr(r, "casualty", None) else 0
     for t in range(first, stop):
         f = r.frames[t]
-        require(not f.dead and not any(f.samples[2:]+f.keys[1:]) and f.health[1:] == anchor.health[1:]
+        require(f.dead == dead and not any(f.samples[2:]+f.keys[1:]) and f.health[1:] == anchor.health[1:]
                 and f.limits[1:] == anchor.limits[1:] and math.dist(f.guests, anchor.guests) <= .02
-                and all(0 < hp <= cap for hp, cap in zip(f.health[1:], f.limits[1:])),
+                and guest_health(f, dead),
                 f"staged guest drift/input at {t}")
+
+
+def guest_health(f, dead):
+    return all((hp == 0 < cap if dead & (1 << i) else 0 < hp <= cap)
+               for i, (hp, cap) in enumerate(zip(f.health[1:], f.limits[1:]), 1))
 
 
 def host_mount(r, events, out):
@@ -347,16 +458,17 @@ def host_mount(r, events, out):
             f"missing or displaced #24 boarding body at {first-1}")
     staged_guests(r, start, start+1, last+1)
     motion = 0
+    mount = mount_prefix(r)
     for t in range(first, last+1):
         f = r.frames[t]
         v = f.vehicle
-        require(v and v[:7] == b"24 17 22 2 1 1 14".split() and not f.shell and
+        require(v and v[:7] == mount and not f.shell and
                 tuple(map(float, v[7:10])) == f.xyz and f.limits[0] == int(v[-1]) and
                 0 < f.health[0] <= f.limits[0] and 0 < int(v[-2]) <= int(v[-1]) <= 110,
                 f"unpaired mounted #24 pilot/pose/HP at {t}")
         if t > first:
             motion += math.dist(f.xyz, r.frames[t-1].xyz)
-    out.update(pilot=1, owner=1, passengers=14, mounted_ticks=last-first+1, travel=motion,
+    out.update(pilot=1, owner=1, passengers=int(mount[-1]), mounted_ticks=last-first+1, travel=motion,
                directional_ticks=sum(bool(r.frames[t].keys[0] & 15) for t in range(first, last+1)))
     return args
 
@@ -386,7 +498,7 @@ def axis_effects(t, ops, previous, vehicle):
     return pitch, turn
 
 
-def pilot(r, out, phases, flags, rule):
+def pilot(r, out, phases, flags, rule, *, shared=False):
     args = main_queue(r, out, phases, flags, rule)
     neutral = applied = None
     first, last = out["installed"], out["last_flight"]
@@ -418,6 +530,10 @@ def pilot(r, out, phases, flags, rule):
             vertical = (f.keys[0] & 3) in (1, 2) and ops[i:i+2] == [absolute, high]
             horizontal = (f.keys[0] & 12) in (4, 8) and ops[i:i+4] == [absolute, low, absolute, high]
             if applied is None and (vertical or horizontal):
+                # Analog thresholds can lag the first digital command. The
+                # corroborating sample itself must rotate the published basis.
+                if shared and not watched:
+                    axis_effects(t, ops[i:], r.frames[t-1].vehicle, f.vehicle)
                 applied = t
     require(neutral and neutral < last and out["travel"] > .05, "no neutral rearm or mounted motion")
     out.update(neutral=neutral, directional_sample=applied)
@@ -465,6 +581,20 @@ def default_placement(r, hand, death):
             waits[0][1:] == (24, 1, "RAZOR_LOSS_WAIT", 500),
             "Unbound or rejected default P92")
     start = waits[0][0]
+    if getattr(r, "casualty", None):
+        wait = (1, "eMetaAction_FrozenWait", -1)
+        pause = r.casualty["pause"]
+        hp = r.frames[pause].health[0]
+        require(hp > 2 and all(r.frames[t].health[0] == (hp if t <= hand else hp-2)
+                              for t in range(pause, death))
+                and [s for s in ri.lines(r.folder/"hurt.log") if int(s.split()[2]) >= pause] ==
+                [f"HURT Rhop_10 {hand+1} 1 {hp} {hp-2} 1 rayman YLT_RaymanModel"],
+                "wrong casualty crash HP history")
+        require(start == hand+1 and r.ops[start, 24] == [wait, (1, "RAZOR_LOSS_WAIT", 500)]
+                and all(r.ops[t, 24] == [wait] for t in range(start+1, death))
+                and r.ops[death, 24] == [wait, (1, "eFunc_GetHitPoints", -1),
+                    (1, "eCond_Greater", 1), (1, "eProc_PlayerIsDeadWithPlacement", -1),
+                    (1, "RAZOR_NULL_P92", 1)], "broken casualty wait or positive-HP dispatch")
     for t, op, receipt in ((start, "eMetaAction_FrozenWait", "RAZOR_LOSS_WAIT"),
                            (death, "eProc_PlayerIsDeadWithPlacement", "RAZOR_NULL_P92")):
         ops = r.ops[t, 24]
@@ -526,6 +656,8 @@ def movement(r, play, release):
     """Stationary XYZ doesn't prove the guests stopped borrowing native pads."""
     before, after = {}, {}
     previous = 0
+    casualty = getattr(r, "casualty", None)
+    pads = {2: 0, 3: 0, 4: 0}
     for row in ri.lines(r.trace.with_suffix(".movement.log")):
         p = row.split()
         require(len(p) == 14 and p[0] == "MOVE1" and p[4] == live.LEVEL, "invalid MOVE1")
@@ -533,12 +665,32 @@ def movement(r, play, release):
         require(max(1, previous) <= t <= r.last and seat in (2, 3, 4) and lease > 0,
                 f"wrong movement clock or seat at {t}")
         previous = t
+        if casualty:
+            pads[seat] += 1
+            require(t == pads[seat] and lease == seat and
+                    int(p[5]) == int(p[7]) == r.frames[t].keys[seat-1] and int(p[6]) & live.FIRE,
+                    f"wrong P{seat} movement clock, lease or keys at {t}")
+            if seat == 2 and casualty["zero_hp"] <= t:
+                require(tuple(map(float, p[11:])) == r.frames[casualty["zero_hp"]].guests[:3]
+                        and int(p[9]) == int(t == casualty["zero_hp"])
+                        and (int(p[10]) == 0) == (t >= casualty["i44"]),
+                        f"wrong P2 terminal movement at {t}")
+            continue
         if t <= play:
             before[seat] = t, lease
         else:
             require(release and t >= release, f"staged P{seat} borrowed pad at {t}")
             require(before[seat][1] == lease, f"changed P{seat} lease on return")
             after[seat] = lease
+    if casualty:
+        require(not release and pads == {2: casualty["dead"], 3: play, 4: play},
+                "wrong casualty pad cutoff")
+        for row in ri.lines(r.trace.with_suffix(".heading.log")):
+            tag, stamp, seat, lease, level, _, generation, *_ = row.split()
+            require(tag == "HEADING1" and level == live.LEVEL and seat == lease == generation
+                    and int(seat) in live.SEATS and 0 < int(stamp) <= (casualty["dead"] if seat == "2" else play),
+                    f"wrong heading or lease at {stamp}")
+        return
     require(len(before) == 3 and all(t >= play-2 for t, _ in before.values()) and
             len({lease for _, lease in before.values()}) == 3, "missing pre-hold guest leases")
     require(not release or len(after) == 3, "missing physical guest return")
@@ -549,13 +701,14 @@ def party(r, events, last_flight, release):
     d = r.death
     movement(r, start, release)
     staged_guests(r, start, last_flight+1, release or d or r.last+1)
+    dead = 2 if getattr(r, "casualty", None) else 0
     for t, f in r.frames.items():
         if t < start:
             continue
         if d and t >= d:
             require(f.dead == 15 and not any(f.health+f.samples+f.keys), f"live seat in WIPE at {t}")
         else:
-            require(not f.dead and all(0 < hp <= cap for hp, cap in zip(f.health[1:], f.limits[1:])),
+            require(f.dead == dead and guest_health(f, dead),
                     f"lost seat at {t}")
             if t == release:
                 staged = r.frames[start]
@@ -576,16 +729,18 @@ def recovery_fault(r, phases, flags, out):
                 ray_hp=r.frames[hand+1].health[0], final_hp=list(r.frames[r.last].health))
 
 
-def audit(folder, sidecar=None, *, restart=False):
+def audit(folder, sidecar=None, *, restart=False, shared_required=False):
     folder = Path(folder)
     out = dict(capture=folder.name, diagnostic=True, victory=False, campaign_completion=False,
                verified_returns=[], first_arena_verified=False, intermission_verified=False,
                native_second_arena=False, host_mount_observed=False, native_mount_verified=False,
                mounted_pilot_verified=False, handback_verified=False, recovery_fault=None,
-               loss_verified=False, flight_verified=False, partial=True, missing=[], flight={})
+               loss_verified=False, flight_verified=False, shared_verified=False,
+               partial=True, missing=[], flight={})
     missing = out["missing"]
     try:
         r = recording(folder, restart=restart)
+        shared_required = shared_required or ri.tagged_movie(r.visit)
         if restart:
             out["isolation"] = r.isolation
         r.death = next((t for t, f in r.frames.items() if f.dead == 15), None)
@@ -595,7 +750,7 @@ def audit(folder, sidecar=None, *, restart=False):
                    phase_change=h["phase24"], vehicle_rows=vehicles,
                    peer_vehicle_rows=[p.vehicles for p in r.peers], ride_edges=r.ride)
         try:
-            native(r, out, sidecar)
+            native(r, out, sidecar, shared_required=shared_required)
         except ERRORS as exc:
             missing.append(str(exc))
         if not out["native_second_arena"]:
@@ -608,6 +763,9 @@ def audit(folder, sidecar=None, *, restart=False):
             events = out["native"]["events"]
             ride = out["flight"]
             phases, flags, rule = host_mount(r, events, ride)
+            if shared_required:
+                require(ride["board"] == h["movie"]["board"] == ride["installed"]-1,
+                        "shared handback does not match installed #24")
             out["host_mount_observed"] = True
             ride.update(main_calls=calls(r, "eProc_SetMainActor"),
                         analog_reads=sum(uid == 24 and ride["installed"] <= t <= ride["last_flight"]
@@ -616,7 +774,7 @@ def audit(folder, sidecar=None, *, restart=False):
             if not any(actor == 1 for t, actor in r.ops if t >= ride["board"]):
                 missing.append("no #1 AI watch evidence during ride or recovery")
             try:
-                args = pilot(r, ride, phases, flags, rule)
+                args = pilot(r, ride, phases, flags, rule, shared=shared_required)
                 out["mounted_pilot_verified"] = not missing
             except ERRORS as exc:
                 missing.append(str(exc))
@@ -627,6 +785,16 @@ def audit(folder, sidecar=None, *, restart=False):
             # a real crash followed by a stuck live party on the host.
             life = out["life"] = ri.check_life(r, h)
             party(r, events, ride["last_flight"], life["release"])
+            if r.casualty:
+                # The rearm pilot only steers with passenger mask 14. A valid
+                # native crash with 12 cannot count as driven flight.
+                require(ride.get("rotation_ticks") == 0 and not ride["directional_ticks"]
+                        and not ride["fire_ticks"] and ride["neutral"]
+                        and all(p.vehicles == vehicles for p in r.peers)
+                        and any(actor == 1 for t, actor in r.ops if t >= ride["board"]),
+                        "incomplete neutral casualty ride")
+                out["casualty_crash"] = dict(**r.casualty, placement=life["placement"],
+                                              crash=life["crash"], wipe=r.last)
             if life["unowned"]:
                 out["recovery_fault"] = recovery_fault(r, phases, flags, ride)
                 missing.append(f"held crash: {life['unowned']} UNOWNED from {life['first_unowned']}; "
@@ -637,6 +805,8 @@ def audit(folder, sidecar=None, *, restart=False):
                            flight_verified=True, partial=False)
     except ERRORS as exc:
         missing.append(str(exc))
+    if shared_required:
+        out["intermission_verified"] = out["shared_verified"] = out["flight_verified"]
     return out
 
 
@@ -644,6 +814,7 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("folders", type=Path, nargs="+")
     cli.add_argument("--sidecar", type=Path)
+    cli.add_argument("--shared-required", action="store_true", help="Require a shared #51 intermission")
     cli.add_argument("--require-default-loss", action="store_true",
                      help="Require a verified party WIPE from #24's 500 ms typed-null P92 branch")
     args = cli.parse_args(argv)
@@ -651,10 +822,12 @@ def main(argv=None):
         cli.error("--sidecar requires one recording")
     failed = False
     for folder in args.folders:
-        result = audit(folder, args.sidecar)
+        result = audit(folder, args.sidecar, shared_required=args.shared_required)
         if args.require_default_loss and not (result["loss_verified"] and
                                               result["flight"].get("default_placement")):
-            result["missing"].append("no verified #24 default-placement party loss")
+            result["missing"].append("no verified piloted flight ending in #24 default-placement party loss"
+                                     if "casualty_crash" in result else
+                                     "no verified #24 default-placement party loss")
             failed = True
         print(json.dumps(result, indent=2))
         failed |= not result["flight_verified"]

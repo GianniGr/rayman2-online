@@ -130,7 +130,7 @@ def capture(run, plan, *, vent_log=False):
         with (run/"entries.log").open("a", encoding="ascii") as log:
             print(level, env.get("OSO_TICK_BASE", "0"), env["OSO_ENTRY"], env["OSO_HEALTH_ENTRY"], file=log)
         path = trace(env, box, level, *args)
-        if vent_log and level == MAP and path:
+        if (vent_log or plan["revision"] >= 5) and level == MAP and path:
             env["OSO_VENT_LOG"] = str(path.with_suffix(".vent.log"))
         return path
 
@@ -231,11 +231,20 @@ def health(data, frames, captures, blocks, end, epoch, leases):
     events = iter(data)
     for t in [*captures, end]:
         h = hp(frames[t])
+        # EXIT is promoted after ChangeMap. If its wire row omits World
+        # inventory, the health survey still uses the last completed oso_sim.
+        native = t
+        if t == end and not {"FLAGS", "CELLS"} & frames[t].keys():
+            native -= 1
+            require(native > max(captures) and {"FLAGS","CELLS"} <= frames[native].keys()
+                    and hp(frames[native]) == h and frames[native]["OWNERS"] == frames[t]["OWNERS"]
+                    and frames[native]["LIFE"] == frames[t]["LIFE"] == ["0"]*5,
+                    "Unpaired health at promoted EXIT")
         values = []
         for seat in range(5):
             tag, phase, level, *fields = next(events, [])
             clock, slot, owner, lease, cur, cap, limit, base = map(int, fields)
-            require((tag, phase, level, clock, slot, owner) == ("OHP1", "EXIT", MAP, t, seat, seat)
+            require((tag, phase, level, clock, slot, owner) == ("OHP1", "EXIT", MAP, native, seat, seat)
                     and (not lease if not seat else 0 < lease < 2**64 and leases.setdefault(seat, lease) == lease)
                     and 0 < cur <= cap <= limit == 110 and 0 <= base <= cap, "Wrong native health exit")
             values.append((cur, cap, limit, base))
@@ -334,7 +343,7 @@ def save(run, trace, frames, end, award, before, epoch, data, leases):
                 entry_sha256=hashlib.sha256(raw).hexdigest(), awards=[848, 1095])
 
 
-def sockets(run, frames, end, before, entry, commands, commits):
+def sockets(run, frames, end, before, entry, commands, commits, *, journal=None):
     ticks = len(frames)
     levels = {1: ["1", MAP, *map(str, before.entry)]}
     if entry:
@@ -344,11 +353,16 @@ def sockets(run, frames, end, before, entry, commands, commits):
     for seat in SEATS:
         proof = live.peer_check(run, seat, frames, levels, commands, polls, commits, None, None)
         sent, names = {}, []
+        world_tick = 0
         for r in rows(run/f"p{seat}.log"):
             if r[0] == "NAME":
                 names.append(r)
+            elif r[0] == "WORLD":
+                world_tick = int(r[1])
             elif r[0] == "INPUTT":
                 sent[int(r[1])] = int(r[3]), int(r[2])
+                if journal is not None:
+                    journal[seat, int(r[1])] = (*sent[int(r[1])], world_tick)
         require(names == [["NAME", s, "Player", s] for s in LABELS], f"Wrong P{seat} player labels")
         require(all(sent.get(n) == (src, key) for (slot, n), (src, key, _) in commits.items() if slot == seat)
                 and proof["samples"] >= ticks*.8, f"Unsent or missing P{seat} timed control")
@@ -390,7 +404,11 @@ def verify(run, source, report):
     if not transition.exists() and len(paths) == 1 and len(frames) == ticks:
         # A miss is still useful for debugging shared persistence and steering.
         # Never pass this run without the complete native exit and save below.
-        report["peers"] = sockets(run, frames, end, before, None, commands, commits)
+        journal = {} if paths[0].with_suffix(".vent.log").exists() else None
+        report["peers"] = sockets(run, frames, end, before, None, commands, commits, journal=journal)
+        if journal is not None:
+            from qa import teensie_vent
+            report["vent"] = teensie_vent.audit(paths[0], frames, report["peers"], journal)
     cage = live.native(paths[0], end, report, frames)
     require(len(paths) == 2 and len(frames) == ticks and ticks-end >= live.ARRIVAL
             and not (run/"final/transition.txt").exists(), "Missing or interrupted Raycap")

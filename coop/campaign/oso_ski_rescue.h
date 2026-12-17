@@ -2,6 +2,7 @@
  * The only positive input supplied here is #58 I3r1's held page reply. */
 #ifndef OSO_SKI_RESCUE_H
 #define OSO_SKI_RESCUE_H
+#include "oso_movie_audience.h"
 
 enum { OSO_SR_IDLE, OSO_SR_REPLIED, OSO_SR_SIGNALED, OSO_SR_CONSUMED };
 typedef struct {
@@ -10,7 +11,7 @@ typedef struct {
     OsoSeats *seats;
     uint64_t session,revision,lease[4];
     unsigned long owner[4],connection[4],token;
-    unsigned mask,page,showing,reply,returned,invalid;
+    unsigned mask,page,showing,reply,returned,cleanup,invalid;
 } OsoSkiRescue;
 static OsoSkiRescue oso_sr;
 
@@ -28,33 +29,27 @@ static unsigned long oso_ski_rescue_prompt(void)
            !oso_cut_group && !oso_scene_destination ? t : 0;
 }
 
-/* Owner and native lease can both survive a reserved-seat reconnect.
- * Read the complete relay record at the break and authority points only. */
-static int oso_sr_connections(int bind)
+/* Only guests can rotate, and only inside the owned movie. Retain the
+ * last active binding across vacancies so a stale socket cannot rejoin.
+ * The native and relay serials are independent, both increasing. */
+static int oso_sr_connections(unsigned long *voters)
 {
-    unsigned long owners[4],connection[4];
-    extern FILE *oso_open_driver_snapshot(void);
-    FILE *f=oso_open_driver_snapshot();
-    int ok;
-    if (!f) return 0;
-    for (unsigned i=0;i<4;i++) owners[i]=oso_owner_id(i);
-    ok=oso_driver_binding(f,oso_sr.mask,owners,connection);
-    if (fclose(f) || !ok) return 0;
-    if (bind) memcpy(oso_sr.connection,connection,sizeof connection);
-    return !memcmp(oso_sr.connection,connection,sizeof connection);
+    OsoSkiRescue *s=&oso_sr;
+    return oso_movie_connections(s->hero,s->token,&s->mask,s->owner,s->lease,s->connection,voters);
 }
 
 static int oso_sr_identity(void)
 {
     OsoSkiRescue *s=&oso_sr;
+    unsigned mask=oso_active_roster(),pinned=s->token ? 1u : 15u;
     if (!s->world || s->world!=gp_stDynamicWorld || s->inactive!=gp_stInactiveDynamicWorld ||
         !oso_visit_started || !oso_director_map_equal(g_stEngineStructure.szLevelName,"Ski_10") ||
         !oso_ski_bound() || oso_ski.phase || s->seats!=oso_ski.native ||
         s->session!=oso_ski.session || s->revision!=oso_ski.revision ||
         s->hero!=oso_ski.hero || s->hero!=oso_clark_ray() ||
         s->ray!=oso_mine_movie_mind(s->hero,46,0,0,115,523) ||
-        !s->mask || (s->mask&~15u) || s->mask!=oso_active_roster()) return 0;
-    for (unsigned i=0;i<4;i++) if (s->mask&(1u<<i)) {
+        (mask&~15u) || ((s->mask^mask)&pinned)) return 0;
+    for (unsigned i=0;i<4;i++) if (mask&pinned&(1u<<i)) {
         if (!s->owner[i] || s->owner[i]!=oso_owner_id(i) ||
             !s->lease[i] || s->lease[i]!=oso_actor_generation(i+1) ||
             (oso_player_actor(i+1)==s->hero)!=(i==0)) return 0;
@@ -62,12 +57,18 @@ static int oso_sr_identity(void)
     return 1;
 }
 
-/* A disconnect between polls cannot be hidden by restoring the old mask.
- * Director teardown owns cancellation; never report it as native success. */
+/* A guest departure invalidates permission for the NEXT held input, not
+ * a reply already delivered to #58. Only native E4/clear can advance it. */
 static void oso_ski_rescue_flush(void)
 {
-    if (oso_sr.world && (!oso_sr_identity() || (oso_sr.token && !oso_ski_rescue_prompt())))
-        oso_sr.invalid=1;
+    OsoSkiRescue *s=&oso_sr;
+    if (!s->world || s->invalid) return;
+    if (!oso_sr_identity() || (s->token && !oso_ski_rescue_prompt())) s->invalid=1;
+    else if (s->token) {
+        s->mask&=oso_active_roster();
+        for (unsigned i=1;i<4;i++)
+            if (s->owner[i]!=oso_owner_id(i)) s->mask&=~(1u<<i);
+    }
 }
 
 static int oso_sr_current(void)
@@ -107,7 +108,7 @@ static void oso_sr_break(void *actor)
     s->proxy=oso_ly_find(57,25,33,"SDZ_Actor2");
     s->speaker=oso_ly_find(58,23,34,"SDZ_BlaBla");
     if (!s->ray || !s->actor || !s->partner || !s->proxy || !s->speaker ||
-        !oso_sr_identity() || !oso_sr_connections(1) ||
+        !oso_sr_identity() || !oso_sr_connections(NULL) ||
         !(s->movie=oso_ly_mind(s->actor,9,120,4147,1,6)) ||
         !oso_ly_cast_link(s->movie,2,s->cage) || !oso_ly_cast_link(s->movie,3,s->hero) ||
         !(s->reader=oso_ly_mind(s->speaker,3,15,1026,1,2))) oso_ski_rescue_reset();
@@ -182,6 +183,7 @@ static int oso_sr_caption(void *actor,const OsoRule *r,unsigned long count)
 long oso_ski_rescue_button(void *actor,void *entry,void *next,int just,long native)
 {
     OsoSkiRescue *s=&oso_sr;
+    extern int oso_campaign_bound_vote(unsigned long,int (*)(unsigned long *));
     AI_tdstComport *c;
     AI_tdstNodeInterpret *n;
     unsigned idx=just ? 20 : 21;
@@ -201,7 +203,7 @@ long oso_ski_rescue_button(void *actor,void *entry,void *next,int just,long nati
     if (c->ucNbRules!=2 || !c->p_stRules || !(n=c->p_stRules[0].p_stNodeInterpret) ||
         next!=n+39 || n[37].eType!=E_ti_Condition || n[37].uId.eCondId!=eCond_PressedBut ||
         n[38].eType!=E_ti_Button || n[38].uId.hInputAction!=entry ||
-        !oso_sr_connections(0) || !oso_campaign_page_vote(s->token)) return 0;
+        !oso_campaign_bound_vote(s->token,oso_sr_connections)) return 0;
     s->reply=OSO_SR_REPLIED;
     return 1;
 }
@@ -243,7 +245,7 @@ static int oso_sr_return(unsigned intel,unsigned reflex)
            s->ray==oso_mine_movie_mind(s->hero,46,intel==2 ? 10 : 0,intel,115,523) &&
            oso_reflex(s->hero,reflex) && oso_ly_value(s->ray,8,28,eDsgVarType_Integer,0) &&
            (oso_std(s->hero)->ucMiscFlags&GAM_C_Active) && !(oso_std(s->hero)->ulCustomBits&0x12000ul) &&
-           oso_sr_connections(0);
+           oso_sr_connections(NULL);
 }
 
 static int oso_ski_rescue_edge(void *actor,OsoRule *r,unsigned long count)
@@ -252,7 +254,7 @@ static int oso_ski_rescue_edge(void *actor,OsoRule *r,unsigned long count)
     if (!oso_director_map_equal(r->level,"Ski_10")) return 0;
     if (r->reflex) {
         if (!s->token || r->from!=14 || actor!=g_stEngineStructure.g_hMainActor) return 0;
-        if (s->returned && actor==s->hero && r->actor==1 && !r->family && !r->model &&
+        if (s->returned && s->cleanup!=1 && actor==s->hero && r->actor==1 && !r->family && !r->model &&
             r->to==4 && oso_sr_return(2,4)) {
             strcpy(r->event,"END_SCENE");
             oso_dispatch(r);
@@ -266,7 +268,16 @@ static int oso_ski_rescue_edge(void *actor,OsoRule *r,unsigned long count)
     if (r->actor==54 && r->family==18 && r->model==22 && count==8 && r->from==7 && r->to==8)
         oso_sr_break(actor);
     if (s->token && r->actor==58) {
-        if (!oso_sr_caption(actor,r,count)) s->invalid=1;
+        /* After E104 the speaker can retire before Ray's R14 -> R4,
+         * even in the same frame. Its I2 -> I1 -> I2 reinitialization
+         * is not a thirteenth caption. It cannot release the scene. */
+        if (s->returned) {
+            if (actor==s->speaker && count==3 && r->family==23 && r->model==34 &&
+                s->cleanup<2 && r->from==2-s->cleanup && r->to==1+s->cleanup &&
+                s->reader==oso_mine_movie_mind(actor,3,r->from,r->to,15,1026))
+                ++s->cleanup;
+            else s->invalid=1;
+        } else if (!oso_sr_caption(actor,r,count)) s->invalid=1;
         return 1;
     }
     if (r->actor!=55) return 0;
@@ -289,7 +300,7 @@ static int oso_ski_rescue_edge(void *actor,OsoRule *r,unsigned long count)
         (oso_std(s->cage)->ulCustomBits&GAM_C_CustBitAIUser1) &&
         oso_ly_mind(s->proxy,2,14,72,1,2) && oso_ly_mind(s->speaker,3,15,1026,1,2) &&
         oso_ly_value(s->movie,83,4128,eDsgVarType_0To255,0) &&
-        oso_ly_value(s->movie,91,4120,eDsgVarType_Boolean,0) && oso_sr_connections(0)) {
+        oso_ly_value(s->movie,91,4120,eDsgVarType_Boolean,0) && oso_sr_connections(NULL)) {
         oso_movie_actor=55;
         strcpy(r->event,"SCENE");
         oso_dispatch(r);

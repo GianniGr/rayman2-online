@@ -2,6 +2,7 @@
 
 python -B -m qa.razor_intermission FOLDER [FOLDER ...]
 python -B -m qa.razor_intermission FOLDER --sidecar PATH
+python -B -m qa.razor_intermission FOLDER --shared-required
 
 The direct razor_live recording starts both clocks at 1. OSRI1 actions use
 local frames and precede the matching global WORLD flush. Keep publication,
@@ -268,6 +269,8 @@ def check_life(r, h):
     start = next((t for t, a, b in h["controller"] if (a, b) == (1, 6)), None)
     pauses = ["PAUSE 3 1 0", "PAUSE 5007 0 0"]
     death = crash = release = None
+    casualty = getattr(r, "casualty", None)
+    held = (2, casualty["seconds"], 0, 0, 1) if casualty else (0, 0, 0, 0, 0)
     unowned, samples = [], {}
     if hasattr(r, "ride"):
         from qa import razor_flight as flight
@@ -286,9 +289,10 @@ def check_life(r, h):
                 (board, 1, 1, 3) in r.ride and vehicles.get(start-1) == flight.ZERO and
                 not any(t in vehicles for t in range(start, board+1)),
                 "missing physical hold or #24 boarding")
+        mount = flight.mount_prefix(r)
         for t in range(board+1, stop):
             v = vehicles.get(t)
-            require(v and v[:7] == b"24 17 22 2 1 1 14".split() and
+            require(v and v[:7] == mount and
                     tuple(map(float, v[7:10])) == r.frames[t].xyz and not r.frames[t].shell,
                     f"missing or stale #24 VEHICLE at {t}")
         crash = next((t for t, a, b in phases if (a, b) == (12, 20)), None)
@@ -313,6 +317,9 @@ def check_life(r, h):
             ride = {}
             args = flight.branch(r, h["left_playback"], h["phase8"], ride)
             flight.outcome(r, *args, ride)
+            if casualty:
+                require(ride.get("default_placement") and ride["callback"] == 24,
+                        "missing casualty #24 default placement")
             require(not any(t > death for t, uid in r.ops) and
                     not any(t > death for _, t, _ in r.visit["rows"]) and
                     not any(t >= death for t in r.hits), "native action during WIPE")
@@ -321,7 +328,7 @@ def check_life(r, h):
             if death and t >= death:
                 require(f.dead == 15 and not any(f.health+f.samples+f.keys), f"live WIPE at {t}")
             else:
-                require(not f.dead, f"unexpected ride death mask at {t}")
+                require(f.dead == held[0], f"unexpected ride death mask at {t}")
     receipts, earlier = [], []
     previous = 0
     for row in r.ledger:
@@ -338,7 +345,7 @@ def check_life(r, h):
             if hasattr(r, "ride"):
                 require(samples[t][0] == r.frames[t].dead, f"wire LIFE mismatch at {t}")
                 if start <= t < (release or death or r.last+1):
-                    require(t % 60 == 0 and samples[t] == (0, 0, 0, 0, 0),
+                    require(t % 60 == 0 and samples[t] == held,
                             f"unexpected paused LIFE at {t}")
         elif p[0] == "UNOWNED":
             require(crash and crash < t < r.last and not death and len(p) == 2 and
@@ -355,11 +362,143 @@ def check_life(r, h):
             receipts == ([f"DEATH {death-1} 15"] if death else []) and
             (not death or samples.get(death) == (15, 0, 0, 0, 4)), "unpaired DEATH/LIFE")
     require(all(t in samples for t in range(60, (death or r.last)+1, 60)), "missing periodic LIFE")
-    return dict(pause=start if hasattr(r, "ride") else None, release=release, crash=crash,
-                death=death, unowned=len(unowned), first_unowned=unowned[0] if unowned else None)
+    result = dict(pause=start if hasattr(r, "ride") else None, release=release, crash=crash,
+                  death=death, unowned=len(unowned), first_unowned=unowned[0] if unowned else None)
+    if casualty:
+        result["placement"] = ride["default_placement"]
+    return result
 
 
-def check_timeline(r, h, death=None):
+def tagged_movie(visit):
+    return any(actor == 51 for _, actor, _ in visit["automatic"].values())
+
+
+def movie_window(visit, *, shared_required=False):
+    """Local [play, board). AUTO identifies the controller; the close EDGE is #24."""
+    tags = visit["automatic"]
+    if not tagged_movie(visit):
+        require(not shared_required, "missing shared #51 AUTO pair (historical zero-token mode)")
+        return None
+    rows = visit["rows"]
+    pair = [(t, key[1:], tags[line]) for line, t, key in rows
+            if line in tags and tags[line][1] == 51]
+    require(len(pair) == 2 and not visit["applied"] and not visit["releases"],
+            "need exactly one closed group-zero #51 AUTO pair")
+    (p, opening, begin), (q, closing, end) = pair
+    token = begin[2]
+    require(opening == (51, 15, 39, 0, 6, 4) and closing == (24, 17, 22, 1, 1, 3)
+            and begin == ("SCENE", 51, token) and end == ("END_SCENE", 51, token)
+            and 0 < token <= 0xffffffff and 0 < q-p <= 18000
+            and all(actor == 51 or other != token for _, actor, other in tags.values()),
+            "wrong #51 playback, token, timeout or #24 handback")
+    require(not any(row["frame"] <= q and row["actor"] in (1, 18, 20, 24, 25, 37, 49, 51)
+                    for row in visit["removed"] + visit["retired"]), "lost #51 cast before boarding")
+    # P140's parser also admits the native I8 skip route. This diagnostic
+    # requires normal E104, with the two paired Ray changes on each side.
+    controller = [(t, k[4:]) for _, t, k in rows if k[1] == 51]
+    finish = controller[-1][0]
+    require(controller == [(p-1, (0, 1, 6)), (p, (0, 6, 4)), (finish, (0, 4, 2))]
+            and p < finish < q, "skip or mistimed #51 controller")
+    ray = [(t, *k[4:]) for _, t, k in rows if k[1] == 1]
+    state = {axis: new for t, axis, _, new in ray if t < p}
+    during = [edge for edge in ray if p <= edge[0] <= q]
+    landing = state == {0: 3, 1: 3}
+    mode = 2
+    if landing:
+        require(len(during) >= 4 and during[2][-1] in (2, 37), "missing survivor landing mode")
+        mode = during[2][-1]
+        require([e for e in ray if p-1 <= e[0] <= p] == [
+            (p-1,0,2,3), (p-1,1,4,3), (p,0,3,41), (p,1,3,1), (p,0,41,mode), (p,1,1,4)],
+            "wrong survivor landing into #51")
+        during = during[4:]
+    require((landing or state == {0: 2, 1: 4}) and len(during) == (8 if mode == 37 else 6),
+            "missing locked Ray handoff")
+    back = during[2][0]
+    recoil = [(back,0,2,37), (back+1,0,37,2)] if mode == 37 else []
+    require(finish < back < q-int(bool(recoil)) and during == [
+        (finish, 0, mode, 10), (finish, 1, 4, 14), (back, 0, 10, 2), (back, 1, 14, 4),
+        *recoil,
+        (q, 1, 4, 2), (q, 0, 2, 10)], "mistimed Ray cleanup or mount")
+    ride = [(t, *k[4:]) for _, t, k in rows if k[1] == 24 and t <= q]
+    via = ride[0][0] if ride and ride[0][1:] == (0, 1, 21) else None
+    require(ride == ([(via, 0, 1, 21)] if via else []) +
+            [(q, 0, 21 if via else 1, 13), (q, 1, 1, 3)] and back < (via or q),
+            "wrong #24 mount sequence")
+    result = dict(token=token, play=p, finish=finish, ray_return=back, via=via, board=q)
+    if landing:
+        result["survivor"] = p-2
+    return result
+
+
+def movie_token(movie, t):
+    return movie["token"] if movie and movie["play"] <= t < movie["board"] else 0
+
+
+def movie_cleanup(movie, marks, calls, watches):
+    """OSRI1 omits #24/#25 EVENT targets. Join the ordered watch to the real #20 P84."""
+    p, q = movie["play"], movie["board"]
+    on = marks["reactivate"]
+    require(marks["wait"] == marks["controller_on"] == marks["start"] == p-1
+            and marks["speaker_on"] == marks["play"] == p
+            and p < marks["deactivate"] < marks["end"] == movie["finish"]
+            and movie["ray_return"] < on == marks["controller_killed"] <= (movie["via"] or q)
+            and q < marks["handoff"], "unpaired #51 gate, restoration or queue")
+    # The AI watch records opcodes, not the target/bit operands. Match the
+    # installed script's consecutive writes and the independent Ray edges.
+    def dispatched(t, uid, rule, *names):
+        ops = watches.get((t, uid), [])
+        expected = [(rule, "eProc_"+name, -1) for name in names]
+        return any(ops[i:i+len(expected)] == expected for i in range(len(ops)))
+
+    board_rule = 1 if movie["via"] else 2
+    bit = "ChangeOneCustomBit"
+    require(dispatched(p-1, 18, 1, "ActivateObject") and dispatched(p, 51, 1, bit, bit)
+            and dispatched(marks["end"], 51, 3, "ActivateObject", "ChangeComport",
+                           "ChangeComportReflex", bit, bit)
+            and dispatched(movie["ray_return"], 1, 1, "ChangeMyComportAndMyReflex")
+            and dispatched(q, 24, board_rule, "ChangeComportReflex", "ChangeComport", "SetMainActor"),
+            "missing #18, Ray lock/cleanup or #24 queue dispatch")
+    ordered = []
+    for row in calls:
+        if "eProc_ActivateObject" in row or "eProc_KillPerso" in row or "eProc_SetMainActor" in row:
+            _, stamp, actor, rule, op, value = row.split()
+            t, uid = int(stamp), int(actor)
+            if (marks["end"] < t <= q and uid == 51 or
+                    t <= q and op == "eProc_SetMainActor"):
+                ordered.append((t, uid, int(rule), op, int(value)))
+    require(ordered == [(on, 51, rule, "eProc_ActivateObject", -1) for rule in (3, 4, 5)] +
+            [(on, 51, 6, "eProc_KillPerso", -1),
+             (q, 24, board_rule, "eProc_SetMainActor", -1)],
+            "wrong #51 P84/kill to #24 main queue order")
+
+
+def arena_subget(t, hit, contacts, calls, edges, living, event=None):
+    """Bind the AI/impact verdict to the exact retail #20 dispatch when available."""
+    changes = [(e.old, e.new) for e in edges if e.id == 20 and not e.reflex]
+    ops = [(op, v) for _, op, v in calls]
+    site = victory.arena_site(t, hit, contacts, ops, changes, living)
+    i = ops.index((SUBS[1], -1))
+    require(calls[i][0] == calls[i+1][0] == 1 and
+            all(rule == 1 for rule, op, _ in calls[:i] if op in
+                ("eCond_HitByCollider", "eFunc_GetColliderType", "eFunc_GetColliderVector")),
+            f"wrong SUBGET rule at {t}")
+    if site[0] == 9 or hit[4]:
+        # P71 enters I15/R4 from the fall, or I12/R2 on either lethal arm.
+        target = (12, 2) if hit[4] else (15, 4)
+        expected = [Edge(20, 0, site[0], target[0], 25, 1)]
+        if site[1] != target[1]:
+            expected.append(Edge(20, 1, site[1], target[1], 4, 1))
+        require([e for e in edges if e.id == 20] == expected and
+                (1, "eProc_ChangeMyComportAndMyReflex", -1) in calls[i+2:],
+                f"missing arena loss transition at {t}")
+    if event is not None:
+        require(event.op == "SUBGET" and event.rule == 1 and event.before == -1 and
+                event.after & 7 == 6 and
+                (event.intel, event.reflex, event.cursor, event.arg) == site,
+                f"wrong SUBGET branch at {t}")
+
+
+def check_timeline(r, h, death=None, *, shared_required=False):
     """Reconcile the *whole* recording, including the tail outside first_arena."""
     entry, change, reset, ready = (h[k] for k in ("phase24", "handoff", "reset_candidate", "phase8"))
     require(len(r.returns) == 3, f"need 3 verified returns, found {len(r.returns)}")
@@ -371,9 +510,34 @@ def check_timeline(r, h, death=None):
     require((rule, "eProc_ChangeMyComportReflex", -1) in r.ops[third, 20] and
             (rule, "eMetaAction_ExecuteAction", -1) in r.ops[third, 20] and
             (rule, "eProc_ChangeMyComport", -1) in r.ops[entry, 20], "missing third-return action")
+    movie = h["movie"] = movie_window(r.visit, shared_required=shared_required)
+    r.casualty = None
+    if movie:
+        require(hasattr(r, "ride") and movie["board"] < r.last and
+                not any(e.id == 55 for edges in r.edges.values() for e in edges),
+                "missing #24 installation window or unexpected ending")
+        stop = movie["play"]-1
+        if "survivor" in movie or r.frames[stop].dead == 2:
+            from qa import razor_survivor as survivor
+            event = survivor.life(r, stop)
+            if "survivor" in movie:
+                require(event.back == movie["survivor"], "wrong survivor placement before #51")
+            _, seconds = survivor.peer_rows(r)
+            chain = survivor.death_chain(r, stop, seconds, event)
+            survivor.masks(event, chain["m7"])
+            if r.frames[stop].dead == 2:
+                from qa import razor_flight as flight
+                r.casualty = flight.casualty(r, stop, chain)
+        require(all(not any(r.frames[t].keys + r.frames[t].samples) for t in range(3, 5007)),
+                "non-neutral shared intro")
     for t in range(5012, r.last+1):
-        require(bool(r.living[t]) == (not death or t < death) and not r.scenes[t],
+        token = movie_token(movie, t)
+        require(bool(r.living[t]) == (not death or t < death) and r.scenes[t] == token,
                 f"wrong survivor state or unexpected scene at {t}")
+        if token:
+            f = r.frames[t]
+            require(not any(f.keys + f.samples) and f.dead == (2 if r.casualty else 0) and f.vehicle is None
+                    and t not in r.hits, f"non-neutral, damaged or released #51 lock at {t}")
     expected = [(t, op, -1) for t in (5012, reset) if t for op in SETTERS]
     require(h["setters"] == expected, f"unmatched or unordered setters: {h['setters']}")
     require(not change or entry < change and (not reset or change <= reset <= change+2),
@@ -398,21 +562,7 @@ def check_timeline(r, h, death=None):
         if t in r.returns:
             continue
         require(ready and t > ready and t > reset+1, f"damage during handoff at {t}")
-        ops = [(op, v) for _, op, v in r.ops[t, 20]]
-        i = ops.index((SUBS[1], -1))
-        require(ops[i+1:i+2] == [("eCond_Lesser", killed)], f"wrong post-reset HP test at {t}")
-        if owner:
-            require(owner in r.living[t] and amount == 1 and
-                    r.contacts[t] == [("READ", 10, owner, 1), ("SHELL", 10, owner, 1)] and
-                    ("eCond_HitByCollider", 1) in ops[:i] and ("eFunc_GetColliderType", -1) in ops[:i],
-                    f"unverified arena-two contact at {t}")
-        else:
-            require(amount == min(before, 2) and
-                    Edge(20, 0, 9, 12 if killed else 15, 25, 1) in r.edges[t],
-                    f"unverified environmental loss at {t}")
-        if killed:
-            require(Edge(20, 0, 15 if owner else 9, 12, 25, 1) in r.edges[t],
-                    f"missing matching zero-HP branch at {t}")
+        arena_subget(t, r.hits[t], r.contacts[t], r.ops[t, 20], r.edges.get(t, ()), r.living[t])
     if reset:
         require(reset < r.last, f"missing post-reset projection at {reset+1}")
     scales = []
@@ -448,7 +598,10 @@ def event_check(t, e, phases):
     require(e.target in PROFILE and e.same == 1 and e.source == int(e.caller in PROFILE) and
             0 <= e.caller <= 65536 and 0 <= e.rule <= 255 and -1 <= e.cursor <= 65535 and
             -1 <= e.before <= 255 and all(0 <= v <= 255 for v in (e.after, e.hp, e.maximum)) and
-            not e.after & 16 and (e.signal == -1 or e.caller == 51),
+            not e.after & 16 and (e.signal == -1 or e.caller == 51 or
+                not e.hp and phases.get((20, 0)) == 12 and phases.get((55, 0)) == 4 and
+                (e.caller, e.target, e.op, e.intel, e.rule, e.cursor, e.signal) ==
+                (55, 20, "DEACTIVATE", 4, 3, 891, 1501)),
             f"invalid EVENT identity or fields at {t}: {e}")
     if e.op in ENGINE:
         require(e.caller == 0 and (e.arg == 0 or e.op in ("INIT", "KILLED", "RETIRED")),
@@ -720,9 +873,9 @@ class Intermission:
                         (e.rule, SUBS[0], -1) in self.r.ops[t, 20],
                         f"unmatched first-arena subtraction at {t}")
             else:
-                require("ready" in self.marks and e.rule == 1 and ((e.intel, e.cursor, e.arg) ==
-                        ((15, 100, 1) if hit[-1] else (9, 128, 2))) and
-                        (not hit[-1] or e.reflex == 4), f"wrong SUBGET branch at {t}")
+                require("ready" in self.marks, f"early SUBGET at {t}")
+                arena_subget(t, hit, self.r.contacts[t], self.r.ops[t, 20],
+                             self.r.edges.get(t, ()), self.r.living[t], e)
             self.hp = hit[2]
 
     def actions(self, t, rows):
@@ -743,6 +896,8 @@ class Intermission:
                             e.before == -1, f"wrong #{uid} change dispatch at {t}")
         pending, forced, observed = False, None, False
         for i, e in enumerate(rows):
+            if pending and t not in self.r.returns:
+                require(isinstance(e, Loss), f"interrupted SUBGET at {t}")
             if isinstance(e, Edge):
                 self.edge(t, e)
             elif isinstance(e, Loss):
@@ -868,8 +1023,17 @@ class Intermission:
 
     def sample(self, t, rows, frame, shell, speaker, controller, c):
         r = self.r
-        require(frame == Frame(t, r.scenes[t], 50 if 3 <= t < 5007 else 0, 0, 1),
+        movie = self.history.get("movie")
+        token = movie_token(movie, t)
+        intro = 3 <= t < 5007
+        require(frame == Frame(t, 1 if intro else token, 50 if intro else 51 if token else 0, 0, 1)
+                and frame.scene == r.scenes[t],
                 f"OSRI1 global WORLD, scene, movie, skip or scan mismatch at {t}: {frame}")
+        if movie and t == movie["play"]:
+            require(controller.custom & (1 << 27) and controller.intel == 4 and
+                    controller.flags & 7 == 6 and controller.root == 1 and
+                    (shell.intel, shell.reflex, c.hits) == (24, 2, 3),
+                    f"unarmed #51 self bit or wrong cast at {t}")
         reset = self.history["reset_candidate"]
         if t == 5013 or reset and t == reset+1:
             require(("initial_max" if t == 5013 else "reset_max") in self.marks,
@@ -980,6 +1144,9 @@ class Intermission:
         if hasattr(self.r, "ride"):
             require(any(t >= m["reactivate"] and not axis and new == 13
                         for t, axis, old, new in self.r.ride), "stale #24 boarding")
+        if self.history.get("movie"):
+            movie_cleanup(self.history["movie"], m, self.r.calls, self.r.ops)
+            require(self.ended.index == 22, "missing final plan 22")
 
 
 def inspect_native(r, path, result):
@@ -1019,13 +1186,19 @@ def inspect_native(r, path, result):
         check.round_trip(advances)
 
 
-def audit(folder, sidecar=None):
+def audit(folder, sidecar=None, *, shared_required=False):
     folder = Path(folder)
+    # A tagged visit may never fall back to the archival, intermission-only
+    # verdict. The ride verifier calls check_timeline and Intermission below.
+    if shared_required or any(map(tagged_movie, parse_trace(live.one_file(folder, "*.trace").read_bytes()))):
+        from qa import razor_flight as flight
+        return flight.audit(folder, sidecar, shared_required=True)
     r = recording(folder)
     h = timeline(r)
     result = dict(capture=folder.name, host_sha256=r.plan["host_sha256"], pilot=r.plan.get("pilot", 1),
                   shared_ticks=r.last, diagnostic=True, victory=False, campaign_completion=False,
-                  observed=h, verified_returns=[], native=None, intermission_verified=False, missing=[])
+                  observed=h, verified_returns=[], native=None, intermission_verified=False,
+                  shared_verified=False, missing=[])
     missing = result["missing"]
     if sidecar is None:
         files = set(folder.glob("*intermission*.log")) | set(folder.glob("*.osri1"))
@@ -1066,13 +1239,14 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("folders", type=Path, nargs="+")
     cli.add_argument("--sidecar", type=Path, help="explicit OSRI1 path for one capture")
+    cli.add_argument("--shared-required", action="store_true", help="Require #51 and verified flight")
     args = cli.parse_args(argv)
     if args.sidecar and len(args.folders) != 1:
         cli.error("--sidecar requires one recording")
     failed = False
     for folder in args.folders:
         try:
-            result = audit(folder, args.sidecar)
+            result = audit(folder, args.sidecar, shared_required=args.shared_required)
             print(json.dumps(result, indent=2))
             failed |= not result["intermission_verified"]
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:

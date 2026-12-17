@@ -144,15 +144,15 @@ def east():
     return data
 
 
-def passes(data, delay, revision=live.REPEAT, steps=1800, pickup=None):
-    """Closed-loop geometry only: frozen #20, optional five-press restocks."""
+def passes(data, delay, revision=live.REPEAT, steps=1800, pickup=None, held=live.DOWN):
+    """Closed-loop geometry only: caller supplies #20, optional five-press restocks."""
     from qa.test_astro_route import Model, add
 
     pilot, plane = live.FlightPilot(revision), Model()
     plane.p, plane.i, plane.k = live.basis(data[b"VEHICLE"])
     plane.j = tuple(int(v)/32767 for v in data[b"VEHICLE"][13:16])
-    plane.y = -100
-    pending = [live.DOWN]*delay
+    plane.y = -100 if held == live.DOWN else 0
+    pending = [held]*delay
     pilot.previous, pilot.start = 20097, 18564
     remaining, mask = 5, 0
     for t in range(20100, 20100+steps):
@@ -322,7 +322,8 @@ class RazorLive(unittest.TestCase):
     def test_isolation_revisions_remove_only_late_support_fire(self):
         for seat in live.SEATS:
             for pilot, cutoff in ((3, 5106), (4, 5075), (live.FLIGHT, 5075),
-                                  (live.REPEAT, 5075), (live.REARM, 5075)):
+                                  (live.REPEAT, 5075), (live.REARM, 5075), (live.FLANK, 5075),
+                                  (live.SALVO, 5075)):
                 fired = []
                 for tick in range(5013, 5350, 3):
                     data = frame(tick, 60, 60)
@@ -336,6 +337,52 @@ class RazorLive(unittest.TestCase):
                 self.assertLess(min(fired), 5075)
                 self.assertEqual(max(fired) >= 5106, seat == 3)
                 self.assertEqual(live.command(5340, seat, frame(5340, 54, 60), pilot), (0, 1))
+
+    def test_flank_separates_low_hp_p1_from_p3_without_firing(self):
+        # ipw0_3qb: P1 and P3 remained within one unit through beam contact.
+        data = frame(9300, 56, 60)
+        data[b"STATE"] = b"0.126821488 116.807076 -0.781462193 1 11.893939 120.141182 -0.781463921".split()
+        data[b"EXTRA"] = b"12 0.959011137 116.54039 -0.781462371 3 30 -8.2369566 113.042099 -0.781457782 3 30".split()
+        data[b"WORLD"][:2] = [b"3", b"3"]
+        data[b"WORLD"][4] = b"20,Rhop,SUN_Rhop_MK1,110,56,60,23.3159,89.628,-0.490875"
+        data[b"KEYS"] = b"64 64 64 64 9102 4732 8748 10634 14 12 11206663 10".split()
+        old = b"INPUTT 3134 64 9300 23752\n"
+        self.assertEqual(live.packet(3134, 9300, 1, data, live.REARM), old)
+        for seat in (2, 3, 4):
+            self.assertEqual(live.command(9300, seat, data, live.FLANK),
+                             live.command(9300, seat, data, live.REARM))
+        for hp in (b"3", b"6"):
+            data[b"WORLD"][0] = hp
+            mask, heading = live.command(9300, 1, data, live.FLANK)
+            self.assertEqual(mask, live.UP)
+            self.assertTrue(32769 < heading < 49153)  # UP travels northeast
+        # The strict replay must reject even a valid revision-7 INPUTT here.
+        hello = b"\n".join((b"ID 1", *live.HELLO, b"INPUTT 1 0 0 1", b"LEVEL 1 Rhop_10"))+b"\n"
+        stream = BytesIO(hello)
+        stream.name = "peer-1.log"
+        peer = live.Peer(stream, 1, live.FLANK)
+        with self.assertRaisesRegex(ValueError, "unexpected P1 command"):
+            peer.input(b"INPUTT 2 64 9300 23752", 9300, data)
+        data[b"WORLD"][0] = b"9"
+        self.assertEqual(live.packet(3134, 9300, 1, data, live.FLANK), old)
+
+    def test_flank_stops_at_live_waypoint_and_respects_first_arena_guards(self):
+        data = frame(7887, 58, 60)
+        data[b"WORLD"][0] = b"6"
+        data[b"STATE"][:2] = [b"18", b"120"]
+        self.assertEqual(live.command(7887, 1, data, live.FLANK), (0, 1))
+        data[b"WORLD"][4] = b"20,Rhop,SUN_Rhop_MK1,110,58,60,2,160,0"
+        self.assertEqual(live.command(7887, 1, data, live.FLANK), (live.UP, 1))
+        for key, index, value in ((b"SCENE", 0, b"1"), (b"LIFE", 0, b"1"), (b"EGATE", 0, b"1"),
+                                  (b"WORLD", 0, b"0"), (b"STATE", 2, b"194"),
+                                  (b"WORLD", 4, b"20,Rhop,SUN_Rhop_MK1,110,54,60,2,160,0")):
+            changed = {k: v.copy() for k, v in data.items()}
+            changed[key][index] = value
+            self.assertEqual(live.command(7887, 1, changed, live.FLANK), (0, 1))
+        for tick, y in ((5049, b"120"), (7887, b"188")):
+            data[b"STATE"][1] = y
+            self.assertEqual(live.command(tick, 1, data, live.FLANK),
+                             live.command(tick, 1, data, live.REARM))
 
     def test_flight_rearms_only_on_published_p1_and_turns_to_live_pickup(self):
         data, pilot = mounted(), live.FlightPilot()
@@ -440,9 +487,65 @@ class RazorLive(unittest.TestCase):
         self.assertFalse(pilot.retreat)
         self.assertIsNone(pilot.hand)
 
+    def test_salvo_reserves_charges_and_rejects_the_archived_third_press(self):
+        # ddv6qdi1, first two opposing bearings and the old third press.
+        data = mounted()
+        data[b"WORLD"][4:7] = [
+            b"20,Rhop,SUN_Rhop_MK1,110,45,60,-66.0298,131.037,-458.726",
+            b"21,gen_shoot_zde,OLD_shoot_zde,46,0,0,-37.4443,131.564,-434.574",
+            b"22,gen_shoot_zde,OLD_shoot_zde,46,0,0,-94.4916,130.335,-435.434"]
+        poses = {
+            18771: b"-59.0657196 29.5174446 -439.053314 1831 -282 32715 -7790 -31827 162",
+            18795: b"-58.7238312 38.7789192 -438.993744 1831 -282 32715 12736 -30175 -972",
+            18819: b"-60.3745918 49.8332024 -438.822449 1414 -516 32732 -8831 -31554 -116"}
+        stream = BytesIO(b"\n".join((b"ID 1", *live.HELLO, b"INPUTT 1 0 0 1", b"LEVEL 1 Rhop_10"))+b"\n")
+        stream.name = "peer-1.log"
+        peer = live.Peer(stream, 1, live.SALVO)
+        old = live.FlightPilot(live.REARM)
+        for t in range(18753, 18820, 3):
+            if t in poses or t == 18753:
+                data[b"VEHICLE"][7:16] = poses.get(t, poses[18771]).split()
+                data[b"STATE"][:3] = data[b"VEHICLE"][7:10]
+                data[b"WORLD"][-1] = b"25,boule_magique,OLD_boule_energ,46,3,3,"+b",".join(data[b"STATE"][:3])
+            row = live.packet(len(peer.sent)+1, t, 1, data, live.REARM, old).strip()
+            if t < 18819:
+                peer.input(row, t, data)
+        self.assertEqual([t for t, m in peer.sent.values() if m & live.FIRE],
+                         [18771, 18774, 18795, 18798])
+        self.assertEqual(row.split()[2], b"32")
+        with self.assertRaisesRegex(ValueError, "unexpected P1 command at 18819"):
+            peer.input(row, 18819, data)
+
+    def test_salvo_breaks_away_before_south_restock(self):
+        # 31v4tc96, 30594. Step the published pose with input lag, switch
+        # to the observed lowered targets and freeze. No hit simulation.
+        south = (-60.4717, -58.4623, -439.367)
+        for delay in range(1, 9):
+            with self.subTest(delay=delay):
+                data = east()
+                data[b"VEHICLE"][7:16] = (
+                    b"-160.469101 110.843605 -440.026642 -180 727 32758 -32359 5147 -292").split()
+                data[b"WORLD"][4] = b"20,Rhop,SUN_Rhop_MK1,110,15,60,-33.3211,100.955,-456.783"
+                path = []
+                for row in passes(data, delay, live.SALVO, steps=1100, pickup=south, held=0):
+                    path.append(row)
+                    if row[0] == 20100+195:
+                        data[b"WORLD"][4:7] = [
+                            b"20,Rhop,SUN_Rhop_MK1,110,13,60,-33.3211,100.955,-464",
+                            b"21,gen_shoot_zde,OLD_shoot_zde,46,0,0,-32.884,72.3672,-443.151",
+                            b"22,gen_shoot_zde,OLD_shoot_zde,46,0,0,-33.9423,129.43,-448.639"]
+                presses = [t for t, _, _, _, edge in path if edge]
+                self.assertEqual(sum(t <= 20100+195 for t in presses), 2)
+                self.assertGreaterEqual(len(presses), 5)
+                self.assertTrue(all(b-a >= 24 for a, b in zip(presses, presses[1:])))
+                self.assertTrue(any(out and presses[1] < t < presses[4] for t, _, _, out, _ in path))
+                self.assertGreater(min(p[1] for t, p, *_ in path if t <= 20100+435), 38)
+                self.assertTrue(any(t > presses[4] and math.dist(p, south) < 8 for t, p, *_ in path))
+                self.assertTrue(any(x < -58 and 2 < y < 6 for _, (x, y, z), *_ in path))
+
     def test_south_gap_waits_for_a_new_neutral_not_held_keys(self):
         data = south_gap()
-        for revision in (live.REPEAT, live.REARM):
+        for revision in (live.REPEAT, live.REARM, live.FLANK, live.SALVO):
             pilot = live.FlightPilot(revision)
             for t in range(19266, 19287, 3):
                 pilot.observe(data, 6469)
@@ -510,7 +613,16 @@ class RazorLive(unittest.TestCase):
                 patch.object(live, "audit", return_value={}), redirect_stdout(StringIO()):
             self.assertEqual(live.main(["--record", "--pilot-flight"]), 0)
         record.assert_called_once_with(30000, 7)
-        for revision in (6, 7):
+        with patch.object(live, "record", return_value="offline") as record, \
+                patch.object(live, "audit", return_value={}), redirect_stdout(StringIO()):
+            self.assertEqual(live.main(["--record", "--pilot-flank"]), 0)
+        record.assert_called_once_with(30000, 8)
+        with patch.object(live, "record", return_value="offline") as record, \
+                patch.object(live, "audit", return_value=dict(victory=False)), redirect_stdout(StringIO()):
+            self.assertEqual(live.main(["--record", "--pilot-salvo", "--frames", "44000",
+                                        "--require-departure"]), 1)
+        record.assert_called_once_with(44000, 9)
+        for revision in (6, 7, 8, 9):
             self.assertEqual(live.environment(Path("work"), Path("logs"), revision),
                              live.environment(Path("work"), Path("logs"), 5))
 

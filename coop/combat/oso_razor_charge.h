@@ -1,6 +1,6 @@
 #ifndef OSO_RAZOR_CHARGE_H
 #define OSO_RAZOR_CHARGE_H
-/* Rhop_10 PC. Passive host diagnostics only. Always.c includes after
+/* Rhop_10 PC. Host pilot provenance and passive hand diagnostics. Always.c includes after
  * oso_razor_rebound.h; director after oso_mine_movie.h and P72. AI callers
  * need only the declarations. All actors are superobjects. */
 #include <stdint.h>
@@ -8,12 +8,13 @@
 #define OSO_CH_READY (1ul<<5)
 #define OSO_CH_DOWN  (1ul<<29)
 enum { OSO_CH_TYPE=1, OSO_CH_REAL0, OSO_CH_VECTOR0, OSO_CH_VECTOR1,
-       OSO_CH_READ, OSO_CH_LATCH, OSO_CH_HAND };
+       OSO_CH_READ, OSO_CH_LATCH, OSO_CH_HAND, OSO_CH_TYPED, OSO_CH_SUB };
 
 #ifdef RAYMAN2_REGRESS
 void oso_charge_spawn(void *,void *,void *);
 void oso_charge_field(void *,void *,void *,unsigned,unsigned,unsigned,int,void *);
 void oso_charge_consume(void *,void *,unsigned,int,void *);
+void oso_charge_type(void *,void *,int,void *);
 void oso_charge_bit(void *,void *,void *,unsigned long,unsigned long);
 void oso_charge_phase(void *,void *);
 void oso_charge_forget(unsigned long);
@@ -76,14 +77,15 @@ typedef struct {
     unsigned long index,written,read;
     void *collider;
     unsigned stage;
-} OsoChargeHand;
+} OsoChargeBox;
 /* One continuous pilot per flight segment. Any loss clears *all* in-flight
  * serials, completed mailboxes and hand observations, including on P1. */
 typedef struct {
     OsoChargePilot pilot;
     HIE_tdstSuperObject *world,*inactive,*vehicle,*energy,*boss,*hand[2];
-    unsigned long frame;
-    OsoChargeHand box[2];
+    unsigned long frame,opened;
+    OsoChargeBox box[2],shell;
+    unsigned queued;
     OsoChargeShot shots[1024];
 } OsoChargeState;
 static OsoChargeState oso_ch;
@@ -100,10 +102,12 @@ void oso_charge_forget(unsigned long index)
     unsigned i;
     if (!oso_ch.frame || index>=sizeof oso_ch.shots/sizeof *oso_ch.shots) return;
     oso_ch.shots[index]=(OsoChargeShot){0};
+    if (oso_ch.shell.index==index && oso_ch.shell.stage<OSO_CH_VECTOR1)
+        oso_ch.shell=(OsoChargeBox){0};
     for (i=0;i<2;i++) {
-        OsoChargeHand *h=&oso_ch.box[i];
+        OsoChargeBox *h=&oso_ch.box[i];
         if (h->stage && h->stage<OSO_CH_VECTOR1 && h->index==index)
-            *h=(OsoChargeHand){0};
+            *h=(OsoChargeBox){0};
     }
 }
 
@@ -140,14 +144,14 @@ static int oso_charge_ready(void)
     return 0;
 }
 
+static int oso_charge_queued(void);
+
 static void oso_charge_tick(void)
 {
     OsoChargePilot p;
-    const char *path;
     unsigned long now=GAM_g_ulEngineTrameNumber;
     unsigned i;
-    if (strcmp(g_stEngineStructure.szLevelName,"Rhop_10") ||
-        !(path=getenv("OSO_CHARGE_LOG")) || !*path || !oso_charge_current(&p)) {
+    if (strcmp(g_stEngineStructure.szLevelName,"Rhop_10") || !oso_charge_current(&p)) {
         if (oso_ch.frame) oso_charge_reset();
         return;
     }
@@ -172,10 +176,11 @@ static void oso_charge_tick(void)
     }
     oso_ch.frame=now;
     oso_ch.pilot=p;
+    if (oso_ch.shell.stage && !oso_charge_queued()) oso_ch.shell=(OsoChargeBox){0};
     for (i=0;i<2;i++) {
-        OsoChargeHand *h=&oso_ch.box[i];
+        OsoChargeBox *h=&oso_ch.box[i];
         if (h->stage && h->stage!=OSO_CH_HAND &&
-            (h->stage!=OSO_CH_VECTOR1 || now-h->written>1)) *h=(OsoChargeHand){0};
+            (h->stage!=OSO_CH_VECTOR1 || now-h->written>1)) *h=(OsoChargeBox){0};
     }
 }
 
@@ -275,6 +280,62 @@ static int oso_charge_mailbox(void *collider,unsigned step)
         fn_xCollSetGetColliderReal(collider,0)==MTH_M_xLongToReal(3));
 }
 
+/* R4 polls every other frame. A shot arriving after the native R4->R2
+ * close can also survive one hand/fall cycle. Require the exact unread
+ * mailbox on every intervening tick, not a time-based shooter lookup. */
+static AI_tdstMind *oso_charge_body(void *collider)
+{
+    tdstEngineObject *obj;
+    AI_tdstMind *m;
+    if (!collider || !oso_ch.boss || oso_ch.boss!=oso_mine_movie_find(20,16,19,1) ||
+        !(obj=HIE_fn_hGetSuperObjectObject(oso_ch.boss)) || obj->h_CollSet!=collider ||
+        !(m=oso_mine_movie_mind(oso_ch.boss,25,0,0,71,359)) ||
+        !oso_mine_movie_link(m,60,oso_ch.vehicle)) return NULL;
+    return m;
+}
+
+static unsigned oso_charge_window(AI_tdstMind *m)
+{
+    /* Chronological edges: closed I15/R2, I10/R2, I8/R1, I9/R2,
+     * open I15/R4. An ordinary shot begins in the last window. */
+    AI_tdstIntelligence *ai=m->p_stIntelligence;
+    AI_tdstComport *base=(*ai->p_p_stScriptAI)->p_stComport;
+    if (ai->p_stCurrentComport==base+14 && oso_reflex(oso_ch.boss,2)) return 1;
+    if (ai->p_stCurrentComport==base+9 && oso_reflex(oso_ch.boss,2)) return 2;
+    if (ai->p_stCurrentComport==base+7 && oso_reflex(oso_ch.boss,1)) return 3;
+    if (ai->p_stCurrentComport==base+8 && oso_reflex(oso_ch.boss,2)) return 4;
+    return ai->p_stCurrentComport==base+14 && oso_reflex(oso_ch.boss,4) ? 5 : 0;
+}
+
+static int oso_charge_queued(void)
+{
+    OsoChargeBox *h=&oso_ch.shell;
+    AI_tdstMind *m;
+    unsigned window;
+    if (h->stage!=OSO_CH_VECTOR1 || oso_ch.frame-h->written>512 ||
+        !(m=oso_charge_body(h->collider)) || !oso_charge_mailbox(h->collider,h->stage)) return 0;
+    window=oso_charge_window(m);
+    if (!window || (window!=oso_ch.queued && window!=oso_ch.queued+1)) return 0;
+    if (window==5) {
+        if (oso_ch.queued!=5) oso_ch.opened=oso_ch.frame;
+        if (oso_ch.frame-oso_ch.opened>2) return 0;
+    }
+    oso_ch.queued=window;
+    return 1;
+}
+
+static int oso_charge_reflex(void *collider,void *next,unsigned offset)
+{
+    AI_tdstMind *m=oso_charge_body(collider);
+    AI_tdstIntelligence *r;
+    AI_tdstComport *c;
+    return m && oso_charge_window(m)==5 && (r=m->p_stReflex) && r==g_p_stIntelligence &&
+        r->p_p_stScriptAI && *r->p_p_stScriptAI && (*r->p_p_stScriptAI)->ulNbComport==4 &&
+        g_ucNRule==1 && !ucIsInSchedule && !g_ucIsInMacro &&
+        (c=r->p_stCurrentComport) && c->ucNbRules==1 && c->p_stRules &&
+        c->p_stRules[0].p_stNodeInterpret && next==c->p_stRules[0].p_stNodeInterpret+offset;
+}
+
 /* Every accepted setter, even an unrelated or malformed write, replaces
  * the evidence for that mailbox. A complete copy alone survives KillPerso. */
 void oso_charge_field(void *source,void *target,void *collider,unsigned previous,
@@ -283,22 +344,35 @@ void oso_charge_field(void *source,void *target,void *collider,unsigned previous
     static const unsigned offsets[]={0,24,30,39,45};
     unsigned i=target==oso_ch.hand[0] ? 0u : 1u;
     unsigned step;
-    OsoChargeHand *h=&oso_ch.box[i],old;
+    int shell=target==oso_ch.boss;
+    OsoChargeBox *h=shell ? &oso_ch.shell : &oso_ch.box[i],old;
     AI_tdstMind *m;
     OsoChargeShot shot;
     const char *field;
     int index,mode;
-    if (!target || target!=oso_ch.hand[i] || !oso_charge_ready()) return;
+    if (!shell && collider && collider==oso_ch.shell.collider)
+        oso_ch.shell=(OsoChargeBox){0};
+    if (!target || (!shell && target!=oso_ch.hand[i]) || !oso_charge_ready()) return;
     old=*h;
-    *h=(OsoChargeHand){0};
+    *h=(OsoChargeBox){0};
     if (kind==OSO_RB_TYPE && !value) step=OSO_CH_TYPE;
     else if (kind==OSO_RB_REAL && !value) step=OSO_CH_REAL0;
     else if (kind==OSO_RB_VECTOR && (value==0 || value==1))
         step=value ? OSO_CH_VECTOR1 : OSO_CH_VECTOR0;
     else return;
+    if (shell) {
+        unsigned window;
+        if (!(m=oso_charge_body(collider))) return;
+        window=oso_charge_window(m);
+        if (window!=1 && window!=5) return;
+        if (step==OSO_CH_TYPE) {
+            oso_ch.queued=window;
+            oso_ch.opened=oso_ch.frame;
+        }
+        else if (oso_ch.queued!=window) return;
+    } else if (!oso_charge_hand(i,collider,OSO_CH_READY) || !oso_charge_boss(0)) return;
     if (priority!=100 || (index=oso_charge_slot(source))<0 ||
-        !oso_charge_hand(i,collider,OSO_CH_READY) || !oso_charge_mailbox(collider,step) ||
-        !oso_charge_boss(0) ||
+        !oso_charge_mailbox(collider,step) ||
         oso_ch.energy!=oso_mine_movie_find(25,18,23,1) ||
         !(m=oso_mine_movie_mind(source,6,0,4,18,130)) ||
         !oso_charge_cursor(m,2,next,offsets[step]) || !oso_mine_movie_link(m,1,target) ||
@@ -323,20 +397,31 @@ void oso_charge_field(void *source,void *target,void *collider,unsigned previous
         *h=old;
     }
     h->stage=step;
-    if (step==OSO_CH_VECTOR1)
+    if (!shell && step==OSO_CH_VECTOR1)
         oso_charge_trace("WRITE",21+i,h->index,&h->shot);
 }
 
 void oso_charge_consume(void *target,void *collider,unsigned priority,int accepted,void *next)
 {
     unsigned i=target==oso_ch.hand[0] ? 0u : 1u;
-    OsoChargeHand *h=&oso_ch.box[i];
+    OsoChargeBox *h=&oso_ch.box[i];
+    if (target!=oso_ch.boss && collider && collider==oso_ch.shell.collider)
+        oso_ch.shell=(OsoChargeBox){0};
+    if (target && target==oso_ch.boss) {
+        h=&oso_ch.shell;
+        if (oso_charge_ready() && accepted && priority==100 && collider==h->collider &&
+            oso_charge_queued() && oso_charge_reflex(collider,next,13)) {
+            h->read=oso_ch.frame;
+            h->stage=OSO_CH_READ;
+        } else *h=(OsoChargeBox){0};
+        return;
+    }
     if (!target || target!=oso_ch.hand[i] || !oso_charge_ready()) return;
     if (!accepted || priority!=100 || h->stage!=OSO_CH_VECTOR1 || h->collider!=collider ||
         oso_ch.frame-h->written>1 || !oso_charge_boss(0) ||
         !oso_charge_cursor(oso_charge_hand(i,collider,OSO_CH_READY),1,next,6) ||
         !oso_charge_mailbox(collider,OSO_CH_READ)) {
-        *h=(OsoChargeHand){0};
+        *h=(OsoChargeBox){0};
         return;
     }
     h->read=oso_ch.frame;
@@ -344,10 +429,65 @@ void oso_charge_consume(void *target,void *collider,unsigned priority,int accept
     oso_charge_trace("READ",21+i,h->index,&h->shot);
 }
 
+/* The condition cleared priority. R4r1 reads type ZERO, then F45(Me,1).
+ * No player is attached to the generic pool entry or the raw impact. */
+void oso_charge_type(void *target,void *collider,int type,void *next)
+{
+    OsoChargeBox *h=&oso_ch.shell;
+    if (!target || target!=oso_ch.boss || !h->stage) return;
+    if (oso_charge_ready() && h->stage==OSO_CH_READ && h->read==oso_ch.frame &&
+        !type && collider==h->collider && oso_charge_reflex(collider,next,17) &&
+        !fn_ucCollSetGetColliderPriority(collider)) h->stage=OSO_CH_TYPED;
+    else *h=(OsoChargeBox){0};
+}
+
+static int oso_charge_sub_site(void *next)
+{
+    OsoChargeBox *h=&oso_ch.shell;
+    return oso_charge_ready() && h->read==oso_ch.frame &&
+        oso_charge_reflex(h->collider,next,100) && !fn_ucCollSetGetColliderPriority(h->collider) &&
+        !fn_ucCollSetGetColliderType(h->collider) &&
+        fn_xCollSetGetColliderReal(h->collider,0)==MTH_M_xLongToReal(3);
+}
+
+unsigned oso_charge_damage(void *target,void *next,uint64_t *serial)
+{
+    OsoChargeBox *h=&oso_ch.shell;
+    if (target!=oso_ch.boss || h->stage<OSO_CH_READ) return 0;
+    if (h->stage!=OSO_CH_TYPED || !oso_charge_sub_site(next)) {
+        *h=(OsoChargeBox){0};
+        return 0;
+    }
+    h->stage=OSO_CH_SUB;
+    *serial=h->shot.serial;
+    return oso_ch.pilot.seat;
+}
+
+/* After the ordinary one-shot token, shooter and lease checks. */
+int oso_charge_finish(void *target,uint64_t serial,unsigned owner,unsigned before,unsigned after)
+{
+    OsoChargeBox h=oso_ch.shell;
+    const OsoChargePilot *p=&oso_ch.pilot;
+    const char *path;
+    FILE *f;
+    if (!serial || h.shot.serial!=serial || h.stage!=OSO_CH_SUB) return 0;
+    oso_ch.shell=(OsoChargeBox){0};
+    if (!oso_charge_ready() || target!=oso_ch.boss || owner!=p->seat || before!=after+1 ||
+        h.read!=oso_ch.frame || !oso_charge_body(h.collider) || !oso_reflex(oso_ch.boss,4)) return 0;
+    path=getenv("OSO_IMPACT_LOG");
+    if (path && *path && (f=fopen(path,"ab"))!=NULL) {
+        fprintf(f,"BEAM Rhop_10 %lu 20 %u %lu %llu %lu %lu %llu %lu %lu %u %u\n",
+                h.read,owner,p->owner,(unsigned long long)p->lease,p->generation,h.index,
+                (unsigned long long)serial,h.shot.allocated,h.written,before,after);
+        fclose(f);
+    }
+    return 1;
+}
+
 void oso_charge_bit(void *caller,void *target,void *next,unsigned long before,unsigned long after)
 {
     unsigned i=target==oso_ch.hand[0] ? 0u : 1u;
-    OsoChargeHand *h=&oso_ch.box[i];
+    OsoChargeBox *h=&oso_ch.box[i];
     int latch=h->stage==OSO_CH_READ;
     if (!target || target!=oso_ch.hand[i] || !oso_charge_ready()) return;
     if (caller!=target || (!latch && h->stage!=OSO_CH_LATCH) || h->read!=oso_ch.frame ||
@@ -355,7 +495,7 @@ void oso_charge_bit(void *caller,void *target,void *next,unsigned long before,un
         (after&(OSO_CH_READY|OSO_CH_DOWN))!=(latch ? OSO_CH_READY|OSO_CH_DOWN : OSO_CH_DOWN) ||
         !oso_charge_boss(0) || !oso_charge_cursor(oso_charge_hand(i,h->collider,
             latch ? OSO_CH_READY|OSO_CH_DOWN : OSO_CH_DOWN),1,next,latch ? 12 : 15)) {
-        *h=(OsoChargeHand){0};
+        *h=(OsoChargeBox){0};
         return;
     }
     h->stage=latch ? OSO_CH_LATCH : OSO_CH_HAND;
@@ -394,6 +534,7 @@ clear:
 #define oso_charge_spawn(a,b,c) ((void)0)
 #define oso_charge_field(a,b,c,d,e,f,g,h) ((void)0)
 #define oso_charge_consume(a,b,c,d,e) ((void)0)
+#define oso_charge_type(a,b,c,d) ((void)0)
 #define oso_charge_bit(a,b,c,d,e) ((void)0)
 #define oso_charge_phase(a,b) ((void)0)
 #define oso_charge_forget(i) ((void)0)

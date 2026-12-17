@@ -35,6 +35,12 @@ def verify(data):
         schema = ptr(ptr(mem))
         info = ptr(schema+4)
         if ponton:
+            # RumbleAfterLoad attaches a reflex to each OLD_ponton mind,
+            # not to the PC model. Check the original I2r1 insertion site.
+            require(not word(ptr(mind)+4) and ptr(ai) == ptr(mind)
+                    and ptr(ptr(table+12)) == 0x14b8c3
+                    and next((i for i in range(60) if data[0x14b8c3+i*8+7] == 8), None) == 59,
+                    "Wrong PC ponton model or rumble site")
             require(word(schema+8) == data[schema+12] == 1 and word(info) == 0 and word(info+4) == 2
                     and not word(mem+4) and data[ptr(mem+8)] == 0, "Expected single zero DSG0 byte")
             meshes = ((0xf522c, 18), (0xf5c80, 9), (0xf6390, 12))

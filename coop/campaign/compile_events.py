@@ -244,6 +244,25 @@ def check_temple_visit(visit):
         require(hero[0] in (None, 2) and hero[1] == 4, "lost temple hero control")
 
 
+def ski_rescue_edge(visit, opening, token):
+    """#55 has to follow #54's rescue, then hand back after all twelve captions."""
+    rows = visit["rows"]
+    start = (55,23,31,0,6,4)
+    if opening:
+        cast = [k[1:] for _,_,k in rows if k[1] in (54,55,57)]
+        return (rows[-1][2][1:] == start and
+                [e for e in cast if e[0] == 55] == [(55,23,31,0,1,6), start] and
+                cast[-4:] == [(54,18,22,0,3,7), (54,18,22,0,7,8), (57,25,33,0,1,2), start] and
+                all(tag[2] != token for tag in visit["automatic"].values()))
+    first = next(line for line, tag in visit["automatic"].items() if tag == ("SCENE",55,token))
+    edges = [k[1:] for line,_,k in rows if line >= first and k[1] in (1,55,58)]
+    captions = [(58,23,34,0,2,3), (58,23,34,0,3,2)]*12
+    before = [start, *captions, (1,0,0,0,2,10), (1,0,0,1,4,14), (55,23,31,0,4,2)]
+    cleanup = [(58,23,34,0,2,1), (58,23,34,0,1,2)]
+    after = [(1,0,0,0,10,2), (1,0,0,1,14,4)]
+    return rows[-1][2][1:] == after[-1] and edges in (before+after, before+cleanup+after)
+
+
 def ski_movie_edge(visit, opening):
     """Only #46's landing movie, through Ray's own return after the cast."""
     actors = [(t, key[1:]) for _, t, key in visit["rows"] if key[1] in (1, 36, 46, 47)]
@@ -266,6 +285,196 @@ def ski_movie_edge(visit, opening):
     return [edge for _,edge in actors[-len(expected):]] == expected
 
 
+def ski_waypoint_edge(visit, opening, token):
+    """#72's clear branch: only #68 has I3 with no I9 replay."""
+    rows = visit["rows"]
+    ctrl = (68, 23, 31, 0)
+    if opening:
+        cast = [k[1:] for _, _, k in rows if k[1] in (68, 72)]
+        return (rows[-1][2][1:] == ctrl+(3, 4) and
+                cast[-3:] == [(72, 29, 38, 0, 1, 2), ctrl+(1, 3), ctrl+(3, 4)] and
+                all(previous != token for _, _, previous in visit["automatic"].values()))
+    first = next(line for line, tag in visit["automatic"].items() if tag == ("SCENE", 68, token))
+    return waypoint_return(rows, first, ctrl, (55, 68, 74, 77))
+
+
+def vulca_playback(visit, actor, token, opening):
+    """Only #61/#70. Both use the same OLD_THX table as choice #65."""
+    rows = visit["rows"]
+    ctrl = (actor, 19, 24, 0)
+    if opening:
+        body = [edge[1:] for _, _, edge in rows if edge[1] == actor and not edge[4]]
+        return (rows[-1][2][1:] == ctrl+(3, 4) and body[-2:] == [ctrl+(1, 3), ctrl+(3, 4)]
+                and all(previous != token for _, _, previous in visit["automatic"].values()))
+    first = next(line for line, tag in visit["automatic"].items() if tag == ("SCENE", actor, token))
+    return waypoint_return(rows, first, ctrl, (61, 65, 70))
+
+
+def learn_waypoint(visit, token, opening):
+    """Globox babies only. I5 is the native approach, not playback."""
+    rows = visit["rows"]
+    ctrl = (51, 20, 29, 0)
+    if opening:
+        body = [e[1:] for _, _, e in rows if e[1] == 51 and not e[4]]
+        return (rows[-1][2][1:] == ctrl+(5, 4) and
+                body[-3:] == [ctrl+(1, 3), ctrl+(3, 5), ctrl+(5, 4)] and
+                all(t != token for _, _, t in visit["automatic"].values()))
+    first = next(line for line, tag in visit["automatic"].items() if tag == ("SCENE", 51, token))
+    return (sum(line >= first and e[1] == 1 for line, _, e in rows)==4 and
+            waypoint_return(rows, first, ctrl, (49, 51, *LEARN_MOVIES), approach=5))
+
+
+def waypoint_return(rows, first, ctrl, controllers, approach=3):
+    """OLD_THX E104, controller return and fixed hero control in that order."""
+    edges = [(frame, edge[1:]) for line, frame, edge in rows if line >= first and
+             (edge[1] == 1 or (edge[1] in controllers and not edge[4] and edge[5] != 1))]
+    body = [e for _, e in edges if e[0] != 1]
+    via = 8 if body[1:2] == [ctrl+(4, 8)] else 4
+    if body != [ctrl+(approach, 4)] + ([ctrl+(4, 8)] if via == 8 else []) + [ctrl+(via, 2)] or len(edges) < 6:
+        return False
+    (t, intel), (u, reflex), (v, end), (w, walk), (x, back) = edges[-5:]
+    return (t == u == v and w == x and rows[-1][2][1:] == back and
+            intel[:4] == (1, 0, 0, 0) and intel[5] == 10 and 1 <= intel[4] <= 46 and
+            reflex[:4] == (1, 0, 0, 1) and reflex[5] == 14 and 1 <= reflex[4] <= 16 and
+            end == ctrl+(via, 2) and (walk, back) in (
+                ((1, 0, 0, 0, 10, 2), (1, 0, 0, 1, 14, 4)),
+                ((1, 0, 0, 0, 10, 39), (1, 0, 0, 1, 14, 15))))
+
+
+def glob20_playback(visit, token, tail=None):
+    """Spielberg does not set R14. Its I2 tail can follow the last hero EDGE."""
+    rows = visit["rows"]
+    ctrl = (63, 35, 47, 0)
+    if tail is None:
+        body = [edge[1:] for _, _, edge in rows if edge[1] == 63 and not edge[4]]
+        return (rows[-1][2][1:] == ctrl+(3, 4) and body[-2:] == [ctrl+(1, 3), ctrl+(3, 4)]
+                and all(previous != token for _, _, previous in visit["automatic"].values()))
+    via, control = tail
+    if via not in (4, 6) or control not in (2, 39):
+        return False
+    first = next(line for line, tag in visit["automatic"].items() if tag == ("SCENE", 63, token))
+    edges = [edge[1:] for line, _, edge in rows if line >= first and edge[1] in (1, 63)]
+    body = [e for e in edges if e[0] == 63]
+    if body != [ctrl+(3, 4)] + ([ctrl+(4, 6)] if via == 6 else []) + [ctrl+(via, 2)]:
+        return False
+    after = edges.index(ctrl+(4, 6))+1 if via == 6 else 1
+    hero = (1, 0, 0)
+    if hero+(0, 10, 3) in edges[after:]:
+        landing = [hero+(0, 2, 10), ctrl+(via, 2), hero+(0, 10, 3), hero+(1, 4, 3),
+                   hero+(0, 3, 41), hero+(1, 3, 1), hero+(0, 41, 2), hero+(1, 1, 4)]
+        ticks = [t for line, t, e in rows if line >= first and e[1] in (1, 63)][after:]
+        return (control == 2 and edges[after:] == landing and
+                ticks == [ticks[0]]*4 + [ticks[0]+1]*4)
+    release = [e for e in edges[after:] if not e[3]]
+    if len(release) < 3:
+        return False
+    enter, a, b = release[-3:]
+    walk = (1, 0, 0, 0, 10, control)
+    if {a, b} != {ctrl+(via, 2), walk} or edges.count(walk) != 1:
+        return False
+    changed = [e for e in edges[edges.index(walk)+1:] if e[3]]
+    return (enter[:4] == (1, 0, 0, 0) and 1 <= enter[4] <= 46 and enter[5] == 10 and
+            (not changed or (len(changed) == 1 and changed[0][:4] == (1, 0, 0, 1)
+                             and changed[0][5] == (4 if control == 2 else 15))))
+
+
+def razor_movie_edge(visit, opening, token):
+    """C2 only: the native Ray reflex precedes reactivation and the mount."""
+    rows = visit["rows"]
+    start = (51, 15, 39, 0, 6, 4)
+    if opening:
+        cast = [edge[1:] for _, _, edge in rows if edge[1] in (20, 51) and not edge[4]]
+        return (rows[-1][2][1:] == start and len(cast) >= 3 and
+                cast[-3][:4] == (20, 16, 19, 0) and cast[-3][4] in (2, 4, 13, 18, 19) and
+                cast[-3][5] == 24 and cast[-2:] == [(51, 15, 39, 0, 1, 6), start] and
+                all(tag[2] != token for tag in visit["automatic"].values()))
+    first = next(line for line, tag in visit["automatic"].items() if tag == ("SCENE", 51, token))
+    edges = [edge[1:] for line, _, edge in rows if line >= first and edge[1] in (1, 20, 24, 51)]
+    skipped = edges[1:2] == [(51, 15, 39, 0, 4, 8)]
+    expected = [start] + ([(51, 15, 39, 0, 4, 8)] if skipped else [])
+    # A P1 survivor may be in the native landing sequence on the exact
+    # opening step. Do not accept an unrelated I37 or an unpaired recoil.
+    p = next(t for line,t,_ in rows if line == first)
+    landing = [(t, *k[4:]) for line,t,k in rows if line < first and t >= p-1 and k[1]==1] == [
+        (p-1,0,2,3), (p-1,1,4,3), (p,0,3,41), (p,1,3,1), (p,0,41,37), (p,1,1,4)]
+    expected += [(1, 0, 0, 0, 37 if landing else 2, 10), (1, 0, 0, 1, 4, 14),
+                 (51, 15, 39, 0, 8 if skipped else 4, 2),
+                 (1, 0, 0, 0, 10, 2), (1, 0, 0, 1, 14, 4)]
+    if landing:
+        expected += [(1,0,0,0,2,37), (1,0,0,0,37,2)]
+    via_wait = (24, 17, 22, 0, 1, 21) in edges
+    if via_wait:
+        expected.append((24, 17, 22, 0, 1, 21))
+    expected += [(1, 0, 0, 1, 4, 2), (1, 0, 0, 0, 2, 10),
+                 (24, 17, 22, 0, 21 if via_wait else 1, 13), (24, 17, 22, 1, 1, 3)]
+    return edges == expected and rows[-1][2][1:] == expected[-1]
+
+
+def razor_outro(visit, token, *, exiting=False):
+    """Validate director edges only. Damage provenance remains an OSRV1 check."""
+    chain = [edge[1:] for _, _, edge in visit["rows"]
+             if edge[1] in (20, 55, 61) and (edge[1] != 20 or not edge[4])]
+    tail = [(55,15,39,0,1,6), (55,15,39,0,6,4)]
+    if exiting:
+        tail.append((61,35,44,0,1,2))
+    elif visit["rows"][-1][2][1:] != tail[-1] or any(
+            tag[2] == token for tag in visit["automatic"].values()):
+        return False
+    return (len(chain) > len(tail) and chain[-len(tail):] == tail and
+            chain[-len(tail)-1] in ((20,16,19,0,9,12), (20,16,19,0,15,12)))
+
+
+def jail_playback(visit, token):
+    """Fixed Ray is still sliding at the exit movie, not in reflex 14."""
+    rows = [edge[1:] for _, _, edge in visit["rows"]]
+    source, family, model, channel, old, new = rows[-1]
+    controller = [edge for edge in rows if edge[0]==18 and not edge[3]]
+    receiver = [edge for edge in rows if edge[0]==13 and not edge[3]]
+    ray = [edge for edge in rows if edge[0]==1]
+    return ((source,family,model,channel,new)==(18,13,14,0,4) and old in (3,9)
+            and controller[-2:]==[(18,13,14,0,1,old), rows[-1]]
+            and receiver[-1:]==[(13,2,12,0,3,2)]
+            and [edge for edge in ray if not edge[3]][-1:]==[(1,0,0,0,41,39)]
+            and [edge for edge in ray if edge[3]][-1:]==[(1,0,0,1,1,15)]
+            and all(value!=token for _,_,value in visit["automatic"].values()))
+
+
+# Native I2 on these three controllers is cleanup, not scene release.
+TEMPLE_MOVIES = {
+    ("water_20",37): (16,21,36,20186,"poloc_10"),
+    ("plum_10",111): (32,45,110,20322,"poloc_20"),
+    ("helic_20",66): (23,28,68,20401,"helic_30"),
+}
+
+
+def temple_playback(visit, actor, track=None):
+    family, model, _, last, _ = TEMPLE_MOVIES[visit["level"].lower(), actor]
+    rows = [k[1:] for _,_,k in visit["rows"] if k[1]==actor]
+    if not rows or any(k[:4] != (actor,family,model,0) for k in rows):
+        return False
+    via = rows[0][-1]
+    if via != 3 and not (actor == 111 and via == 9):
+        return False
+    path = [(1,via),(via,4)]
+    if track is None:
+        return visit["rows"][-1][2][1]==actor and [k[4:] for k in rows]==path
+    if track == 20187:
+        path.append((4,8))
+    elif track != last:
+        return False
+    return [k[4:] for k in rows] in (path, path+[(path[-1][1],2)])
+
+
+def rodeo_playback(visit, track=None):
+    rows = [k[1:] for _,_,k in visit["rows"] if k[1]==62]
+    path = [(62,22,29,0,1,3),(62,22,29,0,3,4)]
+    if track is None:
+        return rows == path and visit["rows"][-1][2][1:] == path[-1]
+    if track == 20123:
+        return rows == path + [(62,22,29,0,4,6)]
+    return track == 20125 and rows in (path, path + [(62,22,29,0,4,2)])
+
+
 def parse_trace(raw):
     """Preserve physical source line numbers and explicit restart boundaries."""
     visits = []
@@ -275,11 +484,18 @@ def parse_trace(raw):
     phase = None
     visit_frame = None
     movie = entry = guide = None
+    g20 = None
     for line, row in enumerate(raw.decode("ascii").splitlines(), 1):
         p = row.split()
+        require(not g20 or p == ["AUTO", str(previous), "END_SCENE", "63", str(movie[1])],
+                "interrupted GLob_20 handback")
         require(phase is None or p[:1] == ["APPLIED"], "unconfirmed phase diagnostics")
         require(not visit or not visit["credits"] or visit["boundary"] or p[:1]==["BOUNDARY"],
                 "uncommitted credits dismissal")
+        require(not visit or not visit.get("temple_exit") or visit["boundary"] or p[:1]==["BOUNDARY"],
+                "uncommitted temple departure")
+        require(not visit or not visit.get("rodeo_exit") or visit["boundary"] or p[:1]==["BOUNDARY"],
+                "uncommitted mounted departure")
         if p[:1] == ["VISIT"]:
             require(len(p) == 3, "bad VISIT at line %d" % line)
             visit_frame = previous = number(p[1], 0xffffffff)
@@ -336,10 +552,41 @@ def parse_trace(raw):
                     "credits require matching native playback")
             visit["credits"]=dict(tick=number(p[1],0xffffffff,1),caller=number(p[4],65536,1))
             continue
+        if p[:1] == ["TEMPLE_EXIT"]:
+            require(visit and len(p)==6 and movie and not entry and not guide,
+                    "orphan temple departure")
+            tick, actor, proxy, token, track = (number(v,0xffffffff,1) for v in p[1:])
+            spec = TEMPLE_MOVIES.get((visit["level"].lower(),actor))
+            require(spec and proxy==spec[2] and movie==(actor,token) and tick>=previous and
+                    temple_playback(visit,actor,track), "wrong temple cast or plan")
+            visit["temple_exit"] = dict(tick=tick,actor=actor,proxy=proxy,token=token,track=track)
+            pending = None
+            continue
+        if p[:1] == ["RODEO_EXIT"]:
+            require(visit and visit["level"].lower()=="rodeo_60" and len(p)==6 and
+                    not entry and not guide, "orphan mounted departure")
+            tick, caller, token, track, pilot = (number(v,0xffffffff,1) for v in p[1:])
+            require(movie==(62,token) and pilot<=4 and tick>=previous and
+                    (caller,track) in ((61,20125),(62,20123)) and rodeo_playback(visit,track),
+                    "wrong mounted exit chain")
+            visit["rodeo_exit"] = dict(tick=tick,caller=caller,token=token,track=track,pilot=pilot)
+            pending = None
+            continue
         if p[:1] == ["BOUNDARY"]:
             require(visit and len(p) == 5 and p[2] in ("EXIT","TEST_EXIT","WIPE","FINALE","DISMISS"),
                     "invalid native boundary")
             tick, event, target, group = number(p[1],0xffffffff,1), p[2], level(p[3]), number(p[4],999999999)
+            if movie and movie[0]==62 and visit["level"].lower()=="rodeo_60":
+                receipt = visit.get("rodeo_exit")
+                require(tick>=previous and not group and ((event=="WIPE" and not receipt) or
+                        (event=="EXIT" and target.lower()=="raycap" and receipt and receipt["tick"]==tick)),
+                        "wrong mounted exit boundary")
+            if movie and (visit["level"].lower(),movie[0]) in TEMPLE_MOVIES:
+                dest = TEMPLE_MOVIES[visit["level"].lower(),movie[0]][4]
+                receipt = visit.get("temple_exit")
+                require(tick>=previous and not group and ((event=="WIPE" and not receipt) or
+                        (event=="EXIT" and target.lower()==dest and receipt and receipt["tick"]==tick)),
+                        "wrong temple exit boundary")
             if visit["guardian"]:
                 require(tick >= previous and not group, "invalid guardian boundary")
             if visit["temple"]:
@@ -353,6 +600,13 @@ def parse_trace(raw):
                         "unsupported dismissal or finale during native sequence")
             require((target.lower() == visit["level"].lower()) == (event in ("WIPE","FINALE","DISMISS")),
                     "invalid boundary target")
+            if movie and movie[0]==18 and visit["level"].lower()=="jail_20":
+                require(tick>=previous and (event=="WIPE" or (event=="EXIT" and target.lower()=="learn_10")),
+                        "wrong Jail departure boundary")
+            if movie and movie[0]==55 and visit["level"].lower()=="rhop_10":
+                require(tick>=previous and not group and (event=="WIPE" or
+                        (event=="EXIT" and target.lower()=="end_10" and
+                         razor_outro(visit, movie[1], exiting=True))), "wrong Razor departure boundary")
             visit["boundary"] = dict(tick=tick, event=event, target=target, group=group)
             pending = None
             continue
@@ -443,6 +697,16 @@ def parse_trace(raw):
             visit["dialogue"].append(dict(frame=previous, event=p[2], actor=actor, token=token))
             pending = None
             continue
+        if p[:1] == ["G20_RETURN"]:
+            require(len(p) == 5 and visit and visit["level"].lower() == "glob_20" and
+                    movie == (63, number(p[2], 0xffffffff, 1)) and not guide and not entry,
+                    "unowned GLob_20 handback")
+            frame = number(p[1], 0xffffffff)
+            g20 = (number(p[3], 6), number(p[4], 39))
+            require(frame >= previous and glob20_playback(visit, movie[1], g20),
+                    "wrong GLob_20 track or control")
+            pending, previous = line, frame
+            continue
         if p[:1] == ["AUTO"]:
             require(len(p)==5 and pending and number(p[1],0xffffffff)==previous,
                     "orphan or invalid automatic scene")
@@ -450,8 +714,29 @@ def parse_trace(raw):
             name,source,family,model,channel,old,new = visit["rows"][-1][2]
             if p[2]=="SCENE":
                 playback = actor==source and not channel and old in (5,6) and new==4
+                if name.lower()=="rodeo_60" and actor==62:
+                    playback = not entry and rodeo_playback(visit) and all(
+                        tag[2]!=token for tag in visit["automatic"].values())
+                if (name.lower(),actor) in TEMPLE_MOVIES:
+                    playback = not entry and temple_playback(visit,actor)
                 if name.lower()=="ski_60" and actor==46:
                     playback = ski_movie_edge(visit, True)
+                if name.lower()=="ski_10" and actor==55:
+                    playback = not entry and ski_rescue_edge(visit, True, token)
+                if name.lower()=="ski_10" and actor==68:
+                    playback = not entry and ski_waypoint_edge(visit, True, token)
+                if name.lower()=="rhop_10" and actor==51:
+                    playback = razor_movie_edge(visit, True, token)
+                if name.lower()=="rhop_10" and actor==55:
+                    playback = not entry and razor_outro(visit, token)
+                if name.lower()=="jail_20" and actor==18:
+                    playback = not entry and jail_playback(visit, token)
+                if name.lower()=="vulca_20" and actor in (61,70):
+                    playback = not entry and vulca_playback(visit, actor, token, True)
+                if name.lower()=="learn_10" and actor==51:
+                    playback = not entry and learn_waypoint(visit, token, True)
+                if name.lower()=="glob_20" and actor==63:
+                    playback = not entry and glob20_playback(visit, token)
                 if (name.lower()=="learn_10" and actor in LEARN_MOVIES and
                         (source,family,model,channel,new)==(1,0,0,1,14)):
                     playback=learn_playback(visit["rows"],actor,previous)
@@ -468,8 +753,26 @@ def parse_trace(raw):
                 movie = actor,token
             else:
                 returned = ((not channel and actor==source and old==4) or (channel and old==14))
+                if (name.lower(),actor) in TEMPLE_MOVIES:
+                    returned = False
                 if name.lower()=="ski_60" and actor==46:
                     returned = ski_movie_edge(visit, False)
+                if name.lower()=="ski_10" and actor==55:
+                    returned = movie==(actor,token) and ski_rescue_edge(visit, False, token)
+                if name.lower()=="ski_10" and actor==68:
+                    returned = movie==(actor,token) and ski_waypoint_edge(visit, False, token)
+                if name.lower()=="vulca_20" and actor in (61,70):
+                    returned = movie==(actor,token) and vulca_playback(visit, actor, token, False)
+                if name.lower()=="learn_10" and actor==51:
+                    returned = movie==(actor,token) and learn_waypoint(visit, token, False)
+                if name.lower()=="glob_20" and actor==63:
+                    returned = g20 is not None
+                    g20 = None
+                if name.lower()=="rhop_10" and actor==51:
+                    returned = movie==(actor,token) and razor_movie_edge(visit, False, token)
+                require(name.lower()!="jail_20" or actor!=18, "Jail departure ends at transfer")
+                require(name.lower()!="rodeo_60" or actor!=62, "mounted departure ends at transfer")
+                require(name.lower()!="rhop_10" or actor!=55, "Razor departure ends at transfer")
                 require(p[2]=="END_SCENE" and movie==(actor,token) and returned,
                         "automatic scene handoff mismatch")
                 movie = None
@@ -505,11 +808,19 @@ def parse_trace(raw):
         require(old != new, "unchanged behavior")
         visit["rows"].append((line, frame, (name, actor, family, model, channel, old, new)))
     require(phase is None, "unfinished phase diagnostic")
+    require(not g20, "unfinished GLob_20 handback")
     require(visits, "empty trace")
     require(not visit["credits"] or visit["boundary"],"unfinished credits dismissal")
     for visit in visits:
         check_guardian_visit(visit)
         check_temple_visit(visit)
+        for opening,(event,actor,_) in visit["automatic"].items():
+            if event=="SCENE" and visit["level"].lower()=="rodeo_60" and actor==62:
+                require(visit["boundary"] and not any(i>=opening for i in visit["applied"]),
+                        "unfinished or mixed mounted movie")
+            if event=="SCENE" and (visit["level"].lower(),actor) in TEMPLE_MOVIES:
+                require(visit["boundary"] and not any(i>=opening for i in visit["applied"]),
+                        "unfinished or mixed temple movie")
     return visits
 
 
@@ -613,6 +924,10 @@ def compile_events(traces, review="", expected=(), require_final=False):
                                final_group=final, boundary=visit["boundary"],
                                regroups=len(visit["placements"]),
                                incomplete_regroups=sum(a != m for _,a,m in visit["placements"])))
+            if "temple_exit" in visit:
+                visits[-1]["temple_exit"] = visit["temple_exit"]
+            if "rodeo_exit" in visit:
+                visits[-1]["rodeo_exit"] = visit["rodeo_exit"]
     require(visits, "no traces supplied")
     require(not labels, "annotation did not match a supplied native edge")
     require(completed == set(rules), "mapped edge only appears during a wiped visit")

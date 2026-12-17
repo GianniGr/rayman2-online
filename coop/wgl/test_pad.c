@@ -1,11 +1,16 @@
 /* Real x86 SDL virtual devices. No hardware controls or global input events. */
 #define OSO_PAD_FIXTURE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static HWND test_foreground;
+#define GetForegroundWindow() test_foreground
 #include "oso_pad.c"
 #include <assert.h>
 #include <stdio.h>
 int oso_pad_context(void) { return PLAY; }
 extern unsigned pad_guest_sample(const unsigned char *,int,int *);
 static int votes;
+#include "test_focus.inc"
 
 static SDL_Joystick *attach(int mapped)
 {
@@ -54,6 +59,7 @@ int main(void)
     assert(start_pads());
     joy=attach(1);
     assert(joy && !tab(PLAY,keys));
+    check_focus(joy);
     assert(SDL_SetJoystickVirtualButton(joy,SDL_GAMEPAD_BUTTON_SOUTH,true));
     assert(SDL_SetJoystickVirtualButton(joy,SDL_GAMEPAD_BUTTON_WEST,true));
     assert(SDL_SetJoystickVirtualAxis(joy,0,22000));

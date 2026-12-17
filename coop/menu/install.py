@@ -26,6 +26,7 @@ def patch(source):
         {
             if (!oso_menu_tick(szString[11] - '0'))
                 return fn_p_stSwapNextParameter(p_stNext);
+            fn_vWriteEntryStates();
         }
         else
         {
@@ -130,6 +131,9 @@ def patch(source):
         || !fn_bAddConfirmRule(p_stPage, p_stConfirm, lBegin, p_stSetup, lSetup, p_stIntell, oso_refresh[0]))
         return;
     fn_bPatchCameraTarget(p_stPage, gp_stDynamicWorld, p_stOptions);""")
+    # Full-opacity information rows are titles: visible but never selectable.
+    anchor = "    if (p_stEntry->p_fn_bActive != NULL && !p_stEntry->p_fn_bActive())"
+    source = once(source, anchor, "    if (oso_info_row(p_stPage,lEntry)) return C_lStateTitle;\n" + anchor)
     # Keep eight lines between the pause screen counters and inventory icons.
     anchor = "        /* the entry arrays come before the number of lines */"
     source = once(source, anchor, """        if (oso_multiplayer_page(p_stPage) && fn_bIsArrayAffect(p_stNodes, l, lNb)
@@ -138,9 +142,18 @@ def patch(source):
                 || (unsigned long)M_lDsgVarIdInterpret(&p_stNodes[l + 2]) == gs_a_ulDsgLine[1]))
             p_stNodes[l + 4].uParam.lValue = 225;
 """ + anchor)
+    # The control page has parallel text and cursor positions. Move only
+    # cursor X (the array immediately before cursor Y) to the left margin.
+    anchor = "        memmove(p_stNodes + l + 5 + 5 * lMore,"
+    source = once(source, anchor, """        if (oso_multiplayer_page(p_stPage) && ulDsg+1==gs_a_ulDsgLine[1]
+            && p_stNodes[l+4].eType==E_ti_Constant && p_stNodes[l+4].uParam.lValue==500)
+            p_stNodes[l+4].uParam.lValue=32;
+""" + anchor)
     for row in ("1", "e"):
         original = f"fn_lEntryLine(lNbEntries, {row});"
-        source = once(source, original, f"oso_multiplayer_page(p_stPage) ? 225 + 76 * {row} : " + original)
+        source = once(source, original, f"oso_multiplayer_page(p_stPage) ? 225 + 76 * {row} + (ulDsg==gs_a_ulDsgLine[1] ? 80 : 0) : " + original)
+    source = once(source, "gs_ulDsgLastLine, 1, lNbEntries);",
+                  "gs_ulDsgLastLine, 1, oso_multiplayer_page(p_stPage) ? lNbEntries-1 : lNbEntries);")
     # A same-map reload can reuse the menu actor. Detach all borrowed
     # script pointers while the outgoing actor is still valid, before the
     # next load releases the generated rules.

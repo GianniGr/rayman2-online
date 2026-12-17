@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -12,7 +13,10 @@ from qa import lake_controls as controls, lake_scene_view as view
 from qa.test_lake_scene_view import draws, fixture, write
 
 
-PORT, FIRST, OFFSET = 49154, 1160, 1130
+PORT = 49154
+# Synthetic load with the 24/87/39 frame relative skew seen in 0ler4hyq,
+# rounded to the fixture's two-tick send cadence.
+FIRST = {1: 1510, 2: 1534, 3: 1598, 4: 1550}
 
 
 class DirectRelay(unittest.TestCase):
@@ -77,6 +81,46 @@ class DirectRelay(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.read(self.events[:9])
 
+    def test_expiry_uses_one_windows_quantum_only_for_neutral(self):
+        lines = list(self.events)
+        for elapsed in (347958800, 334375000):
+            lines[2] = f"COMMIT {1+elapsed} 2 2 0 0 0 0 EXPIRED"
+            self.assertEqual(self.read(lines), self.read(self.events))
+        lines[2] = "COMMIT 334375000 2 2 0 0 0 0 EXPIRED"
+        with self.assertRaisesRegex(RuntimeError, "neutral cleanup"):
+            self.read(lines)
+        lines = list(self.events[:5]) + ["COMMIT 747958800 2 2 0 0 2218 0 EXPIRED"]
+        with self.assertRaisesRegex(RuntimeError, "neutral cleanup"):
+            self.read(lines)
+
+    def test_native_idle_age_starts_on_first_read(self):
+        def bind(mask=0, start=3, stop=17, gap=None, ack=3, expired=False):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                frames, samples, keys, native = {}, {}, {}, []
+                for t in range(1, stop+1):
+                    read = t >= start and t != gap
+                    frames[t] = dict(OWNERS="1234")
+                    samples[t] = (1, 1) if read else (0, 0)
+                    keys[t] = (mask if read else 0,)
+                    if read:
+                        age = 15 if expired and t == stop else min(14, t-start)
+                        native.append(f"POLL {t} 1 1 1 {mask} {age} OK 0")
+                    native.append(f"FRAME {t} {t}")
+                write(root/"native.input.log", native)
+                write(root/"relay.input.log", [
+                    f"RECV 1 1 1 1 {mask} 1 1 OK", f"COMMIT 2 1 1 1 {mask} 1 1 OK",
+                    f"RECV {stop} 1 1 2 0 {stop} {stop} OK", f"COMMIT {stop} 1 1 2 0 {stop} 1 OK"])
+                row = SimpleNamespace(generation=1, sent={(6, 1): (mask, 1, 0), (6, 2): (0, stop, 1)},
+                                      returned={1: ack})
+                controls.bind(root, frames, keys, samples, {1: row})
+
+        bind()
+        for change in (dict(mask=1), dict(start=17, ack=17), dict(stop=18), dict(gap=16),
+                       dict(ack=4), dict(expired=True)):
+            with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, "stale or unbound"):
+                bind(**change)
+
     def test_neutral_exceptions_cannot_approve_bad_gameplay(self):
         for i, old, new in (
                 (2, "350000001", "310000001"), (2, "EXPIRED", "CLOSED"), (2, "0 0 0 0", "0 1 0 0"),
@@ -101,18 +145,18 @@ def journals(folder):
     """Five holds; every second guest step sent and echoed two ticks later."""
     logs = folder/"logs"
     logs.mkdir()
-    time = view.Timeline(1, 1, 243, 612, 1, 1200)
+    time = view.Timeline(1, 1, 243, 612, 1, controls.TICKS)
     frames, relay, native, axes = {}, [], [], []
     sent = {s: [] for s in view.SEATS}
     samples = {s: [] for s in view.SEATS}
     x = [0.]*4
-    for t in range(1, 1201):
+    for t in range(1, time.last+1):
         source = t-t%2-2
         seq = (source-630)//2+1
         masks, receipts = [], []
         for seat in view.SEATS:
             mask = next((key for s, key, flip, width in controls.PLAN if s == seat and
-                         flip-OFFSET <= source < flip-OFFSET+width), 0)
+                         flip-FIRST[seat]+30 <= source < flip-FIRST[seat]+30+width), 0)
             masks.append(str(mask))
             receipts.extend([str(seat), str(seq)] if seq > 0 else ["0", "0"])
             if seq <= 0:
@@ -145,8 +189,9 @@ def journals(folder):
         edges = []
         for driver, mask, flip, count in controls.PLAN:
             if driver == seat:
-                edges.extend([f"EDGE {flip-FIRST} 0 {mask} {flip-OFFSET} 5 {seat}",
-                              f"EDGE {flip-FIRST+count} {mask} 0 {flip-OFFSET+count} 5 {seat}"])
+                step = flip-FIRST[seat]
+                edges.extend([f"EDGE {step} 0 {mask} {step+30} 5 {seat}",
+                              f"EDGE {step+count} {mask} 0 {step+30+count} 5 {seat}"])
         write(logs/f"client-{seat}.edge.log", edges)
         lines = []
         for line in draws(seat, time, frames):
@@ -156,11 +201,11 @@ def journals(folder):
                 fields[22:25] = map(str, view.pose(frames[int(fields[3])])[seat-1])
             lines.append(" ".join(fields))
         write(guest/"playback.log", lines)
-        write(guest/"frames", [f"{i} hash mode=9 lvl=Menu" for i in range(FIRST)] +
-              [f"{FIRST+t-1} hash mode=9 lvl=Bast_20 actor.matrix=abcd" for t in frames])
+        write(guest/"frames", [f"{i} hash mode=9 lvl=Menu" for i in range(FIRST[seat])] +
+              [f"{FIRST[seat]+t-1} hash mode=9 lvl=Bast_20 actor.matrix=abcd" for t in frames])
         gl = []
         for path in list(guest.glob("shot-*.bmp")):
-            flip = FIRST+int(path.stem.split("-")[1])
+            flip = FIRST[seat]+int(path.stem.split("-")[1])
             gl.append(f"Frame {flip} context=00010001 dimensions=64x64")
             path.rename(guest/f"shot-{flip:04d}.bmp")
         write(guest/"gl.log", sorted(gl))
@@ -198,13 +243,14 @@ class Controls(unittest.TestCase):
                 patch.object(view, "restart_timeline", return_value=(self.time, self.frames)) as restart:
             result = controls.verify(self.root)
         earned.assert_called_once_with()
-        restart.assert_called_once_with(self.root, controls=True)
+        restart.assert_called_once_with(self.root, controls=True, ticks=controls.TICKS)
         self.assertEqual(result["native_release"], "observed")
         self.assertEqual(result["guest_input_control"], "observed")
         self.assertFalse(result["live_p2_trigger"])
         self.assertEqual([m["seat"] for m in result["moves"]], [1, 1, 2, 3, 4])
         self.assertEqual(result["moves"][0]["ticks"], [722, 757])
-        self.assertEqual(result["moves"][-1]["release_seq"], 256)
+        self.assertEqual(result["moves"][-1]["release_seq"], 330)
+        self.assertTrue(all(move["neutral"] >= 45 for move in result["moves"]))
 
     def test_ordinary_restart_or_missing_cast_never_promoted(self):
         with self.change("run.json", controls.MODE, "restart"), self.assertRaisesRegex(RuntimeError, "restart"):
@@ -216,7 +262,7 @@ class Controls(unittest.TestCase):
 
     def test_unbound_keys_samples_axes_or_viewport(self):
         for name, old, new in (
-                ("1/keys", "1850 1885 UP", "1850 1885 DOWN"),
+                ("1/keys", "2200 2235 UP", "2200 2235 DOWN"),
                 ("logs/client-1.edge.log", "690 0 1 720", "690 0 1 614"),
                 ("logs/client-1.edge.log", "726 1 0", "725 1 0"),
                 ("logs/client-1.edge.log", "720 5 1", "720 4 1"),
@@ -245,7 +291,7 @@ class Controls(unittest.TestCase):
 
     def test_same_direction_drift_and_missing_neutral_return(self):
         changed = {}
-        for t in range(820, 1201):
+        for t in range(820, self.time.last+1):
             frame = self.frames[t]
             state = frame["STATE"].copy()
             state[0] = str(7.2-float(state[0]))
@@ -263,19 +309,20 @@ class Controls(unittest.TestCase):
         def frozen(guest, seat, ready):
             poses = original(guest, seat, ready)
             if seat == 3:
-                for t in range(1016, 1045):
-                    poses[t] = poses[1015]
+                for t in range(1052, 1082):
+                    poses[t] = poses[1051]
             return poses
 
         with patch.object(controls, "local_draws", frozen), self.assertRaisesRegex(RuntimeError, "static local"):
             self.audit()
 
     def test_runtime_arguments_and_journals_are_private(self):
-        async def fake(folder, work, packets):
+        async def fake(folder, work, packets, *, ticks):
             self.assertIsNone(packets)
+            self.assertEqual(ticks, 1620)
             self.assertEqual(os.environ["OSO_INPUT_AUDIT"], str(folder/"logs"))
             for seat in view.SEATS:
-                view.launch(folder/str(seat), work, PORT, False)
+                view.launch(folder/str(seat), work, PORT, False, ticks=ticks)
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(view, "session", fake), \
                 patch.object(view.subprocess, "CREATE_NO_WINDOW", 0, create=True), \
@@ -289,6 +336,10 @@ class Controls(unittest.TestCase):
                 path = Path(cmd[cmd.index("--input")+1])
                 self.assertEqual(path, folder/str(i)/"keys")
                 self.assertEqual(path.read_text(), controls.keyboard(PORT, i))
+                connect = 850+120*(i-1)
+                self.assertIn(f"{connect} {connect+5} ENTER\n", path.read_text())
+                self.assertEqual(env["OSO_CAPTURE_AT"].split(",")[-1], "2370")
+                self.assertEqual(cmd[cmd.index("--frames")+1], "3620")
                 self.assertIn("runtime.py", cmd)
                 self.assertIn("--gl3", cmd)
                 self.assertFalse(env["OSO_INPUT_AUDIT"])

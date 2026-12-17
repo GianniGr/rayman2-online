@@ -75,6 +75,37 @@ static FILE *open_input(const char *text, const char *mode)
     return record(text);
 }
 
+static void test_published_snapshot(void)
+{
+#if defined(_WIN32) && defined(_MSC_VER)
+    char tmp[MAX_PATH],fresh[MAX_PATH],path[MAX_PATH];
+    OsoInputAge a={0};
+    DWORD len=GetTempPathA(MAX_PATH,tmp);
+    assert(len && len<MAX_PATH);
+    assert(GetTempFileNameA(tmp,"oso",0,path) && GetTempFileNameA(tmp,"oso",0,fresh));
+    FILE *f=fopen(fresh,"wb");
+    assert(f && fputs("276 1 2 49153\n",f)>=0 && !fclose(f));
+    /* Keep a rename handle live across publication to reproduce OPEN 13. */
+    HANDLE rename=CreateFileA(fresh,DELETE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                              NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    assert(rename!=INVALID_HANDLE_VALUE && MoveFileExA(fresh,path,MOVEFILE_REPLACE_EXISTING));
+    assert(!fopen(path,"rb") && errno==EACCES);
+    f=oso_read_snapshot(path);
+    assert(f && oso_mailbox_keys(&a,f)==1 && !fclose(f));
+    assert(a.seq==276 && a.generation==2 && a.heading==49153 && a.sampled && !a.age);
+    assert(CloseHandle(rename));
+    /* A real in-place writer must not lend even a valid-looking partial row. */
+    HANDLE writer=CreateFileA(path,GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                              NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    assert(writer!=INVALID_HANDLE_VALUE);
+    f=oso_read_snapshot(path);
+    assert(!f && errno==EACCES && !oso_mailbox_keys(&a,f));
+    assert(!a.sampled && !a.heading && !a.valid && a.age==1);
+    assert(CloseHandle(writer) && DeleteFileA(path));
+    assert(!oso_read_snapshot(path) && errno==ENOENT);
+#endif
+}
+
 static void test_poll_reasons(void)
 {
     OsoInputAge a={0};
@@ -382,6 +413,7 @@ int main(void)
     test_virtual_calibration();
     test_recovered_controls();
     test_poll_reasons();
+    test_published_snapshot();
     test_host_presence();
     OsoInputAge a[4] = {{0}};
     {

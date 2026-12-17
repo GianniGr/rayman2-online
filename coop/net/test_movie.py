@@ -281,6 +281,43 @@ class MovieRelay(unittest.IsolatedAsyncioTestCase):
         await self.rows(viewer, SCENE % (7, 6), STATE % 7, WORLD % 7,
                         SCENE % (8, 7), MOVIE % (8, 7, 17, 7), STATE % 8, WORLD % 8)
 
+    async def test_learn_waypoint_requires_new_votes_after_resume(self):
+        host, guest = await self.join(), await self.join(claim=True)
+        marker, proof = self.root / "skip.txt", self.root / "ski-vote.txt"
+        empty = server.NO_SKIP.encode() + b"\n"
+
+        async def frame(tick, actor, token, other):
+            scene, movie = SCENE % (tick, token), MOVIE % (tick, token, actor, token)
+            self.append(scene, TWO % tick, movie, STATE % tick, WORLD % tick)
+            for peer in (host, other):
+                if tick == 1 or (tick == 2 and peer is other):
+                    await self.rows(peer, self.route.record)
+                await self.rows(peer, scene, movie, STATE % tick, WORLD % tick)
+
+        await frame(1, 51, 1, guest)
+        for peer in (host, guest):
+            peer.writer.write(b"SKIP 1 1\n")
+        await self.expect(lambda: marker.read_bytes() == b"1 1 Learn_10 3 1 2 0 0\n")
+        self.assertEqual(proof.read_bytes(), b"1 1 Learn_10 3 1 2 0 0 1 2 0 0\n")
+        await guest.close()
+        await self.expect(lambda: (self.root / "roster.txt").read_bytes() == b"1\n")
+        resumed = await self.join(resume=guest.token)
+        await self.expect(lambda: proof.read_bytes() == marker.read_bytes() == empty)
+        await frame(2, 51, 1, resumed)
+        resumed.writer.write(b"SKIP 2 1\n")
+        host.writer.write(b"SKIP 1 1\n")
+        await host.send(0)
+        await self.expect(lambda: (self.root / "input1.txt").read_bytes() == b"2 0\n")
+        self.assertEqual(marker.read_bytes(), empty)
+        host.writer.write(b"SKIP 2 1\n")
+        await self.expect(lambda: marker.read_bytes() == b"2 1 Learn_10 3 1 2 0 0\n")
+        self.assertEqual(proof.read_bytes(), b"2 1 Learn_10 3 1 2 0 0 1 3 0 0\n")
+        await frame(3, 57, 3, resumed)
+        for peer in (host, resumed):
+            peer.writer.write(b"SKIP 3 3\n")
+        await self.expect(lambda: marker.read_bytes() == b"3 3 Learn_10 3 1 2 0 0\n")
+        self.assertEqual(proof.read_bytes(), empty)
+
     async def test_disconnect_resume_baseline_and_split_audience_changes(self):
         viewer = await self.join()
         old = await self.join(claim=True)

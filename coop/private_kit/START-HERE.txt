@@ -1,5 +1,5 @@
 OPENSPACE   /   2-4 PLAYER ONLINE CO-OP
-Private Windows playtest r23 for the GOG PC edition of Rayman 2
+Private Windows playtest r24 for the GOG PC edition of Rayman 2
 
 1   ALL PLAYERS
 Extract the same original ZIP on every PC in a short, writable folder
@@ -45,16 +45,25 @@ the default mappings again.
 Open Play.cmd on every PC. After the launch checks the console closes.
 Select Multiplayer on the main menu or in Settings while offline.
 
-Host PC
+RayTogether dedicated server
+Choose the story slot or Quick Play once in the launcher. After READY,
+open Multiplayer > My Server to preview the lobby without taking a seat.
+Choose Join to connect locally. Friends use Join Game with the launcher's
+LAN or VPN address and port. Each player selects Ready. When at least
+two people are connected and everyone present is ready, the host selects
+Start Game. Empty seats can join later. Back leaves the lobby; closing
+the game leaves the dedicated server running. Stop it in RayTogether.
+
+Host PC without a launcher server
 Check HOST IP. Press Enter on that row to cycle through local adapters.
 Use the address on your shared LAN or VPN. Use 127.0.0.1 only when
 all games run on one PC. Share the displayed address with your friend.
 Choose Host Game. Press Enter on MAX PLAYERS to cycle through 2, 3 or 4.
 This includes the host. The default is 2. Choose a co-op slot to start.
-NEW GAME creates a separate campaign. Highlight a CONTINUE slot to see
+NEW GAME creates a separate campaign. Highlight a saved level to see
 where you will resume. CHECKPOINT uses the saved party positions. MAP
 ENTRY uses progress carried into the map. MAP START begins at its start.
-MAPS VISITED counts distinct internal maps, including parts of a level.
+The percentage counts Yellow Lums out of 1,000 when known.
 Slot 1 uses the existing coop-saves/story.json. Slots 2 and 3 use
 story2.json and story3.json. CHECK SAVE means the slot needs attention.
 The host can start playing alone. A hidden server runs on TCP 28772.
@@ -68,7 +77,7 @@ a save. A normal join starts with the host. A join during a boss fight
 can put you in spectator mode until the encounter releases the party.
 
 The original New Game and Load Game use the isolated single-player
-profile. Its changes disappear when you close this copy of the game.
+profile. Its solo progress disappears when you close this copy of the game.
 Starting Host Game in Settings leaves solo play and opens the selected
 co-op campaign. It does not convert your current solo progress.
 
@@ -112,8 +121,13 @@ Connect the first two clients promptly. The first client waits up to 90 seconds
 for a playable state. If it times out, select Connect again.
 Disconnect before changing the address. Connected rows show the roster.
 The online session keeps running in the background. Release held keys
-when returning to the game. The resolution menu changes the game's
-logical canvas inside the borderless window.
+when returning to the game. Alt+Enter or Options > Video >
+Toggle Fullscreen switches between a framed window and
+borderless fullscreen. High uses the monitor's native size. Low and
+Medium use smaller proportional canvases. Leave Widescreen on for 21:9
+or 32:9. The original menus may use a narrower central area.
+Sound, display and port graphics preferences are saved separately in
+%LOCALAPPDATA%\RayTogether\Rayman2\player.ini (or the chosen profile).
 
 Quick Play starts on Water_10 with no persistent story save. Ctrl+C
 once in the server window stops the server. Close the clients normally.

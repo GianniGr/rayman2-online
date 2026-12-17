@@ -28,6 +28,7 @@ typedef struct {
     unsigned long epoch;
     uint64_t lease[4];
     unsigned local,members,valid;
+    float camera_step;
 } OsoSkiView;
 static OsoSkiView oso_ski_view;
 
@@ -213,12 +214,36 @@ static int oso_ski_view_place(OsoSkiView *s,MTH3D_tdstVector axes[3])
     return 1;
 }
 
+/* Matrix imposition collapses the guest skier's motion history. Recover
+ * distance per tick from committed poses for the camera only. As in
+ * oso_remote_push, reject gaps, warps and vertical discontinuities. */
+static float oso_ski_view_motion(const OsoSkiView *old,const OsoSkiView *s)
+{
+    unsigned long span=s->frame.tick-old->frame.tick;
+    float x,y,z,d2;
+    if (s->pair!=oso_ski_view_60 || s->local!=s->frame.pilot ||
+        !span || span>4 || s->frame.tick<=old->frame.tick ||
+        s->world!=old->world || s->root!=old->root || s->epoch!=old->epoch ||
+        s->pair!=old->pair || s->local!=old->local || s->members!=old->members ||
+        s->frame.pilot!=old->frame.pilot || s->frame.owner!=old->frame.owner ||
+        s->body[0].actor!=old->body[0].actor || s->body[1].actor!=old->body[1].actor ||
+        memcmp(s->lease,old->lease,sizeof s->lease) ||
+        memcmp(s->adult,old->adult,sizeof s->adult)) return 0;
+    x=s->frame.xyz[0]-old->frame.xyz[0];
+    y=s->frame.xyz[1]-old->frame.xyz[1];
+    z=s->frame.xyz[2]-old->frame.xyz[2];
+    d2=x*x+y*y+z*z;
+    if (fabsf(z)>1.25f*span || d2>(span==1 ? 16.0f : 64.0f)) return 0;
+    return sqrtf(d2)/span;
+}
+
 static int oso_ski_view_apply(void)
 {
     OsoSkiView s={0},*old=&oso_ski_view;
     const OsoVehicleFrame *f;
     unsigned long tick=oso_snapshot_tick();
     int repeat;
+    int previous=old->valid;
     old->valid=0; /* keep the last accepted stamp across missing repeats */
     if (!(s.pair=oso_ski_view_profile()) || !tick || !(f=oso_vehicle_frame(tick)) ||
         f->tick!=tick || (f->phase && f->phase!=2)) return 0;
@@ -270,6 +295,7 @@ static int oso_ski_view_apply(void)
             s.body[1].actor!=old->body[1].actor ||
             memcmp(&s.body[1].to,&old->body[1].to,sizeof s.body[1].to))) return 0;
         if (!oso_ski_view_place(&s,axes)) return 0;
+        if (previous) s.camera_step=oso_ski_view_motion(old,&s);
         if (!repeat && f->animation) oso_view_pose(s.body[0].actor,0,f->animation);
     }
     oso_ski_view=s;

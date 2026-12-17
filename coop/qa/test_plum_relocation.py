@@ -13,7 +13,8 @@ from qa.ski_profiles import Script, node
 
 
 IDS = "11 12 13 14"
-LINK, WARP, GATHER, END = 900, 1288, 1350, 1650
+LINK, WARP, GATHER, END = 900, 1288, 1350, 1965
+LAUNCH, LAND, TAKE = 1707, 1851, 1905
 
 
 def line(a, b, k):
@@ -63,7 +64,7 @@ def track(t):
 
 
 def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False, dropped=None,
-            revision=m.REVISION):
+            revision=m.REVISION, held=45):
     """Deliberately offset local clock and use distinct 64-bit actor leases."""
     logs = defaultdict(list)
     logs["a.trace"] = ["VISIT 11 Plum_10", "EDGE 890 Plum_10 223 16 54 0 1 3",
@@ -76,8 +77,11 @@ def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False
             logs["a.trace.ai"].append(f"Plum_10 {t+10} {uid} {rule} {op} {value}")
 
     distance, yes = "eFunc_DistanceToPerso", ("eCond_Lesser", 1)
-    if revision == 2:
+    if revision >= 2:
+        ai(163, 119, 1, ("PLUM_DISTANCE_SEAT", 2))
         ai(163, 119, 1, ("eCond_HierIsSonOfActor", 1))
+    if revision >= 4:
+        ai(182, 119, 1, "eProc_ProposeAbsoluteSpeedXY")
     ai(880, 223, 1, "eMetaAction_FrozenWait", "eProc_SetBrainComputeFrequency", "eProc_ChangeMyComport")
     ai(895, 223, 1, distance, yes, "eProc_SetBrainComputeFrequency", "eProc_TransparentDisplay",
        ("eCond_IsCustomBitSet", 0), "eProc_ChangeMyComport", ("ECO_OWNER_SEAT", 2))
@@ -87,12 +91,18 @@ def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False
        ("eCond_Equal", 0))
     ai(LINK, 223, 2, ("eCond_Equal", 0))
     ai(LINK, 223, 3, ("eCond_Equal", 1), "eProc_ChangeMap", ("ECO_EXIT_SEAT", 2))
-    if revision == 2:
+    if revision >= 2:
         ai(945, 143, 1, ("eCond_HierIsSonOfActor", 1))
+        ai(945, 143, 3, ("PLUM_FADE_SEAT", 2))
+    if revision >= 4:
+        ai(962, 143, 1, "eProc_ProposeAbsoluteSpeedXY")
     ai(WARP, 250, 1, distance, yes, ("eCond_Et", 0))
     ai(WARP, 250, 2, distance, yes, ("eCond_Not", 1), ("eCond_Et", 1),
        m.MOVE, "eProc_ChangeOneCustomBit", (m.POSITION, 2))
     ai(WARP+1, 247, 1, distance, yes, "eProc_ChangeComport", "eProc_ChangeComportReflex", "eProc_KillPerso")
+    if revision >= 3:
+        logs["a.trace"].extend([f"EDGE {TAKE+10} Plum_10 46 23 28 0 5 4",
+                                f"EDGE {TAKE+10} Plum_10 46 23 28 1 1 2"])
     logs["game.log"].append("# level Plum_10")
     logs["maps.txt"].append("1 Plum_10")
     logs["drivers-3.txt"].append(f"15 {IDS} {IDS}")
@@ -125,6 +135,13 @@ def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False
                 pos[i] = (m.PAD[0]+shifts[i]*dx, m.PAD[1]+shifts[i]*dy, m.PAD[2])
             if coupled:
                 pos[2] = pos[0]
+            if revision >= 3 and t > 1626:
+                lip = (235.6, -238.4, -69.81)
+                pos[1] = line(pos[1], lip, (t-1626)/(LAUNCH-1626))
+                if t > LAUNCH:
+                    x = min(261.15, lip[0]+(t-LAUNCH)*.14)
+                    z = -69.81+min(3, (t-LAUNCH)*.12)-min(11.2, max(t-LAUNCH-36, 0)*11.2/(LAND-LAUNCH-36))
+                    pos[1] = (x, -238.4, z+2.6*max(0, min(1, (x-257)/2.7)))
         a, b, c, d = [" ".join(map(str, point)) for point in pos]
         data = dict(MAXHP="30 30", SCENE="0", EGATE="0", CELLS=" ".join(["0"]*45),
                     CREDIT="0 0 -1", FLAGS="0 0 255 0 1 1 0",
@@ -135,6 +152,9 @@ def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False
             items.append(f"{uid},prune,BNT_ThePrune,14,0,0,"+",".join(map(str, q)))
         if 1250 <= t <= WARP:
             items.append("250,Gen_Xap,XAP_Plum_telepo,14,0,0,127.306,-212.295,-169.332")
+        if revision >= 3 and t >= GATHER:
+            items.append("46,boule_magique,SUN_magic_key,14,0,0,261.23,-238.41,"+
+                         ("-74.70,101" if t < TAKE else f"-73.1,{held}"))
         data["WORLD"] = " ".join(["12", "12", str(len(items)), "0", *items])
         frame = {k: v.split() for k, v in data.items()}
         frame["LIFE"] = ["0"]*5
@@ -142,11 +162,12 @@ def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False
         samples = []
         for seat in m.SEATS:
             i = seat-1
-            if revision == 2 and riders & (1 << i):
+            if revision >= 2 and riders & (1 << i):
                 logs["support.log"].append(f"SUPPORT {t+10} 0 {119 if t < LINK else 143} {seat} 0 11")
             lease, owner, key = 2**40+seat, 10+seat, keys[i]
             airborne = (seat == 2 and (799 <= t < LINK or 1198 <= t <= 1270 or WARP <= t < 1333)
-                        or seat <= 2 and 110 <= t < 156)
+                        or seat <= 2 and 110 <= t < 156
+                        or revision >= 3 and seat == 2 and LAUNCH < t < LAND)
             applied = seq if t > 3 else 0
             samples.extend([owner, seq] if applied else [0, 0])
             if applied:
@@ -160,6 +181,8 @@ def journal(folder, frozen=None, coupled=False, extra_step=None, wrong_pad=False
             if key & 15:
                 logs["a.heading.log"].append(f"HEADING1 {t} {seat} {lease} Plum_10 {key} {owner} {seq} 49153 0 -1")
             ground = "0 0 0" if airborne else "1 1 1"
+            if revision >= 3 and seat == 2 and t >= TAKE:
+                ground = "1 1 0"
             logs["a.life.log"].append(f"WATER1 {t} {seat} 0 0 0 {ground} 1")
             peer = logs[f"p{seat}.log"]
             peer.extend([f"LIFE {t} 0 0", f"ACTIVE {t} 15", f"SAMPLE {t} {applied}"])
@@ -204,9 +227,11 @@ class Proof(unittest.TestCase):
         self.assertEqual(result["eco"]["literal"], "plum_10$02")
         self.assertEqual(set(result["controls"]), set(m.SEATS))
         self.assertTrue(result["peer_agreement"])
+        self.assertEqual(result["key"]["owner"], 2)
+        self.assertEqual(result["key"]["take"], TAKE)
 
     def test_no_credit_for_mismatched_native_receipts(self):
-        for old, new, why in (("SEAT 2", "SEAT 1", "ECO"), ("eCond_Not 1", "eCond_Not 0", "latch"),
+        for old, new, why in (("ECO_OWNER_SEAT 2", "ECO_OWNER_SEAT 1", "ECO"), ("eCond_Not 1", "eCond_Not 0", "latch"),
                               ("PLUM_POSITION_SEAT 2", "PLUM_POSITION_SEAT 1", "initiator"),
                               ("250 2 eProc_Fixe", "251 2 eProc_Fixe", "P200"),
                               ("eProc_KillPerso", "eProc_Nothing", "apparition")):
@@ -252,9 +277,49 @@ class Proof(unittest.TestCase):
             result = m.audit(root)
             self.assertEqual(result["helper"]["events"]["jump1"], result["pilot"]["events"]["jump2"]+3)
             self.assertFalse((root/"support.log").exists())
-        self.reject("route.json", '"revision": 2', '"revision": 1', "wrong command")
-        for value in ("true", "2.0", "3"):
-            self.reject("route.json", '"revision": 2', '"revision": '+value, "Invalid plan")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            journal(root, revision=2)
+            result = m.audit(root)
+            self.assertNotIn("key", result)
+            self.assertEqual(result["calls"][0], (163, 119, 1, "PLUM_DISTANCE_SEAT", 2))
+        for revision in (3, 4, 5):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                journal(root, revision=revision)
+                self.assertEqual(m.audit(root)["key"]["take"], TAKE)
+        for value in ("1", "2", "3", "4", "5"):
+            self.reject("route.json", '"revision": 6', '"revision": '+value, "wrong command")
+        for value in ("true", "6.0", "7"):
+            self.reject("route.json", '"revision": 6', '"revision": '+value, "Invalid plan")
+
+    def test_native_recoil_on_both_fruits(self):
+        for uid in (119, 143):
+            self.reject("a.trace.ai", f"{uid} 1 eProc_ProposeAbsoluteSpeedXY",
+                        f"{uid} 1 eProc_ImposeAbsoluteSpeedXY", f"recoil after P1 fire on #{uid}")
+        # Local 960 = wire 950, before the first #143 pulse.
+        self.reject("a.trace.ai", "972 143 1 eProc_Propose", "960 143 1 eProc_Propose", "recoil")
+
+    def test_p136_is_not_a_placement_receipt(self):
+        for bad in ("119 1 PLUM_DISTANCE_SEAT 3", "119 1 PLUM_DISTANCE_SEAT 1",
+                    "119 2 PLUM_DISTANCE_SEAT 2", "223 1 PLUM_DISTANCE_SEAT 2"):
+            self.reject("a.trace.ai", "119 1 PLUM_DISTANCE_SEAT 2", bad, "Unbound P136")
+        self.reject("a.trace.ai", "173 119 1 PLUM_DISTANCE", "166 119 1 PLUM_DISTANCE", "Unbound P136")
+        self.reject("a.trace.ai", "PLUM_DISTANCE_SEAT", "PLUM_OTHER_SEAT", "receipts")
+        self.reject("a.trace.ai", "PLUM_FADE_SEAT", "NOT_A_GUARD", "protected P2")
+
+    def test_key_needs_native_take_and_guest_hold(self):
+        self.reject("a.trace", "46 23 28 1 1 2", "46 23 28 1 1 3", "native #46")
+        self.reject("a.trace", "46 23 28 0 5 4", "74 23 28 0 5 4", "native #46")
+        self.reject("a.life.log", "WATER1 1707 2 0 0 0 1", "WATER1 1707 2 0 0 0 0", "run-up")
+        self.reject("a.life.log", "WATER1 1965 2 0 0 0 1", "WATER1 1965 2 0 0 0 0", "settled P2")
+        self.reject("a.life.log", "WATER1 1965 2 0 0 0 1 1 0", "WATER1 1965 2 0 0 0 1 1 1", "settled P2")
+        # A P1 module copy or P2 carrier without the held pose cannot pass.
+        for bits in (29, 32):
+            with self.subTest(bits=bits), tempfile.TemporaryDirectory() as tmp:
+                journal(Path(tmp), held=bits)
+                with self.assertRaisesRegex(ValueError, "settled P2"):
+                    m.audit(Path(tmp))
 
     def test_no_stale_floor_or_inert_guest(self):
         self.reject("a.life.log", "WATER1 1349 2 0 0 0 1", "WATER1 1349 2 0 0 0 0", "floor")
@@ -315,6 +380,99 @@ class Boarding(unittest.TestCase):
                 self.assertEqual([sent[t] for t in (147, 156, 162)], [expected, 0, 0])
         for seat in (3, 4):
             self.assertFalse(any(replay(seat, 2).values()))
+        # l1k8h0g8: both turn on release even when still inside the old
+        # launch tolerance. Steering latches off before the rising cap.
+        for seat in (1, 2):
+            sent = replay(seat, 3, [(150, -279.94, -281.323), (153, -279.8, -280.899)])
+            self.assertEqual([sent[t] for t in (105, 114, 120, 150, 153)], [18, 16, 1, 0, 0])
+
+    def test_correct_drift_before_the_first_kill_strip(self):
+        # Counterfactual commands on #119's observed 645/648 descent.
+        q = (-258.135, -176.832, -7.93346)
+        _, target = m.ahead(m.CHUTE, 7, q)
+        self.assertEqual(m.aim(target, q), m.LEFT | m.DOWN)
+        self.assertEqual(m.counteraim(m.CHUTE3, 7, q, (-258.819, -177.390, -7.9443)), (7, m.DOWN))
+
+    def test_brake_before_bank_and_recover_on_rebound(self):
+        # me1uhykh WORLD 645, 660, 726: same poses and yaw, different commands.
+        for leg, q, prev, yaw, old, new in (
+                (7, (-262.48, -170.595), (-263.17, -171.285), 57345, 6, 4),
+                (7, (-259.036, -167.151), (-259.722, -167.837), 57345, 6, 5),
+                (9, (-244.669, -155.973), (-245.221, -155.616), 41544, 4, 6)):
+            self.assertEqual(m.counteraim(m.CHUTE3, leg, q, prev)[1], old)
+            self.assertEqual(m.bankaim(119, leg, q, prev, yaw)[1], new)
+        # #143 runs east, south, then west: counter lateral drift with
+        # the correct sign even when the channel doubles back.
+        for leg, q, prev, yaw, expected in (
+                (2, (150, -132), (150, -132.33), 49153, m.LEFT | m.UP),
+                (6, (196, -170), (195.67, -170), 32769, m.UP | m.RIGHT),
+                (11, (155, -214), (155, -213.67), 16385, m.RIGHT | m.DOWN)):
+            self.assertEqual(m.bankaim(143, leg, q, prev, yaw)[1], expected)
+
+    def test_first_bend_needs_an_upstream_brake(self):
+        # Both recordings at 213, then 7jjnx_q9 at 540 and 630. The
+        # old forward-only aim cannot cancel the inherited +X speed.
+        for leg, q, prev, yaw, old in (
+                (2, (-278.091, -268.937), (-278.469, -269.627), 65262, m.DOWN),
+                (2, (-277.214, -268.911), (-277.687, -269.594), 65220, m.DOWN),
+                (5, (-277.654, -196.229), (-278.331, -196.907), 65288, m.DOWN),
+                (7, (-257.211, -175.580), (-257.899, -176.268), 58648, m.DOWN | m.LEFT)):
+            self.assertEqual(m.bankaim(119, leg, q, prev, yaw)[1], old)
+            self.assertEqual(m.chuteaim(leg, q, prev, yaw)[1], m.DOWN | m.RIGHT)
+        # At the same height, turn east on a good diagonal but brake an inside
+        # line. Do not select the entry lane again on the return loop.
+        for x, expected in ((-262, m.LEFT), (-254, m.DOWN | m.RIGHT)):
+            self.assertEqual(m.chuteaim(7, (x, -172), (x-.69, -172.69), 1)[1], expected)
+        args = 37, (10, -20), (9.5, -19.5), 1
+        self.assertEqual(m.chuteaim(*args), m.bankaim(119, *args))
+
+    def test_high_bank_before_the_falls(self):
+        # jx85ixhq, original three-tick observations. Avoid adding +X
+        # before the 1452 slope kick, even if P1 has begun turning.
+        for leg, q, prev, yaw, old, new in (
+                (17, (-156.55, -73.778), (-156.4, -74.4584), 6, m.DOWN | m.LEFT, m.DOWN),
+                (18, (-156.963, -71.0336), (-156.946, -71.7236), 61533, m.DOWN, m.DOWN | m.RIGHT),
+                (18, (-150.746, -59.5325), (-150.839, -60.2225), 8102, m.DOWN, m.DOWN | m.RIGHT),
+                (18, (-151.157, -58.1525), (-150.856, -58.8425), 6202, m.DOWN | m.LEFT, m.DOWN)):
+            self.assertEqual(m.chuteaim(leg, q, prev, yaw)[1], old)
+            self.assertEqual(m.chuteaim(leg, q, prev, yaw, high_bank=True)[1], new)
+        # Correct in both directions. Brake northward drift on exit and
+        # leave the return loop to its own waypoints.
+        for x, dx, correction in ((-154, .5, m.RIGHT), (-158, -.5, m.LEFT)):
+            args = 18, (x, -58), (x-dx, -58.69), 1
+            self.assertEqual(m.chuteaim(*args, high_bank=True)[1], m.DOWN | correction)
+        args = 21, (-128, -34), (-128.69, -34.6), 49153
+        self.assertEqual(m.chuteaim(*args, high_bank=True)[1], m.LEFT | m.UP)
+        for args in ((7, (-262, -172), (-262.69, -172.69), 1),
+                     (37, (10, -20), (9.5, -19.5), 1)):
+            self.assertEqual(m.chuteaim(*args, high_bank=True), m.chuteaim(*args))
+
+    def test_link_descent_uses_actual_cap_and_rider_bits(self):
+        def frame(x, mask, dz=4):
+            a = list(map(str, m.LINK))
+            return dict(STATE=a+["1"]+a, EXTRA=["12"]+a+["12", "30"]+a+["12", "30"],
+                        WORLD=["12", "12", "1", "0",
+                               f"143,prune,BNT_ThePrune,14,0,0,{x},-133.993,{m.LINK[2]-dz}"],
+                        PLATFORM=["1", f"143,32767,0,0,0,32767,0,R{mask}"], KEYS=["0"]*12,
+                        MAXHP=["30", "30"], SCENE=["0"], EGATE=["0"], LIFE=["0"]*5)
+
+        for seat in m.SEATS:
+            bot = m.Pilot(seat)
+            bot.events["exit119"] = LINK-36
+            self.assertEqual(bot.command(LINK, frame(126.401, 0)), 0)
+            self.assertEqual(bot.command(LINK+3, frame(126.7, 1)), m.RIGHT if seat == 2 else 0)
+            self.assertEqual(bot.command(LINK+6, frame(127, 1, .7)), 0)
+            self.assertNotIn("ride143", bot.events)
+            self.assertEqual(bot.command(LINK+9, frame(127, 3, .9)), 0)
+            self.assertEqual(bot.events["ride143"], LINK+9)
+            self.assertEqual(bot.command(LINK+27, frame(127, 1)), 0)
+            self.assertEqual(bot.events["lost"], LINK+27)
+        bot = m.Pilot(2)
+        bot.events["exit119"] = LINK-36
+        bot.command(LINK, frame(126.401, 0))
+        self.assertEqual(bot.command(LINK+3, frame(131, 0)), 0)
+        self.assertEqual(bot.command(LINK+213, frame(127, 0)), 0)
+        self.assertIn("stop", bot.events)
 
 
 class Geometry(unittest.TestCase):
@@ -324,18 +482,45 @@ class Geometry(unittest.TestCase):
         w, p = m.cage_readers(data)
         meshes = (0x404d8, 0x41414, 0x41f40, 0x42350, 0x42760, 0x40f00, 0x41d38, 0x41108,
                   0x3f8a8, 0x3fbb4, 0x3fec0, 0x401cc, 0x3f59c, 0x3f498, 0x439a8, 0x43188,
-                  0x43fc0, 0x446dc, 0x45b2c, 0x45924, 0x45a28, 0x47594)
+                  0x43fc0, 0x446dc, 0x45b2c, 0x45924, 0x45a28, 0x47594, 0x47cb0, 0x480c0,
+                  0x481c4, 0x483cc)
         faces = [f for obj in meshes for f in triangles(data, p, obj) if f[2][2] > .45]
 
         def hits(x, y):
             return {i[0]: pt for _, i, pt in intersections(faces, (x, y, 60), (x, y, -500))}
 
-        for path in (m.CHUTE, m.BEND):
+        for path in (m.CHUTE, m.BEND, m.CHUTE3, m.BEND3, m.CHUTE4):
             self.assertTrue(all(hits(x, y) for x, y in path))
+        # PC collision identifier is the second ushort. Check the actual
+        # strips, not just vertices (a chord could cut across a corner).
+        strips = (0x718c0, 0x76294, 0x7a5e4, 0x8b234, 0x99604, 0xa08b4)
+        dangerous = [f for f in faces if f[0][0] in strips]
+        self.assertEqual({f[0][0] for f in dangerous}, set(strips))
+        self.assertTrue(all(w(p(p(e)+12)) >> 16 == 0x100 for e in strips))
+        self.assertIn(0x7a5e4, hits(-144, -50))
+        for path in (m.CHUTE3, m.BEND3, m.CHUTE4):
+            for a, b in zip(path, path[1:]):
+                for step in range(41):
+                    xy = line(a, b, step/40)
+                    self.assertFalse(any(intersections(dangerous, (*xy, 60), (*xy, -500))), xy)
         # Archived P2 damage point, chute lip, dismount stone and exit pad.
+        _, face, hit = min(intersections(dangerous, (-225.811, -169.031, 60), (-225.811, -169.031, -500)))
+        self.assertEqual(face, (0x718c0, 1))
+        self.assertAlmostEqual(hit[2], -27.541, places=3)
+        _, face, hit = min(intersections(dangerous, (-148.199, -53.879, 60), (-148.199, -53.879, -500)))
+        self.assertEqual(face, (0x7a5e4, 1))
+        self.assertAlmostEqual(hit[2], -102.017, places=3)
+        self.assertAlmostEqual(hits(*m.LINK[:2])[0x936f0][2], -124.29, places=2)
         for xy, element, material in (((-279.094, -268.653), 0x68548, 0x08000001),
                                       ((-280.17, -279.45), 0x5fe20, 0xc0001),
                                       ((-275.952179, -215.534348), 0x70fec, 0x08000001),
+                                      ((-246.965, -167.678), 0x718c0, 0x01000001),
+                                       ((-247.100021, -168.687988), 0x718c0, 0x01000001),
+                                       ((-151.209, -57.9244), 0x79fac, 0x08000001),
+                                       ((-154, -54), 0x79c28, 0x10010001),
+                                      ((236, -238.4), 0xd71c8, 0x40001),
+                                      ((253, -238.4), 0xd53f4, 0x40001),
+                                      (m.BALL[:2], 0xd7780, 0x40001),
                                       (m.CHUTE[-1], 0x4f720, 0x40001),
                                       (m.BEND[-1], 0xb0a70, 0x40001),
                                       (m.PAD[:2], 0xcc524, 0x40001)):
@@ -350,11 +535,19 @@ class Geometry(unittest.TestCase):
         for st, uid, name, radius in ((0x19509, 119, "I3", 60), (0x1cf39, 143, "I4", 35)):
             actor = st, uid, 14, 15, "YAL_BNT_ThePrune_"+name
             script = Script(data, actor, 10, 143, 34)
+            script.field(16, 52, 11)
             script.field(15, 48, 7)
             for k in (4, 8):
                 self.assertEqual(struct.unpack_from("<f", data, p(script.mem+k)+48)[0], radius)
+                for cap in struct.unpack_from("<2f", data, p(script.mem+k)+52):
+                    self.assertAlmostEqual(cap, 13.8 if uid == 119 else 6.7, places=5)
             self.assertEqual(script.macro(17, (0x1971d3, 1)), 0x199a7b)
             self.assertEqual(script.macro(1, (0x19726b, 2)), 0x197f9b)
+            self.assertEqual(script.macro(8, (script.rule(10)+8, 1), (script.rule(5)+8, 1)), 0x1988a7)
+        self.assertEqual([node(data, 0x1988d7+i*8) for i in range(3)],
+                         [(3, 1, 65), (4, 3, 196), (4, 17, 0x100)])
+        self.assertEqual(node(data, 0x1989a7), (5, 23, 0x1a22d0))
+        self.assertEqual(node(data, 0x198a07), (3, 4, 139))
         self.assertEqual([node(data, 0x199a93+i*8) for i in range(4)],
                          [(3, 1, 7), (4, 3, 3), (5, 23, 0x1a22d0), (4, 11, 15)])
         self.assertEqual(node(data, 0x199b13), (3, 12, 650))

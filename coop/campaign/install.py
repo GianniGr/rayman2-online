@@ -17,6 +17,10 @@ def patch(src):
         b'#include "oso_net.h"')
     anchor = b'static void oso_keyboard(unsigned char *keys)'
     sub('oso.h', anchor, b'#include "oso_campaign.h"\n' + anchor)
+    # GameEng skips director_flush on wipe. Reconcile before publishing
+    # any part of the frame, even when the optional observers are gone.
+    anchor = b'        /* The relay selects a single clock for each recipient'
+    sub('oso.h', anchor, b'        { extern void oso_razor_movie_check(void); oso_razor_movie_check(); }\n' + anchor)
     # Full-map cinematics honor native Enter even when seat one is empty.
     # Never release the scene token or fabricate an exit from the vote.
     anchor = b'    oso_primary_held=0;\n'
@@ -69,13 +73,17 @@ def patch(src):
     sub('AI/Cond.c', anchor, b'''case eCond_JustPressedBut: {
         extern long oso_tutorial_button(void *, long);
         extern long oso_hub_button(void *,void *,long);
+        extern long oso_jail_button(void *,void *,void *,long);
         extern long oso_ski_movie_button(void *,void *,void *,long);
+        extern long oso_razor_movie_button(void *,void *,void *,long);
         extern long oso_mine_movie_button(void *,void *,void *,int,long);
         extern long oso_bonus_button(void *,void *,int,long);
         long pressed=oso_tutorial_button(p_SuperObjPerso,(long)IPT_fn_bIsJustValidated(hHandle));
         pressed=oso_hub_button(p_SuperObjPerso,hHandle,pressed);
         pressed=oso_mine_movie_button(p_SuperObjPerso,hHandle,p_stTree,1,pressed);
+        pressed=oso_jail_button(p_SuperObjPerso,hHandle,p_stTree,pressed);
         pressed=oso_ski_movie_button(p_SuperObjPerso,hHandle,p_stTree,pressed);
+        pressed=oso_razor_movie_button(p_SuperObjPerso,hHandle,p_stTree,pressed);
         *p_lValue = oso_bonus_button(p_SuperObjPerso,hHandle,1,pressed);
         return p_stTree;
     }''')
@@ -94,6 +102,7 @@ def patch(src):
         return p_stTree;
     }""")
     install_director(sub)
+    install_ski_dock(sub)
     install_ski_rescue(sub)
     install_text_streams(sub)
     file = 'AI/Procedur.c'
@@ -107,6 +116,18 @@ def patch(src):
             { extern void oso_mine_movie_killed(void *,void *,void *);
               oso_mine_movie_killed(p_SuperObjPerso,p_stTree,hKilledObject); }''')
     return edits
+
+
+def install_ski_dock(sub):
+    # Keep the dispatch anchor for the later prelude observer. The nested
+    # Et at n2 has depth 3 and cannot re-enter this outer-condition hook.
+    anchor = b'  p_stTree = p_fn_p_stConditionFunctionPtr(p_SuperObjPerso,p_stTree,&lValue);'
+    sub('AI/Intell.c', anchor, b"""#ifdef RAYMAN2_REGRESS
+  extern int oso_ski_dock(HIE_tdstSuperObject *,AI_tdstNodeInterpret **,long *);
+  if (!(eCondId==eCond_Et && g_ucNRule==2 && p_stTree[-1].ucDepth==2 &&
+        oso_ski_dock(p_SuperObjPerso,&p_stTree,&lValue)))
+#endif
+""" + anchor)
 
 
 def install_ski_rescue(sub):
@@ -225,6 +246,15 @@ def install_guardian_watch(sub):
 
 def install_director(sub):
     install_guardian_watch(sub)
+    anchor = b'M_GetSetParam_p_stEngineObjValue(p_stValue) = M_p_stPersoRefInterpret(p_stTree);'
+    sub('AI/Intell.c', anchor, anchor + b"""
+#ifdef RAYMAN2_REGRESS
+    {
+        extern void *oso_guardian_player_ref(void *,void *,void *);
+        M_GetSetParam_p_stEngineObjValue(p_stValue) =
+            oso_guardian_player_ref(p_SuperObjPerso,p_stTree,M_GetSetParam_p_stEngineObjValue(p_stValue));
+    }
+#endif""")
     install_portals(sub)
     op = 'AI/Operator.c'
     anchor = b'#include "AI/EnumOper.h"'
@@ -311,6 +341,10 @@ def install_director(sub):
            oso_temple_fight_bit(p_SuperObjPerso,hNewSuperObjPerso,p_stTree,oso_bits_before,
                                 fn_ulStandardGameGetCustomBits(hStdGame));
        }
+       if (ulMask==GAM_C_CustBitNoMechanic && p_SuperObjPerso==hNewSuperObjPerso) {
+           extern void oso_razor_death_bit(void *,void *,unsigned long);
+           oso_razor_death_bit(p_SuperObjPerso,p_stTree,oso_bits_before);
+       }
     }'''))
     anchor = b'        AI_g_p_stMainActor = M_GetSetParam_p_stSupObjValue(&stValue);'
     sub(file,anchor,anchor+b'\n        { extern void oso_bonus_swap(void *); extern void oso_ski_swap(void *);\n'
@@ -395,11 +429,13 @@ def install(checkout):
     header.write_bytes(Path(__file__).with_name(header.name).read_bytes())
     director.write_bytes(Path(__file__).with_name(director.name).read_bytes())
     watch.write_bytes(Path(__file__).with_name(watch.name).read_bytes())
-    for name in ('oso_shell_exit.h', 'oso_hub_delegate.h', 'oso_guardian_fight.h',
+    for name in ('oso_shell_exit.h', 'oso_hub_delegate.h', 'oso_guardian_fight.h', 'oso_guardian_outro.h',
                  'oso_razor_victory.h', 'oso_razor_intermission.h', 'oso_morb_change.h',
                  'oso_temple_fight.h', 'oso_poloc_dialogue.h',
-                 'oso_ski_movie.h',
-                 'oso_ski_rescue.h',
+                 'oso_jail_movie.h',
+                 'oso_ski_movie.h', 'oso_ski_dock.h',
+                 'oso_movie_audience.h', 'oso_ski_rescue.h',
+                 'oso_razor_movie.h',
                  'oso_mine_movie.h', 'oso_mine_docks.h', 'oso_razor_party.h', 'oso_razor_recovery.h'):
         (src / name).write_bytes(Path(__file__).with_name(name).read_bytes())
     for path, data in edits.items():

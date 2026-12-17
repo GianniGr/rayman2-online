@@ -8,6 +8,12 @@ This project is a fork of **[Torisutan/rayman2-pc-sdl](https://github.com/Torisu
 
 ## Play together
 
+**[RayTogether](https://github.com/GianniGr/RayTogether-Launcher/releases/latest)** can install and update the mod for you. Select your installed `Rayman2.exe` and choose **Play**. Everyone should use the same build.
+
+For a dedicated session, start Story or Quick Play from RayTogether. The host opens **Multiplayer → My Server** to preview the lobby, then chooses **Join**. Guests open **Join Game**, enter the host’s LAN or VPN address and port, and choose **Connect**. Once at least two people have joined and everyone is **Ready**, the host chooses **Start Game**. Keep the launcher server running to let friends continue if the host closes the game.
+
+### Standalone setup
+
 1. Download the same `OpenSpace-Coop-4P-<build>.zip` release asset on each PC. Extract it to a writable folder **outside** the installed game. Leave the game’s original files in place.
 2. Run `Setup.cmd` and select your installed game folder or `Rayman2.exe`. Run `Play.cmd` to launch.
 3. **Host:** open **Multiplayer → Host Game**. Pick a shared LAN or VPN address, player capacity and story slot.
@@ -23,7 +29,7 @@ The host owns the story saves. Stop hosting before backing up or moving the **en
 
 ### Playtest status
 
-[v0.1.0 (r23)](https://github.com/GianniGr/rayman2-online/releases/tag/v0.1.0) is a Windows playtest, build `2916748e1957`. Local tests covered hosting, co-op movement, level transfers and save recovery. A complete campaign playthrough and multi-PC verification are still pending. Known issues include passenger cameras and control recovery during the Marshes of Awakening.
+[v0.2.0 (r24)](https://github.com/GianniGr/rayman2-online/releases/tag/v0.2.0) is a Windows playtest, build `5f12b0a70581`. It adds launcher-hosted lobbies, readable save details, persistent PC settings and **Options → Video → Toggle Fullscreen**. Local tests covered hosting, co-op movement, level transfers and save recovery. A complete campaign playthrough and multi-PC verification are still pending. Passenger playback in the Marshes of Awakening and the final boss handoff are still under investigation.
 
 ## Development
 

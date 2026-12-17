@@ -61,7 +61,7 @@ def main():
                 client.wait(timeout=160)
         trace=(logs/"menu").read_text()
         rest=trace
-        for action in ("OSO:HostGame","3 CONTINUE WATER 10","OSO:Slot3","OSO:Back",
+        for action in ("OSO:HostGame","3 WATER AND ICE","OSO:Slot3","OSO:Back",
                        "OSO:HostGame","OSO:Slot3","host-join","start-session","Water_10"):
             _,found,rest=rest.partition(" "+action+" ")
             if not found:

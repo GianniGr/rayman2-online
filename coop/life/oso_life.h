@@ -913,7 +913,12 @@ static void oso_life_tick(void)
 #endif
             memset(oso_stands[idx], 0, sizeof oso_stands[idx]);
         }
-        oso_life_commit(&oso_life, d, ok, OSO_FREE_PLAY, 0);
+        if (oso_life_commit(&oso_life, d, ok, OSO_FREE_PLAY, 0) && ok && !idx) {
+#ifndef OSO_ENCOUNTER_FIXTURE
+            extern void oso_razor_death_return(void *);
+            oso_razor_death_return(so);
+#endif
+        }
     }
     if (oso_life_log && (oso_sim % 60 == 0 || f.deaths || d.action == OSO_RESPAWN_NEXT_TO_SURVIVOR)) {
         fprintf(oso_life_log,"LIFE %lu %d %u %u %u %d\n",oso_sim,oso_dead_mask(),oso_seconds_left(),

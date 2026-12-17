@@ -134,12 +134,12 @@ async def stream(peer, folder, ticks, profile, arm):
                 frame = {}
 
 
-async def session(work, folder, ticks, profile, arm):
+async def session(work, folder, ticks, profile, arm, *, story=None, stream_fn=None):
     from net import host
     from net.client import Client
 
     args = SimpleNamespace(bind="127.0.0.1", port=0, players=4, capacity=4,
-                           level=profile.level, campaign=None, trace_dir=folder, frames=ticks,
+                           level=profile.level, campaign=story, story=story is not None, trace_dir=folder, frames=ticks,
                            persistent=True, record_world=True, pause_budget=0)
     closed = asyncio.Event()
     server = asyncio.create_task(host.session(work, args, closed))
@@ -154,7 +154,8 @@ async def session(work, folder, ticks, profile, arm):
             peer = await Client.connect(f"127.0.0.1:{args.port}", claim=True)
             peers.append(peer)
             require(peer.slot == seat and peer.token, "Unexpected seat or missing claim")
-        tasks = [asyncio.create_task(stream(p, folder, ticks, profile, arm)) for p in peers]
+        run = stream_fn or stream
+        tasks = [asyncio.create_task(run(p, folder, ticks, profile, arm)) for p in peers]
         await asyncio.gather(server, *tasks)
     finally:
         closed.set()
@@ -210,7 +211,7 @@ def record(ticks=None, level=MAP, mode="steer"):
     return folder
 
 
-def peer_check(path, seat, level, frames, commands):
+def peer_check(path, seat, level, frames, commands, *, ballots=None, heading_seat=1):
     log = rows(path, socket=True)
     require(next(log, None) == ["ID", str(seat)], "Wrong socket")
     handshake = dict(TIMED=["1"], HEADING=["1"], ROSTER=["15"],
@@ -222,9 +223,13 @@ def peer_check(path, seat, level, frames, commands):
             seq, key, source, *axis = map(int, fields)
             keys, heading = commands[source]
             require(seq == len(sent)+1 and source == t-1 and not seen
-                    and key == keys[seat-1] and axis == ([heading] if seat == 1 and heading else []),
+                    and key == keys[seat-1] and axis == ([heading] if seat == heading_seat and heading else []),
                     f"Wrong timed command at {source}")
             sent[seq] = key, source
+        elif ballots is not None and kind in ("VOTE", "SKIP"):
+            require(not seen and 0 < int(fields[0]) == t-1 and len(fields) == (4 if kind == "VOTE" else 2),
+                    f"Unpaired P{seat} {kind}")
+            ballots.append((kind, *map(int, fields)))
         elif kind in handshake:
             require(t == 1 and fields == handshake.pop(kind), f"Invalid {kind}")
         elif kind != "NAME":
@@ -248,6 +253,13 @@ def peer_check(path, seat, level, frames, commands):
             seen.add(kind)
             if kind == "WORLD":
                 require(not handshake and seen == expected, f"Missing {sorted(expected-seen)} at {t}")
+                if ballots is not None and seat == 2:
+                    # The Story observer samples the relay's atomic identities
+                    # and socket generations immediately after this WORLD.
+                    owners = f["OWNERS"]
+                    require(next(log, None) == ["LEASE", str(t), *owners] and
+                            next(log, None) == ["DRIVERS", str(t), "15", *owners, *owners],
+                            f"Unbound Story driver at {t}")
                 t += 1
                 seen.clear()
     require(not seen and t == len(frames)+1 and sent.get(1) == (0, 0)

@@ -43,3 +43,7 @@ static const OsoGlobSite oso_glob_sites[]={
     {74,4,3,6,1093,0xf4ca2080u,0},
     {75,2,1,1,113,0x028ed346u,0},
 };
+static const OsoGlobSite oso_glob_flowers[]={
+    {0,4,1,1,48,0xea774edbu,0},
+    {0,3,1,1,62,0xdbbbad6fu,0},
+};

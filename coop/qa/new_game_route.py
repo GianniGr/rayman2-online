@@ -30,6 +30,8 @@ MAPS = ("jail_10", "jail_20", "learn_10", "mapmonde")
 
 
 async def record(party_slide=False, *, players=4, traversal=early.Traversal):
+    from qa.guide_guests import observe_votes
+
     require(players in (2, 3, 4) and (players == 4 or not party_slide), "Wrong Story party")
     base = ROOT/"buildlogs/evidence"
     base.mkdir(exist_ok=True, parents=True)
@@ -42,6 +44,12 @@ async def record(party_slide=False, *, players=4, traversal=early.Traversal):
                             str(folder/"campaign.json"), "--record-world",
                             "--trace-dir", str(folder), "--stop-file", str(folder/"stop")])
     original, session, environment = host.next_map, host.session, host.engine_environment
+    trace = host.engine_trace
+
+    def watch_visit(env, box, level, rules, trace_dir):
+        if level.lower() == "jail_20":
+            env["OSO_AI_WATCH"] = "18,13,22"
+        return trace(env, box, level, rules, trace_dir)
 
     def watch(*a, **kw):
         env = environment(*a, **kw)
@@ -85,7 +93,8 @@ async def record(party_slide=False, *, players=4, traversal=early.Traversal):
         return original(box, route, *a, **kw)
 
     with patch.object(host, "next_map", departure), patch.object(host, "session", capture), \
-            patch.object(host, "engine_environment", watch):
+            patch.object(host, "engine_environment", watch), patch.object(host, "engine_trace", watch_visit), \
+            (folder/"accepted.log").open("x", encoding="ascii") as votes, observe_votes(votes):
         engine = asyncio.create_task(host.run(args))
         party = traversal(engine, [])
         try:
@@ -100,7 +109,7 @@ async def record(party_slide=False, *, players=4, traversal=early.Traversal):
             await asyncio.gather(*(p.client.close() for p in party.peers), return_exceptions=True)
             await engine
     require(host_hash(HOST) == digest, "Host changed during run")
-    summary.update(host_sha256=digest, new_game=True, synthetic=False)
+    summary.update(host_sha256=digest, new_game=True, synthetic=False, jail_departure=18)
     (folder/"traversal.json").write_text(json.dumps(summary, indent=2, allow_nan=False))
     print("Stopped", summary["stop"], summary["shared_ticks"], flush=True)
     return folder
@@ -160,7 +169,8 @@ def audit(folder, *, require_slide=False):
     require(not any(row.startswith(("RESTORE ", "REJECT ", "REVISIT "))
                     for row in (folder/"checkpoint.log").read_text().splitlines()),
             "Unexpected Learn_10 restore")
-    early.observe(folder, require_exit=True, require_party=slide)
+    if not visits[1]["departure"]:
+        early.observe(folder, require_exit=True, require_party=slide)
     status = hub.transfer(visits, frames, summary, clock)
     require(status["path"] == "cinematic" and summary["arrival"] == starts[3] and
             len(summary["votes"]) == 4 and all(v.count(status["scene"]) == 1 for v in summary["votes"]),
@@ -199,7 +209,7 @@ def audit(folder, *, require_slide=False):
     return dict(starts=starts, shared_ticks=len(frames), owners=owners, grants=grants,
                  tutorial=tutorial, dialogue=spoken, exit_tick=status["exit_tick"], new_game=True,
                 native_contacts=contacts, scene=status["scene"], save=hub.saved_hub(folder, status),
-                party_slide=slide)
+                 party_slide=slide, jail_departure=visits[1]["departure"])
 
 
 if __name__ == "__main__":

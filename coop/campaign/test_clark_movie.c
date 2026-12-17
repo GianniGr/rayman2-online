@@ -7,6 +7,7 @@
 #include <math.h>
 #define MTH_fn_fSquareRootOpt sqrtf
 #include "../world/oso_interaction_policy.h"
+#include "../actors/oso_driver_binding.h"
 #ifndef _WIN32
 #define _stricmp strcmp
 #endif
@@ -22,7 +23,7 @@ enum { GAM_C_Activable=2, GAM_C_Active=4, GAM_C_Always=16, GAM_C_AlwaysActive=64
        eDsgVarType_Float=7, eDsgVarType_WayPoint=8, eDsgVarType_Perso=9,
        eDsgVarType_Text=14, eDsgVarType_PersoArray=18, eDsgVarType_TextArray=23,
        E_ti_Condition=1, E_ti_Procedure=4, E_ti_Button=14, E_ti_PersoRef=23,
-       eCond_PressedBut=44, eCond_IsValidObject=49, eProc_ChangeOneCustomBit=174,
+       eCond_PressedBut=44, eCond_JustPressedBut=45, eCond_IsValidObject=49, eProc_ChangeOneCustomBit=174,
        eProc_KillPerso=139, OSO_ENTITY_CAP=8 };
 #define MTH_C_InfinitPlus 3.402822e38f
 typedef struct {
@@ -35,7 +36,7 @@ typedef struct { int lValue; } C_TypeOfArrayElement;
 typedef struct { int eType; unsigned char ucMaxSize; C_TypeOfArrayElement d_ArrayElement[40]; } tdstArray;
 typedef struct { unsigned ulOffsetInDsgMem,eDsgVarTypeId; } AI_tdstDsgVarInfo;
 typedef struct { AI_tdstDsgVarInfo *p_stDsgVarInfo; size_t ulSize; unsigned ucNbDsgVar; } AI_tdstDsgVar;
-typedef struct { AI_tdstDsgVar **p_p_stDsgVar; char *p_cDsgMemBuffer; } AI_tdstDsgMem;
+typedef struct { AI_tdstDsgVar **p_p_stDsgVar; char *p_cDsgMemBuffer,*p_cDsgMemBufferInit; } AI_tdstDsgMem;
 typedef struct {
     unsigned eType,ucDepth;
     union {
@@ -70,7 +71,7 @@ struct Actor {
     Brain brain;
     AI_tdstMind mind;
     AI_tdstIntelligence ai;
-    AI_tdstComport c[9];
+    AI_tdstComport c[46];
     AI_tdstScriptAI script,*table;
     AI_tdstDsgMem mem;
     AI_tdstDsgVar vars,*desc;
@@ -103,7 +104,9 @@ static unsigned live,fresh,approvals,owner,calls,cells[45],starts,ends;
 static int oso_director_map_equal(const char *x,const char *y) { return !strcmp(x,y); }
 static int oso_director_host(void) { return !guest; }
 static unsigned long oso_scene_id(void) { return published; }
-static int oso_reflex(void *actor,unsigned n) { (void)actor; (void)n; return 0; }
+static unsigned long GAM_g_ulAccumulatedTime;
+static unsigned reflex,lease_delta,socket_delta,missing_driver;
+static int oso_reflex(void *actor,unsigned n) { return actor==a+1 && n==reflex; }
 static int oso_party_paused(void) { return paused; }
 static int oso_reconnecting(void) { return reconnecting; }
 static int oso_life_wiped(void) { return wiped; }
@@ -112,7 +115,19 @@ static unsigned oso_campaign_live(unsigned active) { (void)active; return live; 
 static unsigned oso_fresh_clones(void) { return fresh; }
 static void *oso_player_actor(unsigned seat) { return a+seat; }
 static unsigned oso_owner_id(unsigned i) { return owner+i; }
-static unsigned oso_actor_generation(unsigned seat) { return seat; }
+static unsigned oso_actor_generation(unsigned seat) { return seat+lease_delta; }
+static unsigned oso_active_roster(void) { return live; }
+FILE *oso_open_driver_snapshot(void)
+{
+    FILE *f;
+    if (missing_driver) return NULL;
+    f=tmpfile();
+    assert(f && fprintf(f,"%u %u %u %u %u",live,owner,owner+1,owner+2,owner+3)>0);
+    for (unsigned i=0;i<4;i++)
+        assert(fprintf(f," %u",live&(1u<<i) ? owner+i+10+(i==1 ? socket_delta : 0) : 0)>0);
+    rewind(f);
+    return f;
+}
 static struct Actor *oso_morb_hero(unsigned seat,unsigned mask)
 {
     return owner && (mask&(1u<<(seat-1))) ? a+seat : NULL;
@@ -120,7 +135,9 @@ static struct Actor *oso_morb_hero(unsigned seat,unsigned mask)
 static float oso_morb_square(struct Actor *x,struct Actor *y) { return (x->x-y->x)*(x->x-y->x); }
 float fn_xDistanceBetweenPersoAndWP(struct Actor *x,void *wp)
 {
-    float d=x->x-*(float *)wp;
+    float d;
+    memcpy(&d,wp,sizeof d);
+    d=x->x-d;
     return d<0 ? -d : d;
 }
 static int oso_comport_id(AI_tdstScriptAI *table,void *value,unsigned long *id)
@@ -153,7 +170,8 @@ int oso_mine_active(void) { return 0; }
 void *oso_mine_vehicle(void) { return NULL; }
 static void oso_dispatch(const OsoRule *r)
 {
-    assert(!r->group && !r->destination[0] && oso_movie_actor==r->actor);
+    assert(!r->group && !r->destination[0] && (oso_movie_actor==r->actor ||
+           (oso_movie_actor==68 && r->actor==1 && r->reflex && r->from==14)));
     if (!strcmp(r->event,"SCENE")) {
         assert(!oso_cut && !published && r->to==4);
         if (denied) return;
@@ -179,10 +197,20 @@ static int oso_campaign_page_vote(unsigned long token)
     return approvals==live && owner==4;
 }
 
+int oso_campaign_bound_vote(unsigned long token,int (*binding)(unsigned long *))
+{
+    unsigned long voters[4];
+    return binding(voters) && voters[1]==15 && oso_campaign_page_vote(token);
+}
+
 static AI_tdstNodeInterpret talk[53],gate[56],approach[290],escort[145];
 static Rule pages[2]={{talk},{NULL}},check={gate},nearby={approach},walk={escort};
 static struct Actor *movie,*reader;
 static float waypoint;
+static uint32_t point[]={0x42cf24ec,0x4323d72e,0x414e24c4,0x41200000};
+static char initial[25];
+static AI_tdstNodeInterpret skip_nodes[266];
+static Rule skip_rules[6]={{NULL},{skip_nodes}};
 static unsigned start;
 
 static struct Actor *actor(OsoClarkActor id,unsigned count,unsigned fields,unsigned bytes)
@@ -271,10 +299,10 @@ static void setup(unsigned index,int replay)
     live=approvals=10; owner=4;
     oso_entry_actor=oso_cut_group=oso_cut=published=0;
     oso_movie_actor=0;
-    actor((OsoClarkActor){1,0,0,"Rayman"},0,0,0);
+    actor((OsoClarkActor){1,0,0,"Rayman"},46,115,523);
     movie=actor(p->thx,9,120,4147);
     reader=actor(p->speaker,3,15,1026);
-    proxy=actor(p->proxy,2,0,0);
+    proxy=actor(p->proxy,2,14,72);
     partner=actor(p->partner,2,0,0);
     trigger=movie;
     start=6;
@@ -296,6 +324,44 @@ static void setup(unsigned index,int replay)
         bit(1120);
         trigger=actor((OsoClarkActor){76,29,39,"MOM_Jano3"},2,3,6);
     }
+    if (index==OSO_CLARK_68) {
+        start=3;
+        reflex=4; lease_delta=socket_delta=missing_driver=0;
+        g_stEngineStructure.stEngineTimer.ulTrameNumber=100;
+        actor(oso_clark_profiles[OSO_CLARK_74].thx,9,120,4147);
+        trigger=actor((OsoClarkActor){72,29,38,"MOM_ski10"},2,7,25);
+        trigger->fields[6]=(AI_tdstDsgVarInfo){24,eDsgVarType_Boolean};
+        pointer(trigger,0,0,eDsgVarType_Perso,a+1);
+        pointer(trigger,1,4,eDsgVarType_Perso,a+74);
+        pointer(trigger,2,8,eDsgVarType_Perso,movie);
+        proximity(trigger,gate+30,1);
+        pointer(trigger,4,16,eDsgVarType_WayPoint,point);
+        memcpy(initial,trigger->data.bytes,sizeof initial);
+        trigger->mem.p_cDsgMemBufferInit=initial;
+        node(gate+36,1,4); node(gate+37,11,6); node(gate+38,12,0);
+        trigger->c[1]=(AI_tdstComport){&check,1};
+        proximity(movie,approach+1,0);
+        pointer(movie,1,88,eDsgVarType_WayPoint,point);
+        movie->st.ulCustomBits=GAM_C_CustBitNoAI;
+        movie->c[2]=(AI_tdstComport){&nearby,1};
+        movie->c[3]=(AI_tdstComport){skip_rules,6};
+        for (int i=8;i<=106;i+=98) {
+            node(skip_nodes+i,1,eCond_JustPressedBut);
+            skip_nodes[i+1].eType=E_ti_Button;
+            skip_nodes[i+1].uId.hInputAction=actions+20;
+        }
+        pointer(proxy,3,12,eDsgVarType_Perso,movie);
+        movie->fields[11]=(AI_tdstDsgVarInfo){4144,eDsgVarType_Boolean};
+        movie->data.bytes[4144]=1;
+        movie->fields[47]=(AI_tdstDsgVarInfo){4139,eDsgVarType_0To255};
+        text(movie,48,2356,20161,1);
+        ((tdstArray *)(movie->data.bytes+2356))->ucMaxSize=5;
+        movie->fields[93]=(AI_tdstDsgVarInfo){2512,eDsgVarType_Integer};
+        movie->fields[96]=(AI_tdstDsgVarInfo){2520,eDsgVarType_Integer};
+        movie->fields[110]=(AI_tdstDsgVarInfo){2608,eDsgVarType_Integer};
+        movie->fields[119]=(AI_tdstDsgVarInfo){4112,eDsgVarType_Boolean};
+        a[1].fields[8]=(AI_tdstDsgVarInfo){28,eDsgVarType_Integer};
+    }
     trigger->st.ulCustomBits=1ul<<27;
     cast=&movie->data.text;
     movie->fields[0]=(AI_tdstDsgVarInfo){0,eDsgVarType_PersoArray};
@@ -315,7 +381,7 @@ static void setup(unsigned index,int replay)
     movie->fields[115]=(AI_tdstDsgVarInfo){4113,eDsgVarType_Boolean};
     movie->data.bytes[4143]=1;
     movie->data.bytes[4141]=(char)p->plans;
-    movie->data.bytes[4113]=(char)(index!=3);
+    movie->data.bytes[4113]=(char)(index!=3 && index!=OSO_CLARK_68);
     text(reader,0,0,p->caption,p->pages);
     reader->fields[8]=(AI_tdstDsgVarInfo){1025,eDsgVarType_0To255};
     reader->fields[9]=(AI_tdstDsgVarInfo){1024,eDsgVarType_Boolean};
@@ -323,7 +389,7 @@ static void setup(unsigned index,int replay)
     node(talk+37,E_ti_Condition,eCond_PressedBut);
     talk[38].eType=E_ti_Button;
     talk[38].uId.hInputAction=actions+21;
-    edge(movie,1,start,4);
+    if (index!=OSO_CLARK_68) edge(movie,1,start,4);
     assert(!starts && !oso_clark_movie_prompt());
 }
 
@@ -417,6 +483,154 @@ static void timed(unsigned index,int skip)
         edge(movie,8,2,2);
     } else edge(movie,4,2,3);
     assert(!oso_cut && ends==1);
+}
+
+/* The fixture supplies #72's actions and the THX/hero edges; the hook
+ * supplies only actual distances, a scene, and eligible unanimous Enter. */
+static void clear_gate(void)
+{
+    unsigned long flags=GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility|
+                        GAM_C_CustBitUsesTransparencyZone;
+    float d,x;
+    setup(OSO_CLARK_68,0);
+    memcpy(&x,point,sizeof x);
+    a[1].x=x; a[2].x=x-25; a[4].x=x-40;
+    a[72].st.ulCustomBits=flags;
+    state(a+72,1,2,1);
+    assert(!oso_clark_movie_due(a+72));
+    assert(oso_clark_movie_waypoint(a+72,a+1,point,gate+35,&d) && d==25 && !oso_clark_movie.ski.gate);
+    a[2].x=x-20;
+    assert(oso_clark_movie_due(a+72));
+    assert(!oso_clark_movie_waypoint(a+72,a+1,point,gate+7,&d));
+    a[72].data.bytes[24]=1;
+    assert(!oso_clark_movie_waypoint(a+72,a+1,point,gate+35,&d));
+    a[72].data.bytes[24]=0;
+    initial[16]^=1; assert(!oso_clark_movie_waypoint(a+72,a+1,point,gate+35,&d)); initial[16]^=1;
+    pointer(a+72,2,8,eDsgVarType_Perso,a+74);
+    assert(!oso_clark_movie_waypoint(a+72,a+1,point,gate+35,&d));
+    pointer(a+72,2,8,eDsgVarType_Perso,movie);
+    missing_driver=1;
+    assert(oso_clark_movie_waypoint(a+72,a+1,point,gate+35,&d) && d==MTH_C_InfinitPlus);
+    missing_driver=0;
+    assert(oso_clark_movie_waypoint(a+72,a+1,point,gate+35,&d) && d==20);
+    assert(!starts && movie->st.ulCustomBits==GAM_C_CustBitNoAI && !a[74].st.ulCustomBits);
+    a[72].st.ulCustomBits|=GAM_C_CustBitAIUser1;
+    a[72].st.ucMiscFlags=GAM_C_DesactivateAtAll;
+    a[74].st.ulCustomBits=GAM_C_CustBitNoAI;
+    movie->st.ulCustomBits=0;
+    reader->st.ulCustomBits=flags;
+    edge(movie,1,3,4);
+    state(movie,1,3,1);
+    assert(!starts && !oso_clark_movie_due(reader));
+}
+
+static void clear_contact(void)
+{
+    float d;
+    clear_gate();
+    a[2].x=a[1].x-15;
+    assert(oso_clark_movie_waypoint(movie,a+1,point,approach+6,&d) && d==15 && !oso_clark_movie.ski.seat);
+    a[2].x+=1;
+    fresh=2;
+    assert(oso_clark_movie_waypoint(movie,a+1,point,approach+6,&d) && d==40);
+    fresh=0; live=8;
+    assert(oso_clark_movie_waypoint(movie,a+1,point,approach+6,&d) && d==40);
+    live=10; owner=0;
+    assert(oso_clark_movie_waypoint(movie,a+1,point,approach+6,&d) && d==MTH_C_InfinitPlus);
+    owner=4;
+    assert(!oso_clark_movie_waypoint(movie,a+1,point,approach+7,&d));
+    assert(!oso_clark_movie_waypoint(movie,a+2,point,approach+6,&d));
+    assert(!oso_clark_movie_waypoint(movie,a+1,&waypoint,approach+6,&d));
+    guest=2; assert(!oso_clark_movie_waypoint(movie,a+1,point,approach+6,&d)); guest=0;
+    a[1].x=0;
+    missing_driver=1;
+    assert(oso_clark_movie_waypoint(movie,a+1,point,approach+6,&d) && d==MTH_C_InfinitPlus);
+    missing_driver=0;
+    assert(oso_clark_movie_waypoint(movie,a+1,point,approach+6,&d) && d==14);
+    assert(oso_clark_movie.ski.seat==2 && !starts);
+    ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+}
+
+static void clear_return(int skip,int signal)
+{
+    reflex=14;
+    state(a+1,2,10,1);
+    a[1].st.ulCustomBits=0;
+    movie->data.bytes[4128]=(char)(skip ? 0 : 3);
+    movie->data.bytes[2520]=(char)signal;
+    movie->data.bytes[2608]=1;
+    edge(movie,skip ? 8 : 4,2,skip ? 2 : 3);
+    assert(!ends && oso_cut);
+}
+
+static void clear_release(unsigned to)
+{
+    OsoRule hero={0};
+    strcpy(hero.level,"Ski_10");
+    hero.actor=1; hero.reflex=1; hero.from=14; hero.to=to;
+    reflex=to;
+    state(a+1,10,to==4 ? 2 : 39,1);
+    assert(oso_clark_movie_edge(a+1,&hero,16));
+}
+
+static void clear_movie(void)
+{
+    float d;
+    unsigned saved[45];
+    clear_gate(); begin(); assert(!starts);
+    clear_contact(); bit(1101); begin(); assert(!starts);
+    clear_contact(); owner++; begin(); assert(!starts);
+    clear_contact(); lease_delta++; begin(); assert(!starts);
+    clear_contact(); socket_delta++; begin(); assert(!starts);
+    clear_contact(); live=8; begin(); assert(!starts);
+    clear_contact(); g_stEngineStructure.stEngineTimer.ulTrameNumber++; begin(); assert(!starts);
+    clear_contact(); a[74].st.ulCustomBits=0; begin(); assert(!starts);
+    clear_contact(); movie->data.bytes[4113]=1; begin(); assert(!starts);
+    clear_contact(); pointer(a+69,3,12,eDsgVarType_Perso,a+74); begin(); assert(!starts);
+    clear_contact(); edge(movie,3,4,1); assert(!starts);
+    clear_contact(); begin(); clear_return(0,90); clear_release(4); assert(!ends);
+    clear_contact(); begin(); edge(movie,4,8,2); clear_return(1,104); clear_release(4); assert(!ends);
+    clear_contact(); begin(); clear_return(0,104); a[1].st.ulCustomBits=0x12000;
+    clear_release(4); assert(!ends);
+    clear_contact(); begin(); clear_return(0,104); published++; clear_release(4); assert(!ends);
+    clear_contact(); begin(); wiped=1; oso_clark_movie_flush(); assert(!ends && oso_cut);
+    clear_contact(); begin(); gp_stDynamicWorld=&inactive; oso_clark_movie_flush(); assert(!ends && oso_cut);
+    clear_contact(); bit(1121); begin(); state(movie,3,4,2);
+    socket_delta++;
+    assert(!oso_clark_movie_button(movie,actions+20,skip_nodes+10,1,1));
+    clear_contact(); bit(1121); begin(); state(movie,3,4,2);
+    assert(oso_clark_movie_button(movie,actions+20,skip_nodes+10,1,0));
+    socket_delta++;
+    edge(movie,4,8,2); clear_return(1,104); clear_release(4); assert(!ends);
+    for (int skip=0;skip<=2;skip++) {
+        clear_contact();
+        if (skip==1) live=approvals=11;
+        a[4].x=a[2].x;
+        assert(oso_clark_movie_waypoint(movie,a+1,point,approach+6,&d) && oso_clark_movie.ski.seat==2);
+        if (skip==1) bit(1121);
+        if (skip==2) bit(1188);
+        memcpy(saved,cells,sizeof saved);
+        begin();
+        assert(starts==1 && oso_cut && oso_movie_actor==68 && oso_clark_movie_due(reader));
+        assert(!poll(0) && !calls);
+        state(movie,3,4,2);
+        assert(!oso_clark_movie_button(movie,actions+20,skip_nodes+11,1,1));
+        if (skip) {
+            AI_tdstNodeInterpret *next=skip_nodes+(skip==1 ? 10 : 108);
+            GAM_g_ulAccumulatedTime=999;
+            if (skip==2) assert(!oso_clark_movie_button(movie,actions+20,next,1,1));
+            GAM_g_ulAccumulatedTime=1000;
+            guest=2; assert(!oso_clark_movie_button(movie,actions+20,next,1,1)); guest=0;
+            approvals=2; assert(!oso_clark_movie_button(movie,actions+20,next,1,1)); approvals=live;
+            assert(oso_clark_movie_button(movie,actions+20,next,1,0));
+            edge(movie,4,8,2);
+            assert(!ends && oso_cut);
+        } else assert(!oso_clark_movie_button(movie,actions+20,skip_nodes+10,1,1) && !calls);
+        clear_return(skip,104);
+        clear_release(skip==2 ? 15 : 4);
+        assert(ends==1 && !oso_cut && starts==1 && !oso_movie_actor && !memcmp(saved,cells,sizeof saved));
+    }
+    puts("PASS Ski_10 #72 clear selector, leased #68 contact, timed/skip E104 and fixed-Ray return");
 }
 
 static void unseen(void)
@@ -743,6 +957,7 @@ int main(void)
     ranges();
     /* Switch d5 and both wall d1 fields are packed PC pointers. */
     if (sizeof(void *)==4) {
+        clear_movie();
         escort_wait();
         walls();
         puts("PASS Clark guest lead, offscreen wait, real contacts, distinct skip and replay");

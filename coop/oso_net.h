@@ -12,6 +12,11 @@ const char *oso_level_request(void);
 int oso_level_changed(void);
 int oso_entry(unsigned char *previous, unsigned char *exit_id, unsigned char *counter);
 unsigned oso_roster(void);
+typedef struct {
+    unsigned capacity, owner, ready, can_start;
+} OsoLobbyStatus;
+extern OsoLobbyStatus oso_lobby_status;
+void oso_lobby_confirm(void);
 const char *oso_join_notice(int slot);
 int oso_team_wipe(void);
 int oso_encounter_held(void);

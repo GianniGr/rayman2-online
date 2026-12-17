@@ -322,6 +322,45 @@ static void check_delayed_start(void)
     oso_preview_local(&hero,2,local);
     assert(!history.count && preview.ack.seq==3 && preview.ack.step==3);
     assert(preview.continuous && preview.x==.34375f); /* retire both sends, rebase once */
+    /* A fresh receipt gets the usual carry. As it ages, even a long
+       uninterrupted run must lose its whole lead at the original cutoff. */
+    oso_trace_queue(&prediction,12,++seq,8,4,motion_epoch,4);
+    assert(oso_trace_written(&prediction,12) && oso_history_written(&history,&prediction));
+    for (unsigned age=4;age<=12;++age) {
+        oso_send(8,1);
+        oso_preview_local(&hero,2,local);
+        assert(oso_preview_offset(&hero,2,&x,&y,&z) && !y && !z);
+        assert(preview.step==3+age && preview.ack.seq==3 && preview.ack.step==3);
+        if (age==6) assert(x==.5f);
+        if (age==7) assert(x==.375f);
+        if (age>=9) assert(x==.25f);
+    }
+    assert(oso_position(2,local) && !memcmp(local,host,sizeof host));
+    assert(history.count==1 && sampled_seq==3 && !oso_preview_offset(&hero,3,&x,&y,&z));
+    OsoPreview run=preview;
+    run.x=.5f;
+    bad=history;
+    bad.inputs[0].mask=4;
+    assert(!limit_delayed_walk(&run,&bad,&prediction,.25f,0,0,0));
+    bad=history; ++bad.inputs[0].seq;
+    assert(!limit_delayed_walk(&run,&bad,&prediction,.25f,0,0,0));
+    OsoInputTrace partial=prediction;
+    partial.remaining=1;
+    assert(!limit_delayed_walk(&run,&history,&partial,.25f,0,0,0));
+    assert(!limit_delayed_walk(&run,&history,&prediction,-.25f,0,0,0)); /* turn */
+    run.airborne=1;
+    assert(!limit_delayed_walk(&run,&history,&prediction,.25f,0,0,0));
+    run.airborne=0;
+    run.deltas[run.count-1].x=0; /* wall */
+    assert(!limit_delayed_walk(&run,&history,&prediction,.25f,0,0,0) && run.x==.5f);
+    run.deltas[run.count-1].x=.125f;
+    assert(limit_delayed_walk(&run,&history,&prediction,.25f,0,.125f,0) && run.x==.1875f);
+    oso_send(8,1);
+    oso_preview_local(&hero,2,local);
+    assert(!preview.tick && !oso_preview_offset(&hero,2,&x,&y,&z));
+    row("SAMPLE 5 4"); row("KEYS 5 0 8 0 0 0 0 0 0 1 65537 0 0");
+    frame(5,3,0,0);
+    assert(preview.tick && preview.ack.seq==4 && !history.count);
     row("PAUSE 1"); row("PAUSE 0");
     assert(!preview.tick && !history.tick && !oso_preview_offset(&hero,2,&x,&y,&z));
     oso_leave();

@@ -348,6 +348,31 @@ def replay_preview(points, corrected, previous, epoch, first, step, continuous, 
     return limit(x*.5,y*.5)
 
 
+def replay_limit(points, previous, step, projected):
+    """Rebuild the late-walk budget from adjacent native placements."""
+    px, py = previous[2:4]
+    before, target = points[step]
+    base = points[step-1][1]
+    dx, dy = before[0]-base[0], before[1]-base[1]
+    hx, hy = target[0]-base[0], target[1]-base[1]
+    x, y = projected
+    prior = math.hypot(px, py)
+    check(prior and dx*px+dy*py > -1e-6 and dx*x+dy*y > -1e-6, "Invalid walk direction")
+    along = (px*hx+py*hy)/prior
+    cap = max(.125, min(max(.25, .75*prior), prior+math.hypot(dx, dy)-.5*along))
+    share = .25 if along < 0 else .5
+    u, v = x+share*hx, y+share*hy
+    length = math.hypot(u, v)
+    check(length and length >= cap-.00001, "Unnecessary walk limit")
+    u, v = u*cap/length-share*hx, v*cap/length-share*hy
+    scale = .5/max(.5, abs(u)+abs(v))
+    u, v = u*scale, v*scale
+    dot, left, old = x*u+y*v, u*u+v*v, x*x+y*y
+    check(.00000399 < left <= old+.00001 and dot > 0 and
+          dot*dot >= .75*old*left-1e-7 and u*dx+v*dy > -1e-6, "Invalid walk limit")
+    return u, v
+
+
 def replay_brake(points, corrected, previous, epoch, step):
     """Split only the distance left between the last visible pose and the new host."""
     check(previous and previous[:2] == (epoch, step-1) and step-1 in corrected and
@@ -378,12 +403,13 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
     for line in read(logs / f"{prefix}.history.log").splitlines():
         seq, _, _, step, _, epoch, *_ = map(int, line.split()[1:])
         history[epoch, seq] = step
-    corrected, points = {}, {}
+    corrected, points, writes = {}, {}, {}
     for line in read(logs / f"{prefix}.correction.log").splitlines():
         fields = line.split()
-        epoch, tick, step, seat, seq, host, local, _, _, riding = map(int, fields[1:11])
+        epoch, tick, step, seat, seq, host, local, newest, pending, riding = map(int, fields[1:11])
         target, after = fields[14:17], fields[17:20]
         if not riding and target == after:
+            writes[step] = newest, pending
             corrected[step] = (epoch, tick, seat, seq, host, local)
             points[step] = tuple(map(float,fields[11:14])), tuple(map(float,target))
     lines = read(logs / f"{prefix}.preview.log").splitlines()
@@ -407,6 +433,9 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
         if air and kind in ("AIR_PREVIEW", "AIR_PRESENT"):
             previous = None
             continue
+        limited = kind == "PREVIEW" and len(fields) == 13 and fields[-1] == "LIMIT"
+        if limited:
+            fields.pop()
         if kind == "PREVIEW" and len(fields) in (11,12):
             braking = False
             epoch, tick, step, seat, seq, ack, mask, count, first = map(int, fields[:9])
@@ -421,6 +450,21 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
             if len(fields) == 12:
                 continuous = int(fields[-1])
                 expected = replay_preview(points, corrected, previous, epoch, first, step, continuous)
+                if limited:
+                    newest, pending = writes[step]
+                    held, source, queued = row.sent[epoch, seq]
+                    check(continuous and step-ack > 6 and mask and held in (0, mask) and
+                          0 < pending == newest-seq <= 32 and
+                          all(corrected[n][5] == mask for n in range(first, step+1)),
+                          "Invalid delayed walk")
+                    for j in range(seq+1, newest+1):
+                        command, tick_sent, captured = row.sent.get((epoch,j), (None,0,0))
+                        check((command == mask or command == held == 0) and
+                              source <= tick_sent <= tick and queued < captured <= step,
+                              "Invalid pending walk")
+                        held, source, queued = command, tick_sent, captured
+                    check(held == mask, "Missing pending walk")
+                    expected = replay_limit(points, previous, step, expected)
                 error = math.dist(expected,(x,y))
                 check(error <= .0002, f"Bad reconciliation on P{seat} at step {step}")
                 replayed += 1

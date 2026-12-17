@@ -5,7 +5,7 @@ python -B -m qa.razor_victory FOLDER [...]
 One isolated, unpaused visit: *.trace, matching .trace.ai (watch 18,20,49,51,55,61),
 intermission.log (OSRI1), scaling.log,
 *.world.log (including OWNERS and LIFE), combat.log, impact.log (including
-REBOUND for returned bombs), shot.log when recorded,
+REBOUND for returned bombs and BEAM for pilot contacts), shot.log (required for BEAM),
 exit-proof.txt and transition.txt.
 The host receipts must be preserved before the next engine starts. Legacy
 survey worlds use */maps.txt and */world.txt instead of *.world.log.
@@ -46,6 +46,32 @@ class Rebound(NamedTuple):
     phase: int
     before: int
     after: int
+
+
+class Beam(NamedTuple):
+    seat: int
+    owner: int
+    lease: int
+    generation: int
+    slot: int
+    serial: int
+    allocated: int
+    written: int
+    before: int
+    after: int
+
+
+def beam_contact(rows):
+    """Keep the original READ. Never manufacture a priority-10 pair."""
+    if (len(rows) == 2 and rows[0] == ("READ", 100, 0, 1) and len(rows[1]) == 2 and
+            rows[1][0] == "BEAM" and isinstance(rows[1][1], Beam)):
+        return rows[1][1]
+    return None
+
+
+def verify_beam_life(b, t, living, scenes):
+    require(all(scenes.get(k) == 0 and living.get(k, {}).get(b.seat) == b.owner
+                for k in range(b.allocated, t+1)), f"lost BEAM owner at {t}")
 
 
 def verify_scripts():
@@ -162,13 +188,19 @@ def impact_lines(trace, optional=False):
     return raw[:-1].decode("ascii").split("\n")
 
 
-def verify_allocations(shots, rebounds):
+def verify_allocations(shots, rebounds, beams=None):
     """Cross-check a recorded pool history. Only REBOUND links the two actors."""
     expected = {}
     for r in rebounds.values():
         expected[r.shot_serial] = (r.owner, r.lease, "projectiles", "Alw_Projectile_", r.written, r.written)
         expected[r.bomb_serial] = (0, 0, "Bombe", "Alw_Bombe_Model", r.written, r.delivered)
     allocated, slots, projectiles = {}, {}, set()
+    beams = beams or {}
+    released, live_beams = set(), {}
+    for serial, b in beams.items():
+        # #25 owns the native pool slot, never a hero. Only the host's
+        # scoped launch + actual delivery witness identifies the pilot.
+        expected[serial] = (0, 0, "faisceau", "SUN_basic", b.written, b.written)
     previous = 0
     for line in shots:
         p = line.split()
@@ -180,9 +212,21 @@ def verify_allocations(shots, rebounds):
         previous = tick
         if p[3] == "ALLOC":
             require(tick >= slots.get(slot, 0), "reused slot before REBOUND delivery")
+            require(slot not in live_beams, "reused live BEAM slot")
         if serial not in expected:
             continue
         owner, ticket, family, model, written, through = expected[serial]
+        if serial in beams:
+            b = beams[serial]
+            require(slot == b.slot and (parent, seat, lease) == (0, 0, 0) and
+                    ((p[3] == "ALLOC" and tick == b.allocated and p[9] == "1") or
+                     (p[3] == "RELEASE" and tick == b.written and serial not in released)),
+                    "wrong BEAM allocation or retirement")
+            if p[3] == "ALLOC":
+                live_beams[slot] = serial
+            else:
+                require(live_beams.pop(slot, None) == serial, "wrong BEAM slot")
+                released.add(serial)
         require(p[9] in ("0", "1") and (parent, seat) == (0, owner) and
                 (tick > through or lease == ticket),
                 f"wrong REBOUND generator {serial}")
@@ -202,6 +246,7 @@ def verify_allocations(shots, rebounds):
         if owner and tick <= written and p[3] in ("ALLOC", "MARK") and p[9] == "1":
             projectiles.add(serial)
     require(allocated.keys() == expected.keys(), "missing REBOUND allocation")
+    require(released == beams.keys(), "missing BEAM retirement")
     require(all(r.shot_serial in projectiles for r in rebounds.values()), "unmarked REBOUND projectile")
     require(all(allocated[r.shot_serial] != allocated[r.bomb_serial] for r in rebounds.values()),
             "shared REBOUND pool slot")
@@ -221,10 +266,30 @@ def damage_rows(combat, impact, last, start, arena, shots=None):
             hits[tick] = tuple(map(int, p[5:]))
 
     previous = 0
-    serials, leases = set(), {}
-    pending, consumed = [], []
+    serials, leases, beams = set(), {}, {}
+    pending, consumed, deliveries = [], [], {}
     for line in impact:
         p = line.split()
+        if p[:1] == ["BEAM"]:
+            require(len(p) == 14 and p[1] == "Rhop_10" and p[3] == "20" and
+                    line == " ".join(p) and all(s.isdigit() and s == str(int(s)) for s in p[2:]),
+                    "malformed BEAM")
+            tick = int(p[2])
+            b = Beam(*map(int, p[4:]))
+            require(arena and arena+1 < b.allocated <= b.written <= tick == previous and
+                    b.written-b.allocated <= 256 and tick-b.written <= 512 and
+                    contacts[tick] == [("READ", 100, 0, 1)] and not pending and
+                    deliveries.get(tick) == [(b.written, 100, 0, 1)]*4, f"unlinked BEAM at {tick}")
+            require(b.seat in range(1, 5) and 0 < b.owner <= b.generation < 2**32 and
+                    0 < b.lease < 2**64 and leases.setdefault(b.lease, b.seat) == b.seat and
+                    0 <= b.slot < 1024 and 0 < b.serial < 2**64 and b.serial not in serials and
+                    0 <= b.after < b.before <= 60 and b.before-b.after == 1 and tick in hits and
+                    hits[tick][1:] == (b.before, b.after, 1, int(not b.after), b.seat),
+                    f"BEAM disagrees with combat at {tick}")
+            serials.add(b.serial)
+            beams[b.serial] = b
+            contacts[tick].append(("BEAM", b))
+            continue
         if p[:1] == ["REBOUND"]:
             require(len(p) == 13 and p[2] == "20" and line == " ".join(p) and
                     all(s.isdigit() and s == str(int(s)) for s in p[1:]), "malformed REBOUND")
@@ -266,13 +331,23 @@ def damage_rows(combat, impact, last, start, arena, shots=None):
         else:
             if event == "READ":
                 consumed, pending = pending, []
+                if arena and tick > arena and tick in hits:
+                    deliveries[tick] = consumed
             contacts[tick].append((event, priority, owner, accepted))
     for tick, hit in hits.items():
         if not arena or tick < arena:
             require(tick in rebounds,
                     f"unverified contact at {tick}: COMBAT owner={hit[-1]}, impacts={contacts[tick]}, missing REBOUND")
-    if rebounds and shots is not None:
-        verify_allocations(shots, rebounds)
+        elif hit[-1] and not beam_contact(contacts[tick]):
+            # The type setter must be recent (oso_impact_consume). A rewritten
+            # READ/SHELL pair must not relabel a priority-100 delivery.
+            writes = deliveries.get(tick)
+            require(writes and all(arena < w and tick-w <= 4 and (p, seat) == (10, hit[-1])
+                                   for w, p, seat, _ in writes),
+                    f"unverified contact at {tick}: missing, mixed or stale WRITE")
+    require(not beams or shots is not None, "missing BEAM pool history")
+    if (rebounds or beams) and shots is not None:
+        verify_allocations(shots, rebounds, beams)
     return hits, contacts, rebounds
 
 
@@ -286,6 +361,39 @@ def verify_rebound(t, rows, rebound, phase, ops, living, scenes):
             ops[index:index+3] == [hit, getter, ("eCond_Equal", 0)] and
             owner in living[t] and all(not scenes[k] and living[k].get(owner) == living[t][owner]
                                        for k in range(rebound.written, t+1)), f"unverified REBOUND at {t}")
+
+
+def arena_site(t, hit, rows, ops, changes, living):
+    """Return the required (I, R, next cursor, operand), independently of OSRI1."""
+    _, before, after, amount, killed, owner = hit
+    sub = ("eFunc_SubAndGetHitPoints", -1)
+    require(before > after >= 0 and amount == before-after and killed == int(not after)
+            and ops.count(sub) == 1, f"wrong post-reset loss at {t}")
+    i = ops.index(sub)
+    require(ops[i+1:i+2] == [("eCond_Lesser", killed)], f"wrong post-reset HP test at {t}")
+    contact = ("eCond_HitByCollider", 1)
+    if (9, 12 if killed else 15) in changes:
+        # I9r1 subtracts two even if the remaining pool is just one.
+        require(not owner and not rows and contact not in ops and amount == min(2, before),
+                f"unverified fall at {t}")
+        return 9, 2, 128, 2
+
+    # R4r1 reads type but never tests it. A READ 100 with owner zero
+    # can be a mounted charge; it proves neither a fall nor a shooter.
+    if not owner:
+        reason = "R4 source" if amount == 1 and contact in ops else "arena loss"
+        raise ValueError(f"unverified {reason} at {t}: {before}->{after}, owner=0, impacts={rows}")
+    getter = ("eFunc_GetColliderType", -1)
+    j = ops.index(contact) if contact in ops else -1
+    beam = beam_contact(rows)
+    require(owner in living and amount == 1 and (not killed or (15, 12) in changes) and
+            ((beam and beam.seat == owner and beam.owner == living[owner] and
+              (beam.before, beam.after) == (before, after)) or
+             rows == [("READ", 10, owner, 1), ("SHELL", 10, owner, 1)]) and
+            ops.count(contact) == ops.count(getter) == 1 and
+            ops[j:j+2] == [contact, getter] and ("eFunc_GetColliderVector", -1) in ops[j+2:i],
+            f"unverified contact at {t}")
+    return 15, 4, 100, 1
 
 
 def verify_damage(visit, report, pools, scenes, living, calls, combat, impact, shots=None,
@@ -346,7 +454,8 @@ def verify_damage(visit, report, pools, scenes, living, calls, combat, impact, s
             raise ValueError(f"unstable battle pool at {t}")
         elif hp != before:
             require(living[t] and not scenes[t] and t in hits, f"unexplained HP change at {t}")
-            serial, old, new, amount, killed, owner = hits.pop(t)
+            hit = hits.pop(t)
+            serial, old, new, amount, killed, owner = hit
             if life is None:
                 life = serial
             require(0 < serial == life and 0 <= hp < before and
@@ -363,18 +472,14 @@ def verify_damage(visit, report, pools, scenes, living, calls, combat, impact, s
                         ops[index+1:index+2] == [("eCond_Greater", int(count == 3))],
                         f"wrong first-arena counter at {t}")
                 verify_rebound(t, contacts.pop(t), rebounds[t], read_phase, ops[:index], living, scenes)
-            elif owner:
-                require(owner in living[t] and 15 in phases and contact and amount == 1 and
-                        (t != death or terminal["branch"] == 15) and
-                        contacts.pop(t, []) == [("READ", 10, owner, 1), ("SHELL", 10, owner, 1)] and
-                        ("eCond_HitByCollider", 1) in ops[:index] and
-                        ("eFunc_GetColliderType", -1) in ops[:index], f"unverified contact at {t}")
             else:
-                require((9, 12 if t == death else 15) in changes[t] and
-                        amount == min(2, before), f"unverified fall at {t}")
-            if not first:
-                require(ops[index+1:index+2] == [("eCond_Lesser", int(t == death))],
-                        f"wrong zero-HP test at {t}")
+                rows = contacts.pop(t, [])
+                beam = beam_contact(rows)
+                if beam:
+                    verify_beam_life(beam, t, living, scenes)
+                branch = arena_site(t, hit, rows, ops, changes[t], living[t])[0]
+                require(branch in phases and (branch != 15 or contact) and
+                        (t != death or terminal["branch"] == branch), f"wrong arena branch at {t}")
         require((hp == 0) == (t == death), f"unexpected zero pool at {t}")
         before = hp
     require(not hits and not any(op == "SHELL" for rows in contacts.values() for op, *_ in rows),
@@ -431,11 +536,11 @@ def audit(visit, calls, world, combat, impact, proof, transition, first=1, shots
             "unexpected HP setter")
     combat, impact = list(combat), list(impact)
     shots = list(shots) if shots is not None else None
-    hits, _, rebounds = damage_rows(combat, impact, last, setup["activation"], report["arena"], shots)
+    hits, contacts, rebounds = damage_rows(combat, impact, last, setup["activation"], report["arena"], shots)
     require(subtractions == list(hits), "unmatched native subtractions")
     from qa.razor_roundtrip import verify
     off = verify(visit, setup, report, published, scenes, living, calls, hits, rebounds,
-                 first, native, scales)
+                 first, native, scales, contacts=contacts)
     require(len(activations) == 1 and death <= activations[0] <= report["controller"] and
             ("eProc_ChangeMyComportAndMyReflex", -1) in watched[death, 20],
             "ambiguous ending activation")
@@ -448,14 +553,15 @@ def audit(visit, calls, world, combat, impact, proof, transition, first=1, shots
             movie.append((t, key[5:], visit["automatic"].get(line)))
         if key[1] == 61:
             flash.append((t, key[2:]))
-    require([edge for _, edge, _ in movie[:2]] == [(1, 6), (6, 4)] and
+    require([edge for _, edge, _ in movie] == [(1, 6), (6, 4)] and
             movie[0][0] == report["controller"] and
             flash == [(report["flash"], (35, 44, 0, 1, 2))], "wrong ending actors")
     play, _, tag = movie[1]
     for t, actor in ((report["controller"], 55), (play, 55), (report["flash"], 61)):
         require(("eProc_ChangeMyComport", -1) in watched[t, actor],
                 f"missing watched controller change for actor {actor} at {t}")
-    require(tag and tag[:2] == ("SCENE", 55) and scenes[play] == tag[2] and
+    require(tag and tag[:2] == ("SCENE", 55) and
+            all(scenes[t] == tag[2] for t in range(play, last+1)) and
             play in controllers and play <= report["flash"] and
             not any(token == tag[2] for t, token in scenes.items() if t < play),
             "missing distinct published ending playback")

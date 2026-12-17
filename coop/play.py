@@ -13,7 +13,11 @@ ROOT = Path(__file__).resolve().parent
 def client_environment(profile, gl, world_config, trace_dir=None):
     env = {k:v for k,v in os.environ.items() if not k.startswith(("OSO_", "R2_REGRESS_"))}
     if gl:
-        env["OSO_DEMO_WINDOW"] = "1"
+        # A launcher update replaces the whole kit. Keep only preferences
+        # here; never import the native options file's solo save directory.
+        folder = Path(os.environ["LOCALAPPDATA"]) / "RayTogether" / "Rayman2"
+        folder.mkdir(parents=True, exist_ok=True)
+        env["OSO_SETTINGS"] = str(folder / (profile + ".ini"))
     env["OSO_PROFILE"] = str(ROOT / ("profile-" + profile + ".txt"))
     env["OSO_AIR_HUD"] = "1"
     env.update(world_config)

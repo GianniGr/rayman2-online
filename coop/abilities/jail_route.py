@@ -99,19 +99,20 @@ def definitions(levels):
     print("Actor 13 commands 2 and 99 select Learn_10")
 
 
-def slide_report(frames,movement,release,exit_tick):
+def slide_report(frames,movement,release,exit_tick,*,players=4,owners=None):
     """Compare sent controls, host-held masks, native inputs and travel.
 
     Stop each seat independently at its first approach, before any
     scripted repositioning. Actor 18 watches P1, so a later arrival
-    by another seat still counts until the actual map boundary.
+    by another seat counts until the first lock (or the historical
+    unlocked map boundary). Never concatenate disjoint control windows.
     """
     window=[r for r in frames if r[1]=="jail_20" and release<=r[0]<=exit_tick]
-    require(window and [r[0] for r in window]==list(range(release,exit_tick+1)) and
-            all(all(len(group)==4 for group in r[3:]) for r in window),
+    require(players in (2,3,4) and window and [r[0] for r in window]==list(range(release,exit_tick+1)) and
+            all(not r[2] and all(len(group)==players for group in r[3:]) for r in window),
             "Incomplete four-seat slide window")
     result=[]
-    for seat in range(1,5):
+    for seat in range(1,players+1):
         i=seat-1
         sent=held=applied=moving=0
         last=arrival=None
@@ -120,7 +121,6 @@ def slide_report(frames,movement,release,exit_tick):
         lease=None
         peak=0.
         for t,_,scene,positions,keys,controls in window:
-            require(not scene,"Incomplete four-seat slide window")
             p=positions[i]
             require(len(p)==3 and all(math.isfinite(x) for x in p),"Missing seat position")
             sent+=bool(controls[i]&15)
@@ -131,7 +131,8 @@ def slide_report(frames,movement,release,exit_tick):
                 generation,wanted,mapped,active,xyz=row
                 if lease is None:
                     lease=generation
-                require(lease and generation==lease and (wanted&15)==(keys[i]&15) and
+                require(lease and generation==lease and (owners is None or generation==owners[i]) and
+                        (wanted&15)==(keys[i]&15) and
                         math.dist(p,xyz)<8,f"P{seat} native sample diverged at {t}")
                 applied+=bool(wanted&15 and (wanted&15)==(active&15)==(mapped&wanted&15))
             if last is not None:
@@ -163,14 +164,36 @@ def slide_report(frames,movement,release,exit_tick):
     return result
 
 
-def audit_slide(path,release,exit_tick):
+def audit_slide(path,release,exit_tick,*,players=4,frames=None,visit=None):
     with path.with_suffix(".interaction.log").open() as source:
         ticks={int(r[2]):int(r[1]) for r in map(str.split,source)
                if r[:1]==["LEVEL"] and r[3].lower()=="jail_20"}
     require(release in ticks and ticks[release]<=exit_tick,"Missing release tick")
+    if frames is None:
+        with (path.parent/"frames.jsonl").open() as source:
+            frames=list(map(json.loads,source))
     end=exit_tick-ticks[release]+release
     require(all(ticks.get(t)==ticks[release]+t-release for t in range(release,end+1)),
             "Unmatched native ticks")
+    if visit is None:
+        from campaign.compile_events import parse_trace
+        visit,=parse_trace(path.read_bytes())
+    owners=None
+    movies=[r for r in visit["rows"] if visit["automatic"].get(r[0],())[:2]==("SCENE",18)]
+    if movies:
+        (line,local,edge),=movies
+        token=visit["automatic"][line][2]
+        start=ticks[release]-release+1
+        lock=start+local-1
+        require(edge[1:]==(18,13,14,0,3,4) and
+                visit["boundary"]==dict(tick=exit_tick,event="EXIT",target="learn_10",group=0) and
+                ticks[release]<lock<exit_tick,
+                "Unpaired Jail departure lock")
+        movie=[r for r in frames if lock<=r[0]<=exit_tick]
+        require(len(movie)==exit_tick-lock+1 and all(r[:3]==[t,"jail_20",token] and
+                not any(r[4]+r[5]) for t,r in enumerate(movie,lock)), "Interrupted Jail departure")
+        owners=range(1,players+1)  # Fresh uninterrupted Story sockets, joined in order.
+        exit_tick,end=lock-1,local-1
     movement={}
     with path.with_suffix(".movement.log").open() as source:
         for r in map(str.split,source):
@@ -179,8 +202,7 @@ def audit_slide(path,release,exit_tick):
             key=(ticks[int(r[1])],int(r[2]))
             require(key not in movement,"Repeated native movement step")
             movement[key]=(int(r[3]),*map(int,r[5:8]),tuple(map(float,r[11:14])))
-    with (path.parent/"frames.jsonl").open() as source:
-        return slide_report(map(json.loads,source),movement,ticks[release],exit_tick)
+    return slide_report(frames,movement,ticks[release],exit_tick,players=players,owners=owners)
 
 
 def observe(folder, require_exit=False, *, slide=False, require_party=False):

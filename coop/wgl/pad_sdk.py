@@ -43,7 +43,7 @@ def sdk(destination):
 
 def install(root):
     sdk(root / "oso-pad")
-    for source in ("oso_pad.c", "map_pad.c"):
+    for source in ("oso_pad.c", "oso_pc.c", "map_pad.c"):
         shutil.copyfile(Path(__file__).with_name(source), root / "oso-pad" / source)
     cmake = root / "CMakeLists.txt"
     if "# OSO_GAMEPAD" not in cmake.read_text(encoding="latin1"):
@@ -51,7 +51,7 @@ def install(root):
             out.write("""
 # OSO_GAMEPAD: joystick input only. Windows still owns the window and renderer.
 set(OSO_PAD "${CMAKE_CURRENT_SOURCE_DIR}/oso-pad")
-target_sources(Rayman2 PRIVATE "${OSO_PAD}/oso_pad.c")
+target_sources(Rayman2 PRIVATE "${OSO_PAD}/oso_pad.c" "${OSO_PAD}/oso_pc.c")
 target_compile_definitions(Rayman2 PRIVATE OSO_WGL_GAMEPAD)
 target_include_directories(Rayman2 PRIVATE "${OSO_PAD}/include")
 target_link_libraries(Rayman2 PRIVATE "${OSO_PAD}/lib/x86/SDL3.lib")

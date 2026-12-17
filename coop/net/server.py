@@ -28,7 +28,8 @@ PUBLISH_ATTEMPTS = 51
 BEFORE_STATE = (b"LIFE", b"CREDIT", b"FLAGS", b"CELLS", b"MAXHP", b"SCENE", b"EGATE",
                 b"EXTRA", b"KEYS", b"OWNERS", b"VEHICLE", b"HEADING", b"SAMPLES", b"MOVIE",
                 b"AIRDATA")
-MOVIE_ACTORS = {b"bast_20": (102,), b"learn_10": (57, 67), b"staff_10": (17,), b"vulca_20": (65,)}
+MOVIE_ACTORS = {b"bast_20": (102,), b"learn_10": (51, 57, 67), b"staff_10": (17,), b"vulca_20": (65,),
+                b"glob_20": (63,)}
 PAUSE_HEARTBEAT = 2.0
 MENU = 32768
 JUMP = 16
@@ -132,6 +133,7 @@ class SceneVotes:
     def __init__(self):
         self.pending = None
         self.movie = None
+        self.learn_start = 0
         self.state = self.first = self.last = self.token = 0
         self.level = None
         self.audience = ()
@@ -175,10 +177,19 @@ class SceneVotes:
             record = route.record if route else None
             token = (self.pending[1] if self.pending and self.pending[0] == self.state == tick
                      and record else 0)
-            if not token or token != self.token or self.level != record or self.last + 1 != tick:
+            # Votes for an ordinary Learn prompt must not carry into #51,
+            # even if a companion disappears or changes under the same token.
+            learn_start = 0
+            if token and self.movie and self.movie[:3] == (tick, token, record):
+                fields = self.movie.line.split()
+                if fields[3] == b"51" and record.split()[2].lower() == b"learn_10":
+                    learn_start = int(fields[4])
+            if (not token or token != self.token or self.level != record or self.last + 1 != tick
+                    or learn_start != self.learn_start):
                 self.reset_votes()
                 self.first = tick
             self.last, self.token, self.level, self.pending = tick, token, record, None
+            self.learn_start = learn_start
 
     def vote(self, peer, tick, token):
         self.refresh(peer.peers, peer.seats)
@@ -200,6 +211,16 @@ class SceneVotes:
             ids = " ".join(map(str, seats.identities))
             self.approved = f"{self.last} {self.token} {name} {ready} {ids}"
         return self.approved
+
+    def bound_vote(self):
+        """Bind movie decisions to their voters, including reserved resumes."""
+        if self.approved == NO_SKIP:
+            return None
+        if not self.learn_start and self.approved.split()[2].lower() not in (
+                "ski_10", "helic_10", "batam_20", "glob_20"):
+            return None
+        voters = dict(self.audience)
+        return self.approved + " " + " ".join(str(voters.get(n, 0)) for n in range(1, 5))
 
     def announce(self, peers):
         """Only report accepted votes for the client's current paired scene."""
@@ -227,6 +248,7 @@ class LiveSeats(_Roster):
             raise ValueError("Invalid host compatibility code")
         self.compatibility = compatibility.encode("ascii") if compatibility else None
         self.local_first = local_first
+        self.lobby = None
         self.held = {}
         self.waiting = set()
         self.identities = [0] * 4
@@ -442,6 +464,8 @@ class Peer(asyncio.Protocol):
         self.state_tick = 0
         self.level_record = None
         self.roster = None
+        self.lobby_ready = False
+        self.lobby_local = False
         self.generations = None
         self.frame_owners = None
         self.air_owner = self.air_alive = 0
@@ -522,6 +546,13 @@ class Peer(asyncio.Protocol):
         else:
             if self.pending:
                 return self.reject()
+            lobby = getattr(self.seats, "lobby", None)
+            if lobby and not lobby.started:
+                # Keep the last seat free for the launcher PC, even when
+                # friends reach the server before its owner opens the game.
+                if (not lobby.is_local(self.link) and
+                        len(self.peers) >= lobby.capacity-1 and not lobby.owner(self.peers)):
+                    return self.reject()
             # Only menu hosts reserve the first seat for the local game.
             # The supervisor connects to the selected interface itself.
             # Admit late guests normally once P1 has sent its first input.
@@ -537,6 +568,8 @@ class Peer(asyncio.Protocol):
                 self.seats.identities[self.lease.seat - 1] = self.lease.generation
         slot = self.lease.seat
         self.peers[slot] = self
+        if getattr(self.seats, "lobby", None):
+            self.lobby_local = self.seats.lobby.is_local(self.link)
         self.slot = slot
         self.last = self.window = time.monotonic()
         self.received = 0
@@ -597,6 +630,14 @@ class Peer(asyncio.Protocol):
             if len(line) > 64:
                 self.link.abort()
                 return
+            if line in (b"LOBBY READY", b"LOBBY WAIT", b"LOBBY START"):
+                lobby = getattr(self.seats, "lobby", None)
+                if lobby and not lobby.started and self.peers.get(self.slot) is self:
+                    if line == b"LOBBY START":
+                        lobby.start(self, self.peers, self.seats.snapshot().ready)
+                    else:
+                        self.lobby_ready = line == b"LOBBY READY"
+                continue
             if line in (b"ACK", b"ACK\r"):
                 self.unconfirmed = None
                 continue
@@ -658,6 +699,8 @@ class Peer(asyncio.Protocol):
                 # Native clients only subscribe after accepting the token.
                 self.unconfirmed = None
                 self.roster = 0
+                if getattr(self.seats, "lobby", None):
+                    self.seats.lobby.heartbeat = 0
                 announce_roster(self.peers)
                 continue
             if line in (b"CREDITS", b"CREDITS\r"):
@@ -1332,14 +1375,72 @@ class SessionStatus:
             self.report = lambda _: None
 
 
+class LauncherLobby:
+    """Ready votes belong to live connections, never to reusable seat numbers."""
+    def __init__(self, capacity, required):
+        self.capacity, self.required = capacity, required
+        self.started = False
+        self.previous = None
+        self.heartbeat = 0
+
+    @staticmethod
+    def is_local(link):
+        return all(link.get_extra_info(key)[0] == "127.0.0.1" for key in ("peername", "sockname"))
+
+    def owner(self, peers):
+        return next((p for p in peers.values() if p.lobby_local and not p.link.is_closing()), None)
+
+    def state(self, peers, active):
+        owner = self.owner(peers)
+        votes = sum(1 << (i-1) for i,p in peers.items() if p.lobby_ready and not p.link.is_closing())
+        occupied = sum(1 << (i-1) for i in peers)
+        can_start = (owner is not None and len(peers) >= self.required and votes == occupied == active
+                     and time.monotonic() - min(p.last for p in peers.values()) < RELEASE_AFTER)
+        return owner.slot if owner else 0, votes, int(can_start)
+
+    def start(self, sender, peers, active):
+        if self.owner(peers) is sender and self.state(peers, active)[2]:
+            self.started = True
+
+    def update(self, peers, active, now):
+        if self.started and self.previous is None:
+            return
+        state = self.state(peers, active)
+        if not self.started and state == self.previous and now < self.heartbeat:
+            return
+        self.heartbeat = now + 2
+        self.previous = None if self.started else state
+        record = b"LOBBY GO\n" if self.started else b"LOBBY %d %d %d %d\n" % ((self.capacity,) + state)
+        for peer in list(peers.values()):
+            if peer.roster is not None:
+                peer.write(record)
+
+
+def local_server_tag(kit, compatibility):
+    """Only advertise to clients of this installation in this Windows session."""
+    import hashlib
+    key = os.path.normcase(str(Path(kit).resolve())) + "\0" + compatibility
+    return "Local\\RayTogether-" + hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def lobby_record(port, capacity, slot, peers, started):
+    """Local preview only. Match OsoLobby in menu/oso_host_menu.h."""
+    live = {i:p for i,p in peers.items() if not p.link.is_closing()}
+    votes = sum(1 << (i-1) for i,p in live.items() if p.lobby_ready)
+    header = b"RTL1" + port.to_bytes(2, "little") + bytes((capacity, slot, votes, started))
+    return header + b"".join((live[i].name[:15] if i in live else b"").ljust(16, b"\0")
+                             for i in range(1, 5))
+
+
 async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, capacity=2,
                 bounded_world=False, world_base=0, pause_empty=False, status=None, compatibility=None,
-                local_first=False):
+                local_first=False, include_loopback=False, local_tag=None, local_slot=0, lobby=None):
     """Run until cancelled. Capacity is the input count supported by the consumer.
 
     Native capacities above two require an engine with EXTRA support.
     """
     seats = LiveSeats(capacity, compatibility, local_first=local_first)
+    seats.lobby = lobby
     baseline = LiveBaseline(route)
     root = Path(root)
     root.mkdir(exist_ok=True, parents=True)
@@ -1354,6 +1455,8 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
     presence_path = root / "presence.txt"
     drivers_path = root / "drivers.txt"
     skip_path = root / "skip.txt"
+    ski_path = root / "ski-vote.txt"
+    ski_active = False
     skip = NO_SKIP
     await publish(skip_path, skip, None)
     identities = "0 0 0 0"
@@ -1374,8 +1477,17 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
     loop = asyncio.get_running_loop()
     input_wakeup = asyncio.Event()
     audit = None
+    address = str(ipaddress.IPv4Address(bind))
+    interfaces = address
+    if include_loopback and address != "127.0.0.1":
+        if not port or address == "0.0.0.0":
+            raise ValueError("Dual listening requires a specific address and port.")
+        # asyncio binds the whole set before accepting. A conflict on either
+        # interface must fail startup rather than publish a partial READY.
+        interfaces = [address, "127.0.0.1"]
+    announcement = None
     server = await loop.create_server(lambda: Peer(peers, seats, baseline, stream, input_wakeup, audit),
-                                      str(ipaddress.IPv4Address(bind)), port, backlog=4)
+                                      interfaces, port, backlog=4)
     try:
         audit_dir = os.getenv("OSO_INPUT_AUDIT")
         if audit_dir:
@@ -1383,6 +1495,15 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             audit = (Path(audit_dir) / "relay.input.log").open("a", encoding="ascii", newline="\n")
         _streams[asyncio.current_task()] = stream
         address = server.sockets[0].getsockname()[1]
+        # Both RayTogether's original bridge and v1 bind loopback before READY.
+        # A Windows mapping disappears on process death, unlike a port file.
+        if lobby and local_tag and os.name == "nt" and any(
+                sock.getsockname()[:2] == ("127.0.0.1", address) for sock in server.sockets):
+            import mmap
+            record = lobby_record(address, capacity, local_slot, peers, lobby.started)
+            announcement = mmap.mmap(-1, len(record), tagname=local_tag)
+            announcement[:] = record
+            next_preview = 0
         print("READY", address, flush=True)
         if ready:
             ready(address)
@@ -1401,6 +1522,11 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             # A respawn or idle input never changes party difficulty. A joined
             # seat counts after its first accepted heartbeat, until it leaves.
             ready_mask = seats.snapshot().ready
+            if lobby:
+                lobby.update(peers, ready_mask, time.monotonic())
+            if announcement is not None and time.monotonic() >= next_preview:
+                announcement[:] = lobby_record(address, capacity, local_slot, peers, lobby.started)
+                next_preview = time.monotonic() + .2
             current_ids = " ".join(map(str, seats.identities))
             # One atomic read for native ownership and eligibility. The
             # separate files remain available to older diagnostic readers.
@@ -1429,7 +1555,14 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             if frozen != paused:
                 await publish(pause_path, int(frozen), None)
                 paused = frozen
-            if status is not None:
+            if lobby and not lobby.started:
+                listing = tuple((i,p.name,p.lobby_ready) for i,p in peers.items())
+                if status is not None and listing != status.last:
+                    status.last = listing
+                    row = " | ".join(f"P{i} {name.decode('ascii')} {'ready' if vote else 'waiting'}"
+                                     for i,name,vote in listing)
+                    status.report(f"Lobby ({len(listing)}/{capacity})   {row}")
+            elif status is not None:
                 status.update(peers, seats.held, ready_mask, paused, now)
             for peer in peers.values():
                 peer.send_pause(paused, now)
@@ -1468,7 +1601,22 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             current_skip = seats.skip.marker(peers, seats, route)
             seats.skip.announce(peers)
             if current_skip != skip:
-                await publish(skip_path, current_skip, None)
+                # Capture before yielding. A later drivers.txt can already belong
+                # to a different connection with the very same owner and mask.
+                proof = seats.skip.bound_vote()
+                if proof:
+                    await publish(ski_path, proof, None)
+                    ski_active = True
+                    # A file-replacement retry can yield to a disconnect.
+                    def still_current():
+                        return seats.skip.marker(peers, seats, route) == current_skip
+                    if not await publish(skip_path, current_skip, None, guard=still_current):
+                        current_skip = NO_SKIP
+                if not proof or current_skip == NO_SKIP:
+                    if ski_active:
+                        await publish(ski_path, NO_SKIP, None)
+                        ski_active = False
+                    await publish(skip_path, current_skip, None)
                 skip = current_skip
             saved = getattr(route, "saved_tick", None)
             if type(saved) is int and saved:
@@ -1485,18 +1633,21 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
                         peer.write(completion)
                         peer.completion = False
     finally:
+        if announcement is not None:
+            announcement.close()
         _streams.pop(asyncio.current_task(), None)
         if audit:
             for peer in peers.values():
                 peer.audit = None
             audit.close()
         server.close()
-        await server.wait_closed()
         for pending in list(seats.waiting):
             pending.greeting.cancel()
             pending.link.close()
         await publish(pause_path, 0, None)
         await publish(skip_path, NO_SKIP, None)
+        if ski_active:
+            await publish(ski_path, NO_SKIP, None)
         # Send FIN first. Keep reading in-flight heartbeats to avoid a WinSock
         # reset caused by closing a socket with unread data.
         for peer in peers.values():
@@ -1508,6 +1659,8 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             await asyncio.sleep(.1)
         for peer in peers.values():
             peer.link.close()
+        # Python 3.12+ waits for active transports too. Close them first.
+        await server.wait_closed()
         await publish(roster_path, 0, None)
         await publish(leases_path, "0 0 0 0", None)
         await publish(presence_path, "0 0 0 0 0", None)

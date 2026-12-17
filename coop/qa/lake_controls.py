@@ -31,14 +31,20 @@ from qa.shell_flight import SEATS, pose, rows
 from view.scene_receipt_profiles import frames as viewport_frames
 
 
-MODE = "lake-controls-v1"
-# lake-restart-c5j0wi3j: menu frame 0, Bast_20 at 1094..1095, wire
-# ~frame-1065. Stagger Connect to avoid racing for P1. The host waits
-# for P4, so shift *all* play windows by the final Connect delay.
-STAGGER = 24
+MODE = "lake-controls-v2"
+# At +24 frames the first four connections arrived within 43 ms in
+# 6dqye7vp, and window 3 won P1 in 0ler4hyq. Allow two seconds per
+# admission and budget for different menu clocks while waiting for P4.
+STAGGER = 120
+TICKS = 1620
 # seat, directional mask, first keyboard frame, number of inclusive reads
-PLAN = ((1, 1, 1850, 36), (1, 2, 1948, 36), (2, 1, 2046, 28),
-        (3, 1, 2144, 28), (4, 1, 2242, 28))
+PLAN = ((1, 1, 2200, 36), (1, 2, 2298, 36), (2, 1, 2460, 28),
+        (3, 1, 2620, 28), (4, 1, 2780, 28))
+
+# poll_inputs compares monotonic() (GetTickCount64 on the recording
+# Python) but audit_ns() stamps QPC. Bound the difference by one 64 Hz
+# quantum, independent of the platform later reading the WGL journal.
+MIN_EXPIRY_NS = round(server.RELEASE_AFTER*1_000_000_000) - 15_625_000
 
 
 def keyboard(port, seat):
@@ -53,7 +59,7 @@ def keyboard(port, seat):
 
 
 async def session(folder, work):
-    """Keep the original private WGL launch, port, shutdown and Story budget."""
+    """Keep the private WGL launch, port and shutdown with a longer controls clock."""
     launch, environment = view.launch, host.engine_environment
     logs = folder/"logs"
     logs.mkdir()
@@ -62,7 +68,7 @@ async def session(folder, work):
         # Story strips inherited OSO options. Restore only private diagnostics.
         return dict(environment(*args), OSO_INPUT_AUDIT=str(logs), OSO_PROFILE=str(work/"host.profile"))
 
-    def window(guest, work, port, replay):
+    def window(guest, work, port, replay, *, ticks):
         require(not replay, "Controls require a new Story session")
         window_id = int(guest.name)
         paths = {f"OSO_{kind.upper()}_LOG": str(logs/f"client-{window_id}.{kind}.log")
@@ -70,11 +76,11 @@ async def session(folder, work):
         paths["OSO_INPUT_AUDIT"] = ""  # the relay and host alone own the mailbox journals
         # Popen copies the environment synchronously, before the next launch.
         with patch.dict(os.environ, paths), patch.object(view, "join_keys", lambda p: keyboard(p, window_id)):
-            return launch(guest, work, port, replay)
+            return launch(guest, work, port, replay, ticks=ticks)
 
     with patch.dict(os.environ, OSO_INPUT_AUDIT=str(logs)), patch.object(host, "engine_environment", watch), \
             patch.object(view, "launch", window):
-        return await view.session(folder, work, None)
+        return await view.session(folder, work, None, ticks=TICKS)
 
 
 def record():
@@ -170,7 +176,7 @@ def receives(folder, owners, last):
         require(kind == "COMMIT" and current, "Invalid WGL relay event")
         if not seq:
             require(not (mask or value or prior) and written.get(seat) == 0 and
-                    ((status == "EXPIRED" and ns-last_recv[seat] >= server.RELEASE_AFTER*1_000_000_000)
+                    ((status == "EXPIRED" and ns-last_recv[seat] >= MIN_EXPIRY_NS)
                      or (status == "CLOSED" and tick == last)), f"Invalid P{seat} neutral cleanup")
             if status == "CLOSED":
                 closed.add(seat)
@@ -214,17 +220,26 @@ def bind(logs, frames, keys, samples, clients):
                 and all(n in received[seat] for n, (_, mask) in sent.items() if mask),
                 f"P{seat} foreign or missing relay input")
         previous = 0
+        first_read = None
         for t, packet in samples.items():
             generation, n = packet[2*seat-2:2*seat]
             key = keys[t][seat-1]
             poll = polls.get((t, seat))
             if not n:
                 require(not (generation or key) and not (poll and poll[2]), f"P{seat} unsampled keys at {t}")
+                first_read = None
                 continue
             committed, lease, raw = commits.get((seat, n), (0, 0, 0))
             source, mask = sent.get(n, (0, 0))
+            # oso_mailbox_keys starts age 0 on the first native read, not
+            # the source WORLD. Only consecutive, already acknowledged idle
+            # repeats may outlast the source bound. mailboxes checks age < 15.
+            if n != previous:
+                first_read = t
+            idle_repeat = (not key and first_read is not None and 0 < t-first_read < INPUT_LIFETIME
+                           and row.returned.get(n) == first_read)
             require(generation == owner == lease and n >= previous and mask == raw == key
-                    and 0 < source <= committed < t <= source+INPUT_LIFETIME
+                    and 0 < source <= committed < t and (t <= source+INPUT_LIFETIME or idle_repeat)
                     and poll == (n, owner, key), f"P{seat} stale or unbound sample {n} at {t}")
             previous = n
 
@@ -353,7 +368,7 @@ def verify(folder):
             and not folder.name.startswith("diagnostic-") and not list(folder.glob("DIAGNOSTIC-*")),
             "Expected a new four-window lake controls restart")
     view.recording()
-    time, frames = view.restart_timeline(folder, controls=True)
+    time, frames = view.restart_timeline(folder, controls=True, ticks=TICKS)
     result = view.verify_windows(folder, run, time, frames, view.TRIGGER)
     require(result["local_cast_and_camera_playback"] == result["native_release"] == "observed",
             "Strict movie and native handback required")

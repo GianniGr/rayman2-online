@@ -120,6 +120,37 @@ int SDL_GetWindowPosition(void *window,int *x,int *y)
     *x = p.x; *y = p.y;
     return 1;
 }
+/* Keep the GL context and the monitor's aspect ratio in both styles. The
+ * engine continues to own a fullscreen logical device even in a window. */
+__declspec(dllexport) int __cdecl OSO_WindowStyle(HWND hwnd,int windowed)
+{
+    MONITORINFO info={sizeof(info)};
+    LONG_PTR old=GetWindowLongPtr(hwnd,GWL_STYLE);
+    LONG_PTR style=old & ~(WS_POPUP|WS_OVERLAPPEDWINDOW);
+    RECT rect;
+    if (!GetMonitorInfoA(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info)) return 0;
+    rect=info.rcMonitor;
+    if (windowed) {
+        int w=rect.right-rect.left,h=rect.bottom-rect.top;
+        int aw=info.rcWork.right-info.rcWork.left,ah=info.rcWork.bottom-info.rcWork.top;
+        int x,y;
+        style|=WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
+        rect.left=rect.top=0;
+        rect.right=min(aw*4/5,MulDiv(ah*4/5,w,h));
+        rect.bottom=MulDiv(rect.right,h,w);
+        if (!AdjustWindowRectEx(&rect,(DWORD)style,FALSE,GetWindowLong(hwnd,GWL_EXSTYLE))) return 0;
+        x=info.rcWork.left+(aw-(rect.right-rect.left))/2;
+        y=info.rcWork.top+(ah-(rect.bottom-rect.top))/2;
+        OffsetRect(&rect,x-rect.left,y-rect.top);
+    } else style|=WS_POPUP;
+    SetLastError(0);
+    if (!SetWindowLongPtr(hwnd,GWL_STYLE,style) && GetLastError()) return 0;
+    if (SetWindowPos(hwnd,NULL,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
+                     SWP_FRAMECHANGED|SWP_NOZORDER|SWP_NOACTIVATE)) return 1;
+    SetWindowLongPtr(hwnd,GWL_STYLE,old);
+    return 0;
+}
+
 /* Borderless fullscreen preserves the user's actual display mode. */
 int SDL_SetWindowFullscreen(void *window,int on)
 {
@@ -132,6 +163,14 @@ int SDL_SetWindowFullscreen(void *window,int on)
         if (!GetMonitorInfoA(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info) ||
             !GetWindowRect(hwnd,&prior_rect)) return 0;
         prior_style = GetWindowLongPtr(hwnd,GWL_STYLE);
+        if (getenv("OSO_SETTINGS")) {
+            WCHAR file[1024];
+            DWORD length=GetEnvironmentVariableW(L"OSO_SETTINGS",file,1024);
+            int framed=length && length<1024 && GetPrivateProfileIntW(L"Client",L"Windowed",0,file)==1;
+            if (!OSO_WindowStyle(hwnd,framed)) return 0;
+            oso_fullscreen=1;
+            return 1;
+        }
         style = (prior_style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP;
         rect = info.rcMonitor;
         if (getenv("OSO_DEMO_WINDOW")) {

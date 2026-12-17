@@ -564,6 +564,72 @@ class EntrySurvey(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_trace(raw)
 
+    def test_razor_outro_holds_until_flash_exit(self):
+        from campaign.compile_events import parse_trace
+        start = (b"VISIT 1 Rhop_10\nEDGE 30 Rhop_10 20 16 19 0 9 12\n"
+                 b"EDGE 32 Rhop_10 55 15 39 0 1 6\nEDGE 36 Rhop_10 55 15 39 0 6 4\n"
+                 b"AUTO 36 SCENE 55 7\n")
+        flash = b"EDGE 110 Rhop_10 61 35 44 0 1 2\n"
+        end = b"BOUNDARY 145 EXIT End_10 0\n"
+        for branch in (b"9", b"15"):
+            visit, = parse_trace(start.replace(b" 9 12", b" "+branch+b" 12")+flash+end)
+            self.assertEqual(list(visit["automatic"].values()), [("SCENE",55,7)])
+            self.assertFalse(visit["applied"])
+        self.assertIsNone(parse_trace(start)[0]["boundary"])
+        self.assertEqual(parse_trace(start+b"BOUNDARY 40 WIPE Rhop_10 0\n")[0]["boundary"]["event"],"WIPE")
+        for invalid in (start.replace(b"9 12",b"9 8"), start.replace(b"1 6\n",b"1 3\n"),
+                        start+end, start+flash.replace(b"35 44",b"35 43")+end,
+                        start+b"EDGE 40 Rhop_10 55 15 39 0 4 8\n"+flash+end,
+                        start+b"EDGE 40 Rhop_10 1 0 0 1 14 4\nAUTO 40 END_SCENE 55 7\n",
+                        start+flash+end.replace(b"End_10",b"Staff_10"),
+                        start+flash+end.replace(b"EXIT",b"TEST_EXIT")):
+            with self.subTest(raw=invalid), self.assertRaises(ValueError):
+                parse_trace(invalid)
+
+    def test_ski_rescue_only_closes_on_hero_after_captions(self):
+        from campaign.compile_events import parse_trace
+        begin = (b"VISIT 1 Ski_10\nEDGE 1 Ski_10 55 23 31 0 1 6\n"
+                 b"EDGE 1424 Ski_10 54 18 22 0 3 7\nEDGE 1424 Ski_10 54 18 22 0 7 8\n"
+                 b"EDGE 1425 Ski_10 57 25 33 0 1 2\nEDGE 1426 Ski_10 55 23 31 0 6 4\n"
+                 b"AUTO 1426 SCENE 55 1\n")
+        pages = b"".join(b"EDGE %d Ski_10 58 23 34 0 2 3\nEDGE %d Ski_10 58 23 34 0 3 2\n"
+                         % (t,t+50) for t in range(1500,2700,100))
+        end = (b"EDGE 3409 Ski_10 1 0 0 0 2 10\nEDGE 3409 Ski_10 1 0 0 1 4 14\n"
+               b"EDGE 3409 Ski_10 55 23 31 0 4 2\n")
+        cleanup = b"EDGE 3409 Ski_10 58 23 34 0 2 1\nEDGE 3409 Ski_10 58 23 34 0 1 2\n"
+        release = b"EDGE 3409 Ski_10 1 0 0 0 10 2\nEDGE 3409 Ski_10 1 0 0 1 14 4\n"
+        close = b"AUTO 3409 END_SCENE 55 1\n"
+        for extra in (b"", cleanup):
+            self.assertEqual(list(parse_trace(begin+pages+end+extra+release+close)[0]["automatic"].values()),
+                             [("SCENE",55,1), ("END_SCENE",55,1)])
+        for bad in (begin.replace(b"54 18 22", b"54 18 23"), begin+pages+end+close,
+                    begin+pages.split(b"\n",2)[2]+end+release+close,
+                    begin+pages+end+cleanup+cleanup+release+close,
+                    begin+pages+end+release.replace(b"1 0 0 1", b"2 0 0 1")+close):
+            with self.assertRaises(ValueError):
+                parse_trace(bad)
+
+    def test_ski_clear_selector_and_real_handback(self):
+        from campaign.compile_events import parse_trace
+        start = (b"VISIT 1 Ski_10\nEDGE 10 Ski_10 72 29 38 0 1 2\n"
+                 b"EDGE 11 Ski_10 68 23 31 0 1 3\nEDGE 12 Ski_10 69 25 33 0 1 2\n"
+                 b"EDGE 13 Ski_10 68 23 31 0 3 4\nAUTO 13 SCENE 68 8\n")
+        skip = b"EDGE 30 Ski_10 68 23 31 0 4 8\n"
+        end = (b"EDGE 40 Ski_10 1 0 0 0 2 10\nEDGE 40 Ski_10 1 0 0 1 4 14\n"
+               b"EDGE 40 Ski_10 68 23 31 0 4 2\n")
+        release = b"EDGE 41 Ski_10 1 0 0 0 10 2\nEDGE 41 Ski_10 1 0 0 1 14 4\n"
+        close = b"AUTO 41 END_SCENE 68 8\n"
+        for raw in (start+end, start+skip+end.replace(b"31 0 4 2", b"31 0 8 2")):
+            self.assertEqual(list(parse_trace(raw+release+close)[0]["automatic"].values()),
+                             [("SCENE",68,8), ("END_SCENE",68,8)])
+        for raw in (start.replace(b"72 29 38", b"72 29 39"), start.replace(b"0 3 4", b"0 9 4"),
+                    start+skip+b"AUTO 30 END_SCENE 68 8\n", start+skip+end+release+close,
+                    start+end+b"AUTO 40 END_SCENE 68 8\n",
+                    start+end+release.replace(b"1 0 0 1", b"2 0 0 1")+close,
+                    start+end+release+close.replace(b"68 8", b"68 9")):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_trace(raw)
+
     def test_ski_movie_requires_landing_proxy_and_hero_handback(self):
         from campaign.compile_events import parse_trace
         start = (b"VISIT 1 Ski_60\nEDGE 1641 Ski_60 46 27 34 0 1 3\n"

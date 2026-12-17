@@ -121,6 +121,30 @@ def second_bank(point, previous):
     return DOWN | (LEFT if error > 1.25 else RIGHT if error < -1.25 else 0)
 
 
+def trim_east(point, previous, direction):
+    """Release east before the 0x1d85c -> 0x2cf10 seam, not at the rim."""
+    x, y = point[:2]
+    vx, vy = ((a-b)/3 for a, b in zip(point[:2], previous[:2]))
+    # 4igtrab5 P1 and d1f40ecd P3/P4 still accelerated east through
+    # vx=.23. By the old 24-tick guard, full west couldn't hold edge 1->3.
+    # At Y=-215 successful lines are near X=12, with five units to spare.
+    if direction & LEFT and vy > .1 and vx > .14 and x+vx*(-215-y)/vy > 12:
+        return DOWN
+    return direction
+
+
+def trim_landing(point, previous, lead):
+    """Aim through the second landing at Y=-109, then follow the strip."""
+    x, y = point[:2]
+    vx, vy = ((a-b)/3 for a, b in zip(point[:2], previous[:2]))
+    if -147 <= y < -114 and vy > .1:
+        # 0x2cf10:58/59 -> 6/5. In d1f40ecd the X=-4.68 line carried
+        # speed; X=-6.34 lost 19 ticks by Y=-40. Both land well inside.
+        error = (-4.6 if lead else -6.8)-(x+vx*(-109-y)/vy)
+        return DOWN | (LEFT if error > .4 else RIGHT if error < -.4 else 0)
+    return second_bank(point, previous)
+
+
 def west_edge(point, previous):
     """Project 24 ticks along Boat01's indexed 0x299f8:6->8 west rim."""
     x, y = (a+8*(a-b) for a, b in zip(point[:2], previous[:2]))
@@ -158,6 +182,52 @@ def sprint_lip(point, previous, clip):
     if (-78 < x <= -70 and -.58 <= vx <= -.45 and .19 <= vy <= .32
             and abs(y+.45*x+75*(vy+.45*vx)-595) < 4):
         return 30
+
+
+def split_lip(point, previous, clip, jumps):
+    """Skip sprint's 23/27: too much northward momentum into the east rim."""
+    x, y = point[:2]
+    if 7 in jumps and 240 <= y < 246 and -12 < x < -7 and clip in (85, 152, 157):
+        # 0x3dd1c:4/1 -> 0/2 -> 15/13. Check the unforced crossing
+        # before committing to the long straight, not just takeoff speed.
+        vx, vy = ((a-b)/3 for a, b in zip(point[:2], previous[:2]))
+        if .14 < vx < .23 and .54 < vy < .61 and 3 < x+vx*(295-y)/vy < 13:
+            return 16
+    if 20 in jumps and x <= -70 and sprint_lip(point, previous, clip) == 30:
+        return 30
+
+
+def trim_west(point, previous, direction):
+    """Release west before 0x299f8:12->14, without reversing across the strip."""
+    x, y = point[:2]
+    vx, vy = ((a-b)/3 for a, b in zip(point[:2], previous[:2]))
+    # 1d163e3a P2 accelerated west until X(54) projected to -45.4.
+    # The strip at Y=54 runs from X=-43.34 to -34.40.
+    if direction == (DOWN | RIGHT) and vx < -.085 and vy > .1 and x+vx*(54-y)/vy < -39:
+        return DOWN
+    return direction
+
+
+def final_arc(point, previous, *, yielding=False, leading=False):
+    """Turn P1 north before the last west rim, including while still paced."""
+    x, y = point[:2]
+    vx, vy = ((a-b)/3 for a, b in zip(point[:2], previous[:2]))
+    if not (-157 < x <= -116 and 640 < y < 670 and vx < -.2):
+        return None
+    # 0x376c4: stay below 33 (-133.91,663.40), then clear 54
+    # (-156.79,664.97) into 0x3bb08. In cef0ecea the reverse pad
+    # turned P1 south of 54; neutral P2 inherited the same drift.
+    slope = vy/-vx
+    if x > -134 and y+(x+134)*slope > 660.5:
+        return RIGHT
+    north = y+(x+156.79)*slope
+    # In a close race spend spare northward drift on a wider P1 line.
+    # Once promoted, take the inside ahead of the neutral replacement.
+    if yielding and -148 < x <= -126 and north >= 671:
+        return RIGHT
+    if north < (674 if leading else 671) and (x <= -130 or north < 664):
+        return DOWN
+    return DOWN | RIGHT
 
 
 def late_bank(course, leg, left, point, previous, *, brake=False):
@@ -200,7 +270,12 @@ class Pilot:
         self.retreat = self.lead and plan["retreat"]
         self.delay = plan.get("launch") if self.level == "Boat01" and not self.lead else None
         self.sprint = plan.get("launch") == "sprint" and self.lead
-        paced = plan.get("launch") in ("pace", "sprint")
+        self.order = plan.get("launch") == "order"
+        self.arc = (self.order or plan.get("launch") == "arc") and seat == 1
+        self.trim = self.order or plan.get("launch") in ("trim", "arc")
+        self.split = self.trim or plan.get("launch") == "split"
+        self.rebound = None
+        paced = self.split or plan.get("launch") in ("pace", "sprint")
         self.pace = paced and seat == 1
         self.inset = paced or plan.get("launch") == "inset"
         self.glide = self.inset or plan.get("launch") == "glide"
@@ -208,7 +283,11 @@ class Pilot:
         if self.stagger:
             # y1g299ux P2 cleared all three jumps on the uphill line. Give
             # the helicopter delay to every other seat, including P1.
-            self.delay = "uphill" if self.lead else "hover"
+            # Trim rolls straight into lip 1 (ej3xevc6: 180 vs 204 on split).
+            if self.lead:
+                self.delay = None if self.trim else "downhill" if self.split else "uphill"
+            else:
+                self.delay = "hover"
         self.peak = None
         self.hover = None
         self.course = (SPAWN[self.level][:2], *LANES[self.level], GATE[self.level][:2])
@@ -224,9 +303,17 @@ class Pilot:
             return 0
         # Preserve both r20 pilots. A single uphill jump only bought 20
         # ticks at the first lip; the landing converted the fall into speed.
-        if self.delay == "uphill" and t < START+72:
-            return UP | (JUMP if t < START+15 else 0)
+        if self.delay in ("uphill", "downhill") and t < START+72:
+            return (DOWN if self.delay == "downhill" else UP) | (JUMP if t < START+15 else 0)
         point = pose(frame)[i]
+        if self.split and self.seat == 1 and point[1] < -365:
+            # P1's helicopter tap misses. Re-launch uphill on the first
+            # touchdown, while still slow and well short of the lava lip.
+            if (self.rebound is None and START+72 <= t <= START+81 and -383 < point[1] < -380
+                    and int(frame["KEYS"][8]) >> 16 == 216 and not int(frame["KEYS"][0]) & JUMP):
+                self.rebound = t
+            if self.rebound is not None and t-self.rebound < 66:
+                return UP | (JUMP if t-self.rebound < 15 else 0)
         if self.delay == "hover" and point[1] < -381 and t < START+165:
             # Take off while slow: Fix I39's jump macro guards helicopter
             # above DSG5 (15). In y1g299ux the followers rose from Z324.22
@@ -259,6 +346,17 @@ class Pilot:
         gate = GATE[self.level]
         outer, inner = PROFILE[self.level][7:9]
         distance = math.dist(point, gate)
+        if self.arc and point[0] <= -116 and previous and previous[0] == t-3:
+            # Start before the vacancy: the 72-unit follower reversal
+            # and the subsequent lead handoff must not break the turn.
+            # Only race a live original P2. During vacancy P2's pose is
+            # P1's placeholder; promotion remains in effect after rejoin.
+            close = (self.order and not self.lead and not int(frame["LIFE"][0]) & (1 << (self.guest-1))
+                     and hp(frame)[self.guest-1] > 0
+                     and distance-math.dist(pose(frame)[self.guest-1], gate) < 12)
+            turn = final_arc(point, previous[1], yielding=close, leading=self.order and self.lead)
+            if turn is not None:
+                return turn
         if distance < outer+24:
             # Keep the other seats back. Reverse early in Boat02's thin band;
             # wait beyond d3 for the real If8 opportunity before reapproaching.
@@ -309,10 +407,15 @@ class Pilot:
                 direction = DOWN | LEFT
             elif self.stagger and -250 <= point[1] < -205 and coast > 15.5:
                 direction = DOWN | RIGHT
+            elif self.trim and -250 <= point[1] < -229:
+                direction = trim_east(point, previous[1], direction)
             elif -205 <= point[1] < -87:
-                direction = second_bank(point, previous[1])
+                direction = (trim_landing(point, previous[1], self.lead)
+                             if self.trim and 7 in self.jumps else second_bank(point, previous[1]))
             elif self.inset and -60 <= point[1] < -7 and west_edge(point, previous[1]):
                 direction = DOWN | LEFT  # timed axis: east, back onto the strip
+            elif self.order and 14 <= point[1] < 43:
+                direction = trim_west(point, previous[1], direction)
             elif point[1] >= 313:
                 # 28k1jhjf: P1 entered 48 one step after pin despite braking
                 # from 72. Build a gap on 0x376c4 after the last lava landing.
@@ -333,6 +436,23 @@ class Pilot:
                         # Lead the west turn in the air; the old slide line
                         # still had 0.2 eastward drift near Y=500.
                         direction = DOWN | (RIGHT if coast > -11 else 0)
+            if self.split and self.lead and self.seat == self.guest and point[1] >= 240:
+                clip = int(frame["KEYS"][8+i]) >> 16
+                lip = split_lip(point, previous[1], clip, self.jumps)
+                if (lip and not int(frame["KEYS"][i]) & JUMP and any(
+                        math.dist(q, gate)-distance < 32 for j, q in enumerate(pose(frame)) if j != i)):
+                    self.jumps.setdefault(lip, t)
+                if 16 in self.jumps and point[1] < 313:
+                    # Aim through the centre, then shed eastward drift
+                    # before landing. The next turn back west starts at 313.
+                    target = min(10, 3+.24*(point[1]+16-280))
+                    direction = DOWN | (RIGHT if coast > target+1 else LEFT if coast < target-1 else 0)
+                elif 30 in self.jumps and -135 < point[0] < -105:
+                    # The next join turns north. Lead the 32/33 section
+                    # rather than coasting west off 32->54 at landing speed.
+                    north = point[1]+8*(point[1]-previous[1][1])
+                    if north < 659-.55*(coast+139):
+                        direction = DOWN
         jump = any(0 <= t-press < 15 for press in self.jumps.values())
         return direction | (JUMP if jump else 0) | (FIRE if fire else 0)
 
@@ -985,9 +1105,9 @@ def manifest(level, guest, retreat, ticks, digest, launch=None):
     plan = dict(mode="direct", level=level, base=0, players=4, guest=guest, retreat=retreat,
                 ticks=ticks, host=digest, sna=retail.IMAGES[level][0], axis=AXIS, watch=str(PROFILE[level][2]))
     if launch is not None:
-        sprint = launch == "sprint" and guest == 2 and not retreat
+        direct = launch in ("sprint", "split", "trim", "arc", "order") and guest == 2 and not retreat
         old = launch in ("uphill", "hover", "stagger", "glide", "inset", "pace")
-        require(level == "Boat01" and (old or sprint),
+        require(level == "Boat01" and (old or direct),
                 "Unknown slide launch")
         plan["launch"] = launch
     return plan
@@ -1125,7 +1245,7 @@ def record(level, guest, retreat, ticks):
     try:
         launch = "pace" if level == "Boat01" else None
         if level == "Boat01" and guest == 2 and not retreat:
-            launch = "sprint"
+            launch = "order"
         plan = manifest(level, guest, retreat, ticks, host_hash(HOST), launch)
         (folder/"route.json").write_text(json.dumps(plan, indent=2))
         layout(level)

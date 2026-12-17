@@ -9,6 +9,32 @@ def install(checkout):
     game = source / "GAM" / "GameEng.c"
     renderer = source / "HIE" / "HieDraw.c"
     anchors = {
+        source / "AI" / "Operator.c": [
+            (b"        fn_vOperatorGetField(eFieldId, hSuperObjPerso, (AI_tdstGetSetParam *)p_lValue);",
+             b"        /* Keep the native field lookup and typed result. */\n",
+             b"\n        if (eFieldId==eField_Position && M_IsVectorType((AI_tdstGetSetParam *)p_lValue)) {\n"
+             b"            extern void oso_ski_water_read(void *,void *,void *,MTH3D_tdstVector *);\n"
+             b"            oso_ski_water_read(p_SuperObjPerso,hSuperObjPerso,p_stTree-1,\n"
+             b"                &M_GetSetParam_stVertexValue((AI_tdstGetSetParam *)p_lValue));\n"
+             b"        }"),
+        ],
+        source / "AI" / "CAM_Proc.c": [
+            (b"    CAM_fn_vUpdateGeneralCamera(&stStruct);",
+             b"    extern float oso_ski_lens_work(MS_tdxHandleToCineinfo);\n"
+             b"    float oso_step=oso_ski_lens_work(hCineinfo);\n",
+             b"\n    /* CAM_fn_vComputeSpeed's moving-target term for a mirrored skier.\n"
+             b"     * Only raise the local parser speed; do not write a dynamics report. */\n"
+             b"    if (oso_step>0 && stStruct.hCineinfoWork->hSuperObjectTargeted==g_stEngineStructure.g_hMainActor &&\n"
+             b"        !stStruct.hCineinfoWork->hSecondSuperObjectTargeted && !(stStruct.hCineinfoWork->uwIAFlags &\n"
+             b"        (C_IAFlags_NoDynSpeed|C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_TargetIsAlreadyComputed)) &&\n"
+             b"        !(stStruct.hCineinfoWork->uwDNMFlags & DNM_CAM_C_NoLinearParsing)) {\n"
+             b"        float dt=M_xGetUsefulDeltaTimeInSeconds(g_stEngineStructure.stEngineTimer);\n"
+             b"        if (dt>0) {\n"
+             b"            float speed=oso_step/dt*CAM_C_xDynSpeed_LinearMulPerso;\n"
+             b"            if (speed>stStruct.stCptPos.xLinearSpeed) stStruct.stCptPos.xLinearSpeed=speed;\n"
+             b"        }\n"
+             b"    }"),
+        ],
         source / "INO" / "INO.c": [
             (b"    if (IDirectInput_CreateDevice(INO_PC_g_pDirectInput, &lpddi->guidInstance, &pDev, NULL) != 0) {",
              b"""#ifdef OSO_WGL_GAMEPAD
@@ -16,14 +42,6 @@ def install(checkout):
     extern int oso_pad_enabled(void);
     if (GET_DIDEVICE_TYPE(lpddi->dwDevType)==DIDEVTYPE_JOYSTICK && oso_pad_enabled())
         return DIENUM_CONTINUE;
-#endif
-"""),
-            (b"        if (hrRead == 0) {\n            return 1;\n        }",
-             b"""#ifdef OSO_WGL_GAMEPAD
-        if (!hrRead) {
-            extern void oso_pad_read(HWND,unsigned char *);
-            oso_pad_read(INO_PC_g_hWnd,pBuf);
-        }
 #endif
 """),
         ],
@@ -63,7 +81,19 @@ def install(checkout):
              b"\n        oso_view_drawn(_hSprObj);"),
         ],
     }
-    edits = {}
+    # The vertex setter copies three components; NULL is not a vector.
+    # Match CAM_fn_vComputeTarget's no-target result without binding an actor.
+    camera = source / "AI" / "CAM_Fnct.c"
+    raw = camera.read_bytes()
+    nl = b"\r\n" if b"\r\n" in raw else b"\n"
+    guard = b"    if (stStruct.hCineinfoCurrent->hSuperObjectTargeted == NULL)"
+    setter = b"        M_Full_GetSetParam_p_stVertex(p_stValue, NULL);"
+    branch = nl.join((guard, b"    {", b"", setter, b"        return p_stTree;", b"    }"))
+    if raw.count(branch) != 1 or raw.count(setter) != 1:
+        raise SystemExit("Unexpected or already patched camera target: " + str(camera))
+    result = nl.join((b"        MTH3D_M_vNullVector(&stStruct.stCptPos.stTarget);",
+                      b"        M_Full_GetSetParam_p_stVertex(p_stValue, &stStruct.stCptPos.stTarget);"))
+    edits = {camera: raw.replace(setter, result)}
     for path, replacements in anchors.items():
         data = path.read_bytes()
         crlf = b"\r\n" in data

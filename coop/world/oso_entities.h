@@ -189,12 +189,11 @@ static int oso_local_puzzle(HIE_tdstSuperObject *so)
     MS_tdxHandleToStandardGame s=oso_std(so);
     if (s && oso_cask_id(g_stEngineStructure.szLevelName,s->otObjectPersonalType+1)) {
         char family[16],model[16];
-        int first=s->otObjectPersonalType>=39;
-        if (s->otObjectFamilyType!=(first ? 19 : 15) || s->otObjectModelType!=(first ? 28 : 20) ||
+        if (!oso_cask_type(s->otObjectPersonalType+1,s->otObjectFamilyType,s->otObjectModelType) ||
             fn_h_StandardGameGetSuperObject(s)!=so ||
             !oso_world_actor(so,(HIE_tdstSuperObject *)oso_actor2()) ||
             s->eInitFlagWhenOutOfZone!=OI_NeverBackWhenTaken ||
-            s->eInitFlagWhenDeadOrTaken!=(s->otObjectPersonalType==39 ?
+            s->eInitFlagWhenDeadOrTaken!=(s->otObjectPersonalType==39 || s->otObjectPersonalType==70 ?
                 OI_WhenMapJustLoaded : OI_WhenPlayerIsDead)) return OSO_PUZZLE_NONE;
         oso_type_label(family,s->otObjectFamilyType,0);
         oso_type_label(model,s->otObjectModelType,1);
@@ -663,7 +662,7 @@ static void oso_sync_puzzle(const OsoEntity *e, unsigned long tick, int partial)
              * being a fixed actor. GAM_C_Always and pool IDs were rejected
              * by oso_world_actor. Cask_30 #23 and Water_10 #33 reset after death. */
             if (s->eInitFlagWhenDeadOrTaken != (kind==OSO_PUZZLE_PANEL ? OI_WhenMapJustLoaded :
-                e->id==21 ? OI_Always : e->id==40 ? OI_WhenMapJustLoaded : OI_WhenPlayerIsDead)) return;
+                e->id==21 ? OI_Always : (e->id==40 || e->id==71) ? OI_WhenMapJustLoaded : OI_WhenPlayerIsDead)) return;
             if (action==OSO_PUZZLE_REMOVE) {
                 fn_vKillEngineObjectNotAlways(obj);
                 event="REMOVE";

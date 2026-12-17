@@ -85,7 +85,12 @@ static void oso_razor_party_edge(void *actor,const OsoRule *e,unsigned long coun
     }
     if (count!=9 || e->family!=15 || e->model!=39 || g_stEngineStructure.g_hMainActor!=s->ray ||
         g_stEngineStructure.g_hNextMainActor || oso_outer || oso_final_group || oso_entry_actor ||
-        oso_cut || oso_scene_id()) goto invalid;
+        ((oso_cut || oso_scene_id())
+#ifdef OSO_RAZOR_MOVIE
+         && !(actor==s->controller && s->phase==OSO_RP_MOVIE &&
+              e->from==4 && e->to==2 && OSO_RAZOR_MOVIE())
+#endif
+        )) goto invalid;
     if (e->from==1 && e->to==6 && !s->phase) {
         /* Only sample the linked boss at entry, before C2 hides it.
          * The combat grapple lookup stops at ordinal 19. */

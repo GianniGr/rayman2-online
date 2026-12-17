@@ -177,6 +177,28 @@ class Continuation(unittest.TestCase):
         self.reject("p4.log", "Player 3", "Player 4", "labels")
         self.reject("p3.log", "152 1 0", "152 1 1", "LEVEL")
 
+    def test_promoted_health_requires_unchanged_final_pair(self):
+        frames = route.live.host_frames(self.root)
+        end = fixture.END
+        data = [r for r in route.rows(self.root/"survey.log") if r[0] == "OHP1"][4:]
+        block = route.health_handoff.health((self.root/"checkpoint-state.exit").read_bytes()[-60:-4])
+        def check():
+            route.health(data, frames, [fixture.CP], {end: block}, end, block.epoch, {})
+        for r in data:
+            if r[3] == str(end):
+                r[3] = str(end-1)
+        with self.assertRaisesRegex(ValueError, "health exit"):
+            check()
+        for k in ("FLAGS", "CELLS"):
+            frames[end].pop(k)
+        check()
+        for name, value in (("OWNERS", ["1","2","3","5"]), ("LIFE", ["0","0","0","1","0"])):
+            with patch.dict(frames[end], {name: value}), self.assertRaisesRegex(ValueError, "promoted EXIT"):
+                check()
+        data[-5][3] = str(end-2)
+        with self.assertRaisesRegex(ValueError, "health exit"):
+            check()
+
     def test_partial_route_keeps_peer_proof_without_awarding_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)/"miss"

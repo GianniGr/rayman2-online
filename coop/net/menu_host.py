@@ -176,8 +176,10 @@ class MenuHost:
 
 
 def run_client(root, box, client, env, compat):
+    from .server import local_server_tag
     host = MenuHost(root,box/"host-control",compat,host_addresses(root))
     env["OSO_MENU_HOST"] = str(host.folder)
+    env["OSO_LOCAL_SERVER"] = local_server_tag(root,compat)
     game = subprocess.Popen([client],cwd=box,env=env)
     try:
         while game.poll() is None:

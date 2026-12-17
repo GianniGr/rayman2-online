@@ -20,7 +20,9 @@ static AI_tdstComport rc[16];
 static AI_tdstScriptAI rt={rc,16},*rp=&rt;
 static int oso_world_cell_value(unsigned index,unsigned *v) { *v=keys[index]; return !guest; }
 static unsigned oso_fresh_clones(void) { return fresh; }
-static unsigned long oso_owner_id(unsigned slot) { return slot+1; }
+static unsigned long owners[]={1,2,3,4},connections[]={0,11,12,13,14};
+static unsigned long oso_owner_id(unsigned slot) { return owners[slot]; }
+static unsigned long oso_direct_connection(unsigned seat) { return connections[seat]; }
 static uint64_t oso_actor_generation(unsigned seat) { return generations[seat]; }
 static int oso_reflex(struct Actor *x,unsigned id) { return x->mind.p_stReflex->p_stCurrentComport==rc+id-1; }
 enum { C_AlwaysObjectType=65536 };
@@ -34,6 +36,22 @@ typedef struct { float x,z; } MTH3D_tdstVector;
 #define MTH3D_M_vSubVector(v,a,b) (*(v)=(MTH3D_tdstVector){(a)->x-(b)->x,(a)->z-(b)->z})
 #define MTH3D_M_vSetZofVector(v,k) ((v)->z=(k))
 #define MTH3D_M_xSqrVector(v) ((v)->x*(v)->x+(v)->z*(v)->z)
+enum {eDsgVarType_WayPoint=8,eDsgVarType_Float=7,HIE_C_ulActor=2};
+typedef struct Actor DNM_tdstDynamics;
+#define oso_life_dyn(so) (so)
+#define DNM_M_bDynamicsIsComplexSize(d) ((d)->complex)
+#define DNM_M_hDynamicsGetPlatformSO(d) ((d)->platform)
+#define HIE_fn_SO_bIsSuperimposed(so) ((so)->staged)
+#define oso_seat() guest
+#define oso_dead_mask() deaths
+#define GAM_g_ulEngineTrameNumber g_stEngineStructure.stEngineTimer.ulTrameNumber
+static unsigned long GAM_g_ulAccumulatedTime;
+static unsigned oso_new_deaths;
+static struct Actor *generators[2];
+static struct {
+    unsigned long ulMaxNumberOfAlways;
+    struct Actor *d_stAlwaysSuperObject,**d_hAlwaysGenerator;
+} g_stAlways={2,a+85,generators};
 #include "eligible.h"
 static int oso_campaign_page_vote(unsigned long token) { ++calls; return token==published && approvals==roster; }
 static void oso_ai_observe(void *actor_,unsigned rule,const char *label,int seat)
@@ -51,8 +69,8 @@ static void oso_dispatch(const OsoRule *r)
 static void fn_p_stIntelligenceEvalTreeEngine(struct Actor *,AI_tdstNodeInterpret *,int *);
 #include "oso_glob_rescue.h"
 
-static AI_tdstNodeInterpret trees[24][1094],speaker[53];
-static Rule rules[24][6],talk[2]={{speaker},{NULL}};
+static AI_tdstNodeInterpret trees[26][1094],speaker[53];
+static Rule rules[26][6],talk[2]={{speaker},{NULL}};
 static int expected,mode;
 static void configure(void)
 {
@@ -80,8 +98,8 @@ static void configure(void)
         reflex[j].p_p_stScriptAI=&rp;
         reflex[j].p_stCurrentComport=rc+3;
     }
-    for (j=0;j<24;j++) {
-        const OsoGlobSite *s=oso_glob_sites+j;
+    for (j=0;j<26;j++) {
+        const OsoGlobSite *s=j<24 ? oso_glob_sites+j : oso_glob_flowers+(j-24);
         for (k=0;k<=s->length;k++) {
             AI_tdstNodeInterpret *n=trees[j]+k;
             n->ucDepth=(unsigned)getchar();
@@ -159,12 +177,32 @@ static int run(int id,int phase,unsigned rule,unsigned resume)
     return -2;
 }
 
+/* The fixture supplies the interpreter's false-branch F60 write. Verify
+ * the selector only changes n25, including before C48 can possibly pass. */
+static int selected,interrupt;
+static void flower_eval(struct Actor *x,AI_tdstNodeInterpret *n)
+{
+    unsigned i;
+    unsigned char before[60];
+    memcpy(before,x->data.bytes,sizeof before);
+    assert(x==a+86 && n==trees[25] && oso_glob_running==x);
+    if (interrupt) a[2].platform=NULL;
+    for (i=0;i<62;i++) {
+        void *object=oso_glob_operand(x,n+i);
+        assert(object==(i==25 && selected ? &a[selected].obj : NULL));
+    }
+    assert(!oso_glob_operand(x,n+25) && !memcmp(before,x->data.bytes,sizeof before));
+    if (!selected && a[1].platform!=x)
+        memcpy(x->data.bytes+56,&GAM_g_ulAccumulatedTime,4);
+}
+
 /* Deliberately narrow callback seam: exercise resolved operands, observed
  * outcomes and edge ordering. No actor, map or save engine is linked. */
 static void fn_p_stIntelligenceEvalTreeEngine(struct Actor *x,AI_tdstNodeInterpret *tree,int *value)
 {
     OsoGlobRun *r=oso_glob_run;
     AI_tdstNodeInterpret *n=r->nodes;
+    if (x==a+86) { flower_eval(x,tree); return; }
     assert(x==oso_glob_running && r->body.so==a+expected && tree>=n);
     assert(!oso_glob_operand(a+4,n+3));
     *value=1;
@@ -254,9 +292,122 @@ static void route_observations(void)
     oso_glob_retired(a+32,n+2,&a[32].obj);
     assert(route==7 && !oso_glob.started && !oso_glob.replay);
 }
+static int flower_poll(unsigned long now,int seat)
+{
+    int value=0;
+    selected=seat;
+    GAM_g_ulAccumulatedTime=now;
+    ++GAM_g_ulEngineTrameNumber;
+    oso_glob_flower_tick();
+    return oso_glob_rule(a+86,&a[86].ai,trees[25],&value,1);
+}
+
+static void spawn(int cursor)
+{
+    oso_glob_flower_spawn(a+27,&a[12].obj,a+86,trees[24]+cursor);
+}
+
+static void flower_test(void)
+{
+    struct Actor *x=a+86,*model=a+12;
+    AI_tdstNodeInterpret *n=trees[24],*wait=trees[25];
+    unsigned i;
+    int value=0;
+    roster=15;
+    actor(12,11,11,"ALW_Fleur",8,9,60);
+    actor(86,11,11,"pooled",8,9,60);
+    model->obj.h_StandardGame=&model->st;
+    model->ai.p_p_stScriptAI=x->ai.p_p_stScriptAI;
+    model->mem.p_p_stDsgVar=x->mem.p_p_stDsgVar;
+    x->st.ucMiscFlags|=GAM_C_Always;
+    model->st.ucMiscFlags|=GAM_C_Always;
+    x->st.otObjectPersonalType=C_AlwaysObjectType+1;
+    x->ulTypeOfLinkedObject=HIE_C_ulActor;
+    x->hGlobalMatrix=x;
+    generators[1]=a+27;
+    oso_shots[1].serial=701;
+    oso_shots[1].allocated=GAM_g_ulEngineTrameNumber;
+    n[13].uParam.p_stEngObjValue=&model->obj;
+    n[27].uParam.p_stModel=n[34].uParam.p_stModel=x->mind.p_stAIModel=model->mind.p_stAIModel=x->c;
+    a[27].c[3]=(AI_tdstComport){rules[24],1};
+    n[47].uParam.pComport=a[27].c+2;
+    x->c[2]=(AI_tdstComport){rules[25],1};
+    wait[57].uParam.pComport=x->c+1;
+    for (i=0;i<2;i++) {
+        link(27,1+i,4+4*i,80+i);
+        link(86,i,4*i,80+i);
+        x->fields[i].eDsgVarTypeId=a[27].fields[i+1].eDsgVarTypeId=eDsgVarType_WayPoint;
+    }
+    x->fields[6]=(AI_tdstDsgVarInfo){48,7};
+    x->fields[8]=(AI_tdstDsgVarInfo){56,5};
+    state(27,1,1,1); spawn(20); assert(!oso_flower.child);
+    state(27,2,4,1);
+    spawn(19); assert(!oso_flower.child);
+    ++n[12].uParam.lValue; spawn(20); assert(!oso_flower.child); --n[12].uParam.lValue;
+    n[34].uParam.p_stModel=NULL; spawn(20); assert(!oso_flower.child); n[34].uParam.p_stModel=x->c;
+    ++oso_shots[1].allocated; spawn(20); assert(!oso_flower.child); --oso_shots[1].allocated;
+    oso_shots[1].seat=2; spawn(20); assert(!oso_flower.child); oso_shots[1].seat=0;
+    spawn(20); assert(oso_flower.child==x && oso_flower.serial==701);
+    state(27,4,3,1);
+    state(86,7,3,1);
+    assert(!flower_poll(100,0)); /* native d4 still absent */
+    link(27,4,12,86);
+    assert(!oso_glob_rule(x,&x->ai,wait+25,&value,0));
+    assert(!oso_glob_rule(x,&x->ai,n,&value,1));
+    ++wait[33].uParam.lValue; assert(!flower_poll(200,0)); --wait[33].uParam.lValue;
+    ++wait[26].uParam.lValue; assert(!flower_poll(220,0)); --wait[26].uParam.lValue;
+    ++wait[36].uParam.lValue; assert(!flower_poll(240,0)); --wait[36].uParam.lValue;
+    x->fields[8].ulOffsetInDsgMem=52; assert(!flower_poll(260,0)); x->fields[8].ulOffsetInDsgMem=56;
+    memcpy(x->data.bytes,a[27].data.bytes+8,4); assert(!flower_poll(280,0));
+    memcpy(x->data.bytes,a[27].data.bytes+4,4);
+    wait[57].uParam.pComport=x->c; assert(!flower_poll(300,0)); wait[57].uParam.pComport=x->c+1;
+    wait[25].uParam.p_stEngObjValue=&a[2].obj; assert(!flower_poll(400,0));
+    wait[25].uParam.p_stEngObjValue=&a[1].obj;
+    state(86,3,2,1); assert(!flower_poll(500,0)); state(86,6,3,1);
+    g_ucIsInMacro=1; assert(!flower_poll(600,0)); g_ucIsInMacro=0;
+    a[1].complex=a[2].complex=a[3].complex=1;
+    a[2].platform=x; assert(flower_poll(700,0) && !oso_flower.rider.seat);
+    a[2].hFatherDyn=x; a[2].platform=NULL; assert(flower_poll(800,0) && !oso_flower.rider.seat);
+    a[2].platform=x; fresh=2; assert(flower_poll(900,0) && !oso_flower.rider.seat); fresh=0;
+    deaths=2; assert(flower_poll(1000,0) && !oso_flower.rider.seat); deaths=0;
+    a[2].staged=1; assert(flower_poll(1010,0) && !oso_flower.rider.seat); a[2].staged=0;
+    roster=13; assert(flower_poll(1020,0) && !oso_flower.rider.seat); roster=15;
+    connections[2]=0; assert(flower_poll(1030,0) && !oso_flower.rider.seat); connections[2]=12;
+    assert(flower_poll(1040,0) && flower_poll(1056,2));
+    memset(x->data.bytes+56,0,4); /* stale native d8 may not carry over */
+    assert(flower_poll(2000,0) && oso_flower.rider.seat==2);
+    assert(flower_poll(2016,2) && flower_poll(3499,2) && flower_poll(3500,2));
+    assert(oso_ly_value(&x->mind,8,56,5,2000) && x->ai.p_stCurrentComport==x->c+2);
+    generations[2]=13; assert(flower_poll(3550,0) && !oso_flower.rider.seat);
+    generations[2]=21; assert(flower_poll(3600,0) && flower_poll(3616,2));
+    generations[2]=22; assert(flower_poll(3650,0) && flower_poll(3666,2));
+    owners[1]=7; assert(flower_poll(3700,0) && flower_poll(3716,2));
+    ++connections[2]; assert(flower_poll(3800,0) && flower_poll(3816,2));
+    interrupt=1; assert(flower_poll(3900,0) && !oso_flower.rider.seat); interrupt=0;
+    a[2].platform=x; assert(flower_poll(4000,0) && flower_poll(4016,2));
+    a[2].platform=NULL; oso_glob_flower_tick(); a[2].platform=x;
+    assert(flower_poll(5500,0) && flower_poll(5516,2)); /* detached between AI polls */
+    a[3].platform=a[3].hFatherDyn=x; assert(flower_poll(5600,2));
+    a[2].platform=NULL; assert(flower_poll(5700,0) && flower_poll(5716,3));
+    a[1].platform=a[1].hFatherDyn=x; assert(flower_poll(5800,0) && !oso_flower.rider.seat);
+    a[1].platform=NULL; a[1].hFatherDyn=&world;
+    assert(flower_poll(5900,0) && flower_poll(5916,3));
+    ++oso_shots[1].serial; assert(!flower_poll(6000,0) && !oso_flower.child);
+    state(27,2,4,1); oso_shots[1].allocated=GAM_g_ulEngineTrameNumber;
+    generators[1]=a+35; spawn(20); assert(!oso_flower.child);
+    generators[1]=a+27; spawn(20); assert(oso_flower.serial==702 && !oso_flower.rider.seat);
+    state(27,4,3,1); state(86,7,3,1); assert(flower_poll(6040,0) && flower_poll(6056,3));
+    oso_glob_reset(); assert(!oso_flower.child && !oso_flower.rider.seat);
+    state(86,7,3,1); assert(!flower_poll(6100,0));
+    for (i=1;i<=3;i++) { a[i].hFatherDyn=&world; a[i].platform=NULL; }
+    generations[2]=12; owners[1]=2;
+    puts("PASS isolated GLob_10 F66, serial, I3 n25, support, native d8 baseline and lease changes");
+}
+
 int main(void)
 {
     configure();
+    flower_test();
     roster=15; a[1].x=100; a[2].x=2; a[3].x=1; a[4].x=2; expected=3;
     a[27].st.ulCustomBits=GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility;
     assert(oso_glob_due(a+27) && !oso_glob_due(a+32));
