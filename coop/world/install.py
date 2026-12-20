@@ -140,6 +140,27 @@ def hook_pool(source):
     return source
 
 
+def hook_teensie_animation(data):
+    """Keep local animation events and idle poses out of a mirrored turn."""
+    begin = b"                bSkip = PLA_fn_bSkipCurrentFrame(hCharacter);"
+    end = b"                bSkip |= fn_uc3dDataGetFlagEndState(h_Current3dData);"
+    guard = b"                if (oso_teensie_owns_animation(hCharacter)) bSkip=TRUE;"
+    if data.count(begin) != 1 or data.count(end) != 1 or data.index(begin) >= data.index(end):
+        raise SystemExit("Unexpected GameEng animation step")
+    start = data.rfind(b"\n", 0, data.index(begin))+1
+    block = data[start:data.index(end)+len(end)]
+    nl = b"\r\n" if b"\r\n" in block else b"\n"
+    if b"oso_teensie_owns_animation(" in data:
+        guarded = nl.join((guard, b"                else {", block, b"                }"))
+        if data.count(guarded) != 1:
+            raise SystemExit("Partial GameEng Teensie animation hook")
+        return data
+    guarded = nl.join((guard, b"                else {",
+                       *(b"    "+line if line else line for line in block.splitlines()),
+                       b"                }"))
+    return data.replace(block, guarded)
+
+
 def install(root):
     src = Path(root) / "Rayman2.exe" / "src"
     engine = src / "GAM" / "GameEng.c"
@@ -182,7 +203,7 @@ def install(root):
     for name in ("oso_entities.h", "oso_platform.h", "oso_pickups.h", "oso_pickup_policy.h", "oso_credit.h",
                  "oso_credit_ledger.h", "oso_basic_lums.h", "oso_special_lum.h", "oso_fixed_alw.h",
                  "oso_cage_lums.h", "oso_megashoot.h", "oso_rescue_profiles.h",
-                 "oso_interaction_policy.h", "oso_pool_trace.h"):
+                 "oso_interaction_policy.h", "oso_pool_trace.h", "oso_teensie_animation.h"):
         (src / name).write_bytes(Path(__file__).with_name(name).read_bytes())
     engine.write_bytes(data)
     keyword.write_bytes(raw)

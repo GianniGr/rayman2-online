@@ -169,7 +169,7 @@ static int oso_staged_live(OsoStaged *s)
     return i<4 && ((live&~fresh)&(1u<<i)) && s->hero==bound[i] && ids[i]==s->owner &&
            leases[i]==s->lease && s->hero->st.ucHitPoints && s->primary==g_stEngineStructure.g_hMainActor;
 }
-enum BindFault { NORMAL, OWNER, LEASE, SOCKET, CONTACT };
+enum BindFault { NORMAL, OWNER, LEASE, SOCKET, CONTACT, DANCE_LOCK, DANCE_RELEASE };
 static enum BindFault race;
 static int oso_fade_body(OsoFade *s,unsigned seat,unsigned eligible,int bind)
 {
@@ -315,7 +315,7 @@ static void eval_portal(HIE_tdstSuperObject *actor,AI_tdstNodeInterpret *n,int *
     switch (site) {
     case TP_RANGE:
         oso_tp_sample(actor,actor,fault==RANGE_ORIGIN ? heroes : h,n+4,0,d);
-        if (race==CONTACT) connections[oso_tp.who.seat-1]++;
+        if (race==CONTACT) connections[oso_tp.who.seat-1]+=20;
         if (d<p->inner+p->outer) { STEP(6); STEP(12); fn_ucChangeComportIntell(&gate.ai,portal+1); }
         break;
     case TP_NEAR:
@@ -504,7 +504,6 @@ static void setup_chain(unsigned index,int revisit)
 static void fn_p_stIntelligenceEvalTreeEngine(HIE_tdstSuperObject *actor,AI_tdstNodeInterpret *n,int *out)
 {
     int b;
-    HIE_tdstSuperObject *h=heroes+1;
     if (actor==&gate) { eval_portal(actor,n,out); return; }
     assert(actor==&npc && n==oso_teensie_run.root);
     b=oso_teensie.phase;
@@ -534,7 +533,12 @@ static void fn_p_stIntelligenceEvalTreeEngine(HIE_tdstSuperObject *actor,AI_tdst
     else if (b==3) EDGE(34);
     else if (b==9 || b==13) {
         int lock=b==9;
-        COMMAND(lock ? 30 : 8);
+        int i=oso_teensie.cast.seat-1;
+        HIE_tdstSuperObject *h;
+        assert(i>=0 && i<4);
+        h=heroes+i;
+        if (race==(lock ? DANCE_LOCK : DANCE_RELEASE)) connections[i]+=10;
+        if (!oso_teensie_step(actor,n+(lock ? 30 : 8))) return;
         assert(oso_teensie_ref(actor,n+(lock ? 41 : 11))==&h->obj);
         h->draw.state=lock ? &dance : &idle;
         h->st.ulCustomBits=GAM_C_CustBitActorHasShadow|(lock ? GAM_C_CustBitNoAI : 0);
@@ -551,25 +555,35 @@ static void fn_p_stIntelligenceEvalTreeEngine(HIE_tdstSuperObject *actor,AI_tdst
 #undef COMMAND
 }
 
-static void play(int phase,int rule)
+static int try_play(int phase,int rule)
 {
-    int out=0;
+    int result,out=0;
     AI_tdstNodeInterpret *tree=behaviors[phase-1].p_stRules[rule-1].p_stNodeInterpret;
     assert(npc.ai.p_stCurrentComport==behaviors+phase-1);
     g_ucNRule=rule;
     g_p_stIntelligence=&npc.ai;
-    assert(oso_teensie_rule(&npc,&npc.ai,tree,&out,1)==1 && out);
+    result=oso_teensie_rule(&npc,&npc.ai,tree,&out,1);
+    if (result==1) assert(out);
     g_p_stIntelligence=&gate.ai;
+    return result;
 }
 
-static void activate(unsigned index)
+static void play(int phase,int rule) { assert(try_play(phase,rule)==1); }
+
+static void dance_ready(unsigned index)
 {
     setup_chain(index,0);
     play(1,1); play(1,2); play(1,3); play(1,4); play(2,1);
     assert(oso_teensie.cast.seat==2);
     if (escort->seed) { play(8,1); play(8,2); play(6,1); play(7,1); }
     heroes[2].pose.pos.xX=0;
-    play(3,1); play(9,1);
+    play(3,1);
+}
+
+static void activate(unsigned index)
+{
+    dance_ready(index);
+    play(9,1);
     /* Even an unexpected active flag cannot bypass pending I13/I12. */
     gate.st.ucMiscFlags=GAM_C_Active;
     assert(oso_teensie.locked && run(TP_RANGE)<0 && !oso_tp.who.seat);
@@ -578,6 +592,73 @@ static void activate(unsigned index)
     assert(oso_teensie.activated==12 && !oso_teensie.locked);
     npc.st.ucMiscFlags=0;
     observed=0;
+}
+
+/* Interrupt the same first clear on both sides of d1 activation. A changed
+ * socket keeps the actor, owner and full lease, even within a native rule. */
+static void interrupted(unsigned index)
+{
+    int k;
+    for (k=0;k<3;k++) {
+        activate(index);
+        if (!k) heroes[1].st.ucHitPoints=0;
+        if (k==1) {
+            oso_teensie_presence(12,ids);
+            oso_tp_presence(12,ids);
+            bound[1]=NULL;
+            live=12;
+        }
+        if (k==2) connections[1]+=10;
+        oso_teensie_tick();
+        assert(!oso_teensie.cast.seat && oso_teensie.activated==12);
+        /* P3 replaces P2. Its socket changes just after DistanceToPerso.
+         * The new socket must not inherit that sample or reserve I2. */
+        race=CONTACT;
+        assert(run(TP_RANGE)<0 && !oso_tp.who.seat && !observed);
+        assert(gate.ai.p_stCurrentComport==portal+6 && !asks && !hp_writes);
+        race=NORMAL;
+        heroes[2].pose.pos.xX=40;
+        heroes[3].pose.pos.xX=0;
+        assert(run(TP_RANGE)==1 && observed==4);
+        scheduled=1; elapsed=p->delay;
+        frame(TP_NEAR); departed(); frame(TP_CAMERA);
+        assert(asks==1 && hp_writes==1 && heroes[3].st.ucSaveHitPoints==24 &&
+               heroes[2].st.ucSaveHitPoints==7 && heroes[1].st.ucSaveHitPoints==7);
+    }
+    for (k=0;k<4;k++) {
+        dance_ready(index);
+        if (k) play(9,1);
+        if (k<2) {
+            int phase=k ? 13 : 9;
+            race=k ? DANCE_RELEASE : DANCE_LOCK;
+            assert(try_play(phase,1)<0 && !oso_teensie.cast.seat);
+            assert(heroes[1].draw.state==(k ? (void *)&idle : (void *)&prior));
+            assert(!heroes[1].vars[515] && !heroes[1].vars[491] && !heroes[1].vars[505]);
+            race=NORMAL;
+            assert(try_play(phase,1)<0);
+        } else {
+            if (k==2) heroes[1].st.ucHitPoints=0; /* during dance */
+            else {
+                play(13,1); /* disconnect after release, before d1 */
+                oso_teensie_presence(12,ids);
+                bound[1]=NULL;
+                live=12;
+            }
+            oso_teensie_tick();
+            assert(try_play(k==2 ? 13 : 12,1)<0);
+        }
+        assert(!oso_teensie.locked && !oso_teensie.released && !oso_teensie.activated &&
+               !(gate.st.ucMiscFlags&GAM_C_Active) && heroes[1].st.ulCustomBits==256);
+        assert(oso_teensie_handoff(&gate,NULL,NULL,NULL)<0 && !asks && !hp_writes);
+        play(3,1); play(9,1);
+        assert(oso_teensie.cast.seat==3 && oso_teensie.locked && heroes[2].draw.state==&dance);
+        play(13,1); play(12,1);
+        assert(oso_teensie.activated==12 && run(TP_RANGE)==1 && observed==3);
+        scheduled=1; elapsed=p->delay;
+        frame(TP_NEAR); departed(); frame(TP_CAMERA);
+        assert(asks==1 && hp_writes==1 && heroes[2].st.ucSaveHitPoints==23 &&
+               heroes[1].st.ucSaveHitPoints==7);
+    }
 }
 
 static void combined(unsigned index)
@@ -639,6 +720,7 @@ int main(void)
     load();
     load_escort();
     for (i=0;i<sizeof oso_tp_profiles/sizeof *oso_tp_profiles;i++) {
+        interrupted(i);
         combined(i);
         setup(i,14); approach(); departed(); frame(TP_CAMERA);
         assert(asks==1 && hp_writes==1 && heroes[1].st.ucSaveHitPoints==22 && heroes->st.ucSaveHitPoints==7);

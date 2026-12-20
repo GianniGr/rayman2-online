@@ -37,6 +37,23 @@ typedef struct {
     unsigned long owner[4],generation[4],sequence[4],edge,handback,primary_pad;
     const OsoShellProfile *profile;
     unsigned phase,pilot,authorized,boarding,crash,awaiting_loss,stable,vacant,keys[4];
+#ifdef OSO_ASTRO_SURVIVOR
+    unsigned astro,astro_request,astro_cap;
+    unsigned long astro_socket;
+    HIE_tdstSuperObject *astro_driver;
+    unsigned astro_relief,astro_relief_cap;
+    unsigned long astro_relief_socket;
+    HIE_tdstSuperObject *astro_relief_driver;
+#endif
+#ifdef OSO_MANUAL_BOARD
+    unsigned manual_guest,manual_zero;
+#endif
+#ifdef OSO_MANUAL_CRASH
+    unsigned loss_seat,loss_wait,loss_release;
+    unsigned long loss_socket,loss_clock;
+    HIE_tdstSuperObject *loss_driver;
+    AI_tdstNodeInterpret *loss_rule;
+#endif
     OsoStand floor;
 } OsoShellRide;
 static OsoShellRide oso_ride;
@@ -203,8 +220,22 @@ static void oso_shell_edge(void *actor,const OsoRule *r)
          * that shell's verified crash -> return, never a normal dismount. */
         s->awaiting_loss=s->crash && r->from==12 && r->to==20 && oso_shell_behavior(actor,p,1) &&
             g_stEngineStructure.g_hNextMainActor==s->hero;
+#ifdef OSO_MANUAL_CRASH
+        if (s->awaiting_loss && s->manual_zero && oso_shell_vehicle()==actor &&
+            s->pilot>1 && s->pilot<=4 && oso_shell_alive(s->pilot-1)) {
+            /* The pilot is cleared when Always observes the main swap. */
+            s->loss_seat=s->pilot;
+            s->loss_driver=oso_player_actor(s->pilot);
+            s->loss_socket=s->generation[s->pilot-1];
+        }
+#endif
         return;
     }
+#ifdef OSO_MANUAL_CRASH
+    if (s->phase==OSO_SHELL_LANDING && s->manual_guest && s->awaiting_loss &&
+        actor==s->shell && r->from==20 && r->to==19 && oso_shell_behavior(actor,p,1))
+        s->loss_release=1;
+#endif
     if (s->phase==OSO_SHELL_LANDING && actor==s->shell) s->awaiting_loss=0;
     if (g_stEngineStructure.g_hMainActor!=s->hero || oso_scene_active() ||
         oso_life_wiped() || oso_control_sequence()) return;
@@ -424,6 +455,24 @@ int oso_shell_prepare(OsoSeats *native,const OsoSeatFrame *frame)
     s->ticket=0;
     if (!oso_shell_bound() || !frame || frame->session!=native->session ||
         frame->revision!=native->revision || frame->tick!=native->tick+1) return 1;
+#ifdef OSO_MANUAL_BOARD
+    if (s->phase==OSO_SHELL_LANDING && s->manual_zero && s->handback &&
+        !s->crash && !s->awaiting_loss && g_stEngineStructure.g_hMainActor==s->hero &&
+        !g_stEngineStructure.g_hNextMainActor && !oso_std(s->hero)->ucHitPoints) {
+        /* No living floor source: resume guests in place, never clone a corpse. */
+        oso_shell_idle(s);
+        return 0;
+    }
+#endif
+#ifdef OSO_MANUAL_CRASH
+    /* I19 has no rules or schedule. Only its actual edge releases a
+     * declined loss, on the next seat frame, at the guests' own positions. */
+    if (s->phase==OSO_SHELL_LANDING && s->loss_release && !s->awaiting_loss &&
+        g_stEngineStructure.g_hMainActor==s->hero && !g_stEngineStructure.g_hNextMainActor) {
+        oso_shell_idle(s);
+        return 0;
+    }
+#endif
     if (s->phase==OSO_SHELL_LANDING && !s->awaiting_loss &&
         oso_shell_floor(s) && oso_shell_release(native,frame)) {
         oso_shell_idle(s);
@@ -566,6 +615,11 @@ int oso_shell_primary_rearm(void *actor,int route)
 int oso_shell_native_loss(void *actor)
 {
     OsoShellRide *s=&oso_ride;
+#ifdef OSO_MANUAL_CRASH
+    /* A repeat notification by the death that predated boarding cannot
+     * stand in for the shell's delayed placement callback. */
+    if (s->manual_zero && actor==s->hero) return 0;
+#endif
     return actor && s->crash && oso_shell_active() &&
         ((actor==s->shell && actor==oso_shell_vehicle() && oso_shell_behavior(actor,s->profile,1)) ||
          (s->awaiting_loss && s->phase==OSO_SHELL_LANDING && actor==s->shell &&

@@ -119,7 +119,7 @@ def run(work):
         ("oso_entities.h", "oso_std"),
         ("oso_director.h", "oso_campaign_live"),
         ("oso_morb_change.h", "oso_morb_hero"),
-        ("oso_direct_teleport.h", "oso_direct_connection"),
+        ("oso_direct_teleport.h", "oso_direct_drivers oso_direct_connection"),
         ("oso_life.h", "oso_live_support"),
         ("oso_mushroom.h", "oso_mushroom_table oso_mushroom_mind"),
         ("oso_bast_barrel.h", "oso_bast_fields"),

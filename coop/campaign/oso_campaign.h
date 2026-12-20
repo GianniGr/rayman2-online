@@ -27,6 +27,7 @@ static int oso_finale_sent, oso_wipe_sent, oso_forced_exit;
 static unsigned long oso_skip_scene, oso_skip_first, oso_skip_pressed;
 static unsigned long oso_skip_decision, oso_skip_floor, oso_skip_owners[4];
 static unsigned long oso_skip_sockets[4];
+static int oso_controller_eligible;
 static unsigned oso_skip_audience;
 static unsigned long oso_credits_group;
 static int oso_credits_earned;
@@ -85,6 +86,7 @@ static void oso_track_audience(int new_scene)
     if (new_scene) oso_skip_floor=0;
     else if (oso_skip_decision>oso_skip_floor) oso_skip_floor=oso_skip_decision;
     oso_skip_decision=oso_skip_pressed=0;
+    oso_controller_eligible=0;
     oso_skip_audience=oso_active_roster()&15u;
     for (i=0;i<4;i++) oso_skip_owners[i]=oso_owner_id(i);
 }
@@ -125,19 +127,20 @@ static int oso_movie_voters(unsigned long *sockets)
 
 /* The relay publishes a skip request only after every live lease voted. A seat
    number alone is insufficient after a disconnect or a map restart. */
-static int oso_check_skip_vote(int movie_prompt,int (*binding)(unsigned long *))
+enum { OSO_KEY_VOTE, OSO_PAGE_VOTE, OSO_CONTROLLER_VOTE };
+static int oso_check_skip_vote(int kind,int (*binding)(unsigned long *))
 {
     unsigned long decision, token, owners[4];
     unsigned mask, i;
     char level[16], row[128], canonical[128];
     FILE *f;
     int ok;
-    int expired=!movie_prompt && oso_skip_pressed && oso_last_campaign_tick-oso_skip_pressed>=5;
+    int expired=kind==OSO_KEY_VOTE && oso_skip_pressed && oso_last_campaign_tick-oso_skip_pressed>=5;
     if (!oso_skip_scene || !oso_skip_first || oso_scene_id()!=oso_skip_scene ||
         !oso_campaign_enabled() || oso_campaign_no_survivor() || !oso_same_audience() ||
         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return 0;
 #ifdef RAYMAN2_REGRESS
-    if (!binding && (oso_ending_vote() || (movie_prompt && oso_dialogue_vote()) ||
+    if (!binding && (oso_ending_vote() || (kind==OSO_PAGE_VOTE && oso_dialogue_vote()) ||
                      !_stricmp(g_stEngineStructure.szLevelName,"Poloc_10") ||
                      !_stricmp(g_stEngineStructure.szLevelName,"Poloc_20") ||
                      !_stricmp(g_stEngineStructure.szLevelName,"Poloc_30") ||
@@ -180,6 +183,7 @@ static int oso_check_skip_vote(int movie_prompt,int (*binding)(unsigned long *))
             if (decision<=oso_skip_decision) return 0;
             oso_skip_floor=oso_skip_decision;
             oso_skip_pressed=0;
+            oso_controller_eligible=0;
         } else if (expired) {
             return 0; /* A fresh socket decision alone can reopen the key burst. */
         }
@@ -197,7 +201,20 @@ static int oso_check_skip_vote(int movie_prompt,int (*binding)(unsigned long *))
     return 1;
 }
 
-static int oso_campaign_skip(void) { return oso_check_skip_vote(0,NULL); }
+static int oso_campaign_skip(void) { return oso_check_skip_vote(OSO_KEY_VOTE,NULL); }
+
+/* The ordinary OLD_THX branch asks for Enter before checking replay
+ * progress. Preserve its one real input even on a mandatory first visit.
+ * If the gate later opens, recheck this occurrence and audience before
+ * supplying one more edge to that controller only. Never repeat a key. */
+int oso_campaign_controller_vote(unsigned long token,int eligible)
+{
+    if (!token || token!=oso_skip_scene || oso_tutorial_scene() || oso_credits_group ||
+        (oso_skip_pressed && (!eligible || oso_controller_eligible)) ||
+        !oso_check_skip_vote(OSO_CONTROLLER_VOTE,NULL)) return 0;
+    oso_controller_eligible=eligible;
+    return 1;
+}
 
 /* Read an approval only at the guide's native input check. Never spend
    the five-frame keyboard burst before the script evaluates its prompt. */
@@ -207,13 +224,13 @@ int oso_campaign_page_vote(unsigned long token)
        waits on several dialogue boxes. Recheck the relay decision, roster
        and all leases at every new prompt. No repeated keyboard bursts. */
     return token && token==oso_skip_scene && token==oso_tutorial_scene() &&
-           oso_check_skip_vote(token==oso_rescue_prompt(),NULL);
+           oso_check_skip_vote(token==oso_rescue_prompt() ? OSO_PAGE_VOTE : OSO_KEY_VOTE,NULL);
 }
 
 int oso_campaign_bound_vote(unsigned long token,int (*binding)(unsigned long *))
 {
     return binding && token && token==oso_skip_scene && token==oso_tutorial_scene() &&
-           token==oso_rescue_prompt() && oso_check_skip_vote(1,binding);
+           token==oso_rescue_prompt() && oso_check_skip_vote(OSO_PAGE_VOTE,binding);
 }
 
 /* Submap suffixes are interpreted in GAM/Basic.c. A change to a submap

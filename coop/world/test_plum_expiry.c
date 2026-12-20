@@ -48,6 +48,8 @@ static struct {
     Actor *hero;
     struct { Actor *actor; uint64_t lease; } slot[4];
     uint64_t reserved[4];
+    unsigned seen;
+    uint64_t localLease,tick;
 } oso_native={1,1,a};
 static unsigned long owners[4]={1,2,3,4},now,elapsed;
 static unsigned active=15,combat=15,dead,fresh,oso_new_deaths,terminal,client,oso_presence_seen=1;

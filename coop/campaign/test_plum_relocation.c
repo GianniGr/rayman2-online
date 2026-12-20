@@ -12,7 +12,7 @@ static DNM_tdstDynamics dynamics[4];
 static unsigned long oso_sim;
 static FILE *oso_trace;
 static HIE_tdstSuperObject *gp_stInactiveDynamicWorld;
-static int grounded,stable,sector,walking;
+static int grounded,stable,sector,walking,return_fault;
 static unsigned placed,moves,aligned,appeared;
 #define hLocalMatrix hGlobalMatrix
 #define HIE_fn_SO_bIsSuperimposed(h) 0
@@ -35,7 +35,10 @@ static AI_tdstComport *oso_col_table(AI_tdstIntelligence *ai,unsigned count)
 static DNM_tdstDynamics *oso_life_dyn(HIE_tdstSuperObject *h) { return dynamics+(h-heroes); }
 static int oso_rider_linked(DNM_tdstDynamics *d) { return d->linked; }
 static int oso_has_interaction(HIE_tdstSuperObject *h) { return oso_life_dyn(h)->carry; }
-static int oso_live_support(unsigned seat) { return dynamics[seat-1].rider; }
+static void *oso_live_support(unsigned seat)
+{
+    return dynamics[seat-1].rider ? heroes[seat-1].hFatherDyn : NULL;
+}
 static int oso_reflex(HIE_tdstSuperObject *h,int r) { (void)h; return r==4 && walking; }
 static int oso_stand_valid(Vector *v) { return isfinite(v->x)&&isfinite(v->y)&&isfinite(v->z); }
 static double oso_cp_distance(Vector a,Vector b)
@@ -61,6 +64,12 @@ static int oso_return_to_support(HIE_tdstSuperObject *h,OsoStand *s)
 {
     unsigned bit=1u<<(h-heroes);
     assert(grounded && walking && stable && sector==7 && s->tick==oso_sim && !(placed&bit));
+    if (h==heroes && return_fault==1) return 0;
+    if (h!=heroes || return_fault!=2) {
+        h->hFatherDyn=&root;
+        oso_life_dyn(h)->rider=oso_life_dyn(h)->linked=0;
+    }
+    if (h==heroes && return_fault==3) ++leases[0];
     h->pos=s->pos;
     placed|=bit;
     return 1;
@@ -70,7 +79,11 @@ static const char *pr_name(long id);
 #define fn_p_stIntelligenceEvalTreeEngine pr_eval
 #define fn_szFindPersonalTypeNameOfPersonalType pr_name
 #define oso_ai_observe(actor,rule,label,seat) (observed=(seat))
+/* Stand in for the fruit's last-step stamp on the small Std fixture. */
+#define ulLastTrame ucSaveHitPoints
+#define GAM_g_ulEngineTrameNumber g_stEngineStructure.stEngineTimer.ulTrameNumber
 #include "oso_plum_relocation.h"
+#undef ulLastTrame
 
 static HIE_tdstSuperObject sites[255];
 static AI_tdstIntelligence reactions[4];
@@ -82,6 +95,7 @@ static AI_tdstDsgVarInfo flag={0,0,0},sensor[]={{0,9,0},{sizeof(void *),0,0}};
 static AI_tdstDsgVar latch={&flag,1,1},*lp=&latch,link={sensor,sizeof(void *)+1,2},*sp=&link;
 static const char *pr_name(long id)
 {
+    if (id==142) return "YAL_BNT_ThePrune_I4";
     for (unsigned i=0;i<sizeof oso_pr_actors/sizeof *oso_pr_actors;i++)
         if (oso_pr_actors[i].uid==id+1) return oso_pr_actors[i].name;
     return NULL;
@@ -98,6 +112,7 @@ static void prepare(unsigned mask)
     placed=moves=aligned=appeared=0;
     sector=7;
     grounded=walking=stable=1;
+    return_fault=0;
     memset(dynamics,0,sizeof dynamics);
     memset(sites,0,sizeof sites);
     fields[8]=(AI_tdstDsgVarInfo){28,5,0};
@@ -300,8 +315,74 @@ static void descent(void)
     }
 }
 
+static void prune_exit(void)
+{
+    AI_tdstComport fi[10]={0},fr[8]={0};
+    AI_tdstScriptAI is={fi,10},rs={fr,8},*ip=&is,*rp=&rs;
+    AI_tdstIntelligence reaction={0};
+    AI_tdstDsgVarInfo info[34]={0};
+    AI_tdstDsgVar schema={info,143,34},*fp=&schema;
+    char initial[523]={0},copy[4][523];
+    HIE_tdstSuperObject *f=sites+143;
+    initial[518]=1;
+    for (int k=0;k<=15;k++) {
+        prepare(15);
+        fields[10]=(AI_tdstDsgVarInfo){518,0,0};
+        info[22]=(AI_tdstDsgVarInfo){139,0,0};
+        heroes->mem.p_cDsgMemBufferInit=initial;
+        heroes[1].pos.x=1;
+        heroes->hFatherDyn=f;
+        dynamics->linked=dynamics->rider=1;
+        f->hFatherDyn=&root;
+        f->st.h_SuperObject=f;
+        f->st.ucSaveHitPoints=GAM_g_ulEngineTrameNumber;
+        f->st.otObjectPersonalType=142;
+        f->st.otObjectFamilyType=14;
+        f->st.otObjectModelType=15;
+        f->st.ucMiscFlags=GAM_C_Active;
+        f->obj.h_Brain=&f->brain;
+        f->brain.p_stMind=&f->mind;
+        f->mind=(AI_tdstMind){&schema,&f->ai,&reaction,&f->mem};
+        f->mem=(AI_tdstDsgMem){&fp,NULL,f->vars};
+        f->vars[139]=1;
+        f->ai.p_p_stScriptAI=&ip;
+        f->ai.p_stCurrentComport=fi+4;
+        reaction.p_p_stScriptAI=&rp;
+        reaction.p_stCurrentComport=fr+4;
+        assert(invoke(k==12 ? 254 : 250,k==12 ? 1 : 2)==1 && oso_pr.seat==2);
+        tick(); assert(!placed && !heroes->vars[518]);
+        switch (k) {
+        case 1: f->st.otObjectPersonalType=118; break;
+        case 2: f->vars[139]=0; break;
+        case 3: f->ai.p_stCurrentComport=fi+3; break;
+        case 4: --f->st.ucSaveHitPoints; break;
+        case 5: info[22].ulOffsetInDsgMem=138; break;
+        case 6: fields[10].eSaveType=1; break;
+        case 7: dynamics->rider=0; break;
+        case 8: dynamics->carry=1; break;
+        case 9: case 10: case 11: return_fault=k-8; break;
+        case 13: connections[0]+=10; break;
+        case 14: heroes->vars[518]=2; break;
+        case 15: f->mem.p_cDsgMemBufferInit=f->vars; break;
+        }
+        for (int i=0;i<4;i++) memcpy(copy[i],heroes[i].vars,523);
+        tick();
+        assert(placed==((k==7 || k==8 || k==9 || k==13) ? 12 : 13));
+        if (!k) {
+            printf("P2 #250 -> #247, placed=%u, P1 d10=%d d16=%d\n",
+                   placed,heroes->vars[518],heroes->vars[515]);
+#ifndef PR_BEFORE
+            copy[0][518]=1;
+#endif
+        }
+        for (int i=0;i<4;i++) assert(!memcmp(copy[i],heroes[i].vars,523));
+        assert(initial[518]==1 && f->vars[139]==(k!=2));
+    }
+}
+
 int main(void)
 {
+    prune_exit();
     descent();
     for (unsigned mask=1;mask<16;mask++) for (unsigned i=0;i<4;i++) if (mask&(1u<<i)) {
         prepare(mask);

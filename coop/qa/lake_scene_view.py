@@ -53,6 +53,14 @@ TRIGGER, ARRIVAL = 3697, 3887
 FIRST, LAST = 3367, 4876  # end at the last four-peer pair, before teardown
 RESTART_TICKS = 1200
 MAX_GAP = 20  # wire ticks, also the local start/finish sampling tolerance
+PROMPT_MS = 2000  # Recording policy. Neither wire ticks nor WGL flips measure milliseconds.
+
+
+def run_fields(run):
+    fields = {"mode", "port", "build", "source", "world", "entry"}
+    return set(run) == fields or (set(run) == fields | {"prompt_window_ms"}
+                                  and type(run["prompt_window_ms"]) is int
+                                  and run["prompt_window_ms"] == PROMPT_MS)
 
 
 @dataclass(frozen=True)
@@ -296,7 +304,7 @@ def record(mode, packets):
             patch.dict(os.environ, clean, clear=True), (folder/"host.txt").open("x") as log, redirect_stdout(log):
         port = asyncio.run(asyncio.wait_for(session(folder, Path(work), packets), 185))
     campaign_files(SOURCE)
-    (folder/"run.json").write_text(json.dumps(dict(mode=mode, port=port, build=build,
+    (folder/"run.json").write_text(json.dumps(dict(mode=mode, port=port, build=build, prompt_window_ms=PROMPT_MS,
                                                    source=SOURCE.name, world=WORLD_SHA, entry=ENTRY_SHA)))
     return folder
 
@@ -321,7 +329,7 @@ def joined(guest, port, time):
     return seat, ticks[0]
 
 
-def prompt(guest, seat, time):
+def prompt(guest, seat, time, *, passes=None):
     ticks = []
     for _, (t, local, token, members, yes, page) in _records(guest/"vote.log", b"PROMPT", 6):
         require(time.scene(t) and (local, token, members, yes, page) == (seat, time.token, 15, 0, 0)
@@ -336,14 +344,22 @@ def prompt(guest, seat, time):
         frame, slot, health, maximum, x, y, w, h = map(int, row[:8])
         if slot:
             require(slot in SEATS and slot != seat, "Local or unknown overhead")
+            if passes is not None:
+                require(1 <= frame <= len(passes) and not time.scene(passes[frame-1]),
+                        f"P{seat} unpaired nameplate or nameplate in movie")
             labels.append(frame)
-        elif row[8] == "SKIP":
-            require(row[8:] == "SKIP ENTER TO VOTE 0 OF 4".split() and min(x, y) >= 0
+        elif row[8] in ("SKIP", "CANNOT", "CONTINUE", "SCENE", "PAGE"):
+            require(row[8:] == ["CANNOT", "SKIP"] and min(x, y) >= 0
                     and min(w, h) > 0 and x+w <= viewport[0] and y+h <= viewport[1]
                     and (not hud or frame > hud[-1]), "Wrong, repeated or clipped vote HUD")
             hud.append(frame)
     require(hud and len(ticks) == len(hud) and not any(hud[0] <= n <= hud[-1] for n in labels),
             f"P{seat} missing HUD/token pair or nameplate in movie")
+    if passes is not None:
+        # A repeated snapshot may back several draws. Bind the actual HUD
+        # ordinals to passes so a missing draw or a later restart is visible.
+        require(1 <= hud[0] <= hud[-1] <= len(passes) and hud[-1]-hud[0]+1 == len(hud)
+                and ticks == passes[hud[0]-1:hud[-1]], f"P{seat} discontinuous or unpaired prompt")
     return ticks, hud
 
 
@@ -365,7 +381,7 @@ def placements(guest, seat, ticks, frames):
     require(next(log, None) is None, f"P{seat} extra placement during scene")
 
 
-def camera(guest, seat, first, time, frames):
+def camera(guest, seat, first, time, frames, *, windowed=False):
     """APPLY immediately precedes camera management; PROMPT is a separate draw."""
     applied = _records(guest/"apply.log", b"APPLY", 9)
     epochs, passes, cinematic = {}, [], []
@@ -389,8 +405,8 @@ def camera(guest, seat, first, time, frames):
             (time.first == time.arrival or epochs.get(FOREST) == epochs[BAST]-1),
             f"P{seat} unpaired camera or map epoch")
     placements(guest, seat, (t for t in passes if not time.scene(t)), frames)
-    prompts, hud = prompt(guest, seat, time)
-    require(prompts == cinematic[-len(prompts):] and prompts[0]-time.begin <= 15,
+    prompts, hud = prompt(guest, seat, time, passes=passes if windowed else None)
+    require(prompts[0]-time.begin <= 15 and (windowed or prompts == cinematic[-len(prompts):]),
             f"P{seat} prompt clock differs from scene pass")
     seen = set(passes)
     for name in ("FLAGS", "CELLS"):
@@ -400,7 +416,9 @@ def camera(guest, seat, first, time, frames):
                 f"P{seat} stale or divergent {name}")
         seen.intersection_update(values)
     drawn = set(prompts)
-    seen = {t for t in seen if not time.scene(t) or t in drawn}
+    # Historical recordings require a draw throughout. For a timed HUD,
+    # continue using paired APPLY/CAMERA + FLAGS/CELLS after the last draw.
+    seen = {t for t in seen if not time.scene(t) or t in drawn or (windowed and t > prompts[-1])}
     result = dict(epochs=epochs, prompt=[prompts[0], prompts[-1]], prompt_ticks=len(drawn))
     return seen, result, passes, hud
 
@@ -526,7 +544,7 @@ def backbuffer(data):
     return width, height, len(set(body)) >= 16, ink >= 30, sha256(body).hexdigest()
 
 
-def graphics(guest, time, passes, hud):
+def graphics(guest, time, passes, hud, *, windowed=False):
     flips, maps, starts = {}, [], {}
     for n, row in enumerate(rows(guest/"frames")):
         require(int(row[0]) == n, "Missing native render frame")
@@ -552,10 +570,11 @@ def graphics(guest, time, passes, hud):
             captures[flip] = ordinal
             previous = flip
     shots = sorted(guest.glob("shot-*.bmp"))
+    require(not windowed or captures, "Missing CaptureHUD mapping for timed vote")
     if captures:
         require(list(captures) == [int(p.stem.split("-")[-1]) for p in shots],
                 "Unpaired WGL HUD capture")
-    forest, vote, clear = [], [], []
+    forest, vote, expired, clear = [], [], [], []
     bodies = set()
     by_map = {level: [t for t in passes if time.level(t) == level] for level in maps}
     for path in shots:
@@ -586,14 +605,24 @@ def graphics(guest, time, passes, hud):
             forest.append(flip)
         elif all(time.scene(t) for t in window):
             ordinal = index+len(by_map.get(FOREST, ()))+1
-            require(ink and hud[0]-3 <= ordinal <= hud[-1]+3, "Missing on-screen vote during scene")
-            vote.append(flip)
+            if windowed and ordinal > hud[-1]:
+                # CaptureHUD already checked absence of vote pixels on this pass.
+                expired.append(flip)
+            elif windowed and ordinal < hud[0]:
+                continue
+            else:
+                require(ink and hud[0]-3 <= ordinal <= hud[-1]+3, "Missing on-screen vote during scene")
+                vote.append(flip)
             bodies.add(digest)
         elif window[0] >= time.release:
             require(not ink, "Stale vote pixels after release")
             clear.append(flip)
-    require((not replay or forest) and len(bodies) >= 2 and clear and clear[0] > vote[-1],
+    require((not replay or forest) and vote and len(bodies) >= 2 and clear and clear[0] > vote[-1],
             "Missing WGL transfer, vote or release")
+    if windowed:
+        require(expired and vote[-1] < expired[0] <= expired[-1] < clear[0],
+                "Missing WGL movie after prompt expiry")
+        return dict(forest=forest, locked=vote, expired=expired, clear=clear)
     return dict(forest=forest, vote=vote, clear=clear)
 
 
@@ -601,7 +630,7 @@ def verify(folder, source=None, *, receipt_only=False):
     time, frames, _ = recording() if source is None else source
     run = json.loads((folder/"run.json").read_bytes(), object_pairs_hook=unique_fields)
     port, mode = run["port"], run["mode"]
-    require(set(run) == {"mode", "port", "build", "source", "world", "entry"}
+    require(run_fields(run)
             and type(port) is int and 1 <= port <= 65535 and CODE.fullmatch(run["build"])
             and mode in ("replay", "restart") and (run["source"], run["world"], run["entry"])
             == (SOURCE.name, WORLD_SHA, ENTRY_SHA), "Wrong source, build or run")
@@ -613,14 +642,18 @@ def verify(folder, source=None, *, receipt_only=False):
 def verify_windows(folder, run, time, frames, trigger, *, receipt_only=False):
     """Audit the local windows against an independently verified host timeline."""
     port = run["port"]
+    windowed = "prompt_window_ms" in run
+    shared_prompts = set(frames)
     shared, seats, windows = set(frames), {}, {}
     for i in SEATS:
         guest = folder/str(i)
         seat, first = joined(guest, port, time)
         require(seat not in seats, "Duplicate native seat")
-        seen, seats[seat], passes, hud = camera(guest, seat, first, time, frames)
+        seen, seats[seat], passes, hud = camera(guest, seat, first, time, frames, windowed=windowed)
         seats[seat]["window"] = i
-        seats[seat]["wgl"] = graphics(guest, time, passes, hud)
+        seats[seat]["wgl"] = graphics(guest, time, passes, hud, windowed=windowed)
+        if windowed:
+            shared_prompts.intersection_update(passes[n-1] for n in hud)
         windows[seat] = guest, seen, passes
         shared.intersection_update(seen)
     result = dict(**run, timeline=asdict(time), seats=seats, shared=coverage(shared, time, trigger),
@@ -629,6 +662,10 @@ def verify_windows(folder, run, time, frames, trigger, *, receipt_only=False):
                   local_evidence="paired World, rendered vote, scene mode and local camera policy return",
                   live_p2_trigger=False, local_cast_and_camera_playback="unmeasured",
                   native_release="unmeasured", guest_input_control="untested")
+    if windowed:
+        result["local_evidence"] = "paired World, CANNOT SKIP, continued movie lock and local camera policy return"
+        result["shared_prompt_overlap"] = span(shared & shared_prompts, time.begin, time.arrival+299,
+                                               "shared opening vote")
     if receipt_only:
         return result
 

@@ -732,9 +732,9 @@ class DeckJoin(unittest.TestCase):
                 if s == 2 and t < 26:
                     continue
                 key = int(s == 2 and t > 195)
-                if late_boot and t <= 3:
+                if s == 1 and t <= 3:
                     if t > 1:
-                        native.append(f"POLL {t*2} 1 2 0 0 {t-2} OK 0")
+                        native.append(f"POLL {t*2} 1 {seq[s]} 0 0 {t-2} OK 0")
                 elif seq[s] > 1:
                     f["SAMPLES"][2*s-2:2*s] = [str(s), str(seq[s])]
                     native.append(f"POLL {t*2} {s} {seq[s]} {s} {key} {(t-1)%3} OK 0")
@@ -911,11 +911,22 @@ class DeckJoin(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "vacant"):
             self.check()
 
+    def test_empty_first_frame_still_requires_each_poll(self):
+        path = self.folder/"native.input.log"
+        text = path.read_text()
+        self.check()
+        for old, new in (("FRAME 2 1", "FRAME 5 1"), ("FRAME 2 1", "FRAME 2 1\nFRAME 2 1"),
+                         ("POLL 4 1 1 0 0 0 OK 0\n", ""), ("POLL 6 1 1 0 0 1 OK 0\n", ""),
+                         ("POLL 6 1 1 0 0 1", "POLL 6 1 1 0 0 0"),
+                         ("POLL 8 1 2 1 0 0 OK 0\n", ""), ("FRAME 6 3\n", "")):
+            self.assertIn(old, text)
+            path.write_text(text.replace(old, new, 1))
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                self.check()
+
     def test_solo_first_poll_opens_log_and_retains_native_clock(self):
         path = self.folder/"native.input.log"
-        text = path.read_text().replace("FRAME 2 1\n", "").replace(
-            "FRAME 4 2\nFRAME 6 3\n",
-            "POLL 4 1 1 0 0 0 OK 0\nFRAME 4 2\nPOLL 6 1 1 0 0 1 OK 0\nFRAME 6 3\n")
+        text = path.read_text().replace("FRAME 2 1\n", "")
         path.write_text(text)
         self.check()
         tail = "POLL 401 1 67 1 0 2 OK 0\n"
@@ -996,9 +1007,7 @@ class DeckJoin(unittest.TestCase):
         # Reduced 3-tick cadence: old neutral 65 at 193..195, receive
         # at 391, failed read at 392, commit at 393, FRAME at 394.
         native = self.folder/"native.input.log"
-        text = native.read_text().replace("FRAME 2 1\n", "").replace(
-            "FRAME 4 2\nFRAME 6 3\n",
-            "POLL 4 1 1 0 0 0 OK 0\nFRAME 4 2\nPOLL 6 1 1 0 0 1 OK 0\nFRAME 6 3\n")
+        text = native.read_text().replace("FRAME 2 1\n", "")
         text = text.replace("POLL 392 1 66 1 0 0 OK 0", "POLL 392 1 0 0 0 3 OPEN 2")
         text = text.replace("FRAME 392 196", "FRAME 394 196")
         text = text.replace("394 1 66 1 0 1", "394 1 66 1 0 0").replace("396 1 66 1 0 2", "396 1 66 1 0 1")

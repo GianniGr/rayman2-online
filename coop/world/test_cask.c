@@ -72,6 +72,10 @@ static struct {SO *g_hMainActor; int eEngineMode; char szLevelName[24];
 #define oso_world_actor(so,other) ((so)!=(other) && !(((Actor*)so)->st.ucMiscFlags&GAM_C_Always))
 #define oso_actor2() (&a[1].so)
 static void oso_type_label(char *out,long idx,int model) {
+    if (!strcmp(engine.szLevelName,"Morb_10")) {
+        if (idx==(model?39:27)) {strcpy(out,model?"CEB_porte_bois":"porte_bois");return;}
+        if (idx==(model?40:28)) {strcpy(out,model?"STN_sparadrap_m":"sparadrap_metal");return;}
+    }
     if (!strcmp(engine.szLevelName,"Cask_10")) {
         if (idx==(model?20:14)) {strcpy(out,model?"CEB_porte_bois":"porte_bois");return;}
         if (idx==(model?21:15)) {strcpy(out,model?"STN_sparadrap_m":"sparadrap_metal");return;}
@@ -81,7 +85,7 @@ static void oso_type_label(char *out,long idx,int model) {
 #undef GAM_g_ulEngineTrameNumber
 static unsigned long GAM_g_ulEngineTrameNumber,owners[4];
 static uint64_t lease[4];
-static int guest,fresh,oso_new_deaths,roster,touch,stores,ordinary,turns,oso_barrel_returned;
+static int guest,fresh,oso_new_deaths,roster,touch,stores,ordinary,turns,oso_barrel_returned,entry;
 static struct { unsigned dead; } oso_life;
 static SO *staged;
 static unsigned tested;
@@ -105,6 +109,7 @@ static struct { SO *owner; } oso_dialogues[4];
 #define oso_bonus_shared_runner() 0
 #define oso_razor_vehicle_main() 0
 #define oso_active_roster() roster
+#define oso_scripted_entry() entry
 #define oso_fresh_clones() fresh
 #define oso_owner_id(i) owners[i]
 #define oso_actor_generation(i) lease[(i)-1]
@@ -135,6 +140,7 @@ void oso_prelude_wait(void *a,void *b,long t) {}
 void oso_razor_wait(void *a,long t) {}
 void oso_rf_wait(void *a,void *node,long t) {}
 void oso_mine_loss_wait(void *a,void *b,long t) {}
+void oso_manual_crash_wait(void *a,void *b,long t) {}
 void oso_razor_recovery_wait(void *a,void *b,long t) {}
 int oso_air_collider(void *a,void *b,void *c,void *d,int i,int j) { abort(); }
 static Node *default_init(SO *so,Node *n) {
@@ -176,7 +182,6 @@ static int paused,terminal,hidden;
 #define oso_roster() roster
 #define oso_combat_roster() roster
 #define oso_hero_terminal(h) terminal
-#define oso_scripted_entry() 0
 #define oso_native_puzzle_due(h) 0
 #define oso_ly_guest_due(h) 0
 #define oso_sector_retained(h) 0
@@ -193,8 +198,13 @@ static int kills,epoch;
 #define oso_snapshot_epoch() epoch
 #define oso_level() engine.szLevelName
 #define oso_apply_interaction(...) abort()
-#define oso_puzzle_log(event,...) assert(!strcmp(event,"REMOVE"))
-#define fn_vForceActiveAnObject(o) abort()
+#define oso_puzzle_log(event,...) assert(!strcmp(event,"REMOVE") || !strcmp(event,"STORE") || !strcmp(event,"REUSE"))
+static void reuse(tdstEngineObject *o) {
+    assert(o==&a[5].obj && !strcmp(engine.szLevelName,"Morb_10"));
+    o->h_StandardGame->ucMiscFlags=14;
+    o->h_StandardGame->h_SuperObject->hFatherDyn=&world;
+}
+#define fn_vForceActiveAnObject(o) reuse(o)
 #define PLA_fn_vDesInitAllChildOfCharacter(...) (++kills)
 #define fn_vInitOneObject(...) abort()
 #define SND_fn_vKillObjectSound2(...) ((void)0)
@@ -214,6 +224,7 @@ static int veto;
 #define oso_impact_write(...) (!veto)
 #define oso_impact_field(...)
 #define oso_rebound_field(a,b,c,previous,...) ((void)(previous))
+#define oso_charge_stale_write(...) 0
 #define oso_charge_field(...)
 #define oso_rhop_type(...)
 #define oso_ai_observe(...)
@@ -292,7 +303,7 @@ static void actor(int j,int id,int f,int m,int count,AI_tdstComport *it,AI_tdstC
     h->st.ucHitPoints=10;
     h->st.ucMiscFlags=14;
     h->st.eInitFlagWhenOutOfZone=OI_NeverBackWhenTaken;
-    h->st.eInitFlagWhenDeadOrTaken=id==40 || id==71?OI_WhenMapJustLoaded:OI_WhenPlayerIsDead;
+    h->st.eInitFlagWhenDeadOrTaken=id==40 || id==71 || id==83?OI_WhenMapJustLoaded:OI_WhenPlayerIsDead;
     h->obj.h_CollSet=&h->coll;
     h->obj.h_StandardGame=&h->st;
     h->obj.h_3dData=&h->data;
@@ -337,7 +348,7 @@ static void setup(int map,int index) {
     strcpy(engine.szLevelName,map==CASK_MORB?"Morb_10":map==10?"Cask_10":"Cask_30");
     engine.eEngineMode=1;
     engine.g_hMainActor=&a[0].so;
-    roster=15; guest=fresh=stores=ordinary=turns=oso_barrel_returned=0;
+    roster=15; guest=fresh=stores=ordinary=turns=oso_barrel_returned=entry=0;
     staged=NULL; oso_life.dead=oso_new_deaths=tested=0;
     touch=1; GAM_g_ulEngineTrameNumber=100;
     for (int j=0;j<4;j++) {
@@ -351,10 +362,12 @@ static void setup(int map,int index) {
     }
     for (int j=0;j<3;j++) {
         Actor *h=a+4+j;
-        if (map==CASK_MORB) actor(4+j,j==0?71:j==1?80:83,11,35,9,barI,barR);
+        if (map==CASK_MORB) actor(4+j,j==0?71:j==1?83:80,11,35,9,barI,barR);
         else actor(4+j,(map==10?40:23)+j,map==10?19:15,map==10?28:20,9,barI,barR);
         h->info[0]=(AI_tdstDsgVarInfo){40,2};
         h->info[1]=(AI_tdstDsgVarInfo){0,5};
+        h->info[4]=(AI_tdstDsgVarInfo){12,5};
+        if (map==CASK_MORB) INT(h,12)=j==0?7:j==1?0:4;
         h->info[6]=(AI_tdstDsgVarInfo){28,5};
         h->st.ulCustomBits=128;
         INT(h,0)=map==CASK_MORB?10000:fuel[(map==10?0:3)+j];
@@ -599,8 +612,71 @@ static void place(Actor *h,float x,float y,float z) {
     h->pose.stTranslationVector=(MTH3D_tdstVector){x,y,z};
 }
 
+/* First drop, before any #26 reset. Drive R5 and R6 independently so an
+ * already awake barrel also covers P1 leaving between the two callbacks. */
+static void first_drop(void) {
+    setup(30,0);roster=3;phase(bar,6,5);
+    player=a;turn(SEARCH);
+    phase(bar,6,6);roster=2;player=a+1;
+    turn(TAKE);assert(tested==2 && pin->seat==2 && !LINK(a,260) && !a->buf[500]);
+    roster=3;lease[1]++;oso_cask_tick();
+    assert(!pin->seat && !stores && !oso_modules[1].id && !oso_barrel_returned);
+
+    for (int j=1;j<4;j++) {
+        setup(30,0);
+        roster=1<<j;player=a+j;touch=j;
+        place(bar,-15.88965f,-39.69608f,18.52295f);
+        place(player,-15.88965f,-38.69608f,17.823f);
+        place(a,-15.88965f,-39.69608f,17.823f); /* unclaimed template */
+        assert(oso_skip_character_collision(&bar->so,&a->so));
+        phase(bar,6,5);
+        entry=1;turn(NO_SEARCH);
+        entry=0;turn(SEARCH);
+        assert(!pin->seat && !LINK(player,260) && !player->buf[500]);
+        phase(bar,6,6);
+        entry=1;turn(TAKE);assert(!tested && !pin->seat);
+        entry=0;phase(player,37,4);turn(TAKE);assert(!tested && !pin->seat);
+        phase(player,2,4);
+        fresh=roster;turn(TAKE);assert(!tested && !pin->seat);
+        fresh=0;oso_life.dead=roster;turn(TAKE);assert(!tested && !pin->seat);
+        oso_life.dead=0;staged=&player->so;turn(TAKE);assert(!tested && !pin->seat);
+        staged=NULL;touch=0;turn(TAKE);
+        assert(tested==roster && !pin->seat && !LINK(player,260) && !player->buf[500]);
+        touch=j;turn(TAKE);
+        assert(pin->phase==CASK_REQUEST && pin->seat==j+1 && pin->lease==lease[j] &&
+               player->buf[500]==2 && LINK(player,260)==&bar->so && !oso_modules[j].id);
+        roster|=1; /* returning P1 cannot adopt a pending guest request */
+        player->buf[500]=0;phase(player,29,13);bar->st.ulCustomBits=0;phase(bar,4,2);
+        turn(COPY);
+        assert(pin->phase==CASK_HELD && oso_world_interaction(&bar->so,0)==16*(j+1));
+        assert(!LINK(a,260) && !a->buf[500] && !oso_modules[0].id && !oso_barrel_returned);
+        lease[j]+=UINT64_C(0x100000000);oso_cask_tick();
+        assert(stores==1 && !pin->seat && !oso_modules[j].id && !oso_barrel_returned);
+        assert(oso_world_interaction(&bar->so,0)==OSO_RELEASED_FIXED && !oso_barrel_returned);
+        oso_barrel_edge(&bar->so,23,1,2,5);
+        assert(!oso_barrel_returned);
+        oso_barrel_edge(&bar->so,23,0,4,7);
+        assert(oso_barrel_returned);
+    }
+    setup(30,0);roster=3;phase(bar,6,5);
+    place(a,0,0,3);place(a+1,0,1,0);
+    turn(SEARCH); /* only the guest is strictly inside R5 */
+    phase(bar,6,6);
+    place(a,0,0,2);turn(TAKE);assert(tested==1 && !pin->seat);
+    place(a,0,0,4);take();assert(tested==3 && pin->seat==2);
+    setup(30,0);roster=2;phase(bar,2,1);turn(TAKE);
+    assert(!tested && !pin->seat); /* R1 is not a first ground approach */
+    setup(30,0);roster=2;phase(bar,6,5);
+    oso_carry_status(&oso_carried,23,1);
+    turn(NO_SEARCH); /* a previous hold needs a real dispenser reset */
+    phase(bar,6,6);turn(TAKE);assert(!tested && !pin->seat);
+    setup(30,0);roster=3;oso_new_deaths=1;
+    phase(bar,6,5);turn(SEARCH);phase(bar,6,6);take();assert(tested==2 && pin->seat==2);
+    puts("PASS Cask_30 #23 first drop: sparse P2-P4, entry, range, ZDE, request, rejoin, copy, lease and reset");
+}
+
 /* The returned #23 miss: both seats live, only P2 within the PC threshold.
- * The first approach remains P1-only. No contact is inferred from R5. */
+ * The scripted entry remains P1-only. No contact is inferred from R5. */
 static void approach(void) {
     setup(30,0);
     roster=3;
@@ -611,8 +687,9 @@ static void approach(void) {
     assert(fn_xExtendedDistanceBetweenPerso(&bar->so,&a[1].so,0)==0);
     assert(fn_xExtendedDistanceBetweenPerso(&bar->so,&a[0].so,C_DISTANCE_XYZ)>r5[5].uParam.xValue);
     assert(fn_xExtendedDistanceBetweenPerso(&bar->so,&a[1].so,C_DISTANCE_XYZ)<r5[5].uParam.xValue);
-    player=a;turn(SEARCH);
+    entry=1;player=a;turn(SEARCH);
     roster=2;turn(NO_SEARCH);
+    entry=0;
     oso_barrel_edge(&bar->so,23,1,1,5);
     assert(!oso_barrel_returned);
     oso_barrel_edge(&bar->so,23,0,2,7);
@@ -725,6 +802,7 @@ static void shore(void) {
     assert(!oso_cask_id("Morb_20",71) && !oso_cask_id("Water_10",33) &&
            !oso_fixed_barrel("Morb_10:71:tonneau_boum:BNT_TonneauFuse",1));
     assert(oso_puzzle_kind("Water_10",33,"tonneau_boum","BNT_TonneauFuse")==OSO_PUZZLE_BARREL);
+    a[5].st.otObjectPersonalType=85; /* #86 and #80 have separate route flames. */
     oso_cask_react(&a[5].so);oso_cask_react(&a[6].so);
     a[7].st.otObjectPersonalType=29;oso_cask_react(&a[7].so);
     oso_cask_react(&a[8].so); /* Cask_30 spray tuple in the wrong map */
@@ -846,18 +924,107 @@ static void catch_loss(void) {
     puts("PASS Cask I2/R1 catch: P3 throw to P2, live copy, death, disconnect, lease, reuse, owner, culled HP, contact only");
 }
 
-static void entrance(void) {
+static void tomb_catch(void) {
+    for (int j=0;j<6;j++) {
+        falling_take(CASK_MORB,j%2);
+        if (j<2) oso_cask_forget(&player->so);
+        else if (j<4) lease[1]+=UINT64_C(0x100000000);
+        else {
+            oso_life.dead=2;
+            world.hFirstElementDyn=NULL;idle.hFirstElementDyn=&bar->so;
+            bar->so.hFatherDyn=&idle;bar->st.ucMiscFlags=10;
+        }
+        oso_cask_tick();oso_cask_tick();
+        assert(!pin->seat && !(bar->st.ucMiscFlags&7) && stores==(j<4));
+        assert(!oso_modules[1].id && !LINK(a,260) &&
+               oso_world_interaction(&bar->so,0)==OSO_RELEASED_FIXED);
+    }
+    /* With no I29 bit clear, losing contact must not store a live projectile. */
+    setup(CASK_MORB,1);phase(bar,2,1);phase(player,37,4);turn(FALL);
+    assert(pin->seat==2);roster=13;oso_cask_tick();
+    assert(!pin->seat && !stores && oso_barrel_rule(bar->ai)==2);
+    puts("PASS Tomb #71/#83 accepted falling catch loss, dormant cleanup, unaccepted projectile");
+}
+
+static void tomb_exit(void) {
+    setup(CASK_MORB,1);
+    assert(oso_local_puzzle(&bar->so)==OSO_PUZZLE_BARREL);
+    assert(!oso_cask_id("Morb_20",83) && !oso_cask_id("Morb_10",80) && !oso_cask_id("Morb_10",86));
+    guest=4;turn(TAKE);assert(!turns && !pin->seat);
+    guest=0;INT(bar,12)=4;turn(TAKE);assert(!turns);INT(bar,12)=0;
+    bar->st.eInitFlagWhenDeadOrTaken=OI_WhenPlayerIsDead;turn(TAKE);assert(!turns);
+    for (int j=0;j<4;j++) {
+        setup(CASK_MORB,1);touch=j;player=a+j;
+        phase(bar,6,5);
+        place(bar,-13185.45f,4863.51f,13308.87f);
+        place(player,-13184.45f,4863.51f,13308.87f);
+        turn(SEARCH);assert(!pin->seat);
+        phase(bar,6,6);
+        touch=8;turn(TAKE);assert(!pin->seat && !LINK(player,260));
+        touch=j;take();turn(COPY);
+        assert(pin->id==83 && pin->seat==j+1 && !flame_pick());
+        assert(oso_world_interaction(&bar->so,0)==16*(j+1));
+        assert(!j || (!LINK(a,260) && !a->buf[500]));
+        bar->st.ulCustomBits|=GAM_C_CustBitCollectable;
+        LINK(player,260)=NULL;
+        if (j&1) turn(THROW);
+        oso_cask_forget(&player->so);owners[j]+=100;
+        if (!(j&1)) turn(ORPHAN_THROW);
+        assert(pin->phase==CASK_THROW && !oso_cask_owner(pin));
+        engine.stEngineTimer.ulCurrentTimerCount++;
+        turn(THROWN);
+        assert(!pin->seat && !stores && oso_barrel_rule(bar->ai)==2 &&
+               oso_barrel_rule(bar->ai+1)==1 && oso_world_interaction(&bar->so,0)==OSO_RELEASED_FIXED);
+    }
+    /* A lost exit hold cannot retire the shore hold or claim #200.
+     * Simulate the generator's verified I7 -> I5 -> I6 reset at the same SO. */
+    setup(CASK_MORB,0);take();turn(COPY);
+    bar=a+5;pin=oso_casks+1;player=a+3;touch=3;take();turn(COPY);
+    place(a+7,4,0,0);
+    assert(flame_pick()==oso_casks && oso_modules[1].id==71 && oso_modules[3].id==83);
+    lease[3]+=UINT64_C(0x100000000);oso_cask_tick();
+    assert(stores==1 && !pin->seat && !oso_modules[3].id && oso_modules[1].id==71);
+    assert(oso_world_interaction(&bar->so,0)==OSO_RELEASED_FIXED);
+    reuse(&bar->obj);idle.hFirstElementDyn=NULL;world.hFirstElementDyn=&bar->so;
+    phase(bar,7,5);bar->st.ulCustomBits=128;phase(bar,5,5);phase(bar,6,6);
+    player=a+2;touch=2;take();turn(COPY);
+    assert(pin->seat==3 && oso_world_interaction(&bar->so,0)==48);
+    a[3].buf[500]=2;mode=STALE;oso_cask_react(&a[3].so);
+    assert(pin->seat==3 && !bar->st.ulCustomBits && stores==1);
+    puts("PASS Tomb #83 P1-P4 approach/contact/copy, orphan throw, shore isolation, lease loss and retake");
+}
+
+static void tomb_guest(void) {
+    OsoEntity e={83,"tonneau_boum","BNT_TonneauFuse",8,128};
+    setup(CASK_MORB,1);guest=4;epoch=7;
+    bar->obj.h_SectInfo=(void *)&shore_sector;
+    world.hGlobalMatrix=&identity;
+    bar->so.hLocalMatrix=&bar->pose;
+    oso_sync_puzzle(&e,400,0);
+    epoch=0;oso_sync_puzzle(&e,401,0);epoch=8;
+    e.flags=8|GAM_C_Always;oso_sync_puzzle(&e,401,0);
+    e.flags=10;oso_sync_puzzle(&e,401,0);
+    assert(!stores && bar->st.ucMiscFlags==14);
+    e.flags=8;oso_sync_puzzle(&e,401,0);world.hFirstElementDyn=NULL;
+    assert(stores==1 && bar->st.ucMiscFlags==8);
+    e.flags=14;e.interaction=48;oso_sync_puzzle(&e,401,0);
+    assert(bar->st.ucMiscFlags==14 && !pin->seat);
+    puts("PASS Tomb guest #83 storage, culling, epoch, stale tick, pool rejection and new hold");
+}
+
+static void entrance(int tomb) {
     for (int culled=0;culled<2;culled++) {
         OsoEntity wood={30,"porte_bois","CEB_porte_bois",11},metal={31,"sparadrap_metal","STN_sparadrap_m",11};
         Actor *door=a+7,*panel=a+8;
-        setup(10,2);
+        setup(tomb?CASK_MORB:10,tomb?1:2);
+        if (tomb) {wood.id=81;metal.id=82;}
         guest=3;epoch=7;kills=0;
         world.hFirstElementDyn=NULL;
         for (int j=0;j<2;j++) {
             Actor *h=door+j;
             SO *root=culled?&idle:&world;
-            actor(7+j,30+j,14+j,20+j,1,gerbe,gerbe);
-            h->st.eInitFlagWhenDeadOrTaken=OI_WhenMapJustLoaded;
+            actor(7+j,wood.id+j,(tomb?27:14)+j,(tomb?39:20)+j,1,gerbe,gerbe);
+            h->st.eInitFlagWhenDeadOrTaken=tomb?OI_WhenPlayerIsDead:OI_WhenMapJustLoaded;
             h->st.ucMiscFlags=culled?10:14;
             h->obj.h_SectInfo=(void *)&shore_sector;
             h->so.hFatherDyn=root;h->so.hNextBrotherDyn=root->hFirstElementDyn;
@@ -869,12 +1036,13 @@ static void entrance(void) {
         wood.flags=10;oso_sync_puzzle(&wood,401,0);
         wood.flags=11|GAM_C_Always;oso_sync_puzzle(&wood,401,0);
         wood.flags=11;wood.interaction=128;oso_sync_puzzle(&wood,401,0);wood.interaction=0;
-        wood.id=31;oso_sync_puzzle(&wood,401,0);wood.id=30;
-        door->st.eInitFlagWhenDeadOrTaken=OI_WhenPlayerIsDead;oso_sync_puzzle(&wood,401,0);
-        door->st.eInitFlagWhenDeadOrTaken=OI_WhenMapJustLoaded;
+        ++wood.id;oso_sync_puzzle(&wood,401,0);--wood.id;
+        door->st.eInitFlagWhenDeadOrTaken=tomb?OI_WhenMapJustLoaded:OI_WhenPlayerIsDead;
+        oso_sync_puzzle(&wood,401,0);
+        door->st.eInitFlagWhenDeadOrTaken=tomb?OI_WhenPlayerIsDead:OI_WhenMapJustLoaded;
         ++door->st.otObjectModelType;oso_sync_puzzle(&wood,401,0);--door->st.otObjectModelType;
         strcpy(engine.szLevelName,"Cask_30");oso_sync_puzzle(&wood,401,0);
-        strcpy(engine.szLevelName,"Cask_10");
+        strcpy(engine.szLevelName,tomb?"Morb_10":"Cask_10");
         assert(!kills);
         /* Either actor can retire first. A partial frame may carry just
          * one explicit retirement; the sibling's absence means nothing. */
@@ -884,7 +1052,8 @@ static void entrance(void) {
         oso_sync_puzzle(&wood,401,0);oso_sync_puzzle(&metal,401,0);
         assert(kills==2 && panel->st.ucMiscFlags==11 && door->st.ucMiscFlags==11);
     }
-    puts("PASS Cask_10 entrance: independent active and culled WORLD kills, guards, duplicate delivery");
+    printf("PASS %s: independent active and culled WORLD kills, guards, duplicate delivery\n",
+           tomb?"Tomb #81/#82":"Cask_10 entrance");
 }
 
 static void released(void) {
@@ -939,8 +1108,13 @@ static void unseen_casks(void) {
 }
 
 int main(void) {
+    first_drop();
+    tomb_catch();
+    tomb_exit();
+    tomb_guest();
+    entrance(1);
     released();
-    entrance();
+    entrance(0);
     unseen_casks();
     catch_loss();
     shore();

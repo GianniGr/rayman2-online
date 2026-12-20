@@ -114,6 +114,36 @@ def check(trace, world, **rest):
         return razor.audit(razor.encounter(trace.encode()), world=world.encode().splitlines(True), **rest)
 
 
+class ClosedCharge(unittest.TestCase):
+    def test_one_unread_cycle(self):
+        # Relative clocks, no receipt or capture files.
+        b = razor.Beam(2, 9, 8, 12, 4, 88, 80, 100, 3, 2)
+        t = 1411
+        queued = {100: b[:8]}
+        hits = {1409: (1, 5, 3, 2, 0, 0), t: (1, 3, 2, 1, 0, 2)}
+        changes = {156: [(15, 10)], 222: [(10, 8)], 1201: [(8, 9)], 1409: [(9, 15)]}
+        reflex = {222: [(2, 1)], 1201: [(1, 2)], 1409: [(2, 4)]}
+        self.assertTrue(razor.beam_age(b, t, queued, hits))
+        razor.verify_closed_cycle(b, t, changes, reflex)
+        self.assertFalse(razor.beam_age(b, t, {}, hits))
+        for i in range(8):
+            stamp = list(b[:8])
+            stamp[i] += 1
+            self.assertFalse(razor.beam_age(b, t, {100: tuple(stamp)}, hits))
+        for bad in ({t: hits[t]}, {**hits, 1409: (1, 5, 3, 2, 0, 2)},
+                    {**hits, 260: hits[1409]}, {1407: hits[1409], t: hits[t]}):
+            self.assertFalse(razor.beam_age(b, t, queued, bad))
+        for bad in ({**changes, 500: [(8, 21)]}, {**changes, 222: []},
+                    {**changes, 1201: [(21, 9)]}):
+            with self.assertRaises(ValueError):
+                razor.verify_closed_cycle(b, t, bad, reflex)
+        with self.assertRaises(ValueError):
+            razor.verify_closed_cycle(b, t, changes, {**reflex, 222: []})
+        with self.assertRaises(ValueError):
+            razor.verify_closed_cycle(b, t, {**changes, 1201: [], 900: [(8, 9)]},
+                                      {**reflex, 1201: [], 900: [(1, 2)]})
+
+
 class RazorVictory(unittest.TestCase):
     def test_isolated_beam_requires_native_delivery_and_live_owner(self):
         combat = ["COMBAT Rhop_10 60 20 Rhop 1 4 3 1 0 3"]

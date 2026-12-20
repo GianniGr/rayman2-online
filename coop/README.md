@@ -1,10 +1,12 @@
-# Rayman 2 Online · v0.3.0 (r25)
+# Rayman 2 Online · v0.4.0
 
 This directory contains the Windows co-op playtest source. The game port comes from [Torisutan/rayman2-pc-sdl](https://github.com/Torisutan/rayman2-pc-sdl). The co-op installers target its exact base revision `0379c83877bb864177912c00306d3f8db1423332`.
 
 Clone the fork with history so setup can archive the engine base. See [launcher integration](net/LAUNCHER.md) for the dedicated host and save interface. For prebuilt downloads and checksums, see [Releases](https://github.com/GianniGr/rayman2-online/releases).
 
 ## Crash reports
+
+[RayTogether v0.1.4](https://github.com/GianniGr/RayTogether-Launcher/releases/tag/v0.1.4) keeps up to ten local game crash reports. Choose **Download ZIP** to save a copy of the latest report or **Report game crash** to review a GitHub draft. The ZIP contains a short text report with the exit code, versions, timestamps and dedicated server status. Saves and player profiles stay on your PC. No ZIP is uploaded automatically.
 
 If the game crashes during a standalone **Play.cmd** session, you can open a draft in [Rayman 2 Online Issues](https://github.com/GianniGr/rayman2-online/issues). Opening the draft sends the public build ID and game exit code to GitHub through your browser. You decide whether to post. Please include the level, player count and what happened. Leave out personal details, network addresses and save files.
 
@@ -38,7 +40,7 @@ Reinstall WGL after every refresh because refresh replaces the client CMake conf
 
 ## Checks and packaging
 
-`python -B qa/check_local.py --build` runs the offline, loopback, installed-data and native checks and rebuilds the pair. Install Node.js for the presentation checks. Logs and build results go in `buildlogs/`. Some optional tests require local gameplay captures. Full campaign and multi-PC playthroughs remain outstanding.
+`python -B qa/check_local.py --build` runs the offline, loopback, installed-data and native checks and rebuilds the pair. Install Node.js for the presentation checks. Logs and build results go in `buildlogs/`. The full release suite requires private gameplay recordings under `T106_EVIDENCE` and `RAZOR_EVIDENCE`. A clean checkout lacks these recordings, so some replay tests will fail. To check the crash prompts and launcher handoff independently, run `python -B -m unittest qa.test_crash_reports qa.test_split_launcher`. Full campaign and multi-PC playthroughs remain outstanding.
 
 After a passing build, `python -B qa/private_build.py` writes `buildlogs/OpenSpace-Coop.zip`. Use the first 12 hex digits of the SHA-256 of its `OpenSpace-Coop/checksums.json` as the build ID in `OpenSpace-Coop-4P-<id>.zip`. Each player needs the same build and game data. Local builds can have different IDs.
 

@@ -62,11 +62,16 @@ def progress(visit, setup, pools, calls):
             result["release"] = release
     activation = [t for (t, actor), ops in events.items() if actor == 20 and t >= tick and
                   "eProc_ActivateObject" in ops]
-    if len(activation) != 1:
+    if not activation or len(activation) > 3 or activation != list(
+            range(activation[0], activation[0]+len(activation))) or any(
+            events[t, 20].count("eProc_ActivateObject") != 1 for t in activation):
         return result
     controller = [t for t, key in edges if key[:4] == (55, 15, 39, 0) and key[4] == 1
                   and t >= activation[0]]
     if len(controller) != 1:
+        return result
+    if len(activation) > 1 and (controller != activation[:1] or
+            [t for t, key in edges if key == (55, 15, 39, 0, 6, 4)] != activation[1:2]):
         return result
     result["controller"] = controller[0]
     flash = [t for t, key in edges if key == (61, 35, 44, 0, 1, 2) and t >= controller[0]]

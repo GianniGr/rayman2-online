@@ -23,6 +23,7 @@ if not __package__:
 
 from campaign.compile_events import parse_trace, require
 from net.protocol import frame_key
+from qa import razor_departure as departure
 from qa import boss_evidence, razor_intermission as ri, razor_live as live, razor_victory as victory
 
 
@@ -124,6 +125,8 @@ def snapshots(r, stream):
                                 tuple(map(float, s[4:]+x[1:4]+x[6:9])), hp, limits,
                                 tuple(map(int, rows[b"KEYS"][:4])), tuple(map(int, rows[b"SAMPLES"])),
                                 int(rows[b"LIFE"][0]), shell, tuple(map(int, rows[b"LIFE"][1:])), lava, energy)
+            if getattr(r, "transfer", None):
+                departure.world(r.transfer, t, rows, r.frames[t])
             rows = {}
         yield raw
     require(not rows, "unfinished WORLD")
@@ -139,11 +142,10 @@ def recording(folder, *, restart=False):
             pilot in (1, 2, *live.OPENING_CYCLES) and type(plan["frames"]) is int and
             5500 <= plan["frames"] <= 216000 and plan["rules_sha256"] == live.digest(live.RULES)
             and re.fullmatch("[0-9a-f]{64}", plan["host_sha256"]), "unexpected razor_live route")
-    for name in live.FORBIDDEN + live.RECEIPTS:
-        require(name == "wipe.txt" or not (folder/name).exists(), f"unexpected {name}")
     trace = live.one_file(folder, "*.trace")
     raw = trace.read_bytes()
     visit, = parse_trace(raw)
+    transfer = departure.files(folder, plan, visit, restart)
     require(raw.endswith(b"\n") and raw.splitlines()[0] == b"VISIT 1 Rhop_10" and
             not visit["applied"] and not visit["entries"] and not visit["releases"] and
             not any(x["actor"] in (1, 20, 24) for x in visit["removed"]+visit["retired"]),
@@ -153,7 +155,7 @@ def recording(folder, *, restart=False):
                       (5007, (15, 39, 0, 4, 2), ("END_SCENE", 50, 1))] and
             any(t == 1 and k[1:] == (1, 0, 0, 1, 1, 14) for _, t, k in visit["rows"]),
             "wrong native intro")
-    r = SimpleNamespace(folder=folder, trace=trace, visit=visit, plan=plan, frames={}, world={},
+    r = SimpleNamespace(folder=folder, trace=trace, visit=visit, transfer=transfer, plan=plan, frames={}, world={},
                         pools={}, living={}, positions={}, scenes={}, edges=defaultdict(list),
                         ops=defaultdict(list), calls=ri.lines(trace.with_suffix(".trace.ai")),
                         ledger=ri.lines(trace.with_suffix(".life.log")), ride=[], ray=[])
@@ -169,7 +171,9 @@ def recording(folder, *, restart=False):
             r.setup["activation"] == r.setup["pool"] == 5012 and
             all(p.fire and min(p.fire) > 5012 for p in r.peers), "wrong startup, budget or opening fire")
     wipe = folder/"wipe.txt"
-    if visit["boundary"]:
+    if transfer:
+        require(last == transfer.tick, "EXIT outside paired WORLD")
+    elif visit["boundary"]:
         require(visit["boundary"] == dict(tick=last, event="WIPE", target=live.LEVEL, group=0)
                 and ri.lines(wipe) == [str(last)], "unmatched WIPE")
     else:
@@ -301,7 +305,7 @@ def boarding(r, start, ready, out):
             "missing launch R3 or changed mounted reflex")
     flags = mounted_flags(r)
     require(flags[:1] == [(queue, 0, 1)], "missing #24 mounted flag")
-    stop = phases[0][0] if phases else r.last+1
+    stop = phases[0][0] if phases else getattr(r, "ending_start", r.last+1)
     require(max(queue+1, ready) < stop, "no mounted overlap with native I8")
     require(all(t >= stop for t, _, _ in flags[1:]), "mounted flag changed during flight")
     out.update(board=queue, installed=queue+1, last_flight=stop-1)
@@ -834,6 +838,8 @@ def audit(folder, sidecar=None, *, restart=False, shared_required=False, input_a
                loss_verified=False, flight_verified=False, shared_verified=False,
                partial=True, missing=[], flight={})
     missing = out["missing"]
+    out.update(assisted=departure.marked(folder), earned=False, arrival_verified=False,
+               departure_files_verified=False, native_departure_verified=False)
     if input_audit:
         shared_required = True
         out["input_audit_required"] = True
@@ -852,6 +858,9 @@ def audit(folder, sidecar=None, *, restart=False, shared_required=False, input_a
         out.update(shared_ticks=r.last, host_sha256=r.plan["host_sha256"], observed=h,
                    phase_change=h["phase24"], vehicle_rows=vehicles,
                    peer_vehicle_rows=[p.vehicles for p in r.peers], ride_edges=r.ride)
+        if getattr(r, "transfer", None):
+            departure.audit(r, out, sidecar)
+            return out
         if input_audit:
             from qa.razor_pilot import observe
             timing = out["flight"]["timing"] = observe(r)

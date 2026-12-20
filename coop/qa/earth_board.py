@@ -776,11 +776,18 @@ def party(frames, revision=REVISION):
 
 
 def solo_mailboxes(native, frames, commits, writes, *, neutral_window=None, late_boot=False):
-    """oso.h opens the journal on the first poll, not on the first WORLD.
+    """Check all polls from tick two, including the boot heartbeat.
 
-    Only the solo, unsampled initial WORLD may predate logging. Require
-    the actual boot heartbeat and a complete poll group at each real clock.
+    Older solo journals begin with the tick-two poll. A recorded FRAME 1
+    must be empty and its timestamp constrains the following poll.
     """
+    framed = native[0][0] == "FRAME"
+    start = 0
+    if framed:
+        require(len(native) > 1 and native[0][2:] == ["1"] and int(native[0][1]) > 0,
+                "Invalid solo first frame")
+        start = int(native[0][1])
+        native = native[1:]
     initial = frames[1]
     require(initial["OWNERS"] == SOLO and initial["SAMPLES"] == ["0"]*8
             and initial["KEYS"][:4] == ["0"]*4 and initial["WORLD"][1] == "-1"
@@ -803,7 +810,7 @@ def solo_mailboxes(native, frames, commits, writes, *, neutral_window=None, late
         require(commits.get((1, boot)) == (0, 0, 0), "Invalid solo mailbox startup")
     polls, pending, last = {}, {}, {}
     missed = None
-    tick, previous, closed = 2, 0, 0
+    tick, previous, closed = 2, start, start
     for kind, ns, *fields in native:
         require(int(ns) >= previous, "Reversed native input clock")
         previous = int(ns)
@@ -824,6 +831,7 @@ def solo_mailboxes(native, frames, commits, writes, *, neutral_window=None, late
             seat, seq, gen, mask, age = map(int, fields[:5])
             require(seat in (1, 2) and seat not in pending, f"Unexpected native poll at {tick}")
             old_seq, old_age = last.get(seat, (None, None))
+            require(not framed or fields[5] == "OK", f"Failed native poll at {tick}")
             if fields[5] == "OPEN":
                 # oso_mailbox_keys increments age before testing file. On
                 # failure oso_audit_input prints zeros, not a new sequence.
@@ -904,7 +912,7 @@ def relay_samples(folder, frames, revision, report):
             commits[s, seq] = at, value, mask
             writes[s].append((stamp, at, (seq, value, mask)))
     first = next(int(r[2]) for r in native if r[0] == "FRAME")
-    if first == 2 and revision in DECK_ROUTES:
+    if revision in DECK_ROUTES:
         window = (received, recv_ns) if revision in ONWARD_ROUTES else None
         polls = solo_mailboxes(native, frames, commits, writes, neutral_window=window,
                                late_boot=revision in WALL_ROUTES)
@@ -914,7 +922,7 @@ def relay_samples(folder, frames, revision, report):
         report["mailboxes"] = dict(first=first, last=end, frames=end-first+1,
                                    polls=len(polls), trailing=native[-1][0] == "POLL",
                                    receives=sum(map(len, received.values())), commits=len(commits))
-        if first == 2 and revision in WALL_ROUTES and commits[1, polls[2, 1][0]][0] == 1:
+        if revision in WALL_ROUTES and commits[1, polls[2, 1][0]][0] == 1:
             report["mailboxes"]["boot"] = dict(tick=1, sequence=polls[2, 1][0], source=0)
         for (t, seat), sample in polls.items():
             if sample == "NEUTRAL_OPEN":

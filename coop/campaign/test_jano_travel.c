@@ -83,8 +83,8 @@ static float distance_at(Site *s,unsigned seat,float offset)
     memcpy(position[seat],s->point,12);
     position[seat][2]+=offset;
     if (!oso_jano_travel_wp(a+(s==&reward ? 65 : 41),a+1,s->point,cursor,&d)) {
-        fprintf(stderr,"Rejected I%u r%u n%u: runner=%d live=%u seat=%d connection=%lu\n",
-                s->behavior,s->rule,s->cursor,oso_jano_runner(a+1)==a+seat,oso_campaign_live(1),
+        fprintf(stderr,"Rejected I%u r%u n%u: P%u live=%u seat=%d connection=%lu\n",
+                s->behavior,s->rule,s->cursor,seat,oso_campaign_live(1),
                 oso_jano_seat(seat,a+1),oso_jano_connection(seat));
         exit(1);
     }
@@ -170,7 +170,7 @@ static void reward_cases(void)
     bad_drivers="3 1 4 0 0 1 4 0 0\n"; no_loan(); bad_drivers=NULL;
     generation[1]=0; no_loan(); generation[1]=7;
     assert(distance_at(&reward,2,9)==9);
-    seats(7); no_loan(); /* No invented race leader. */
+    seats(7); assert(distance_at(&reward,2,9)==9);
     start(8,0); bind(&reward); local=1; no_loan(); local=0;
     owner[0]=1; no_loan(); owner[0]=0;
     assert(distance_at(&reward,4,9)==9);
@@ -186,8 +186,117 @@ static void reward_cases(void)
     puts("PASS #65 approach, dead P1 / vacant P1, exclusions, P194 callback and socket rearm");
 }
 
+static void lose_guest(unsigned seat,int drop,OsoReturn slots[4])
+{
+    unsigned bit=1u<<(seat-1);
+    if (drop) {
+        active&=~bit;
+        generation[seat-1]=0; /* relay reservation keeps the owner */
+        oso_life_presence(&life,slots,owner,active);
+    } else {
+        life.clock_paused=!!scene;
+        OsoLifeFrame frame={active,bit,0,0,0};
+        assert(oso_life_step(&life,frame,(OsoCheckpoint){0}).action==OSO_SPECTATE);
+    }
+    assert(!(oso_campaign_live(0)&bit));
+}
+
+static void takeover(int drop)
+{
+    OsoReturn slots[4]={0};
+    unsigned seat,row;
+    unsigned long first;
+    float chase_d=-1,reward_d=-1;
+    start(14,0);
+    oso_life_presence(&life,slots,owner,active);
+    bind(chase);
+    memcpy(position[2],chase->point,12);
+    position[2][2]+=3;
+    int routed=oso_jano_travel_wp(a+41,a+1,chase->point,cursor,&chase_d);
+    bind(&reward);
+    memcpy(position[4],reward.point,12);
+    position[4][2]+=9; /* only P4 approaches; P2 still has first menu priority */
+    int near=oso_jano_travel_wp(a+65,a+1,reward.point,cursor,&reward_d);
+    assert(!scene && !oso_jano.token && !oso_jano.boss);
+
+    /* Supply independent native callbacks even when probing a blocked approach. */
+    a[1].st.ulCustomBits=0x12000;
+    edge(65,3,4,1); prompt();
+    step(0); step(0); step(2); rule(76,1);
+    assert(oso_jano.driver.seat==2 && oso_jano_axis(a+76,down+21,0)==100);
+    number(76,3,44,1);
+    step(0); step(32); assert(oso_jano.driver.confirm);
+    unsigned long start_tick=oso_jano.start;
+    lose_guest(2,drop,slots);
+    assert(!press());
+    /* GameEng: Jano tick -> hierarchy / life -> world publication. */
+    assert(oso_jano_publish(++now,&first,&seat,&row));
+    printf("P1 vacant: chase=%d/%.1f reward=%d/%.1f P2 %s: live=%u published=P%u row=%u\n",
+           routed,chase_d,near,reward_d,drop ? "held" : "dead",oso_campaign_live(0),seat,row);
+    fflush(stdout);
+    assert(routed && chase_d==3 && near && reward_d==9);
+    assert(first==start_tick && seat==3 && row==14 && !oso_jano.driver.armed);
+    step(32); step(32); assert(!press());
+    step(0); step(32); assert(oso_jano.driver.confirm);
+    lose_guest(3,!drop,slots);
+    assert(!press());
+    step(32); step(32);
+    assert(oso_jano.driver.seat==4 && !press() && oso_jano.start==start_tick);
+    assert(!oso_jano.selection && oso_jano_row()==14);
+    step(0); step(32); assert(press() && !press());
+    assert(oso_jano.selection==14 && !oso_jano.result && !oso_jano.written && !cell);
+}
+
+static void chase_handoff(int drop)
+{
+    OsoReturn slots[4]={0};
+    start(drop ? 14 : 15,0);
+    oso_life_presence(&life,slots,owner,active);
+    if (!drop) life.dead=1;
+    /* Split the I12 waypoints between guests. The second test must still
+     * see P2's distance, not a synthetic runner standing at both points. */
+    bind(chase);
+    assert(distance_at(chase,2,1)==1);
+    bind(chase+1);
+    memcpy(position[3],chase[1].point,12);
+    float d=-1;
+    assert(oso_jano_travel_wp(a+41,a+1,chase[1].point,cursor,&d));
+    assert(d>0 && d==fn_xDistanceBetweenPersoAndWP(a+2,chase[1].point));
+    lose_guest(2,drop,slots);
+    assert(oso_campaign_live(1)==12);
+    for (unsigned i=0;i<sizeof chase/sizeof *chase;++i) {
+        Site *s=chase+i;
+        bind(s);
+        if (s->fn==7) {
+            assert(oso_jano_travel_xy(a+41,a+41,a+1,cursor)==a+3);
+            terminal=a+3;
+            assert(oso_jano_travel_xy(a+41,a+41,a+1,cursor)==a+4);
+            terminal=NULL;
+        } else {
+            assert(distance_at(s,3,4)==4);
+            fresh=4;
+            assert(distance_at(s,4,2)==2);
+            fresh=0;
+        }
+    }
+    bind(&reward);
+    memcpy(position[2],reward.point,12); /* departed body right on the WP */
+    assert(distance_at(&reward,4,10)==10);
+    assert(distance_at(&reward,3,9)==9);
+    a[3].st.ulCustomBits=0x12000;
+    assert(distance_at(&reward,4,11)==11);
+    bad_drivers="12 0 0 3 4 0 0 3 4\n"; no_loan(); bad_drivers=NULL;
+    if (drop) { owner[0]=1; no_loan(); }
+    seats(15); life.dead=0; no_loan();
+    puts("PASS P2 loss with two runners left: I12 coherent, I19 XY, reward and P1 return");
+}
+
 int main(void)
 {
+    for (int drop=0;drop<=1;drop++) {
+        takeover(drop);
+        chase_handoff(drop);
+    }
     chase_cases();
     reward_cases();
     return 0;

@@ -129,13 +129,149 @@ static int oso_cs_hazard(HIE_tdstSuperObject *so)
  * reaction, and never let a missing eligible player fall back to P1. */
 static unsigned oso_cs_live(HIE_tdstSuperObject **heroes,unsigned live)
 {
-    live &= oso_active_roster();
+    live &= oso_combat_roster();
     for (int i=0;i<4;i++) {
         unsigned bit=1u<<i;
         if ((live&bit) && (!oso_living_hero(heroes[i],bit) ||
             (i && !oso_actor_generation(i+1)))) live&=~bit;
     }
     return live;
+}
+
+/* #17 only. The physical visitor is not the fixed actor used by the
+ * cinematic. Scope these reads to one fresh evaluation of the real tree:
+ * both rules can suspend, so never copy a rule or keep a guest over a wait. */
+void *oso_cs_running;
+static AI_tdstNodeInterpret *oso_cs_tree;
+static tdstEngineObject *oso_cs_visitor;
+
+void *oso_cs_operand(AI_tdstNodeInterpret *node)
+{
+    AI_tdstNodeInterpret *n=oso_cs_tree;
+    if (!n || !oso_cs_running) return NULL;
+    if (n->uParam.lValue==2) return node==n+8 ? oso_cs_visitor : NULL;
+    return node==n+5 || node==n+7 || node==n+53 || node==n+62 ? oso_cs_visitor : NULL;
+}
+
+static int oso_cs_movie_site(AI_tdstNodeInterpret *n,int finish,HIE_tdstSuperObject *primary)
+{
+    static const unsigned char entry[]={1,2,3,4,4,4,3,4,4,1};
+    static const unsigned char victory[]={1,2,3,3,4,1,2,3,4,4,5,2};
+    const unsigned char *depth=finish ? victory : entry;
+    for (unsigned j=0;j<(finish ? sizeof victory : sizeof entry);j++)
+        if (n[j].ucDepth!=depth[j]) return 0;
+    for (int j=finish ? 12 : 10;j<=(finish ? 33 : 68);j++) if (!n[j].ucDepth) return 0;
+    if (finish)
+        return oso_tm_arg(n,0,2) && oso_tm_arg(n+1,2,24) && oso_tm_arg(n+2,11,3) &&
+               oso_tm_arg(n+3,1,75) && oso_tm_arg(n+4,12,28) && oso_tm_arg(n+5,0,8) &&
+               oso_tm_arg(n+6,0,0) && oso_tm_arg(n+7,2,24) && oso_tm_ref(n+8,primary) &&
+               oso_tm_arg(n+9,1,78) && oso_tm_arg(n+10,37,1) && oso_tm_arg(n+11,0,8) &&
+               oso_tm_arg(n+12,0,0) && oso_tm_arg(n+13,1,4) && oso_tm_arg(n+14,2,12) &&
+               oso_tm_ref(n+15,primary) && oso_tm_arg(n+16,11,16) && oso_tm_arg(n+17,12,1) &&
+               oso_tm_arg(n+18,0,8) && oso_tm_arg(n+19,2,11) && oso_tm_arg(n+20,2,12) &&
+               oso_tm_ref(n+21,primary) && oso_tm_arg(n+22,11,16) && oso_tm_arg(n+23,12,0) &&
+               oso_tm_arg(n+24,0,9) && n[24].ucDepth==3 && oso_tm_arg(n+25,0,0) &&
+               oso_tm_arg(n+26,1,6) && oso_tm_arg(n+27,3,43) && oso_tm_ref(n+28,primary) &&
+               oso_tm_arg(n+29,13,0x3f800000) && oso_tm_arg(n+30,0,8) && oso_tm_arg(n+31,4,85) &&
+               n[31].ucDepth==5 && n[33].ucDepth==2 &&
+               oso_tm_arg(n+32,0,11) && oso_tm_arg(n+33,0,9);
+    return oso_tm_arg(n,0,0) && oso_tm_arg(n+1,1,0) && oso_tm_arg(n+2,1,10) &&
+           oso_tm_arg(n+3,0,11) && oso_tm_arg(n+4,12,1) && oso_tm_arg(n+5,0,12) &&
+           oso_tm_arg(n+6,2,24) && oso_tm_arg(n+7,0,12) && oso_tm_arg(n+8,1,27) &&
+           oso_tm_arg(n+9,0,8) && oso_tm_arg(n+10,0,1) && oso_tm_arg(n+11,11,0) &&
+           oso_tm_arg(n+40,3,122) && n[53].ucDepth==6 && n[62].ucDepth==7 &&
+           oso_tm_arg(n+50,4,200) && oso_tm_arg(n+51,11,12) &&
+           oso_tm_arg(n+52,2,24) && oso_tm_arg(n+53,11,11) && oso_tm_arg(n+54,3,0) &&
+           oso_tm_arg(n+58,2,24) && oso_tm_arg(n+59,11,12) && oso_tm_arg(n+60,4,433) &&
+           oso_tm_arg(n+61,2,24) && oso_tm_arg(n+62,11,11) && oso_tm_arg(n+63,3,163) &&
+           oso_tm_arg(n+65,1,4) && oso_tm_arg(n+66,11,11) && oso_tm_ref(n+67,primary);
+}
+
+/* I2r1: ZDD1 AND ground on one body; initialize the walking double
+ * there, not back at the stopped template. I24r1: a capped dead Ray
+ * clears d16 and then deactivates #17 instead of releasing the cage.
+ * Wait for a live clear state. The original C75 still gates that read. */
+int oso_cs_movie_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
+                      AI_tdstNodeInterpret *tree,AI_tdstGetSetParam *value)
+{
+    MS_tdxHandleToStandardGame st;
+    HIE_tdstSuperObject *primary,*boss,*proxy;
+    AI_tdstMind *m;
+    unsigned live;
+    int p;
+    if (!so || !(st=oso_std(so)) || st->otObjectPersonalType!=16 ||
+        st->otObjectFamilyType!=14 || st->otObjectModelType!=16 ||
+        strcmp(g_stEngineStructure.szLevelName,"Morb_20") || !oso_director_host() ||
+        !(primary=oso_clark_ray()) || !(p=oso_barrel_rule(ai)) || (p!=2 && p!=24) ||
+        so!=oso_ly_find(17,14,16,"SUN_Cine_Ray_Clark") || !oso_cs_active(so)) return 0;
+    /* A movie can temporarily hide a healthy P1. That alone is not loss. */
+    if ((oso_campaign_live(0)&1u) && oso_player_actor(1)==primary) return 0;
+    live=oso_campaign_live(1)&~oso_fresh_clones();
+    m=oso_ly_mind(so,27,28,122,p==2 ? 1 : 18,p);
+    if (!m && p==24) m=oso_ly_mind(so,27,28,122,2,24);
+    if (!m || m->p_stIntelligence!=ai || !oso_ly_rule(m,1) || !tree ||
+        tree!=oso_tm_rule(ai->p_stCurrentComport,1,1) ||
+        !oso_cs_movie_site(tree,p==24,primary) || !oso_ly_link(m,11,40,primary) ||
+        !(boss=oso_ly_find(16,13,15,"SUN_ThetaClark")) || !oso_ly_link(m,3,8,boss))
+        return 0;
+    if (p==2 && (!(proxy=oso_ly_find(31,22,24,"SUN_RayDummy_Clark")) ||
+        (oso_std(proxy)->ucMiscFlags&GAM_C_DesactivateAtAll) || !oso_ly_link(m,12,44,proxy))) return 0;
+    if (oso_cs_running || oso_scene_active() || oso_party_paused() || oso_team_wipe() ||
+        g_stEngineStructure.g_hNextMainActor || oso_reconnecting()) return -1;
+    for (unsigned seat=2;seat<=4;seat++) {
+        HIE_tdstSuperObject *hero=oso_morb_hero(seat,live);
+        tdstEngineObject *obj;
+        tdxHandleToState state;
+        if (!hero || HIE_fn_SO_bIsSuperimposed(hero) ||
+            !(obj=HIE_fn_hGetSuperObjectObject(hero))) continue;
+        if (p==2) {
+            if (!oso_g20_supported(hero) ||
+                !fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(so,0,1,hero)) continue;
+        } else if (!obj->h_3dData || !(state=fn_h3dDataGetCurrentState(obj->h_3dData)) ||
+                   (fn_ucGetStateCustomBits(state)&1)) continue;
+        oso_cs_running=so;
+        oso_cs_tree=tree;
+        oso_cs_visitor=obj;
+        fn_p_stIntelligenceEvalTreeEngine(so,tree,value);
+        oso_cs_running=NULL;
+        oso_cs_tree=NULL;
+        oso_cs_visitor=NULL;
+        return 1;
+    }
+    return -1;
+}
+
+/* I2r3 and I6r1 test literal Ray in zone 2 before the grab. The native
+ * geometry test can still see an active dead/reserved main template.
+ * I6/I8 also write literal Ray's state, so never substitute a guest.
+ * Reject only these two contacts; I6 owns its normal miss -> I2 path. */
+int oso_cs_stale_grab(HIE_tdstSuperObject *actor,HIE_tdstSuperObject *body,
+                      HIE_tdstSuperObject *hero,AI_tdstNodeInterpret *after)
+{
+    OsoCSGraph g;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    int p,r,k;
+    if (!actor || actor!=body || actor!=oso_enemy.actor || !oso_enemy.target ||
+        !hero || hero!=g_stEngineStructure.g_hMainActor || oso_seat() ||
+        strcmp(g_stEngineStructure.szLevelName,"Morb_20") || oso_scene_active() ||
+        ((oso_combat_roster()&1u) && oso_player_actor(1)==hero && oso_living_hero(hero,1u)) ||
+        !oso_enemy_facing(actor) || !oso_cs_graph(&g) || g.so[CS_CLARK]!=actor ||
+        !oso_cs_active(actor) || !oso_cs_active(g.so[CS_BEAM])) return 0;
+    p=g.phase[CS_CLARK];
+    if (p!=2 && p!=6) return 0;
+    m=g.mind[CS_CLARK];
+    c=m->p_stIntelligence->p_stCurrentComport;
+    r=p==2 ? 3 : 1;
+    k=p==2 ? 10 : 14;
+    if (!oso_ly_rule(m,r) || !c->p_stRules || c->ucNbRules<r ||
+        !(n=AI_M_GetNodeInterpret(c->p_stRules+r-1))) return 0;
+    for (int j=0;j<=k;j++) if (!n[j].ucDepth) return 0;
+    return n+k==after && n[k-4].eType==1 && n[k-4].uParam.lValue==10 &&
+        n[k-3].eType==0 && n[k-3].uParam.lValue==11 &&
+        n[k-2].eType==12 && n[k-2].uParam.lValue==2 &&
+        n[k-1].eType==23 && n[k-1].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(hero);
 }
 
 /* Distance already uses oso_aim_at. Both turn vectors still use literal

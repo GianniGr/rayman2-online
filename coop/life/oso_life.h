@@ -45,6 +45,7 @@ static void oso_death_mark(unsigned i,void *actor,int placement);
 static void oso_death_zero(unsigned i,void *actor);
 static int oso_death_respawn(unsigned i,void *actor,OsoDecision d);
 static int oso_death_script;
+static int oso_cask_fall_proven(unsigned i,void *actor);
 #endif
 #endif
 static FILE *oso_life_log;
@@ -123,9 +124,52 @@ static unsigned oso_terminal_behavior(HIE_tdstSuperObject *so,MS_tdxHandleToStan
         !(actions=scripts->p_stComport) || !(responses=reactions->p_stComport) ||
         reflex->p_stCurrentComport!=responses) return 0;
     if (recovery) *recovery=(OsoRecovery){mind,actions,responses};
+#ifdef OSO_DEATH_HEALTH
+    if (recovery && scripts->ulNbComport==46 && intel->p_stCurrentComport==actions+23)
+        return 24;
+#endif
     return intel->p_stCurrentComport==actions+21 ? 22 :
            scripts->ulNbComport>=45 && intel->p_stCurrentComport==actions+44 ? 45 : 0;
 }
+
+#ifdef OSO_DEATH_HEALTH
+#include "MEC/MEC.h"
+static DNM_tdstDynamics *oso_life_dyn(HIE_tdstSuperObject *so);
+static void oso_view_refresh(HIE_tdstSuperObject *actor);
+
+/* I24 n52's last zoom for the 1500 ms / 16 ms fall is (12+100)/1600.
+   The native card switch leaves the vector intact. Collision uses the
+   matrices before the end-of-step correction, so update them here too. */
+static void oso_cask_restore_zoom(HIE_tdstSuperObject *so)
+{
+    DNM_tdstDynamics *dyn=oso_life_dyn(so);
+    POS_tdxHandleToPosition now,prev,global;
+    float x;
+    if (!dyn || !MEC_fn_bIsBaseMechanic(dyn) || DNM_M_bDynamicsIsInit(dyn) ||
+        DNM_M_bDynamicsIsChangeScale(dyn) || !so->hLocalMatrix ||
+        !(global=HIE_fn_hGetSuperObjectGlobalMatrix(so))) return;
+    x=DNM_M_p_stDynamicsGetScaleX(dyn);
+    if (!(x>=0.069999f && x<=0.070001f) ||
+        x!=DNM_M_p_stDynamicsGetScaleY(dyn) || x!=DNM_M_p_stDynamicsGetScaleZ(dyn)) return;
+    now=DNM_M_p_stDynamicsGetCurrentMatrix(dyn);
+    prev=DNM_M_p_stDynamicsGetPreviousMatrix(dyn);
+    if (now->ulType!=POS_C_ulCompleteMatrixFlag || prev->ulType!=POS_C_ulCompleteMatrixFlag ||
+        global->ulType!=POS_C_ulCompleteMatrixFlag) return;
+    DNM_M_vDynamicsSetScale(dyn,1.f,1.f,1.f);
+    DNM_M_vDynamicsSetChangeScale(dyn,1);
+    MEC_fn_vUpdateMatrix(dyn,now);
+    MEC_fn_vUpdateMatrix(dyn,prev);
+    if (DNM_M_bDynamicsIsComplexSize(dyn)) {
+        POS_tdxHandleToPosition older=DNM_M_p_stDynamicsGetPrevPreviousMatrix(dyn);
+        POS_tdxHandleToPosition absolute=DNM_M_p_stDynamicsGetAbsolutePreviousMatrix(dyn);
+        if (older->ulType==POS_C_ulCompleteMatrixFlag) MEC_fn_vUpdateMatrix(dyn,older);
+        if (absolute->ulType==POS_C_ulCompleteMatrixFlag) MEC_fn_vUpdateMatrix(dyn,absolute);
+    }
+    MEC_fn_vUpdateMatrix(dyn,global);
+    HIE_fn_vComputeNewRelativeMatrix(so);
+    oso_view_refresh(so);
+}
+#endif
 
 static int oso_recover_hero(int slot,HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st,int commit)
 {
@@ -133,6 +177,13 @@ static int oso_recover_hero(int slot,HIE_tdstSuperObject *so,MS_tdxHandleToStand
     AI_tdstMind *mind;
     AI_tdstIntelligence *intel,*reflex;
     unsigned pose,current=oso_terminal_behavior(so,st,&recovery);
+#ifdef OSO_DEATH_HEALTH
+    /* Cask fall: positive-H M7 ends in BreakAI with I24/R1 and D35
+       expired. Reuse the normal death reset only for this recorded clip.
+       The live clip and action tables are checked again below. */
+    if (current==24 && (!oso_cask_fall_proven((unsigned)slot,so) ||
+                        oso_death_pose[slot]!=1u+125u)) return 1;
+#endif
     /* Nave_15 and Rhop_10 both repeat the terminal instruction on the
        first frame after a placement, even at full HP. Only recover those
        verified behavior pairs when this hero kept its own death clip. */
@@ -155,6 +206,9 @@ static int oso_recover_hero(int slot,HIE_tdstSuperObject *so,MS_tdxHandleToStand
     /* A survivor placement doesn't replay World I1. Keep its existing
        bank grant on #1, but reset depth, damage and all other DSG as usual. */
     char *bank=slot==0 ? oso_bank_swim_grant(so) : NULL;
+#endif
+#ifdef OSO_DEATH_HEALTH
+    if (current==24) oso_cask_restore_zoom(so);
 #endif
     fn_vReinitDesignerVariablesWithFlags(mind,OTI_PlayerDead);
 #ifndef OSO_SUPPORT_TEST
@@ -326,6 +380,13 @@ static void oso_life_sync_roster(void)
         if (changed & b) memset(oso_stands[i],0,sizeof oso_stands[i]);
         if (!(active & b) || !r->returning) continue;
         if ((oso_life.dead | oso_new_deaths) & b) { r->returning=0; continue; }
+#ifndef OSO_ENCOUNTER_FIXTURE
+        /* Don't undo the ship's native three-HP penalty during handback. */
+        if (!i) {
+            extern int oso_mine_loss_holds_hp(void *);
+            if (oso_mine_loss_holds_hp(oso_player_actor(1))) { r->returning=0; continue; }
+        }
+#endif
         st=oso_std((HIE_tdstSuperObject *)oso_player_actor(i+1));
         if (!st || !st->ucHitPointsMax) continue;
         fn_vStandardGameSetHitPoints(st, r->hp && r->hp<st->ucHitPointsMax ?
@@ -925,10 +986,10 @@ static void oso_life_tick(void)
 #endif
             memset(oso_stands[idx], 0, sizeof oso_stands[idx]);
         }
-        if (oso_life_commit(&oso_life, d, ok, OSO_FREE_PLAY, 0) && ok && !idx) {
+        if (oso_life_commit(&oso_life, d, ok, OSO_FREE_PLAY, 0) && ok) {
 #ifndef OSO_ENCOUNTER_FIXTURE
-            extern void oso_razor_death_return(void *);
-            oso_razor_death_return(so);
+            extern void oso_razor_death_return(unsigned,void *);
+            oso_razor_death_return((unsigned)idx,so);
 #endif
         }
     }

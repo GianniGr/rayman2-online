@@ -34,17 +34,22 @@ static void presence(unsigned ready)
     }
 }
 
-static void launch(int n,int i)
+static void contact(int n,int i,unsigned previous)
 {
     shots[n]=(Obj){C_AlwaysObjectType+n,0,0,1,GAM_C_CustBitProjectile};
     creators[n]=heroes+i;
     phase=2;
     oso_record_generator(n,shots+n,creators[n]);
     assert(oso_grapple_gate(shots+n,heroes)==heroes+i);
-    assert(oso_impact_write(shots+n,&lum,&mail,0,10));
+    assert(oso_impact_write(shots+n,&lum,&mail,previous,10));
 }
 
-static void swing(int i,int consumed)
+static void launch(int n,int i)
+{
+    contact(n,i,0);
+}
+
+static void swing_on(int i,int consumed,int slot,const char *map,int uid)
 {
     OsoSeatOps ops={heroes,spawn,drop};
     oso_combat_reset();
@@ -59,12 +64,12 @@ static void swing(int i,int consumed)
     presence(15);
     family_name="projectiles";
     model_name="Alw_Projectile_";
-    strcpy(g_stEngineStructure.szLevelName,"Learn_60");
+    strcpy(g_stEngineStructure.szLevelName,map);
     /* test_authority labels 50/51 as Lums/BNT_grappinable. */
-    lum=(Obj){41,50,51,0,0x201021u|GAM_C_CustBitOutOfVisibility,GAM_C_Active};
+    lum=(Obj){uid-1,50,51,0,0x201021u|GAM_C_CustBitOutOfVisibility,GAM_C_Active};
     GAM_g_ulEngineTrameNumber=100;
     anchor_reflex=1;
-    launch(0,i);
+    launch(slot,i);
     phase=4;
     assert(oso_grapple_due(&lum));
     phase=3;
@@ -75,6 +80,11 @@ static void swing(int i,int consumed)
     anchor_reflex=2;
     assert(oso_grapple_due(&lum));
     if (consumed) assert(oso_grapple_anchor(&lum,heroes,9)==heroes+i);
+}
+
+static void swing(int i,int consumed)
+{
+    swing_on(i,consumed,0,"Learn_60",42);
 }
 
 static int interrupt(int i,int how)
@@ -209,8 +219,85 @@ static void competing_contact(int lower,int writer)
     rebound_test=0;
 }
 
+/* The second contact waits in the mailbox while R2 polls the last
+ * remaining swinger. Only the FIRST player had an R1 acknowledgement. */
+static void overlap(int i,const char *map,int uid,int poll)
+{
+    int first=i==3 ? 1 : i+1;
+    swing_on(first,1,1,map,uid);
+    GAM_g_ulEngineTrameNumber=114;
+    launch(0,i);
+    phase=3;
+    GAM_g_ulEngineTrameNumber=150;
+    oso_forget_generator(1);
+    GAM_g_ulEngineTrameNumber=160;
+    assert(oso_grapple_due(&lum));
+    if (poll) assert(oso_grapple_anchor(&lum,heroes,9)==heroes+i);
+    assert(oso_grapples[i].swung && !oso_grapples[i].consumed);
+    ++GAM_g_ulEngineTrameNumber;
+}
+
+static void queued_retry(int i,const char *map,int uid,int next)
+{
+    overlap(i,map,uid,1);
+    int admitted=interrupt(i,RESERVED);
+    assert(admitted==1);
+    for (;GAM_g_ulEngineTrameNumber<=167;++GAM_g_ulEngineTrameNumber) {
+        if (oso_grapple_due(&lum) && ++admitted==6) {
+            assert(!oso_grapple_anchor(&lum,heroes,9));
+            anchor_reflex=1;
+            assert(!oso_grapple_due(&lum));
+        }
+    }
+    GAM_g_ulEngineTrameNumber=190;
+    if (anchor_reflex==1)
+        assert(!oso_impact_consume(&lum,&mail,10)); /* reject queued stale hit */
+    contact(0,next,anchor_reflex==2 ? 10 : 0);
+    phase=3;
+    assert(oso_grapple_due(&lum));
+    if (anchor_reflex==2) {
+        assert(oso_grapple_anchor(&lum,heroes,9)==heroes+next);
+        printf("BLOCK queued %s #%d P%d: %d/6 ticks, old R2 reads P%d\n",
+               map,uid,i+1,admitted,next+1);
+        ++failures;
+        return;
+    }
+    assert(oso_impact_consume(&lum,&mail,10));
+    assert(oso_grapple_anchor(&lum,heroes,59)==heroes+next);
+}
+
+static void unconfirmed_handoff(void)
+{
+    swing_on(1,1,1,"Learn_60",42);
+    launch(0,2);
+    phase=3;
+    assert(oso_grapple_anchor(&lum,heroes,9)==heroes+2); /* two live shots */
+    dead=2;
+    oso_expire_generators();
+    oso_forget_generator(1);
+    assert(oso_grapple_due(&lum)); /* visibility probes P3 alone */
+    GAM_g_ulEngineTrameNumber+=10;
+    interrupt(2,RESERVED);
+    assert(!oso_grapple_due(&lum));
+}
+
 int main(void)
 {
+    static const struct { const char *map; int uid; } anchors[]={
+        {"Learn_60",42},{"Vulca_20",59},{"Vulca_20",60},{"Helic_30",22},{"Helic_30",23}
+    };
+    for (unsigned k=0;k<sizeof anchors/sizeof *anchors;++k)
+        for (int i=1;i<=3;++i) {
+            queued_retry(i,anchors[k].map,anchors[k].uid,i);
+            queued_retry(i,anchors[k].map,anchors[k].uid,i==1 ? 3 : i-1);
+        }
+    unconfirmed_handoff();
+    overlap(1,"Learn_60",42,0); /* phase 3 alone is not a native hold read */
+    interrupt(1,RESERVED);
+    assert(!oso_grapple_due(&lum));
+    overlap(1,"Learn_60",42,1);
+    interrupt(1,REPLACED);
+    assert(!oso_grapple_due(&lum));
     for (int lower=1;lower<3;++lower)
         for (int writer=lower+1;writer<4;++writer)
             competing_contact(lower,writer);
@@ -220,6 +307,15 @@ int main(void)
         swing(i,1); interrupt(i,SPECTATOR); assert(!oso_grapple_due(&lum));
     }
     if (failures) return 1;
+    overlap(2,"Learn_60",42,1);
+    interrupt(2,LOST);
+    assert(oso_grapple_due(&lum));
+    GAM_g_ulEngineTrameNumber+=7;
+    assert(!oso_grapple_due(&lum));
+    overlap(3,"Learn_60",42,1);
+    interrupt(3,RESERVED);
+    oso_record_generator(0,shots,creators[0]);
+    assert(!oso_grapple_due(&lum));
     guards(LOST);
     guards(RESERVED);
     swing(2,1);
@@ -233,6 +329,6 @@ int main(void)
     assert(oso_grapple_due(&lum));
     GAM_g_ulEngineTrameNumber=4;
     assert(!oso_grapple_due(&lum));
-    puts("PASS grapple interruptions: P2-P4 death, pending, teardown, reserved return, reuse and vetoes");
+    puts("PASS grapple interruptions: P2-P4 death, pending, teardown, reserved return, reuse, vetoes and 30 queued retries");
     return 0;
 }

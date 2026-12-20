@@ -33,6 +33,7 @@ MOVIE_ACTORS = {b"bast_20": (102,), b"learn_10": (51, 57, 67), b"staff_10": (17,
 PAUSE_HEARTBEAT = 2.0
 MENU = 32768
 JUMP = 16
+FIRE = 32
 NAME = re.compile(rb"NAME ([A-Za-z0-9 _-]+)\r?")
 RESUME = re.compile(rb"RESUME ([0-9a-f]{64})\r?\n")
 PACKAGE = re.compile(r"[0-9a-f]{12}-[0-9a-f]{24}")
@@ -119,6 +120,12 @@ class MovieFrame(NamedTuple):
     level: bytes
     line: bytes
 
+    def for_viewer(self, cast):
+        # Keep the authoritative row intact for other viewers and baseline replay.
+        if not cast and b" CAST " in self.line:
+            return self.line.partition(b" CAST ")[0] + (b"\r\n" if self.line.endswith(b"\r\n") else b"\n")
+        return self.line
+
     @property
     def choice(self):
         fields = self.line.split()
@@ -183,12 +190,17 @@ class SceneVotes:
         self.level = None
         self.audience = ()
         self.audience_revision = 0
+        # Every revision since this one was a strict departure from
+        # an unissued ballot. Joining or rotating a lease moves the boundary.
+        self.departures_since = 0
         self.votes = set()
         self.approved = NO_SKIP
+        self.issued = False
 
     def reset_votes(self):
         self.votes.clear()
         self.approved = NO_SKIP
+        self.issued = False
         self.first = self.last + 1
 
     def refresh(self, peers, seats):
@@ -196,18 +208,33 @@ class SceneVotes:
         audience = tuple((slot, peer.lease.generation) for slot, peer in sorted(peers.items())
                          if ready & (1 << (slot-1)) and not peer.link.is_closing())
         if audience != self.audience:
+            # A pending ballot may lose viewers while the same scene is
+            # playing. Keep only the actual votes of uninterrupted sockets.
+            # Never reuse an issued decision (the host may have consumed it),
+            # an ending ballot, or votes across a join/lease rotation.
+            if (self.token and not self.issued and audience
+                    and set(audience) < set(self.audience)
+                    and self.level.split()[2].lower() not in (b"end_10", b"staff_10")):
+                self.votes.intersection_update(audience)
+                self.approved = NO_SKIP  # Discard a candidate still waiting for a rename.
+            else:
+                self.reset_votes()
+                self.departures_since = self.audience_revision + 1
             self.audience = audience
             self.audience_revision += 1
             self.movie = None
-            self.reset_votes()
         return ready
 
-    def observe(self, kind, tick, line, route):
+    def observe(self, kind, tick, line, route, *, split_waypoint=None):
         if self.movie and self.movie.tick != tick:
             self.movie = None
         if kind == b"SCENE":
             self.pending = tick, int(line.split()[2])
         elif kind == b"MOVIE" and route and route.record:
+            # Direct campaign observers pass an already delimited row.
+            # Stream.poll enforces the terminator before this point on disk.
+            if frame_key(line if line.endswith(b"\n") else line + b"\n") != (kind, tick):
+                return
             fields = line.split()
             token, actor, start = map(int, fields[2:5])
             if actor == 65 and len(fields) != 7:
@@ -224,10 +251,10 @@ class SceneVotes:
                      and record else 0)
             # Keep guide votes separate from the waypoint and both first
             # rescue variants, even if a companion changes under one token.
-            learn_movie = None
+            learn_movie = split_waypoint if token else None
             if token and self.movie and self.movie[:3] == (tick, token, record):
                 fields = self.movie.line.split()
-                if record.split()[2].lower() == b"learn_10" and fields[3] in (b"51", b"57", b"67"):
+                if record.split()[2].lower() == b"learn_10" and int(fields[3]) in (51, 57, 67):
                     learn_movie = int(fields[3]), int(fields[4])
             if (not token or token != self.token or self.level != record or self.last + 1 != tick
                     or learn_movie != self.learn_movie):
@@ -239,7 +266,8 @@ class SceneVotes:
     def vote(self, peer, tick, token):
         self.refresh(peer.peers, peer.seats)
         voter = (peer.slot, peer.lease.generation)
-        if (voter in self.audience and peer.scenes and token == self.token
+        if (voter in self.audience and peer.peers.get(peer.slot) is peer
+                and peer.scenes and token and token == self.token
                 and self.first <= tick <= self.last and tick <= peer.sent_scene_tick
                 and peer.level_record == self.level):
             self.votes.add(voter)
@@ -273,14 +301,19 @@ class SceneVotes:
         """Only report accepted votes for the client's current paired scene."""
         audience = sum(1 << (slot-1) for slot, _ in self.audience)
         voted = sum(1 << (slot-1) for slot, _ in self.votes)
+        if voted == audience and audience and not self.issued:
+            # The closing socket's input file may still need a neutral write
+            # before the native roster can shrink. Defer unanimous feedback.
+            return
         for peer in peers.values():
             if not peer.vote_status:
                 continue
             if (not self.token or not audience or peer.level_record != self.level
+                    or (peer.timed and self.last not in peer.playable)
                     or peer.sent_scene_tick != self.last or not audience & (1 << (peer.slot-1))):
                 peer.last_vote_status = None
                 continue
-            state = (self.token, self.audience, voted)
+            state = (self.token, self.first, self.audience, voted)
             if state != peer.last_vote_status:
                 peer.write(b"VOTE %d %d %d %d\n" % (self.last, self.token, audience, voted))
                 peer.last_vote_status = state
@@ -371,7 +404,7 @@ def announce_roster(peers):
         if peer.roster is not None and peer.roster != mask:
             # A closing socket can leave the voting audience one poll before
             # ROSTER. The client clears its prompt on ROSTER; repeat the
-            # current feedback after it, without carrying forward any votes.
+            # current feedback after it.
             peer.last_vote_status = None
             peer.write(f"ROSTER {mask}\n".encode("ascii"))
             peer.roster = mask
@@ -379,13 +412,17 @@ def announce_roster(peers):
                 peer.write(peers[seat].name_record())
 
 
-def legacy_world(line):
-    """Drop the optional interaction field for older native parsers."""
+def legacy_world(line, keep_interactions=False):
+    """Filter pose extensions before WREF; keep byte interactions for DETAILS viewers."""
+    if keep_interactions and b",ptizetre" not in line:
+        return line
     end = b"\r\n" if line.endswith(b"\r\n") else b"\n"
     parts = line[:-len(end)].split(b" ")
     for i in range(6, len(parts)):
         if parts[i].count(b",") == 9:
-            parts[i] = parts[i].rsplit(b",", 1)[0]
+            row, detail = parts[i].rsplit(b",", 1)
+            if not keep_interactions or len(detail) > 3:
+                parts[i] = row
     return b" ".join(parts) + end
 
 
@@ -424,7 +461,8 @@ def life_for_slot(line, slot):
     return b"LIFE %s %s %s\n" % (tick, mask, seconds)
 
 
-class JumpPress(NamedTuple):
+class InputEdge(NamedTuple):
+    button: int
     seq: int
     mask: int
     source: int
@@ -435,13 +473,24 @@ class JumpPress(NamedTuple):
     received_ns: int = 0
 
 
-class JumpEdges:
-    """Keep at most one original press until a native read or a short deadline."""
-    def __init__(self):
-        self.pending = None
+class InputEdges:
+    """A bounded pair of real transitions plus the ordinary latest state."""
+    def __init__(self, negotiated):
+        self.negotiated = negotiated
+        self.pending = self.following = None
         self.ready = self.blocked = self.owners = self.keys = self.samples = 0
         self.mask = self.generation = self.seq = 0
         self.backlog_through = 0
+        self.ride = self.vehicle = None
+        self.ride_start = 0
+
+    def cancel(self):
+        self.pending = self.following = None
+
+    def advance(self):
+        self.pending, self.following = self.following, None
+        if self.pending:
+            self.backlog_through = self.pending.frame
 
     def observe(self, peer, kind, tick, line):
         # A seat can be alone in the world. Other seats need not subscribe.
@@ -459,19 +508,43 @@ class JumpEdges:
             self.generation, self.seq = map(int, line.split()[index:index + 2])
             self.samples = tick
             return
+        elif kind == b"VEHICLE":
+            # Only the role and vehicle identity matter, not pose or animation.
+            identity = tuple(map(int, line.split()[2:9]))
+            pilot, _, riders = identity[4:]
+            if pilot == peer.slot or riders & (1 << (peer.slot - 1)):
+                self.vehicle = tick, identity[:6]
+            return
         elif kind in (b"LIFE", b"SCENE", b"EGATE"):
             value = int(line.split()[2])
             if not (value & (1 << (peer.slot - 1)) if kind == b"LIFE" else value):
                 return
         elif kind == b"WORLD":
+            ride = self.vehicle[1] if self.vehicle and self.vehicle[0] == tick else None
+            self.vehicle = None
+            if ride != self.ride:
+                self.ride, self.ride_start = ride, tick
+                self.cancel()
+            if ride and (ride[3] != 2 or ride[4] != peer.slot
+                         or ride[5] != peer.seats.identities[peer.slot - 1]):
+                self.blocked = tick  # crash, passenger or foreign pilot
             if (tick == self.owners == self.keys == self.samples and tick > self.blocked
                     and tick == peer.state_tick and tick != peer.unpaired_tick):
                 self.ready = tick
-                p = self.pending
+                p = self.pending or self.following
                 if (p and self.generation == p.lease.generation and self.seq == p.seq
                         and self.mask == p.mask and peer.published_inputs.get(p.seq) == p.source):
                     self.pending = None
-                elif (p and tick == self.backlog_through + 1 and not self.mask & JUMP
+                    # The other half can go straight out as the current
+                    # command. Pin it only if a third edge overtakes it.
+                    if self.following is p:
+                        self.following = None
+                    elif self.following and self.following.seq != peer.seq:
+                        if peer.mask == self.following.mask:
+                            self.following = None  # a newer equivalent state wins
+                        else:
+                            self.advance()
+                elif (p and tick == self.backlog_through + 1 and (self.mask ^ p.mask) & p.button
                       and self.generation == p.lease.generation and 0 < self.seq < p.seq
                       and peer.current_engine(peer.published_inputs.get(self.seq, 0))):
                     # Several queued frames can arrive after the write while
@@ -481,21 +554,52 @@ class JumpEdges:
                 return
         else:
             return
-        self.pending = None
+        self.cancel()
         self.ready = 0
         self.blocked = tick
 
+    def sampled(self, peer, now):
+        return (self.generation == peer.lease.generation
+                and peer.current_frame(peer.published_inputs.get(self.seq, 0))
+                and not peer.released and now - peer.last < RELEASE_AFTER)
+
     def submit(self, peer, seq, mask, now, heading=0):
         if (not self.ready or self.ready != peer.world_tick or peer.sample_tick <= self.blocked
-                or mask & MENU):
-            self.pending = None
-        elif mask & JUMP and not (peer.mask & JUMP):
-            self.pending = JumpPress(seq, mask, peer.sample_tick, peer.lease, self.ready, now + .050,
-                                     heading, peer.received_ns)
-            self.backlog_through = self.ready
-        elif self.pending and (mask ^ self.pending.mask) & ~JUMP:
-            # Never keep holding a charge or direction after it changes.
-            self.pending = None
+                or peer.sample_tick < self.ride_start or mask & MENU):
+            self.cancel()
+            return
+        if not self.pending and self.following:
+            self.advance()
+        p = self.pending
+        if p:
+            # Neither a repeat nor the opposite edge restarts the deadline.
+            # A release can also press the other action, or end a moving
+            # tap entirely. Never hold a new direction or a safety zero.
+            changed = mask ^ p.mask
+            paired = (self.negotiated and not self.following and changed & p.button
+                      and (self.mask ^ p.mask) & p.button and self.sampled(peer, now)
+                      and (not changed & ~(JUMP | FIRE)
+                           or not mask and not p.mask & ~(15 | p.button)))
+            if ((not changed & ~p.button or paired) and self.live(peer, p)
+                    and (self.negotiated or (mask != p.mask and p.seq in peer.published_inputs))):
+                if self.negotiated and not self.following and mask != p.mask:
+                    self.following = InputEdge(changed & (JUMP | FIRE), seq, mask, peer.sample_tick, peer.lease,
+                                               self.ready, now + .050, heading, peer.received_ns)
+                return
+            self.cancel()
+        button = (peer.mask ^ mask) & (JUMP | FIRE)
+        if not button:
+            return
+        # Chords and swaps are one original command, never two fabricated
+        # presses. Require a proven starting level for both buttons.
+        if button == (JUMP | FIRE):
+            if not self.negotiated or self.mask != peer.mask or not self.sampled(peer, now):
+                return
+        elif not mask & button and not (self.mask & button and self.sampled(peer, now)):
+            return
+        self.pending = InputEdge(button, seq, mask, peer.sample_tick, peer.lease, self.ready,
+                                 now + .050, heading, peer.received_ns)
+        self.backlog_through = self.ready
 
     def live(self, peer, press):
         return (self.pending is press and peer.lease is press.lease and not peer.link.is_closing()
@@ -532,6 +636,7 @@ class Peer(asyncio.Protocol):
         self.playable = deque(maxlen=INPUT_AGE + 1)
         self.jano = JanoMenu()
         self.catch_up = False
+        self.credits_resume = False
         self.keys = self.paused = self.pause_updates = False
         self.last_pause = None
         self.next_pause = 0
@@ -567,7 +672,7 @@ class Peer(asyncio.Protocol):
         self.greeting = None
         self.completion = False
         self.save_watermark = None
-        self.details = self.active = False
+        self.details = self.active = self.cast_poses = False
         self.references = False
         self.reference_base = None
         self.batch = None
@@ -625,6 +730,11 @@ class Peer(asyncio.Protocol):
             deadline, self.lease, self.name = held
             self.unconfirmed = (deadline, token)
             self.token = secrets.token_hex(32).encode("ascii")
+            route = self.baseline.route if self.baseline else None
+            entry = getattr(route, "credits", None)
+            self.credits_resume = (getattr(route, "level", "").lower() == "staff_10"
+                                   and (getattr(entry, "earned", None) == 1
+                                        or isinstance(getattr(route, "completion", None), bytes)))
         else:
             if self.pending:
                 return self.reject()
@@ -666,6 +776,13 @@ class Peer(asyncio.Protocol):
 
     def name_record(self):
         return b"NAME %d %s\n" % (self.slot, self.name)
+
+    def replay_baseline(self):
+        if self.movies and isinstance(self.seats, LiveSeats):
+            self.seats.skip.refresh(self.peers, self.seats)
+        self.baseline.replay(self)
+        # The request can arrive between STATE and WORLD on disk.
+        self.catch_up = self.baseline.pending_tick > self.state_tick
 
     def data_received(self, data):
         if self.stopping or self.link.is_closing():
@@ -750,8 +867,11 @@ class Peer(asyncio.Protocol):
                 self.samples = True
                 continue
             if line in (b"JUMPEDGES", b"JUMPEDGES\r"):
-                if self.timed and self.edges is None and isinstance(self.seats, LiveSeats):
-                    self.edges = JumpEdges()
+                if self.timed and isinstance(self.seats, LiveSeats):
+                    if self.edges is None:
+                        self.edges = InputEdges(True)
+                    else:
+                        self.edges.negotiated = True
                 continue
             if line in (b"CLAIM", b"CLAIM\r"):
                 if not self.token:
@@ -775,6 +895,10 @@ class Peer(asyncio.Protocol):
                 continue
             if line in (b"DETAILS", b"DETAILS\r"):
                 self.details = True
+                continue
+            if line in (b"CAST1", b"CAST1\r"):
+                self.cast_poses = True
+                self.reference_base = None
                 continue
             if line in (b"WREF", b"WREF\r"):
                 self.references = True
@@ -829,7 +953,12 @@ class Peer(asyncio.Protocol):
                 continue
             vote = SKIP.fullmatch(line)
             if vote and isinstance(self.seats, LiveSeats):
-                self.seats.skip.vote(self, int(vote[1]), int(vote[2]))
+                tick = int(vote[1])
+                # A restoring socket can have the cached SCENE before its
+                # first playable pair. A spectator with an owner still votes.
+                if (self.current_engine(tick)
+                        and (not self.timed or self.unpaired_tick < tick <= self.world_tick)):
+                    self.seats.skip.vote(self, tick, int(vote[2]))
                 continue
             if line in (b"EXTRA", b"EXTRA\r"):
                 self.extra = True
@@ -849,11 +978,13 @@ class Peer(asyncio.Protocol):
                 continue
             if line in (b"BASELINE", b"BASELINE\r"):
                 if self.baseline:
-                    if self.movies and isinstance(self.seats, LiveSeats):
-                        self.seats.skip.refresh(self.peers, self.seats)
-                    self.baseline.replay(self)
-                    # The request can arrive between STATE and WORLD on disk.
-                    self.catch_up = self.baseline.pending_tick > self.state_tick
+                    # Native subscriptions precede the first heartbeat. An
+                    # inactive replay would consume the only terminal pair.
+                    if self.credits_resume and self.active:
+                        self.catch_up = True
+                    else:
+                        self.credits_resume = False
+                        self.replay_baseline()
                 continue
             rename = NAME.fullmatch(line)
             if rename:
@@ -905,13 +1036,21 @@ class Peer(asyncio.Protocol):
                             # Publish transitions without waiting for another
                             # Windows timer quantum. Keep a single writer.
                             if self.input_wakeup and (press is not self.edges.pending
-                                                      or (mask ^ self.mask) & JUMP):
+                                                      or (mask ^ self.mask) & (JUMP | FIRE)):
                                 self.input_wakeup.set()
                     if not self.seq:
                         if not self.seats.ready(self.lease, self.seats.snapshot().epoch):
                             self.link.abort()
                             return
                         self.unconfirmed = None
+                        # A ready join can also leave before the next poll.
+                        # Record the new audience before processing more input.
+                        if isinstance(self.seats, LiveSeats):
+                            self.seats.skip.refresh(self.peers, self.seats)
+                        if self.credits_resume:
+                            self.credits_resume = False
+                            if self.catch_up:
+                                self.replay_baseline()
                     elif (timed and not stale and self.input_wakeup
                           and (self.released or now - self.last >= RELEASE_AFTER)):
                         # The mailbox can be zero even if the mask didn't change.
@@ -949,16 +1088,25 @@ class Peer(asyncio.Protocol):
         # A map change, wipe or missing actor can retire a held command before
         # its next heartbeat. This applies to measured idle samples too.
         if (self.timed and (self.paused or self.mask or self.sample_tick)
-                and not self.current_frame(self.input_tick)):
+                and (not self.current_frame(self.input_tick)
+                     or (self.edges and self.edges.negotiated and self.input_tick < self.edges.ride_start))):
             self.mask, self.paused, self.sample_tick, self.heading = 0, False, 0, 0
             self.input_reason = "STALE"
         status = (0, 0) if released else (self.seq, self.mask)
         source = self.sample_tick
         heading = self.heading
         press = self.edges.pending if self.edges else None
+        if self.edges and (released or not source):
+            self.edges.cancel()
+            press = None
         if press:
-            if released or not self.edges.live(self, press):
-                self.edges.pending = press = None
+            if not self.edges.live(self, press):
+                self.edges.cancel()
+                press = None
+            elif not self.edges.negotiated and press.seq != self.seq:
+                # The older diagnostic protocol allows vetoing an overwrite,
+                # never rewriting or reconstructing a superseded command.
+                return previous
             else:
                 status, source = (press.seq, press.mask), press.source
                 heading = press.heading
@@ -975,7 +1123,9 @@ class Peer(asyncio.Protocol):
             if self.audit:
                 # The next command may arrive during a sharing-violation retry.
                 reason = (("CLOSED" if self.link.is_closing() else "EXPIRED") if released
-                          else "EDGE" if press else self.input_reason)
+                          else "EDGE" if press and self.edges.negotiated and (
+                              press.seq != self.seq or press.button == JUMP and press.mask & JUMP)
+                          else self.input_reason)
             # Staging itself can take longer than the silence deadline.
             # Recheck at rename, including ordinary (non-jump) heartbeats.
             last = self.last
@@ -1026,10 +1176,16 @@ class Peer(asyncio.Protocol):
     def send(self, kind, tick, line):
         if self.movie and self.movie[0].tick != tick:
             self.movie = None  # The previous STATE never acquired a WORLD.
+        # Fully measured pilots also use the atomic mailbox, but did not
+        # request queuing. Protect a published edge from overwrite only;
+        # never publish a superseded command for these older subscribers.
+        if (self.edges is None and self.timed and self.samples and self.keys and self.headings
+                and isinstance(self.seats, LiveSeats)):
+            self.edges = InputEdges(False)
         if self.edges:
             press = self.edges.pending
             self.edges.observe(self, kind, tick, line)
-            if self.input_wakeup and press and not self.edges.pending:
+            if self.input_wakeup and press and press is not self.edges.pending:
                 # The release may already have arrived in the same TCP read.
                 self.input_wakeup.set()
         if kind == b"HEADING":
@@ -1197,7 +1353,7 @@ class Peer(asyncio.Protocol):
                     and self.current_engine(movie.token) and self.unpaired_tick != tick):
                 choice = movie.choice
                 if not choice or self.jano.enabled:
-                    self.write(movie.line)
+                    self.write(movie.for_viewer(self.cast_poses))
                     if choice and choice[2] == self.slot and self.timed and not self.paused:
                         self.jano.issued.append((tick, movie.token, choice[1], scene.audience_revision))
             self.write(rows)
@@ -1213,9 +1369,9 @@ class Peer(asyncio.Protocol):
                     self.published_inputs.clear()
                 else:
                     self.playable.append(tick)
-            if not self.details:
-                line = legacy_world(line)
-            elif self.references:
+            if not self.details or not self.cast_poses:
+                line = legacy_world(line, self.details)
+            if self.details and self.references:
                 # Never store a delta as a base. The first pair, any changed
                 # route/engine, a gap and each 60th tick are self-contained.
                 base = self.reference_base
@@ -1226,6 +1382,16 @@ class Peer(asyncio.Protocol):
                             and self.current_engine(base[0])):
                         line = world_reference(base[2], line)
         self.write(line)
+
+    def notify_completion(self, route, final_tick):
+        # A resumed guest may subscribe before BASELINE. Only send after
+        # the matching final pair has left the relay's snapshot batch.
+        if (self.completion and final_tick and self.state_tick == final_tick
+                and self.batch is None and not self.credits_resume
+                and self.level_record == route.record and not self.stopping
+                and not self.link.is_closing()):
+            self.write(route.completion)
+            self.completion = False
 
     def flush_batch(self):
         block, self.batch = self.batch, None
@@ -1323,6 +1489,29 @@ class Stream:
         self.last = {}
         self.extras = {}
         self.movie_context = None
+        self.ballot_frame = None
+
+    def split_waypoint(self, tick, seats, route):
+        """Recover only Learn waypoint/rescue vote identity, never a viewer MovieFrame."""
+        scene = seats.skip
+        frame, self.ballot_frame = self.ballot_frame, None
+        if scene.movie or not frame or not route or not route.record:
+            return None
+        movie, owners = frame
+        stamp, row, context = movie
+        if (stamp != tick or not context or context[1:] != self.movie_context[1:]
+                or not scene.departures_since <= context[0] < scene.audience_revision
+                or not scene.audience or route.record != scene.level):
+            return None
+        token, actor, start = map(int, row.split()[2:5])
+        _, first, level, *_ = route.record.split()
+        if (level.lower() != b"learn_10" or actor not in (51, 57, 67) or scene.pending != (tick, token)
+                or token <= self.base or not int(first) <= token <= start <= tick):
+            return None
+        ids = tuple(map(int, owners.split()[2:]))
+        if all(ids[i-1] and ids[i-1] == seats.identities[i-1] for i, _ in scene.audience):
+            return actor, start
+        return None
 
     def at_end(self):
         # A previous pair followed by a partial or rejected line is not a
@@ -1369,6 +1558,16 @@ class Stream:
                             # The disk read can split anywhere among the three
                             # companions. Never join two audiences or engines.
                             movie = self.extras.get(b"MOVIE")
+                            # Keep one coherent host triple until WORLD, even
+                            # when a departure suppresses MOVIE on the wire.
+                            self.ballot_frame = None
+                            if (movie and movie[0] == key[1] and movie[2] and self.movie_context
+                                    and movie[2][1:] == self.movie_context[1:]
+                                    and all(kind in self.extras and self.extras[kind][0] == key[1]
+                                            and self.extras[kind][2] == movie[2]
+                                            for kind in (b"SCENE", b"OWNERS"))
+                                    and raw.split()[5] == b"1"):
+                                self.ballot_frame = movie, self.extras[b"OWNERS"][1]
                             if movie and movie[0] == key[1] and any(
                                     kind not in self.extras or self.extras[kind][0] != key[1]
                                     or self.extras[kind][2] != self.movie_context
@@ -1659,7 +1858,7 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
         retry_inputs = False
         while True:
             # A normal poll can be delayed by an entire game frame on
-            # Windows. Wake early for a jump or its matching host read,
+            # Windows. Wake early for a transition or its matching host read,
             # without changing the three-tick or 50 ms exposure bounds.
             timer = loop.call_later(.002 if retry_inputs else .005, input_wakeup.set)
             try:
@@ -1716,11 +1915,13 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             if size != party:
                 await publish(party_path, size, None)
                 party = size
-            if not retry_inputs:
-                published = input_base, current
             # There is no await between staging the first record and flushing.
             # Combine the rows already available, without waiting for a future
             # WORLD or delaying votes, transfers or another seat's controls.
+            # drain_world also retires a wiped engine when LEVEL and the
+            # next scene token are unchanged and WORLD ticks are contiguous.
+            if seats.skip.last <= stream.base:
+                seats.skip.reset_votes()
             seats.skip.refresh(peers, seats)
             stream.movie_context = (seats.skip.audience_revision, stream.base,
                                     getattr(route, "first", None), getattr(route, "level", None))
@@ -1731,9 +1932,12 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
                 # including a late join and the first frame after a transition.
                 if route:
                     route.observe(kind, tick, line)
-                seats.skip.observe(kind, tick, line, route)
+                waypoint = stream.split_waypoint(tick, seats, route) if kind == b"WORLD" else None
+                seats.skip.observe(kind, tick, line, route, split_waypoint=waypoint)
                 baseline.observe(kind, tick, line)
                 for peer in peers.values():
+                    if peer.credits_resume:
+                        continue  # The final frame can race ID and subscriptions.
                     if kind == b"WORLD" and peer.catch_up and baseline.tick == tick:
                         baseline.replay(peer)
                         continue
@@ -1744,25 +1948,39 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             for peer in peers.values():
                 peer.flush_batch()
             current_skip = seats.skip.marker(peers, seats, route)
-            seats.skip.announce(peers)
             if current_skip != skip:
-                # Capture before yielding. A later drivers.txt can already belong
-                # to a different connection with the very same owner and mask.
+                # Either rename can yield to a disconnect, resume or drain.
+                # Bind even ordinary decisions to this exact driver snapshot
+                # until publication. A rotated lease can keep its owner ID.
                 proof = seats.skip.bound_vote()
+
+                def still_current():
+                    return (input_base == stream.base and current == seats.driver_state(peers)
+                            and seats.skip.marker(peers, seats, route) == current_skip
+                            and seats.skip.bound_vote() == proof)
+
                 if proof:
-                    await publish(ski_path, proof, None)
-                    ski_active = True
-                    # A file-replacement retry can yield to a disconnect.
-                    def still_current():
-                        return seats.skip.marker(peers, seats, route) == current_skip
-                    if not await publish(skip_path, current_skip, None, guard=still_current):
+                    if await publish(ski_path, proof, None, guard=still_current):
+                        ski_active = True
+                    else:
                         current_skip = NO_SKIP
-                if not proof or current_skip == NO_SKIP:
+                elif ski_active:
+                    await publish(ski_path, NO_SKIP, None)
+                    ski_active = False
+                if current_skip != NO_SKIP and not await publish(
+                        skip_path, current_skip, None, guard=still_current):
+                    current_skip = NO_SKIP
+                if current_skip == NO_SKIP:
                     if ski_active:
                         await publish(ski_path, NO_SKIP, None)
                         ski_active = False
-                    await publish(skip_path, current_skip, None)
+                    await publish(skip_path, NO_SKIP, None)
                 skip = current_skip
+                seats.skip.issued = skip != NO_SKIP
+            if not retry_inputs:
+                published = input_base, current
+            if skip == seats.skip.approved:
+                seats.skip.announce(peers)
             saved = getattr(route, "saved_tick", None)
             if type(saved) is int and saved:
                 for peer in peers.values():
@@ -1771,12 +1989,9 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
                             peer.current_engine(saved) and peer.playable):
                         peer.write(f"SAVED {saved} {route.level}\n".encode("ascii"))
                         peer.save_watermark = saved
-            completion = getattr(route, "completion", None)
-            if isinstance(completion, bytes):
+            if isinstance(getattr(route, "completion", None), bytes):
                 for peer in peers.values():
-                    if peer.completion:
-                        peer.write(completion)
-                        peer.completion = False
+                    peer.notify_completion(route, stream.last.get(b"WORLD"))
     finally:
         if announcement is not None:
             announcement.close()
@@ -1790,16 +2005,18 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
                 peer.fence = None
             input_lock.close()
         server.close()
-        for pending in list(seats.waiting):
+        waiting = list(seats.waiting)
+        for pending in waiting:
             pending.greeting.cancel()
             pending.link.close()
-        await publish(pause_path, 0, None)
-        await publish(skip_path, NO_SKIP, None)
-        if ski_active:
-            await publish(ski_path, NO_SKIP, None)
         # Send FIN first. Keep reading in-flight heartbeats to avoid a WinSock
         # reset caused by closing a socket with unread data.
         for peer in peers.values():
+            # The supervisor can commit during the final drain and cancel
+            # this loop before its next poll. Queue the notice before FIN.
+            if isinstance(getattr(route, "completion", None), bytes):
+                with suppress(OSError):
+                    peer.notify_completion(route, stream.last.get(b"WORLD"))
             peer.stopping = True
             if not peer.link.is_closing() and peer.link.can_write_eof():
                 with suppress(OSError):
@@ -1808,8 +2025,18 @@ async def serve(root, port=PORT, bind="127.0.0.1", *, ready=None, route=None, ca
             await asyncio.sleep(.1)
         for peer in peers.values():
             peer.link.close()
-        # Python 3.12+ waits for active transports too. Close them first.
-        await server.wait_closed()
+        # Python 3.12+ also waits for buffered writes to drain. A guest that
+        # stopped reading must not hold the host open after engine exit.
+        try:
+            await asyncio.wait_for(server.wait_closed(), 1)
+        except asyncio.TimeoutError:
+            for peer in [*waiting, *peers.values()]:
+                peer.link.abort()
+        # A sharing violation in scratch cleanup must not strand guests.
+        await publish(pause_path, 0, None)
+        await publish(skip_path, NO_SKIP, None)
+        if ski_active:
+            await publish(ski_path, NO_SKIP, None)
         await publish(roster_path, 0, None)
         await publish(leases_path, "0 0 0 0", None)
         await publish(presence_path, "0 0 0 0 0", None)

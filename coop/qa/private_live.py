@@ -28,6 +28,18 @@ def check_join(menu, port):
         raise RuntimeError("Guest did not connect through Join Game")
 
 
+def story_keys(port, idx, restart):
+    keys = join_keys(port)
+    # Fresh ZIP smoke checks specifically require a visible unanimous vote.
+    # Begin after Join Game, allowing for different loading times on each PC.
+    presses = range(1290,2800,160) if restart else range(970,2800,80)
+    keys += "".join(f"{n} {n+4} ENTER\n" for n in presses)
+    if not restart:
+        n = 7470 if idx == 1 else 7680
+        keys += f"{n} {n+35} UP\n"
+    return keys
+
+
 def play(kit, logs, restart, code):
     logs.mkdir()
     stop = logs/"stop"
@@ -53,12 +65,7 @@ def play(kit, logs, restart, code):
         for idx in (1,2):
             out = logs/str(idx)
             out.mkdir()
-            keys = join_keys(port)
-            keys += "".join(f"{n} {n+4} ENTER\n" for n in range(1290,2800,160))
-            if not restart:
-                n = 7470 if idx == 1 else 7680
-                keys += f"{n} {n+35} UP\n"
-            (out/"keys").write_text(keys)
+            (out/"keys").write_text(story_keys(port, idx, restart))
             child = dict(env, R2_REGRESS_ADVSET="1", OSO_DEMO_WINDOW="1", OSO_PACE="1", OSO_COMPAT=code,
                          OSO_PROFILE=str(out/"profile"), OSO_MENU_TRACE=str(out/"menu"),
                          OSO_VIEW_LOG=str(out/"view"),OSO_CAMERA_LOG=str(out/"camera.log"),

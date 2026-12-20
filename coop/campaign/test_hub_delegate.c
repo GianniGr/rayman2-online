@@ -53,6 +53,7 @@ static void oso_type_label(char *name,long id,int model)
     else if (id==(model ? 13 : 12)) strcpy(name,model ? "JAC_RayMonde" : "RayMMonde");
     else if (id==(model ? 33 : 28)) strcpy(name,model ? "SDZ_MurfyMM" : "murfy");
     else if (id==(model ? 12 : 11)) strcpy(name,model ? "YAM_Pastille" : "pastille");
+    else if (model && id==11) strcpy(name,"DS1_ZyvaEnvoieT");
     else strcpy(name,"other");
 }
 static Std *oso_std(HIE_tdstSuperObject *p) { return p ? &p->data : NULL; }
@@ -96,6 +97,7 @@ static void oso_shell_connection(unsigned i,unsigned long o,unsigned long g)
 #undef oso_connected
 int oso_world_cell_value(unsigned index,unsigned *value)
 {
+    if (index==31) { *value=unlocked; return 1; }
     assert(index==30); /* 961: marker 14 */
     *value=unlocked;
     return 1;
@@ -492,6 +494,69 @@ static void exclusions(void)
     step(32,0,0);
     assert(!oso_hub_cursor_seat(players) && !oso_hub_button(&murfy,&space,0));
 }
+static void council(void)
+{
+    const unsigned ids[]={19,24,29,30}, selectors[]={10,21,33,40};
+    HIE_tdstSuperObject gate={&pos,{11,10,11,3,3,46}}, route={&pos,{21,15,17,3,0,46}};
+    void *choices[4];
+    expected="Mapmonde";
+    strcpy(g_stEngineStructure.szLevelName,expected);
+    for (unsigned j=0;j<4;j++) for (unsigned driver=1;driver<=4;driver++) {
+        unsigned bit=1u<<(driver-1), key=960+selectors[j]-1;
+        marker.data.otObjectPersonalType=ids[j]-1;
+        start(bit);
+        input(driver,0);
+        input(driver,16);
+        assert(oso_hub_button(&control,&jump,driver==1));
+        edge(&control,2,4);
+        edge(&marker,2,3);
+        edge(&control,4,5);
+        unlocked=0x70e0000u; /* unrelated bits cannot open the marker */
+        assert(!oso_allow_map_request(&marker));
+        unlocked=1u<<(key%32);
+        assert(oso_allow_map_request(&marker));
+        dead=bit;
+        assert(!oso_allow_map_request(&marker));
+    }
+
+    expected="Nego_10";
+    strcpy(g_stEngineStructure.szLevelName,expected);
+    for (unsigned active=1;active<=15;active++) {
+        start(active);
+        input(1,0);
+        for (unsigned i=0;i<4;i++) players[i].data=(Std){i ? 65535+i : 0,0,0,12,30,46};
+        assert(!oso_portal_choices(&gate,&gate,players,choices,0));
+        edge(&gate,1,4);
+        assert(!oso_portal_choices(&gate,&gate,players,choices,1));
+        assert(!oso_portal_choices(&gate,players,&gate,choices,0));
+        assert(oso_portal_choices(&gate,&gate,players,choices,0));
+        for (unsigned i=0;i<4;i++) assert(choices[i]==((active&(1u<<i)) ? &players[i] : NULL));
+        assert(oso_allow_map_request(&route));
+        assert(oso_allow_map_request(players)==(int)(active&1u));
+        dead=active;
+        assert(!oso_allow_map_request(&route));
+        assert(oso_portal_choices(&gate,&gate,players,choices,0));
+        for (unsigned i=0;i<4;i++) assert(!choices[i]);
+        dead=0;
+        edge(&gate,4,2);
+        assert(!oso_portal_choices(&gate,&gate,players,choices,0));
+    }
+    edge(&gate,1,4);
+    owners[0]=0;
+    players[1].data.ucHitPoints=0;
+    terminal=&players[2];
+    combat=7;
+    assert(oso_portal_choices(&gate,&gate,players,choices,0));
+    for (unsigned i=0;i<4;i++) assert(!choices[i]);
+    combat=15;
+    assert(oso_portal_choices(&gate,&gate,players,choices,0) && choices[3]==players+3);
+    reconnecting=1;
+    assert(oso_portal_choices(&gate,&gate,players,choices,0) && !choices[3]);
+    reconnecting=0;
+    oso_director_reset();
+    assert(!oso_portal_choices(&gate,&gate,players,choices,0));
+    puts("Council: 4 markers x 4 drivers, all nonempty parties, range and controller ownership passed");
+}
 int main(void)
 {
     (void)oso_borrowed_pad;
@@ -503,6 +568,7 @@ int main(void)
     wrong_entry();
     cursor_return();
     exclusions();
+    council();
     puts("Hub delegate: lease, handoff, IPT edges, stale requests and native retries passed");
     return 0;
 }

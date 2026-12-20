@@ -78,7 +78,7 @@ typedef struct {
     unsigned long frame;
     float distance;
     unsigned hp;
-    /* Boat01 only. Bound at the authenticated I3 -> I2 edge, never
+    /* Boat01 #23 and Boat02 #87. Bound at the authenticated I3 -> I2 edge, never
      * reconstructed from an ownerless I2 or retained across a drop. */
     AI_tdstNodeInterpret *init;
     AI_tdstActionTable *actions;
@@ -309,6 +309,14 @@ static int oso_eco_owned(OsoEco *g)
     return oso_eco_intact(g) && oso_fade_connected(&g->who);
 }
 
+/* Only the two verified radial Boat exits have this recovery history.
+ * The controller, script and both DSG buffers are checked separately. */
+static int oso_eco_boat(const OsoEco *g)
+{
+    return (g==oso_eco_pins && g->profile==oso_eco_profiles && g->route==1) ||
+           (g==oso_eco_pins+1 && g->profile==oso_eco_profiles+1 && g->route==2);
+}
+
 /* fn_vReinitComport clears all three action entries. Reuse the read-only
  * overlap checks, never Morb's tickets, signals or behavior indices. */
 static int oso_eco_private(OsoEco *g,int bind)
@@ -317,8 +325,8 @@ static int oso_eco_private(OsoEco *g,int bind)
     OsoFadeRecovery view={0};
     HIE_tdstSuperObject *so;
     unsigned i,seat=g->retired ? g->retired : s->seat;
-    if (g!=oso_eco_pins || g->profile!=oso_eco_profiles || g->phase!=2 || g->rule!=1 ||
-        g->hp || g->route!=1 || (!g->retired && !s->displayed) || seat<2 || seat>4 ||
+    if (!oso_eco_boat(g) || g->phase!=2 || g->rule!=1 ||
+        g->hp || (!g->retired && !s->displayed) || seat<2 || seat>4 ||
         !s->owner || !s->connection || !s->lease || !oso_fr_permitted() || oso_fade_paused() ||
         (uintptr_t)s->ai->ulNoComportInit!=(uintptr_t)s->table ||
         g->script->ucActionTableNbEntry!=3 || !oso_fr_idle(s->ai)) return 0;
@@ -355,9 +363,9 @@ static int oso_eco_private(OsoEco *g,int bind)
 static int oso_eco_band(OsoEco *g)
 {
     OsoFade *s=&g->who;
-    return g==oso_eco_pins && g->init && s->seat>=2 && s->seat<=4 && g->phase==2 && g->rule==1 &&
+    return g->init && oso_eco_boat(g) && s->seat>=2 && s->seat<=4 && g->phase==2 && g->rule==1 &&
         g->frame+1==g_stEngineStructure.stEngineTimer.ulTrameNumber &&
-        g->distance>25 && g->distance<48 && s->last>0 && s->last<255 &&
+        g->distance>g->profile->inner && g->distance<g->profile->outer && s->last>0 && s->last<255 &&
         oso_eco_intact(g) && g->distance==oso_eco_float(g->vars,ECO_DISTANCE);
 }
 
@@ -407,7 +415,7 @@ static void oso_eco_tick(void)
         }
         /* drivers.txt may already show a departure or JOIN while presence
          * still describes the prior bodies. Defer that read to sync only
-         * for a complete in-band #23 traversal. A changed socket vetoes. */
+         * for a complete in-band Boat traversal. A changed socket vetoes. */
         if (oso_eco_band(g)) {
             if (!oso_eco_private(g,0)) g->init=NULL;
             else if (oso_fr_snapshot(generations) && generations[s->seat-1]!=s->connection) {
@@ -426,9 +434,8 @@ static void oso_eco_tick(void)
 /* GameEng.c after actor, life and checkpoint sync, outside the interpreter.
  * The old body may already be gone. Only a full, unreserved vacancy can
  * consume this one-step witness. Never select a successor here. */
-static void oso_eco_sync(void)
+static void oso_eco_boat_sync(OsoEco *g)
 {
-    OsoEco *g=oso_eco_pins;
     OsoFade *s=&g->who;
     unsigned long generations[4];
     unsigned seat=g->retired ? g->retired : s->seat,i,live;
@@ -470,6 +477,12 @@ static void oso_eco_sync(void)
     return;
 revoke:
     *g=(OsoEco){0};
+}
+
+static void oso_eco_sync(void)
+{
+    oso_eco_boat_sync(oso_eco_pins);
+    oso_eco_boat_sync(oso_eco_pins+1);
 }
 
 static int oso_eco_current(OsoEcoRun *r)
@@ -760,7 +773,7 @@ int oso_eco_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
         if (run.at!=(g->profile->lever ? 19 : 16)) goto reject;
         g->phase=g->profile->lever ? 5 : 2;
         if (!oso_eco_owned(g)) goto reject;
-        if (!index && !oso_eco_private(g,1)) g->init=NULL;
+        if (!oso_eco_private(g,1)) g->init=NULL;
         oso_ai_observe(actor,1,"ECO_OWNER_SEAT",(int)s->seat);
     } else if (run.phase==4) {
         if (run.rule>=g->route || run.at!=(run.rule==1 ? 4 : 0) || !oso_eco_current(&run) ||

@@ -97,7 +97,7 @@ def record():
         port = asyncio.run(asyncio.wait_for(session(folder, Path(work)), 185))
     view.campaign_files(view.SOURCE)
     require(build == view.fingerprint("host") == view.fingerprint("guest"), "Build changed during recording")
-    (folder/"run.json").write_text(json.dumps(dict(mode=MODE, port=port, build=build,
+    (folder/"run.json").write_text(json.dumps(dict(mode=MODE, port=port, build=build, prompt_window_ms=view.PROMPT_MS,
                                                    source=view.SOURCE.name, world=view.WORLD_SHA, entry=view.ENTRY_SHA)))
     return folder
 
@@ -361,7 +361,7 @@ def controls(folder, result, frames):
 
 def verify(folder):
     run = json.loads((folder/"run.json").read_bytes(), object_pairs_hook=unique_fields)
-    require(set(run) == {"mode", "port", "build", "source", "world", "entry"}
+    require(view.run_fields(run)
             and type(run["port"]) is int and 1 <= run["port"] <= 65535 and view.CODE.fullmatch(run["build"])
             and (run["mode"], run["source"], run["world"], run["entry"])
             == (MODE, view.SOURCE.name, view.WORLD_SHA, view.ENTRY_SHA)

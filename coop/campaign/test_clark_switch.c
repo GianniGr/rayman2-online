@@ -24,15 +24,16 @@
 #define FALSE 0
 enum {eDsgVarType_Boolean=0,eDsgVarType_Integer=5,eDsgVarType_Float=7,eDsgVarType_Perso=9};
 typedef float MTH_tdxReal;
-typedef struct { long id; char family[16],model[16]; int flags,hp,maximum,interaction;
+typedef struct { long id; char family[16],model[16]; int flags,hp,maximum,interaction; unsigned cast_pose;
                  struct {float xX,xY,xZ;} pos; } OsoEntity;
 typedef struct { unsigned long tick,epoch; int seat; } OsoGuestSwitch;
 typedef void *tdxHandleToState;
-typedef struct { unsigned eType,ucDepth; union {long lValue; void *p_stEngObjValue;} uParam; } AI_tdstNodeInterpret;
+typedef struct { int eType,ucDepth; union {long lValue; void *p_stEngObjValue;} uParam; } AI_tdstNodeInterpret;
 typedef struct { AI_tdstNodeInterpret *p_stNodeInterpret; } Rule;
-typedef struct { Rule *p_stRules; int ucNbRules; } AI_tdstComport;
+typedef struct { Rule *p_stRules; unsigned char ucNbRules; } AI_tdstComport;
 typedef struct { unsigned long ulNbComport; AI_tdstComport *p_stComport; } AI_tdstScriptAI;
-typedef struct { AI_tdstScriptAI **p_p_stScriptAI; AI_tdstComport *p_stCurrentComport; } AI_tdstIntelligence;
+typedef struct { AI_tdstScriptAI **p_p_stScriptAI; AI_tdstComport *p_stCurrentComport,*p_stPrevComport;
+                 void *p_stCurrentSchedule; } AI_tdstIntelligence;
 typedef struct { unsigned ulOffsetInDsgMem,eDsgVarTypeId,eSaveType; } AI_tdstDsgVarInfo;
 typedef struct { unsigned ulSize; unsigned char ucNbDsgVar; AI_tdstDsgVarInfo *p_stDsgVarInfo; } AI_tdstDsgVar;
 typedef struct { char *p_cDsgMemBuffer; AI_tdstDsgVar **p_p_stDsgVar; } AI_tdstDsgMem;
@@ -44,20 +45,23 @@ typedef struct {
     unsigned ucMiscFlags,ulCustomBits;
     int eInitFlagWhenDeadOrTaken,ucHitPoints,ucHitPointsMax,eInitFlagWhenOutOfZone;
 } Std,*MS_tdxHandleToStandardGame;
-typedef struct { AI_tdstMind *mind; void **h_3dData; Std st; void *action; } tdstEngineObject;
-struct HIE { HIE_tdstSuperObject *hFatherDyn,*hFirstElementDyn,*hNextBrotherDyn; tdstEngineObject obj; };
+typedef struct { AI_tdstMind *p_stMind; } Brain;
+typedef struct { AI_tdstMind *mind; void **h_3dData; Std st; void *action; Brain *h_Brain; } tdstEngineObject;
+struct HIE { HIE_tdstSuperObject *hFatherDyn,*hFirstElementDyn,*hNextBrotherDyn; tdstEngineObject obj;
+             int hGlobalMatrix,terminal,contact,ground,cap,superimposed; };
 
 static HIE_tdstSuperObject root,inactive,ray,guest,*gp_stDynamicWorld=&root,*gp_stInactiveDynamicWorld=&inactive;
-static struct { char szLevelName[16]; int eEngineMode; HIE_tdstSuperObject *g_hMainActor; }
+static struct { char szLevelName[16]; int eEngineMode; HIE_tdstSuperObject *g_hMainActor,*g_hNextMainActor; }
     g_stEngineStructure={"Morb_20",1,&ray};
 static struct { HIE_tdstSuperObject *actor,*target; unsigned pirate,reads; } oso_enemy;
 static int mySeat,reconnecting,kills,poses,myRule=1,scene;
+static unsigned roster=5,participants=5,unavailable;
 static unsigned long myTick=20,myEpoch=3;
 static unsigned worldWord;
 static HIE_tdstSuperObject *oso_running_pickup,*oso_pickup_owner;
 static unsigned long GAM_g_ulEngineTrameNumber=100;
 static int confirmed;
-static uint64_t lease=11;
+static uint64_t guestLease=11;
 static const char *labels[64];
 static char wire[OSO_WORLD_BYTES];
 static Std *oso_std(HIE_tdstSuperObject *s) { return s ? &s->obj.st : NULL; }
@@ -77,9 +81,10 @@ static void PLA_fn_bSetNewState(HIE_tdstSuperObject *s,void *a,int force,int eve
 }
 #define fn_h3dDataGetFirstStateOfAction(d) (*(d))
 #define fn_h3dDataGetWantedState(d) (*(d))
-#define oso_active_roster() 5u
-#define oso_living_hero(s,b) ((s) && (s)->obj.st.ucHitPoints)
-#define oso_actor_generation(i) ((i)==3 ? lease : 0)
+#define oso_combat_roster() (roster & participants)
+#define oso_living_hero(s,b) ((s) && !((b)&unavailable) && (s)->obj.st.ucHitPoints)
+static uint64_t generations[4]={1,2,3,4};
+#define oso_actor_generation(i) ((i)==3 ? guestLease : generations[(i)-1])
 #define oso_confirmed_enemy_death(s) (confirmed && !oso_std(s)->ucHitPoints)
 #define AI_M_GetNodeInterpret(r) ((r)->p_stNodeInterpret)
 #define M_ActionInterpret(n) ((n)->uParam.p_stEngObjValue)
@@ -106,9 +111,26 @@ static void PLA_fn_bSetNewState(HIE_tdstSuperObject *s,void *a,int force,int eve
 #define oso_encounter_kind() 0
 #define oso_boss_identity(s) (oso_std(s)->otObjectPersonalType==15)
 #define OSO_GRAPPLE_PHASE(s) oso_barrel_rule((s)->obj.mind->p_stIntelligence)
-#define oso_damage_lease(i) ((i)==3 ? lease : 0)
-#define oso_player_actor(i) ((i)==3 ? &guest : &ray)
-#define oso_generator_eligible(i) ((i)==3 && lease)
+#define oso_damage_lease(i) ((i)==3 ? guestLease : 0)
+static HIE_tdstSuperObject second,fourth,*bodies[]={&ray,&second,&guest,&fourth};
+#define oso_player_actor(i) bodies[(i)-1]
+#define oso_active_roster() roster
+#define oso_campaign_deaths() unavailable
+#define oso_hero_terminal(h) ((h)->terminal)
+#define oso_owner_id(i) ((unsigned long)(i)+1)
+#define oso_director_host() (!mySeat)
+static unsigned fresh;
+#define oso_fresh_clones() fresh
+#define HIE_fn_SO_bIsSuperimposed(h) ((h)->superimposed)
+#define fn_h3dDataGetCurrentState(x) (*(x))
+#define fn_ucGetStateCustomBits(x) (*(int *)(x))
+#define oso_g20_supported(h) ((h)->ground)
+#define fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(s,m,z,h) (!(m) && (z)==1 && (h)->contact)
+#define E_ti_PersoRef 23
+#define C_AlwaysObjectType 1000
+typedef struct { int step; HIE_tdstSuperObject *visitor; } AI_tdstGetSetParam;
+static void fn_p_stIntelligenceEvalTreeEngine(HIE_tdstSuperObject *,AI_tdstNodeInterpret *,AI_tdstGetSetParam *);
+#define oso_generator_eligible(i) ((i)==3 && guestLease)
 #define oso_attack_allowed(i) oso_generator_eligible(i)
 #define oso_impact_trace(a,b,c,d,e) ((void)0)
 #define oso_drop_index(a) (-1)
@@ -131,6 +153,13 @@ static int oso_fixed_combat_identity(HIE_tdstSuperObject *s,char *family,char *m
 #include "helpers.h"
 #undef getenv
 #include "oso_clark_switch.h"
+
+/* Rhop's pooled bomb observer is outside this fixed Morb_20 graph. */
+static int oso_rebound_stale_read(HIE_tdstSuperObject *so,void *box)
+{
+    assert(so && box && !strcmp(g_stEngineStructure.szLevelName,"Morb_20"));
+    return 0;
+}
 
 typedef struct {
     HIE_tdstSuperObject so;
@@ -168,6 +197,12 @@ static void clip(Rule *r,int id,int k,int proc)
 }
 static void init(void)
 {
+    static HIE_tdstSuperObject proxy;
+    HIE_tdstSuperObject *dummy=&proxy;
+    proxy.obj.st=(Std){30,22,24,&proxy,0};
+    proxy.hFatherDyn=&inactive;
+    inactive.hFirstElementDyn=&proxy;
+    labels[30]="SUN_RayDummy_Clark";
     assert(sizeof(void *)==4);
     for (int j=0;j<39;j++) lit[j].ucDepth=1;
     for (int j=0;j<11;j++) off[j].ucDepth=1;
@@ -197,6 +232,8 @@ static void init(void)
             x->vars=(AI_tdstDsgVar){122,28,x->fields};
             x->fields[3]=(AI_tdstDsgVarInfo){8,9,0};
             memcpy(x->buf+8,&target,sizeof target);
+            x->fields[12]=(AI_tdstDsgVarInfo){44,9,0};
+            memcpy(x->buf+44,&dummy,4);
             x->script=(AI_tdstScriptAI){27,x->states};
             phase(i,3);
             continue;
@@ -291,7 +328,7 @@ static void proofs(void)
     OsoImpact p={0};
     p.actor=sw; p.root=&root; p.collider=&p; p.shooter=&guest;
     p.id=25; p.family=20; p.model=22; p.priority=10;
-    p.owner=3; p.lease=lease; p.cause=OSO_CAUSE_GENERATOR;
+    p.owner=3; p.lease=guestLease; p.cause=OSO_CAUSE_GENERATOR;
     p.frame=GAM_g_ulEngineTrameNumber-4;
     strcpy_s(p.level,sizeof p.level,"Morb_20");
     oso_impacts[0]=p;
@@ -301,9 +338,9 @@ static void proofs(void)
     assert(!oso_switch_visible(sw,sw,GAM_C_CustBitOutOfVisibility));
     oso_impacts[0]=p;
     assert(oso_impact_consume(sw,&p,10));
-    ++lease;
+    ++guestLease;
     assert(!oso_switch_visible(sw,sw,GAM_C_CustBitOutOfVisibility));
-    --lease;
+    --guestLease;
     oso_impacts[0]=p;
     ++GAM_g_ulEngineTrameNumber;
     assert(oso_impact_consume(sw,&p,10));
@@ -358,6 +395,180 @@ static void reactions(void)
     confirmed=0;
 }
 
+/* Native ZDD checks activity + geometry, even for an active dead or
+ * reserved main template. I2r3 and I6r1 both use a literal Ray link. */
+static void grabs(void)
+{
+    HIE_tdstSuperObject *boss=&a[CS_CLARK].so;
+    AI_tdstNodeInterpret n[15]={0};
+    Rule rules[3]={{0}};
+    ray.obj.st.ucHitPoints=10;
+    for (int i=0;i<2;++i) {
+        int p=i ? 6 : 2, k=i ? 14 : 10;
+        AI_tdstComport *c=&a[CS_CLARK].states[p-1],saved=*c;
+        phase(CS_CLARK,p);
+        myRule=i ? 1 : 3;
+        *c=(AI_tdstComport){rules,(unsigned char)myRule};
+        rules[myRule-1].p_stNodeInterpret=n;
+        for (int j=0;j<=k;++j) n[j].ucDepth=1;
+        n[k-4].eType=1; n[k-4].uParam.lValue=10;
+        n[k-3].eType=0; n[k-3].uParam.lValue=11;
+        n[k-2].eType=12; n[k-2].uParam.lValue=2;
+        n[k-1].eType=23; n[k-1].uParam.p_stEngObjValue=&ray.obj;
+        n[k].eType=i ? 1 : 0; n[k].uParam.lValue=i ? 4 : 8;
+#define BLOCKED() oso_cs_stale_grab(boss,boss,&ray,n+k)
+        assert(!BLOCKED()); /* closer guest, but P1 really is inside ZDD2 */
+        unavailable=1; assert(BLOCKED()); /* pending death, HP still positive */
+        unavailable=0; roster=4; bodies[0]=NULL; assert(BLOCKED()); /* reserved */
+        roster=5; bodies[0]=&ray; assert(!BLOCKED());
+        participants=4; assert(BLOCKED()); participants=5;
+        ray.obj.st.ucHitPoints=0; assert(BLOCKED());
+        assert(!oso_cs_stale_grab(boss,boss,&guest,n+k));
+        assert(!oso_cs_stale_grab(boss,&guest,&ray,n+k));
+        assert(!oso_cs_stale_grab(boss,boss,&ray,n+k-1));
+        mySeat=3; assert(!BLOCKED()); mySeat=0;
+        scene=1; assert(!BLOCKED()); scene=0;
+        ++myRule; assert(!BLOCKED()); --myRule;
+        n[k-2].uParam.lValue=1; assert(!BLOCKED()); n[k-2].uParam.lValue=2;
+        n[k-1].uParam.p_stEngObjValue=&guest.obj; assert(!BLOCKED());
+        n[k-1].uParam.p_stEngObjValue=&ray.obj;
+        phase(CS_CLARK,8); assert(!BLOCKED());
+        ray.obj.st.ucHitPoints=10;
+        *c=saved;
+#undef BLOCKED
+    }
+}
+
+/* Simulate only the two signed decisions. Predicates come from the same
+ * resolved bodies as the ZDD, ground and C78 calls. No simulated clock. */
+static HIE_tdstSuperObject *operand(AI_tdstNodeInterpret *n)
+{
+    void *obj=oso_cs_operand(n);
+    if (!obj) return &ray;
+    for (int i=1;i<4;i++) if (obj==&bodies[i]->obj) return bodies[i];
+    assert(0);
+    return NULL;
+}
+
+static void fn_p_stIntelligenceEvalTreeEngine(HIE_tdstSuperObject *so,AI_tdstNodeInterpret *n,
+                                             AI_tdstGetSetParam *out)
+{
+    HIE_tdstSuperObject *who;
+    assert(so==&a[CS_COUNT].so);
+    if (n==site2) {
+        who=operand(n+5);
+        assert(who==operand(n+7) && who==operand(n+53) && who==operand(n+62));
+        assert(!oso_cs_operand(n+51) && !oso_cs_operand(n+59)); /* d12 is still the proxy */
+        assert(operand(n+66)==&ray && operand(n+67)==&ray);
+        out->step=who->contact && who->ground ? 20 : 2;
+    } else {
+        assert(n==site24);
+        who=operand(n+8);
+        assert(operand(n+15)==&ray && operand(n+21)==&ray && operand(n+28)==&ray);
+        out->step=24;
+        if (a[CS_CLARK].so.obj.st.ulCustomBits&GAM_C_CustBitAIUser1) {
+            if (!(who->cap&1)) out->step=21;
+            else if (!ray.obj.st.ucHitPoints) out->step=-1; /* d16=0: P85(Me) */
+        }
+    }
+    out->visitor=who;
+}
+
+static unsigned mismatches;
+static void poll17(int p,int expected,HIE_tdstSuperObject *visitor)
+{
+    Actor *x=&a[CS_COUNT];
+    AI_tdstGetSetParam result={p,NULL};
+    AI_tdstNodeInterpret *n=p==2 ? site2 : site24;
+    Rule rule={n};
+    int handled;
+    phase(CS_COUNT,p);
+    x->states[p-1]=(AI_tdstComport){&rule,1};
+    x->ai.p_stPrevComport=x->states+(p==2 ? 0 : 17);
+    handled=oso_cs_movie_rule(&x->so,&x->ai,n,&result);
+    if (!handled) fn_p_stIntelligenceEvalTreeEngine(&x->so,n,&result);
+    assert(!oso_cs_operand(n+5) && !oso_cs_operand(n+8));
+    if (result.step!=expected || result.visitor!=visitor) {
+        printf("FAIL #17 I%d: got %d expected %d; visitor matched=%d\n",
+               p,result.step,expected,result.visitor==visitor);
+        ++mismatches;
+    }
+    x->states[p-1]=(AI_tdstComport){0};
+}
+
+static void arena(void)
+{
+    Actor *x=&a[CS_COUNT];
+    Brain brain={&x->m};
+    HIE_tdstSuperObject *mainBody=&ray;
+    x->so.obj.h_Brain=&brain;
+    x->fields[11]=(AI_tdstDsgVarInfo){40,9,0};
+    memcpy(x->buf+40,&mainBody,4);
+    roster=participants=15;
+    for (int i=0;i<4;i++) {
+        HIE_tdstSuperObject *h=bodies[i];
+        h->obj.st=(Std){i ? C_AlwaysObjectType+i : 0,0,0,h,i ? 6|GAM_C_Always : 6,0,0,10,10};
+        h->obj.action=&h->cap;
+        h->obj.h_3dData=&h->obj.action;
+        h->hGlobalMatrix=1;
+    }
+    second.contact=1;
+    guest.ground=1;
+    fourth.contact=fourth.ground=1;
+    poll17(2,2,&ray); /* living P1 */
+    ray.obj.st.ucMiscFlags=2; poll17(2,2,&ray); ray.obj.st.ucMiscFlags=6;
+    ray.terminal=22;
+    poll17(2,20,&fourth);
+    ray.terminal=0;
+    ray.obj.st.ucHitPoints=0;
+    unavailable=1;
+    poll17(2,20,&fourth);
+    fourth.ground=0;
+    ray.contact=ray.ground=1;
+    poll17(2,2,NULL); /* no combining two guests or accepting the corpse */
+    guest.contact=1;
+    fresh=4; poll17(2,2,NULL); fresh=0;
+    guestLease=0; poll17(2,2,NULL); guestLease=12;
+    participants=10; poll17(2,2,NULL); participants=15;
+    unavailable=0; roster=4;
+    ray.contact=ray.ground=0;
+    ray.obj.st.ucHitPoints=10;
+    bodies[0]=NULL;
+    poll17(2,20,&guest); /* disconnected main */
+    ray.cap=1;
+    poll17(24,24,&guest); /* C75 false */
+    a[CS_CLARK].so.obj.st.ucHitPoints=0;
+    a[CS_CLARK].so.obj.st.ulCustomBits=GAM_C_CustBitAIUser1;
+    poll17(24,21,&guest);
+    bodies[0]=&ray;
+    roster=5; unavailable=1;
+    ray.obj.st.ucHitPoints=0;
+    poll17(24,21,&guest);
+    guest.cap=1; poll17(24,24,NULL);
+    roster=9; poll17(24,21,&fourth);
+    roster=1; poll17(24,24,NULL);
+    guest.cap=0; roster=5; unavailable=0; ray.obj.st.ucHitPoints=10;
+    poll17(24,24,&ray);
+    ray.cap=0;
+    poll17(24,21,&ray);
+    mySeat=3; unavailable=1; poll17(2,2,&ray); mySeat=0;
+    site2[4].uParam.lValue=2; poll17(2,2,&ray); site2[4].uParam.lValue=1;
+    site2[62].ucDepth--; poll17(2,2,&ray); site2[62].ucDepth++;
+    x->fields[11].ulOffsetInDsgMem=44; poll17(2,2,&ray); x->fields[11].ulOffsetInDsgMem=40;
+    x->fields[12].ulOffsetInDsgMem=40; poll17(2,2,&ray); x->fields[12].ulOffsetInDsgMem=44;
+    myRule=2; poll17(2,2,&ray); myRule=1;
+    site24[10].uParam.lValue=8; poll17(24,21,&ray); site24[10].uParam.lValue=1;
+    site24[8].ucDepth--; poll17(24,21,&ray); site24[8].ucDepth++;
+    site24[29].uParam.lValue=0; poll17(24,21,&ray); site24[29].uParam.lValue=0x3f800000;
+    unavailable=0; participants=5;
+    a[CS_CLARK].so.obj.st.ulCustomBits=0;
+    a[CS_CLARK].so.obj.st.ucHitPoints=45;
+    x->so.obj.h_Brain=NULL;
+    phase(CS_COUNT,3);
+    ray.obj.st.ucHitPoints=0;
+    printf("P290 #17: %u mismatches\n",mismatches);
+}
+
 int main(void)
 {
     OsoCSGraph graph;
@@ -366,6 +577,7 @@ int main(void)
     uint32_t cells[45]={0};
     int tags[CS_COUNT]={0};
     init();
+    arena();
     proofs();
     assert(!oso_cs_reserved(&entrance) && oso_cs_reserved(&a[CS_A].so.obj.st));
     assert(oso_cs_graph(&graph) && oso_cs_due(&a[CS_AND].so) && !oso_cs_due(laser));
@@ -381,10 +593,21 @@ int main(void)
     strcpy_s(g_stEngineStructure.szLevelName,16,"Morb_20");
     assert(oso_cs_hazard(laser) && !oso_cs_hazard(clark));
     {
-        HIE_tdstSuperObject *heroes[4]={&ray,NULL,&guest,NULL};
+        HIE_tdstSuperObject p2={0},p4={0},*heroes[4]={&ray,&p2,&guest,&p4};
+        p2.obj.st.ucHitPoints=p4.obj.st.ucHitPoints=10;
         guest.obj.st.ucHitPoints=10;
         assert(oso_cs_live(heroes,15)==4);
-        lease=0; assert(!oso_cs_live(heroes,15)); lease=11;
+        participants=1;
+        assert(!oso_cs_live(heroes,15)); /* no beam contact on a spectator */
+        participants=5;
+        guestLease=0; assert(!oso_cs_live(heroes,15)); guestLease=11;
+        roster=participants=15;
+        assert(oso_cs_live(heroes,15)==14); /* P1 zero HP */
+        unavailable=2; participants=7; assert(oso_cs_live(heroes,15)==4);
+        roster=11; assert(!oso_cs_live(heroes,15)); /* P3 reserved */
+        participants=15; assert(oso_cs_live(heroes,15)==8);
+        roster=15; assert(oso_cs_live(heroes,15)==12);
+        unavailable=0; roster=participants=5;
         assert(oso_cs_skip(laser,&a[CS_BEAM].ai,5) && !oso_cs_skip(laser,&a[CS_BEAM].ai,6));
         oso_running_pickup=laser;
         oso_pickup_owner=&guest;
@@ -394,11 +617,12 @@ int main(void)
     assert(!oso_cs_skip(laser,&a[CS_BEAM].ai,6));
     assert(!oso_cs_skip(clark,&a[CS_CLARK].ai,1));
     oso_enemy.actor=clark; oso_enemy.target=&guest; oso_enemy.pirate=1;
+    grabs();
     for (int i=0;i<2;i++) {
         int k=i ? 13 : 7;
         myRule=i ? 1 : 5;
         phase(CS_CLARK,i ? 7 : 2);
-        a[CS_CLARK].states[i ? 6 : 1]=(AI_tdstComport){turns,myRule};
+        a[CS_CLARK].states[i ? 6 : 1]=(AI_tdstComport){turns,(unsigned char)myRule};
         turns[myRule-1].p_stNodeInterpret=turn;
         for (int j=0;j<=k;j++) turn[j].ucDepth=1;
         turn[k-2].eType=2; turn[k-2].uParam.lValue=12;
@@ -488,6 +712,7 @@ int main(void)
     a[CS_AND].so.obj.st.ucMiscFlags=6;
     mirror(); oso_cs_owned(myTick,cells);
     assert(kills==2 && a[CS_AND].so.obj.st.ucMiscFlags==3);
-    puts("P97 PASS: graph, shot visibility, chase, 8 masks, hold/lag, scalar, poses, movie polls, stale/partial, both retirements");
+    puts("P97/P237 PASS: graph, shot visibility, chase, grab eligibility, beam takeover, 8 masks, hold/lag, scalar, poses, movie polls, stale/partial, both retirements");
+    if (mismatches) return 1;
     return 0;
 }

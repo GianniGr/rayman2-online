@@ -26,6 +26,7 @@ typedef struct {
 } OsoRazorWait;
 /* Separate from vehicle loss. This proof dies with the visit/allocator. */
 typedef struct {
+    HIE_tdstSuperObject *actor;
     MS_tdxHandleToStandardGame st;
     AI_tdstMind *mind;
     uint64_t lease;
@@ -38,10 +39,15 @@ typedef struct {
     uint64_t session,revision,prepared,committed,lease[4];
     unsigned long step,swap,loss,owner[4],generation[4];
     unsigned phase,behavior,stable,defer,absent;
+    unsigned launch_ready;
+    unsigned long launch_gate,launch_owner,launch_read,launch_step;
+    uint64_t launch_lease,launch_donor;
     OsoStand floor;
     OsoRazorReserve saved[4];
     OsoRazorWait wait;
-    OsoRazorDeath death;
+    OsoRazorDeath death[4];
+    OsoSeats *foot;
+    unsigned foot_map;
     unsigned long returned,return_owner;
     uint64_t return_lease;
 } OsoRazorRecovery;
@@ -53,16 +59,34 @@ void oso_razor_recovery_reset(void)
     oso_razor_party_reset();
 }
 
-static int oso_rr_bound(void)
+/* Fixed #1 also uses Fix I22 -> M7 on these recorded visits. Keep
+ * the ordinary seat path: never bind the vehicle or arm a C2 return. */
+static unsigned oso_foot_map(void)
+{
+    const char *level=g_stEngineStructure.szLevelName;
+    return !strcmp(level,"Morb_10") ? 1 : !strcmp(level,"GLob_10") ? 2 :
+           !strcmp(level,"Plum_10") ? 3 : !strcmp(level,"Rodeo_60") ? 4 : 0;
+}
+
+static int oso_rr_identity(OsoSeats *n)
 {
     OsoRazorRecovery *s=&oso_rr;
-    OsoSeats *n=s->seats;
     return n && s->world && gp_stDynamicWorld==s->world &&
            gp_stInactiveDynamicWorld==s->inactive && oso_director_host() &&
-           !strcmp(g_stEngineStructure.szLevelName,"Rhop_10") &&
            n->session==s->session && n->revision==s->revision && n->local==1 &&
            n->hero==s->ray && n->ops.context==s->ray &&
            g_stEngineStructure.stEngineTimer.ulTrameNumber>=s->step;
+}
+
+static int oso_rr_bound(void)
+{
+    return oso_rr_identity(oso_rr.seats) && !strcmp(g_stEngineStructure.szLevelName,"Rhop_10");
+}
+
+static int oso_foot_bound(void)
+{
+    OsoRazorRecovery *s=&oso_rr;
+    return !s->seats && s->foot_map && s->foot_map==oso_foot_map() && oso_rr_identity(s->foot);
 }
 
 int oso_razor_recovery_active(void)
@@ -181,11 +205,11 @@ unsupported:
     oso_rr_stop(OSO_RR_BLOCKED);
 }
 
-static int oso_rr_death_held(void)
+static int oso_rr_death_held(HIE_tdstSuperObject *actor)
 {
-    MS_tdxHandleToStandardGame st=oso_std(oso_rr.ray);
+    MS_tdxHandleToStandardGame st=oso_std(actor);
     unsigned long mask=GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAnimPlayer;
-    return st && (st->ulCustomBits&mask)==mask && (oso_rr.ray->ulFlags&HIE_C_Flag_ulHidden);
+    return st && (st->ulCustomBits&mask)==mask && (actor->ulFlags&HIE_C_Flag_ulHidden);
 }
 
 #ifdef OSO_LIFE_H
@@ -197,14 +221,17 @@ static void oso_razor_recovery_edge(void *actor,const OsoRule *e,unsigned long c
     OsoRazorRecovery *s=&oso_rr;
     OsoRazorParty *p=&oso_razor_party;
     AI_tdstMind *m;
-    if (!actor || !e || strcmp(e->level,"Rhop_10") || !oso_rr_bound() ||
+    if (!actor || !e || (s->foot ?
+        (actor!=s->ray || !s->death[0].st || strcmp(e->level,g_stEngineStructure.szLevelName) ||
+         !oso_foot_bound()) : (strcmp(e->level,"Rhop_10") || !oso_rr_bound())) ||
         !oso_visit_started || s->phase==OSO_RR_END) return;
-    if (actor==s->ray && s->death.st && !e->reflex) {
-        OsoRazorDeath *d=&s->death;
+    if (actor==s->ray && s->death[0].st && !e->reflex) {
+        OsoRazorDeath *d=s->death;
         if (!d->entered && e->from==22 && e->to==44 && d->step==s->step &&
-            count==46 && oso_rr_death_held()) d->entered=1;
+            count==46 && oso_rr_death_held(actor)) d->entered=1;
         else if (!d->entered || e->from!=44 || e->to!=45) *d=(OsoRazorDeath){0};
     }
+    if (s->foot) return;
     if (e->reflex) {
         if (!s->phase && e->actor==18 && e->family==15 && e->model==17 && count==3 &&
             e->from==1 && e->to==3 && actor==oso_mine_movie_find(18,15,17,1))
@@ -330,9 +357,27 @@ void *oso_razor_recovery_template(OsoSeats *n,void *main)
     unsigned long now=g_stEngineStructure.stEngineTimer.ulTrameNumber;
     void *result;
     if (strcmp(g_stEngineStructure.szLevelName,"Rhop_10")) {
-        oso_razor_recovery_reset();
+        unsigned map=oso_foot_map();
+        if (!map || !n || !main || main!=n->hero || main!=g_stEngineStructure.g_hMainActor ||
+            g_stEngineStructure.g_hNextMainActor || !oso_director_host()) {
+            oso_razor_recovery_reset();
+            return main;
+        }
+        if (s->foot!=n || !oso_foot_bound() || now!=s->step+1 || s->committed!=n->tick) {
+            oso_razor_recovery_reset();
+            s->foot=n;
+            s->foot_map=map;
+            s->world=gp_stDynamicWorld;
+            s->inactive=gp_stInactiveDynamicWorld;
+            s->session=n->session;
+            s->revision=n->revision;
+            s->ray=main;
+        }
+        s->step=now;
+        s->committed=0;
         return main;
     }
+    if (s->foot) oso_razor_recovery_reset();
     if (!n || !main || main!=g_stEngineStructure.g_hMainActor) return NULL;
     if (s->seats && (s->seats!=n || !oso_rr_bound())) {
         /* A stale epoch cannot reopen from a movie pose. The coordinator
@@ -381,14 +426,13 @@ void *oso_razor_recovery_template(OsoSeats *n,void *main)
 }
 
 /* Fix I45r1 n27 -> M58. No timer- or zero-HP-only loss. */
-static int oso_rr_ray_death(void *next,void *first,void *second)
+static int oso_rr_ray_death(HIE_tdstSuperObject *ray,void *next,void *first,void *second)
 {
     extern AI_tdstNodeInterpret *g_p_stTreeMacro;
     AI_tdstMind *m;
     AI_tdstComport *c;
     AI_tdstNodeInterpret *call,*n;
     AI_tdstMacro *macro;
-    HIE_tdstSuperObject *ray=oso_rr.ray;
     if (oso_std(ray)->ucHitPoints || first!=HIE_fn_hGetSuperObjectObject(ray) || second ||
         !(m=oso_mine_movie_mind(ray,46,44,45,115,523)) ||
         m->p_stIntelligence!=g_p_stIntelligence || ucIsInSchedule ||
@@ -403,26 +447,47 @@ static int oso_rr_ray_death(void *next,void *first,void *second)
            n[6].uId.eProcedureId==eProc_PlayerIsDeadWithPlacement;
 }
 
-/* Only the fixed, on-foot P1 before the real C2. Never borrow a vacant
- * template, a movie hold or the M58 issued after a vehicle crash. */
-static int oso_rr_death_bound(const OsoRazorDeath *d)
+/* Guests use the same Fix death script but have independent minds and
+ * leases. Never borrow a vacant template, a movie hold or a crash M58. */
+static unsigned oso_rr_death_seat(void *actor)
+{
+    if (!actor || oso_rr.phase) return 0;
+    if (oso_rr.foot) return actor==oso_rr.ray ? 1u : 0u;
+    if (!oso_rr.seats) return 0;
+    return actor==oso_rr.ray ? 1u : oso_extra_seat(oso_rr.seats,actor);
+}
+
+static int oso_rr_death_bound(const OsoRazorDeath *d,unsigned i)
 {
     OsoRazorRecovery *s=&oso_rr;
     HIE_tdstSuperObject *v,*controller;
+    HIE_tdstSuperObject *actor=d->actor;
     AI_tdstMind *m;
-    return !s->phase && !oso_razor_party.phase && oso_rr_bound() && oso_rr_play() &&
+    OsoSeats *n=s->foot ? s->foot : s->seats;
+    if (s->foot) {
+        if (i || !oso_foot_bound() || !oso_life_dyn(actor)) return 0;
+#ifdef OSO_LIFE_H
+        if (oso_shell_active() || oso_ski_active() || oso_mine_active() || oso_bonus_shared_runner())
+            return 0;
+#endif
+    } else if (!oso_rr_bound()) return 0;
+    return !s->phase && !oso_razor_party.phase && oso_rr_play() &&
            s->step==g_stEngineStructure.stEngineTimer.ulTrameNumber &&
-           s->committed && s->committed==s->seats->tick &&
-           d->owner && d->owner==oso_owner_id(0) && d->lease &&
-           d->lease==s->seats->localLease && d->lease==oso_actor_generation(1) &&
-           (oso_active_roster()&1u) && s->ray==oso_player_actor(1) &&
+           s->committed && s->committed==n->tick &&
+           d->owner && d->owner==oso_owner_id(i) && d->lease &&
+           d->lease==n->slot[i].lease && d->lease==oso_actor_generation(i+1) &&
+           (oso_active_roster()&(1u<<i)) && actor && actor==oso_player_actor(i+1) &&
            s->ray==g_stEngineStructure.g_hMainActor && !g_stEngineStructure.g_hNextMainActor &&
-           s->ray==oso_mine_movie_find(1,0,0,1) && d->st==oso_std(s->ray) &&
-           !HIE_fn_SO_bIsSuperimposed(s->ray) && !oso_rider_linked(oso_life_dyn(s->ray)) &&
-           (controller=oso_mine_movie_find(51,15,39,0)) &&
-           oso_mine_movie_mind(controller,9,0,1,120,4147) &&
-           (v=oso_mine_movie_find(24,17,22,0)) && (m=oso_mine_movie_mind(v,21,0,0,46,190)) &&
-           oso_mine_movie_byte(m,32,eDsgVarType_Boolean,183,0);
+           s->ray==oso_mine_movie_find(1,0,0,1) && d->st==oso_std(actor) &&
+           (i ? actor!=s->ray && actor->hFatherDyn==s->world && d->st->h_SuperObject==actor &&
+                (d->st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll))==GAM_C_Always &&
+                !d->st->otObjectFamilyType && !d->st->otObjectModelType :
+                actor==s->ray && d->lease==n->localLease) &&
+           !HIE_fn_SO_bIsSuperimposed(actor) && !oso_rider_linked(oso_life_dyn(actor)) &&
+           (s->foot || ((controller=oso_mine_movie_find(51,15,39,0)) &&
+            oso_mine_movie_mind(controller,9,0,1,120,4147) &&
+            (v=oso_mine_movie_find(24,17,22,0)) && (m=oso_mine_movie_mind(v,21,0,0,46,190)) &&
+            oso_mine_movie_byte(m,32,eDsgVarType_Boolean,183,0)));
 }
 
 /* After the self write at Fix I22r1 -> M7 n35, before n38 and n41.
@@ -435,12 +500,14 @@ void oso_razor_death_bit(void *actor,void *next,unsigned long before)
     AI_tdstComport *c;
     AI_tdstNodeInterpret *root,*site,*n;
     AI_tdstMacro *macro;
-    if (!actor || actor!=s->ray || s->phase) return;
-    s->death=d;
-    d.st=oso_std(s->ray);
-    d.owner=oso_owner_id(0);
-    d.lease=oso_actor_generation(1);
-    if (!d.st || !oso_rr_death_bound(&d) || (oso_campaign_deaths()&1u) ||
+    unsigned seat=oso_rr_death_seat(actor);
+    if (!seat) return;
+    s->death[seat-1]=d;
+    d.actor=actor;
+    d.st=oso_std(actor);
+    d.owner=oso_owner_id(seat-1);
+    d.lease=oso_actor_generation(seat);
+    if (!d.st || !oso_rr_death_bound(&d,seat-1) || (oso_campaign_deaths()&oso_seat_bit(seat)) ||
         d.st->ucHitPoints || (before&(GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAnimPlayer)) ||
         d.st->ulCustomBits!=(before|GAM_C_CustBitNoMechanic) || !oso_reflex(actor,1) ||
         !(d.mind=oso_mine_movie_mind(actor,46,0,22,115,523)) ||
@@ -463,35 +530,41 @@ void oso_razor_death_bit(void *actor,void *next,unsigned long before)
         n[41].eType!=E_ti_Procedure || n[41].uId.eProcedureId!=eProc_ActChangeSpoFlag ||
         n[42].eType!=E_ti_Constant || n[42].uParam.lValue!=1 ||
         n[43].eType!=E_ti_Constant || n[43].uParam.lValue!=1) return;
-    d.unhide=HIE_C_Flag_ulHidden & ~s->ray->ulFlags;
+    d.unhide=HIE_C_Flag_ulHidden & ~d.actor->ulFlags;
     d.step=s->step;
-    s->death=d;
+    s->death[seat-1]=d;
     if (oso_life_log)
-        fprintf(oso_life_log,"RAZOR_M7 %lu %lu %llu %lu %lu\n",d.step,d.owner,
-                (unsigned long long)d.lease,before,s->ray->ulFlags);
+        fprintf(oso_life_log,"%s %lu %lu %llu %lu %lu\n",
+                s->foot ? "FOOT_M7" : seat==1 ? "RAZOR_M7" : "RHOP_GUEST_M7",d.step,d.owner,
+                (unsigned long long)d.lease,before,d.actor->ulFlags);
 }
 
 /* Called only after life commits a successful survivor placement. I45
  * must actually have been replaced by I2/R4 on this same mind. */
-void oso_razor_death_return(void *actor)
+void oso_razor_death_return(unsigned i,void *actor)
 {
-    OsoRazorDeath d=oso_rr.death;
+    OsoRazorDeath d;
     unsigned long bits,flags;
-    oso_rr.death=(OsoRazorDeath){0};
-    if (!d.marked || actor!=oso_rr.ray || !oso_rr_death_bound(&d) ||
-        (oso_campaign_deaths()&1u) || !d.st->ucHitPoints || !oso_rr_death_held() ||
+    if (i>=4) return;
+    d=oso_rr.death[i];
+    oso_rr.death[i]=(OsoRazorDeath){0};
+    if (!d.marked || actor!=d.actor || !oso_rr_death_bound(&d,i) ||
+        (oso_campaign_deaths()&(1u<<i)) || !d.st->ucHitPoints || !oso_rr_death_held(actor) ||
         d.mind!=oso_mine_movie_mind(actor,46,45,2,115,523) || !oso_reflex(actor,4)) return;
     bits=d.st->ulCustomBits;
-    flags=oso_rr.ray->ulFlags;
+    flags=d.actor->ulFlags;
     d.st->ulCustomBits&=~(GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAnimPlayer);
-    oso_rr.ray->ulFlags&=~d.unhide;
-    oso_rr.returned=oso_rr.step;
-    oso_rr.return_owner=d.owner;
-    oso_rr.return_lease=d.lease;
+    d.actor->ulFlags&=~d.unhide;
+    if (!i && !oso_rr.foot) { /* Only the fixed Ray can supply the C2 return witness. */
+        oso_rr.returned=oso_rr.step;
+        oso_rr.return_owner=d.owner;
+        oso_rr.return_lease=d.lease;
+    }
     if (oso_life_log)
-        fprintf(oso_life_log,"RAZOR_RETURN %lu %lu %llu %lu %lu %lu %lu\n",oso_rr.step,
+        fprintf(oso_life_log,"%s %lu %lu %llu %lu %lu %lu %lu\n",
+                oso_rr.foot ? "FOOT_RETURN" : i ? "RHOP_GUEST_RETURN" : "RAZOR_RETURN",oso_rr.step,
                 d.owner,(unsigned long long)d.lease,bits,flags,
-                (unsigned long)d.st->ulCustomBits,oso_rr.ray->ulFlags);
+                (unsigned long)d.st->ulCustomBits,d.actor->ulFlags);
 }
 
 #ifdef OSO_LIFE_H
@@ -705,12 +778,13 @@ int oso_razor_recovery_native_loss(void *actor,void *next,void *first,void *seco
     AI_tdstNodeInterpret *n;
     HIE_tdstSuperObject *world;
     tdstEngineObject *obj;
-    if (!s->phase && actor==s->ray && s->death.st) {
-        OsoRazorDeath *d=&s->death;
-        if (d->entered && !d->marked && both_perso && oso_rr_death_bound(d) &&
-            !(oso_campaign_deaths()&1u) && oso_reflex(actor,1) && oso_rr_death_held() &&
+    unsigned seat=oso_rr_death_seat(actor);
+    if (seat && s->death[seat-1].st) {
+        OsoRazorDeath *d=s->death+seat-1;
+        if (d->entered && !d->marked && both_perso && d->actor==actor && oso_rr_death_bound(d,seat-1) &&
+            !(oso_campaign_deaths()&oso_seat_bit(seat)) && oso_reflex(actor,1) && oso_rr_death_held(actor) &&
             d->mind==oso_mine_movie_mind(actor,46,44,45,115,523) &&
-            oso_rr_ray_death(next,first,second)) d->marked=1;
+            oso_rr_ray_death(actor,next,first,second)) d->marked=1;
         else *d=(OsoRazorDeath){0};
         return 0; /* The original P92 still owns checkpoint capture and death. */
     }
@@ -721,7 +795,7 @@ int oso_razor_recovery_native_loss(void *actor,void *next,void *first,void *seco
         g_stEngineStructure.g_hMainActor!=s->ray || g_stEngineStructure.g_hNextMainActor ||
         s->ray!=oso_mine_movie_find(1,0,0,1)) return 0;
     if (actor==s->ray) {
-        if (!first || !oso_rr_ray_death(next,first,second)) return 0;
+        if (!first || !oso_rr_ray_death(actor,next,first,second)) return 0;
         goto confirmed;
     }
     if (!both_perso || first!=second || !oso_std(s->ray)->ucHitPoints ||
@@ -817,6 +891,229 @@ static int oso_rr_frame(OsoSeats *n,const OsoSeatFrame *f)
     return 1;
 }
 
+#ifdef RAYMAN2_REGRESS
+/* Only the fixed, zero-HP adult with a committed death or its own
+ * reservation. A pending notification, sparse template or replacement
+ * owner cannot start C2 for a dead primary. */
+static int oso_launch_primary(void)
+{
+    OsoRazorRecovery *s=&oso_rr;
+    OsoRazorReserve *r=s->saved;
+    OsoSeats *n=s->seats;
+    if (!oso_rr_bound() || !oso_rr_skip_running() || !s->committed ||
+        s->committed!=n->tick || s->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        s->ray!=oso_mine_movie_find(1,0,0,0) || oso_std(s->ray)->ucHitPoints ||
+        !n->localLease || n->slot[0].actor!=s->ray || n->slot[0].lease!=n->localLease ||
+        s->owner[0]!=oso_owner_id(0)) return 0;
+    /* A full C2 can outlast the relay reservation. After expiry only the
+     * previously witnessed gate and same fixed allocation can continue;
+     * an empty template cannot initiate a new comparison. */
+    if (!s->owner[0])
+        return s->launch_owner && s->launch_lease==n->localLease && s->launch_gate &&
+               s->launch_gate==oso_razor_party.start && oso_razor_party.phase>=OSO_RP_ARMED &&
+               !(oso_active_roster()&1u) && !s->generation[0] && !oso_player_actor(1) &&
+               !oso_actor_generation(1) && !oso_returns[0].owner;
+    if (r->owner!=s->owner[0] || r->owner!=oso_returns[0].owner ||
+        !r->generation || r->lease!=n->localLease) return 0;
+    if (!(oso_active_roster()&1u))
+        return r->vacant && oso_returns[0].dead && !s->generation[0] &&
+               !oso_player_actor(1) && !oso_actor_generation(1);
+    return !r->vacant && s->generation[0]==r->generation &&
+           (oso_dead_mask()&1) && oso_life_stopped(s->ray) &&
+           s->ray==oso_player_actor(1) && r->lease==oso_actor_generation(1);
+}
+
+static int oso_launch_terminal(void)
+{
+    AI_tdstMind *m;
+    return oso_launch_primary() && oso_reflex(oso_rr.ray,1) &&
+           (m=oso_mine_movie_mind(oso_rr.ray,46,44,45,115,523)) &&
+           oso_mine_movie_byte(m,9,eDsgVarType_0To255,519,28);
+}
+
+static int oso_launch_clear(HIE_tdstSuperObject *so)
+{
+    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+    tdxHandleToState state;
+    return obj && obj->h_3dData && (state=fn_h3dDataGetCurrentState(obj->h_3dData)) &&
+           !(fn_ucGetStateCustomBits(state)&1);
+}
+
+/* Re-evaluate the current committed guest. During C2 the physical hold
+ * remains in force. No guest address or right to steer survives this read. */
+static MS_tdxHandleToStandardGame oso_launch_guest(int boarding)
+{
+    OsoRazorRecovery *s=&oso_rr;
+    unsigned live=oso_campaign_live(1)&s->launch_ready;
+    for (unsigned i=1;i<4;i++) {
+        OsoSeat *p=s->seats->slot+i;
+        HIE_tdstSuperObject *so=p->actor;
+        MS_tdxHandleToStandardGame st;
+        AI_tdstMind *m;
+        const char *d9;
+        if (!(live&(1u<<i)) || !s->owner[i] || s->owner[i]!=oso_owner_id(i) ||
+            !p->lease || p->lease!=s->lease[i] || p->lease!=oso_actor_generation(i+1) ||
+            !so || so!=oso_player_actor(i+1) || oso_extra_seat(s->seats,so)!=i+1 ||
+            !(st=oso_std(so)) || st->h_SuperObject!=so || !(st->ucMiscFlags&GAM_C_Always) ||
+            !st->ucHitPoints || st->ucHitPoints>st->ucHitPointsMax ||
+            st->ucHitPointsMax>110 || so->hFatherDyn!=s->world ||
+            HIE_fn_SO_bIsSuperimposed(so) || oso_has_interaction(so) ||
+            !oso_life_dyn(so) || oso_rider_linked(oso_life_dyn(so))) continue;
+        if (boarding) {
+            if (oso_razor_recovery_staged(so)) return st;
+            continue;
+        }
+        m=oso_mine_movie_mind(so,46,0,0,115,523);
+        if (m && !oso_mine_movie_mind(so,46,0,24,115,523) &&
+            (d9=oso_poloc_field(m,9,eDsgVarType_0To255,1)) &&
+            d9==m->p_stDsgMem->p_cDsgMemBuffer+519 && (unsigned char)*d9<6 &&
+            oso_launch_clear(so)) return st;
+    }
+    return NULL;
+}
+
+/* #20 I24r1 n1. Only the failed integer 28<6 on literal #1.d9.
+ * The following I24 exclusion, #18.d0 write and FrozenWait are native. */
+int oso_razor_launch_gate(void *actor,void *args,void *next)
+{
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    HIE_tdstSuperObject *gate;
+    if (!actor || oso_rr.phase || oso_razor_party.phase || !oso_rr.seats ||
+        g_stEngineStructure.g_hMainActor!=oso_rr.ray || g_stEngineStructure.g_hNextMainActor ||
+        !oso_rr_play() || !oso_launch_terminal() || !oso_rr_death_held(oso_rr.ray) ||
+        actor!=oso_mine_movie_find(20,16,19,1) ||
+        !oso_reflex(actor,2) || !(m=oso_mine_movie_mind(actor,25,0,24,71,359)) ||
+        !oso_mine_movie_rule(m,1) || !oso_mine_movie_byte(m,34,eDsgVarType_0To255,350,3) ||
+        !(c=g_p_stIntelligence->p_stCurrentComport) || c->ucNbRules!=1 ||
+        !c->p_stRules || !(n=c->p_stRules[0].p_stNodeInterpret) || args!=n+2 || next!=n+6 ||
+        !(gate=oso_mine_movie_find(18,15,17,1)) || !oso_reflex(gate,2)) return 0;
+    if (n[1].eType==E_ti_Condition && n[1].uId.eCondId==eCond_Lesser &&
+           n[2].eType==E_ti_Operator && n[2].uParam.lValue==eOperator_Dot &&
+           n[3].eType==E_ti_PersoRef && n[3].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(oso_rr.ray) &&
+           n[4].eType==E_ti_DsgVarRef && n[4].uParam.lValue==9 &&
+           n[5].eType==E_ti_Constant && n[5].uParam.lValue==6 &&
+           n[14].eType==E_ti_PersoRef && n[14].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(gate) &&
+           n[17].eType==E_ti_MetaAction && n[17].uParam.lValue==eMetaAction_FrozenWait &&
+           n[18].eType==E_ti_Constant && n[18].uParam.lValue==100 && oso_launch_guest(0)) {
+        oso_rr.launch_gate=oso_rr.step;
+        oso_rr.launch_owner=oso_rr.owner[0];
+        oso_rr.launch_lease=oso_rr.seats->localLease;
+        return 1;
+    }
+    return 0;
+}
+
+static int oso_launch_c2(void)
+{
+    return oso_rr.launch_gate && oso_rr.launch_gate==oso_razor_party.start &&
+           (!oso_owner_id(0) || oso_rr.launch_owner==oso_owner_id(0)) && oso_launch_primary() &&
+           oso_rr.launch_lease==oso_rr.seats->localLease;
+}
+
+/* #51 I6r1 n9 tests state caps 1; the true arm can deactivate #51 on
+ * Ray HP<1. Accept a clear cap from a guest satisfying the same gate.
+ * The native speaker activation, camera lock and I6->4 remain mandatory. */
+int oso_razor_launch_pose(void *actor,void *ray,void *next)
+{
+    OsoRazorParty *p=&oso_razor_party;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    if (!actor || actor!=p->controller || ray!=p->ray || p->phase!=OSO_RP_ARMED ||
+        oso_rr.phase!=OSO_RR_HOLD || !oso_launch_c2() || !oso_launch_terminal() ||
+        oso_rr.step!=p->start+1 || !oso_rp_bound() || g_stEngineStructure.g_hMainActor!=ray ||
+        g_stEngineStructure.g_hNextMainActor || !(m=oso_rp_controller(1,6)) ||
+        !oso_mine_movie_rule(m,1) || !(c=g_p_stIntelligence->p_stCurrentComport) ||
+        c->ucNbRules!=1 || !c->p_stRules || !(n=c->p_stRules[0].p_stNodeInterpret) ||
+        next!=n+11) return 0;
+    return n[7].eType==E_ti_Operator && n[7].uParam.lValue==eOperator_Ultra &&
+           n[8].eType==E_ti_PersoRef && n[8].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(p->ray) &&
+           n[9].eType==E_ti_Condition && n[9].uId.eCondId==eCond_IsCurrentStateCustomBitSet &&
+           n[10].eType==E_ti_Caps && n[10].uParam.lValue==1 && oso_launch_guest(0);
+}
+
+static AI_tdstNodeInterpret *oso_launch_tree(AI_tdstNodeInterpret *site)
+{
+    AI_tdstMacro *macro;
+    if (site->eType!=E_ti_MacroRef || !(macro=site->uParam.p_stMacro) ||
+        !macro->p_stInitTree || !macro->p_stCurrentTree ||
+        macro->p_stInitTree->p_stNodeInterpret!=macro->p_stCurrentTree->p_stNodeInterpret)
+        return NULL;
+    return macro->p_stInitTree->p_stNodeInterpret;
+}
+
+/* Both macros end in P0(Me,F43(#1)), P6(Me,F46(#1)). Match the
+ * relocated root, invocation, pair and evaluated operand before changing
+ * either result. Never redirect a Ray reference, a setter or a death test. */
+long oso_razor_launch_read(void *actor,void *next,void *object,long value,int maximum)
+{
+    extern AI_tdstNodeInterpret *g_p_stTreeMacro;
+    OsoRazorRecovery *s=&oso_rr;
+    OsoRazorParty *p=&oso_razor_party;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *root,*call,*n;
+    MS_tdxHandleToStandardGame st;
+    int board=p->phase==OSO_RP_BOARD;
+    if (!actor || actor!=s->vehicle || actor!=p->vehicle || !object || ucIsInSchedule ||
+        !oso_rr_bound() || !oso_rp_bound() || s->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        actor!=oso_mine_movie_find(24,17,22,1) || s->ray!=oso_mine_movie_find(1,0,0,0) ||
+        HIE_fn_hGetSuperObjectObject(s->ray)!=object || oso_std(s->ray)->ucHitPoints ||
+        !(m=oso_mine_movie_mind(actor,21,0,0,46,190)) || m->p_stIntelligence!=g_p_stIntelligence ||
+        !(c=g_p_stIntelligence->p_stCurrentComport) || !c->p_stRules ||
+        !g_ucNRule || g_ucNRule>c->ucNbRules ||
+        !(root=c->p_stRules[g_ucNRule-1].p_stNodeInterpret)) return value;
+    if (board) {
+        if (s->phase!=OSO_RR_HOLD || !p->controller || !OSO_RAZOR_MOVIE() || !oso_launch_c2() ||
+            g_stEngineStructure.g_hMainActor!=s->ray || g_stEngineStructure.g_hNextMainActor!=actor ||
+            g_ucIsInMacro!=2 || !oso_reflex(s->ray,2) ||
+            !oso_mine_movie_mind(s->ray,46,0,10,115,523)) return value;
+        if (g_ucNRule==2 && oso_rp_vehicle(0,1,1)) call=root+26;
+        else if (g_ucNRule==1 && oso_rp_vehicle(0,21,1)) call=root+9;
+        else return value;
+        if (!(n=oso_launch_tree(call))) return value;
+        call=n+34;
+    } else {
+        /* I13r4 If16 repeats the copy. Preserve the hull's actual pair,
+         * including damage, even if the original donor has since left. */
+        if (!s->launch_step || s->launch_step!=p->queued || g_ucIsInMacro!=1 ||
+            g_ucNRule!=4 || !oso_rp_vehicle(0,13,1) || !oso_razor_party_active() ||
+            !((p->phase==OSO_RP_QUEUED && s->phase==OSO_RR_HOLD) ||
+              (p->phase==OSO_RP_FLIGHT && s->phase==OSO_RR_FLY &&
+               !g_stEngineStructure.g_hNextMainActor)) ||
+            root->eType!=E_ti_KeyWord || root->uParam.lValue!=eKeyWord_If16) return value;
+        call=root+3;
+    }
+    if (g_p_stTreeMacro!=call || !(n=oso_launch_tree(call))) return value;
+    if (board) n+=35;
+    if (next!=n+(maximum ? 8 : 4)) return value;
+    for (unsigned j=0;j<2;j++,n+=4)
+        if (n->eType!=E_ti_Procedure || n->uId.eProcedureId!=(j ? eProc_SetHitPointsMax : eProc_SetHitPoints) ||
+            n[1].eType!=E_ti_KeyWord || n[1].uParam.lValue!=eKeyWord_Me ||
+            n[2].eType!=E_ti_Function || n[2].uParam.lValue!=(j ? eFunc_GetHitPointsMax : eFunc_GetHitPoints) ||
+            n[3].eType!=E_ti_PersoRef || n[3].uParam.p_stEngObjValue!=object) return value;
+    st=board ? oso_launch_guest(1) : oso_std(s->vehicle);
+    if (!st) return value;
+    if (board && !maximum) {
+        s->launch_read=s->step;
+        s->launch_donor=oso_actor_generation(oso_extra_seat(s->seats,st->h_SuperObject));
+    }
+    if (board && maximum) {
+        if (s->launch_read!=s->step || !s->launch_donor ||
+            s->launch_donor!=oso_actor_generation(oso_extra_seat(s->seats,st->h_SuperObject)) ||
+            oso_std(s->vehicle)->ucHitPoints!=st->ucHitPoints) return value;
+        s->launch_step=s->step;
+        s->launch_read=0;
+    }
+    return maximum ? st->ucHitPointsMax : st->ucHitPoints;
+}
+#else
+#define oso_launch_terminal() 0
+#define oso_launch_c2() 0
+#endif
+
 /* After presence, before apply frees the outgoing actor. At this point
  * player_actor is already NULL for a disconnected slot. Only its actual
  * reserved lease can carry health; never keep an actor or a pad in escrow. */
@@ -877,11 +1174,16 @@ int oso_razor_recovery_prepare(OsoSeats *n,OsoSeatFrame *f,const unsigned long s
     s->prepared=f->tick;
     s->owner[0]=oso_owner_id(0);
     s->generation[0]=sockets ? sockets[0] : 0;
-    s->defer=s->absent=0;
+    if (s->owner[0] && s->owner[0]!=s->launch_owner) s->launch_gate=0;
+    s->launch_ready=s->defer=s->absent=0;
     for (unsigned i=1;i<4;i++) {
         unsigned long gen=sockets ? sockets[i] : 0;
         OsoRazorReserve *r=s->saved+i;
         oso_rr_reserve(n,i,f,gen);
+        /* Capture pre-hold readiness. A saved socket high water alone is
+         * not proof of a current drivers.txt binding. */
+        if (gen && gen==s->generation[i] && (f->ready&~f->dead&(1u<<i)))
+            s->launch_ready|=1u<<i;
         if (!f->lease[i] || n->slot[i].actor || (!s->phase && !r->lease)) continue;
         pending|=1u<<i;
         if (!s->owner[i] || !gen || gen!=s->generation[i] || r->invalid ||
@@ -948,13 +1250,45 @@ static int oso_rr_release(OsoSeats *n,const OsoSeatFrame *f)
     return 1;
 }
 
+static void oso_rr_death_update(OsoRazorRecovery *s,int result)
+{
+    for (unsigned i=0;i<4;i++) {
+        OsoRazorDeath *d=s->death+i;
+        if (!d->st) continue;
+        if (result!=1 || s->phase || d->owner!=oso_owner_id(i) ||
+            d->lease!=oso_actor_generation(i+1) || d->actor!=oso_player_actor(i+1) ||
+            d->st!=oso_std(d->actor) || !oso_rr_death_held(d->actor) ||
+            !!(oso_campaign_deaths()&(1u<<i))!=d->marked) {
+            *d=(OsoRazorDeath){0};
+            continue;
+        }
+        /* Director edges intentionally exclude clones. Check the guest's
+         * native previous/current pair before its next reaction instead. */
+        if (i && !d->entered && s->step==d->step+1 && oso_reflex(d->actor,1) &&
+            d->mind==oso_mine_movie_mind(d->actor,46,22,44,115,523)) d->entered=1;
+        if (!d->entered) *d=(OsoRazorDeath){0};
+    }
+}
+
 int oso_razor_recovery_apply(OsoSeats *n,const OsoSeatFrame *f)
 {
     OsoRazorRecovery *s=&oso_rr;
     OsoSeatFrame physical;
     unsigned deferred=0;
     int release,result;
-    if (!s->seats) return oso_seats_apply(n,f);
+    if (!s->seats) {
+        result=oso_seats_apply(n,f);
+        if (s->foot) {
+            if (result!=1 || s->foot!=n || !oso_foot_bound() ||
+                s->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber)
+                oso_razor_recovery_reset();
+            else {
+                s->committed=n->tick;
+                oso_rr_death_update(s,result);
+            }
+        }
+        return result;
+    }
     if (s->seats!=n || !oso_rr_bound() || !oso_rr_frame(n,f) ||
         s->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber || s->prepared!=f->tick)
         return 0;
@@ -988,10 +1322,7 @@ int oso_razor_recovery_apply(OsoSeats *n,const OsoSeatFrame *f)
         }
     }
     result=oso_seats_apply(n,&physical);
-    if (s->death.st && (result!=1 || s->phase || !s->death.entered ||
-        s->death.owner!=oso_owner_id(0) || s->death.lease!=oso_actor_generation(1) ||
-        s->ray!=oso_player_actor(1) || s->death.st!=oso_std(s->ray) || !oso_rr_death_held() ||
-        !!(oso_campaign_deaths()&1u)!=s->death.marked)) s->death=(OsoRazorDeath){0};
+    oso_rr_death_update(s,result);
     if (result==1) {
         oso_rr_primary(n);
         s->absent=deferred;

@@ -63,7 +63,7 @@ def fixture(guest, seat, time, frames):
         camera.append(f"CAMERA {4+int(t >= time.arrival)} {t} {seat} 15 0 {mode}")
         if time.scene(t):
             votes.append(f"PROMPT {t} {seat} {time.token} 15 0 0")
-            hud.append(f"HUD {n} 0 -1 0 200 30 400 45 SKIP  ENTER TO VOTE  0 OF 4")
+            hud.append(f"HUD {n} 0 -1 0 200 30 400 45 CANNOT SKIP")
         else:
             ordinal += 1
             s, e = applies["STATE"], applies["EXTRA"]
@@ -268,7 +268,7 @@ class Windows(unittest.TestCase):
                 ("view.log", "3 3697 5 6", "3 3696 5 6", "targets"),
                 ("vote.log", "4140 4 3887", "4140 4 1", "token"),
                 ("vote.log", "4140 4 3887 15", "4140 4 3887 7", "token"),
-                ("hud.log", "ENTER TO VOTE", "VOTED", "HUD"),
+                ("hud.log", "CANNOT SKIP", "SKIP ENTER TO VOTE 0 OF 4", "HUD"),
                 ("hud.log", "HUD 800 ", "HUD 800 1 12 30 12 12 120 18 Guest\nHUD 800 ", "nameplate"),
                 ("CELLS", "4499 0", "4499 1", "CELLS"),
                 ("frames", "820 hash mode=9 lvl=Bast_20", "820 hash mode=9 lvl=Learn_31", "map sequence"),

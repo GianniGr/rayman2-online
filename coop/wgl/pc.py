@@ -29,8 +29,29 @@ def install(root):
     edit(src/"GAM/GAM_advset.c",
          before("static void fn_vPatchMenuModel(AI_tdstScriptAI *p_stIntell)\n{",
                 Path(__file__).with_name("oso_video.inc").read_text(encoding="ascii")),
-         before("#if defined(USE_SDL)\n    fn_vPatchPadPage(p_stIntell, p_stOptions, p_stConfirm, lBegin, p_stSetup, lSetup);",
-                "    oso_patch_video(p_stIntell, p_stConfirm);"),
+         # Build the native Video route before Host/Join copy their return page.
+         before("    fn_vPatchSubPage(&gs_stPortOptions, &oso_page,",
+                "    oso_reset_home();"),
+         before("    fn_vPatchSubPage(&oso_host_page, &oso_page,",
+                "    oso_patch_video(p_stIntell, p_stConfirm, p_stSetup, lSetup);"),
+         after('#include "oso_menu.h"', """/* Preserve the logical input rows (Name 5, Labels 6, Info 7).
+ * Host and Join have their own seven-row layouts. */
+static long oso_home_row(const tdstPage *page, long row)
+{
+    return page == &oso_page && page->lNbEntries == 6 && row >= 4 ? row + 1 : row;
+}"""),
+         ("    if (oso_info_row(p_stPage,lEntry)) return C_lStateTitle;",
+          """#ifdef OSO_WGL_GAMEPAD
+    if (oso_info_row(p_stPage,oso_home_row(p_stPage,lEntry))) return C_lStateTitle;
+#else
+    if (oso_info_row(p_stPage,lEntry)) return C_lStateTitle;
+#endif"""),
+         ("            p_stRule[l + 1].uParam.szString = oso_refresh[lEntry - 1];",
+          """#ifdef OSO_WGL_GAMEPAD
+            p_stRule[l + 1].uParam.szString = oso_refresh[oso_home_row(p_stPage,lEntry) - 1];
+#else
+            p_stRule[l + 1].uParam.szString = oso_refresh[lEntry - 1];
+#endif"""),
          before("    { GAM_C_hGraphicsAnisotropy, gs_szActionAnisotropy, fn_bAnisotropy, NULL },",
                 '    { 19044, "R2:Display", NULL, NULL },'),
          before("    if (hText >= OSO_TITLE && hText <= OSO_CAPACITY) return oso_text(hText);",

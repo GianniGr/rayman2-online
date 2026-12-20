@@ -131,6 +131,22 @@ The result must be shorter, within 27 degrees and within the original
 0.5 combined-axis limit. No extra path or expiry state survives release.
 The jitter audit reconstructs `PACE` from consecutive corrections.
 
+`TAPER` can further shorten the result along its existing direction.
+It requires a continuous ground preview, at least two retained steps,
+the same complete pending walk history as `LIMIT`, a known walking
+clip and native motion along the lead. When host and local travel
+differ by at least 60 degrees, use the larger of 0.25 units and 75%
+of the previous lead. Raise that bound or skip the adjustment if it
+would introduce backwards travel along the native step.
+
+On the last eligible step with at least two pending writes, use the
+larger of 0.125 units and half the previous lead instead, even on a
+stationary host. Require at least nine host ticks since the receipt's
+source as well as twelve local steps: a short host timeline may be a
+delivery gap just before catch-up. This divides the return towards the
+host across displays and can move a correction earlier if a new receipt
+arrives. The prediction still expires immediately at step 13.
+
 At placement and both display passes, walking also requires clear
 ground. Wall contact, sliding, platform crash and the existing support
 hazard checks (including mobile ground) suppress the preview.
@@ -148,6 +164,22 @@ The jitter audit verifies each BRAKE record against adjacent CORRECTION
 samples and the prior preview. Its brake_pairs count includes releases
 observed by both the camera and viewport. A simulated delay can leave
 no eligible release in a run.
+
+After release, a guest can be at rest while several delayed running
+positions arrive together. `BURST` is a separate, one-step XY display
+offset for this case. Both local placements must be neutral and clear,
+with no visible lead. The guest may coast at most .0625 units within
+30 degrees of the last segment. Require 3–6 consecutive confirmed host
+segments on flat ground, all clip 2, each .10–.18 units and within about
+14 degrees of the first. Host commands may release, never turn or restart.
+Missing or blocked frames and unsafe contacts cancel immediately.
+
+Show a point on the last segment, behind the latest pose by the smaller
+of half its length and 75% of the margin to .18. Skip amounts below .004.
+The offset cannot exceed .054. It is discarded by the next step or WORLD,
+even if this means a larger following movement. It never feeds prediction
+or changes the normal receipt and displacement resets. The jitter audit
+checks the offset against each host sample, receipt and local correction.
 
 ## Local jump presentation
 

@@ -135,7 +135,7 @@ static void start(int preview)
     oso_cp_entry_edge(hero,1,0,0,1,1,14);
     assert(oso_landing.phase==OSO_LAND_MOVIE);
 }
-static void learn(void)
+static void learn(int skip)
 {
     unsigned i,k;
     for (k=0;k<16;k++) {
@@ -154,9 +154,17 @@ static void learn(void)
         assert(!oso_cp_learn_hold());
         blocked=1;
         assert(oso_cp_learn_hold()==(k==1 ? 0u : 14u));
+        if (skip) {
+            oso_sim=1470;
+            oso_cp_entry_edge(&other,49,20,29,0,4,8);
+            oso_cp_entry_edge(&fallback,49,20,29,0,8,2);
+            assert(!oso_landing.until && oso_cp_learn_hold()==(k==1 ? 0u : 14u));
+            assert(oso_cp_learn_status()==(k==1 ? -1 : 0));
+        }
         blocked=0;
         oso_sim=1487;
-        oso_cp_entry_edge(&other,49,20,29,0,4,2);
+        oso_cp_entry_edge(&other,49,20,29,0,skip ? 8 : 4,2);
+        if (k!=1) assert(oso_landing.until==1587 && !oso_cp_learn_status());
         oso_cp_entry_edge(hero,1,0,0,1,14,4);
         for (i=1;i<4;i++) pos[i].xZ-=21;
         pos[0]=point;
@@ -291,7 +299,8 @@ int main(void)
     MTH3D_tdstVector pair[2];
     unsigned i;
     ly_floor();
-    learn();
+    learn(0);
+    learn(1);
     start(1);
     {
         OsoStand samples[4];

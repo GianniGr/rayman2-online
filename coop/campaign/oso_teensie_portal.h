@@ -65,7 +65,13 @@ static int oso_tp_choose(OsoFade *s)
     int seat=oso_teensie_handoff(s->actor,&owner,&lease,&connection);
     /* A revoked/recycled body can still be locked at the portal center.
      * Don't write it or let it block a survivor's fresh approach. */
-    if (!seat) return oso_fade_choose_except(s,GAM_C_CustBitNoAI);
+    if (!seat) {
+        if (!oso_fade_choose_except(s,GAM_C_CustBitNoAI)) return 0;
+        /* No escort pin survived. Bind before I7 measures this hero: a
+         * replacement socket must run its own DistanceToPerso comparison. */
+        s->connection=oso_direct_connection(s->seat);
+        return s->connection!=0;
+    }
     if (seat<1 || seat>4 || !owner || !lease || !connection ||
         !oso_fade_body(s,(unsigned)seat,oso_campaign_live(1)&~oso_fresh_clones(),1) ||
         s->owner!=owner || s->lease!=lease) return 0;
@@ -408,12 +414,8 @@ int oso_tp_step(void *actor,AI_tdstNodeInterpret *node)
     r->at=at;
     switch (g->site) {
     case TP_RANGE:
-        if (at==6) {
-            unsigned long connection=oso_direct_connection(s->seat);
-            if (!r->sampled || !(r->distance<g->profile->inner+g->profile->outer) ||
-                !connection || (s->connection && s->connection!=connection)) goto fail;
-            s->connection=connection;
-        }
+        if (at==6 && (!r->sampled || !(r->distance<g->profile->inner+g->profile->outer) ||
+            !oso_fade_connected(s))) goto fail;
         if (at==12) {
             if (!oso_fade_connected(s)) goto fail;
             r->transition=2;

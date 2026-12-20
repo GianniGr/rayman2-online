@@ -77,7 +77,7 @@ typedef struct {
     long id;
     char family[16], model[16];
     int flags, hp, maximum, interaction, priority, platform, facing;
-    unsigned riders;
+    unsigned riders,cast_pose;
     short rotation[6];
     MTH3D_tdstVector pos;
 } OsoEntity;
@@ -173,6 +173,8 @@ static int oso_world_actor(HIE_tdstSuperObject *so, HIE_tdstSuperObject *second)
            !HIE_fn_SO_bIsSuperimposed(so) && !CAM_fn_bSuperObjectIsACamera(so);
 }
 
+#include "oso_teensie_animation.h"
+
 static int oso_learn_pair_id(MS_tdxHandleToStandardGame s)
 {
     if (!s || (s->otObjectPersonalType!=30 && s->otObjectPersonalType!=31) ||
@@ -193,7 +195,8 @@ static int oso_local_puzzle(HIE_tdstSuperObject *so)
             fn_h_StandardGameGetSuperObject(s)!=so ||
             !oso_world_actor(so,(HIE_tdstSuperObject *)oso_actor2()) ||
             s->eInitFlagWhenOutOfZone!=OI_NeverBackWhenTaken ||
-            s->eInitFlagWhenDeadOrTaken!=(s->otObjectPersonalType==39 || s->otObjectPersonalType==70 ?
+            s->eInitFlagWhenDeadOrTaken!=(s->otObjectPersonalType==39 ||
+                s->otObjectPersonalType==70 || s->otObjectPersonalType==82 ?
                 OI_WhenMapJustLoaded : OI_WhenPlayerIsDead)) return OSO_PUZZLE_NONE;
         oso_type_label(family,s->otObjectFamilyType,0);
         oso_type_label(model,s->otObjectModelType,1);
@@ -203,8 +206,15 @@ static int oso_local_puzzle(HIE_tdstSuperObject *so)
     if (!s) return OSO_PUZZLE_NONE;
     if (s->otObjectPersonalType>22) {
         int kind;
-        if (s->otObjectPersonalType<29 || s->otObjectPersonalType>35) return OSO_PUZZLE_NONE;
-        if (!strcmp(g_stEngineStructure.szLevelName,"Water_10"))
+        int tomb=s->otObjectPersonalType==80 || s->otObjectPersonalType==81;
+        if (tomb) {
+            long offset=s->otObjectPersonalType-80;
+            if (strcmp(g_stEngineStructure.szLevelName,"Morb_10") ||
+                s->otObjectFamilyType!=27+offset || s->otObjectModelType!=39+offset)
+                return OSO_PUZZLE_NONE;
+            kind=OSO_PUZZLE_PANEL;
+        } else if (s->otObjectPersonalType<29 || s->otObjectPersonalType>35) return OSO_PUZZLE_NONE;
+        else if (!strcmp(g_stEngineStructure.szLevelName,"Water_10"))
             kind=oso_water_piece(s->otObjectPersonalType+1,s->otObjectFamilyType,s->otObjectModelType);
         else if (!strcmp(g_stEngineStructure.szLevelName,"Cask_10") &&
                  ((s->otObjectPersonalType==29 && s->otObjectFamilyType==14 && s->otObjectModelType==20) ||
@@ -213,7 +223,7 @@ static int oso_local_puzzle(HIE_tdstSuperObject *so)
         else return OSO_PUZZLE_NONE;
         if (!kind || fn_h_StandardGameGetSuperObject(s)!=so ||
             s->eInitFlagWhenOutOfZone!=OI_NeverBackWhenTaken ||
-            s->eInitFlagWhenDeadOrTaken!=(kind==OSO_PUZZLE_BARREL ?
+            s->eInitFlagWhenDeadOrTaken!=(tomb || kind==OSO_PUZZLE_BARREL ?
                 OI_WhenPlayerIsDead : OI_WhenMapJustLoaded)) return OSO_PUZZLE_NONE;
     }
     if (s->otObjectPersonalType<18 ||
@@ -403,6 +413,14 @@ void oso_entities(FILE *out, unsigned long tick)
             if (learn) e->interaction=learn==32 ? (int)oso_learn_gate_frame(tick,0,0,0) : 0;
             else e->interaction = details ? oso_world_interaction(so,pass >= 2 ? pass-1 : 0) : 0;
 #ifdef RAYMAN2_REGRESS
+#ifdef OSO_BAST_GUNNER
+            /* I15 -> I16 sets bit 28. #80 reads it independently of HP. */
+            if (details && !pass && !e->interaction && e->id==81 &&
+                s->otObjectFamilyType==18 && s->otObjectModelType==25 &&
+                (e->flags&(7|GAM_C_Always))==6 && e->maximum==3 && e->hp<=3 &&
+                oso_bast_guard(g_stEngineStructure.szLevelName,80,e->family,e->model))
+                e->interaction=(s->ulCustomBits&GAM_C_CustBitAIUser1) ? 3 : 1;
+#endif
             if (details && !pass) e->interaction=oso_plum_mirror_detail(so,e->interaction);
             if (details && !pass) e->interaction=oso_chase_detail(so,e->interaction);
             if (e->id>0 && e->id<=42 && oso_cs_tags[e->id]) e->interaction=oso_cs_tags[e->id];
@@ -411,6 +429,15 @@ void oso_entities(FILE *out, unsigned long tick)
                 if (!pass && e->id==19 && !e->platform) e->facing=oso_read_basis(m,e->rotation);
             }
 #endif
+            e->cast_pose=0;
+            if (details && !pass && !e->interaction && !strncmp(e->family,"ptizetre",8)) {
+                unsigned pose=oso_teensie_sample(so);
+                if (pose && oso_teensie_wire(e,pose)) {
+                    e->cast_pose=pose;
+                    if (!e->priority) e->priority=1;
+                    if (!e->platform) e->facing=oso_read_basis(m,e->rotation);
+                }
+            }
             ++n;
         }
     }
@@ -427,8 +454,9 @@ void oso_entities(FILE *out, unsigned long tick)
             len = snprintf(item, sizeof(item), " %ld,%s,%s,%d,%d,%d,%.6g,%.6g,%.6g",
                 e->id, e->family, e->model, e->flags, e->hp, e->maximum,
                 e->pos.xX, e->pos.xY, e->pos.xZ);
-            if (e->interaction && len > 0 && len < (int)sizeof item) {
-                int extra = snprintf(item+len,sizeof item-len,",%d",e->interaction);
+            if ((e->interaction || e->cast_pose) && len > 0 && len < (int)sizeof item) {
+                int extra = snprintf(item+len,sizeof item-len,",%u",
+                    e->interaction ? (unsigned)e->interaction : e->cast_pose);
                 if (extra <= 0 || extra >= (int)sizeof item-len) { truncated = 1; continue; }
                 len += extra;
             }
@@ -501,10 +529,17 @@ static int oso_parse_entity(const char **p, OsoEntity *e)
     e->hp = (int)hp;
     e->maximum = (int)maximum;
     e->interaction = 0;
+    e->cast_pose = 0;
     if (**p == ',') {
         long bits;
-        ++*p;
-        if (!oso_read_int(p,1,255,&bits) || !oso_interaction_valid((unsigned)bits)) return 0;
+        const char *detail=++*p;
+        if (!oso_read_int(p,1,99999999,&bits)) return 0;
+        if (bits>255) {
+            if (*detail=='0' || !oso_teensie_wire(e,(unsigned)bits)) return 0;
+            e->cast_pose=(unsigned)bits;
+            return 1;
+        }
+        if (!oso_interaction_valid((unsigned)bits)) return 0;
         if ((bits & 240) == OSO_SCRIPT_ACTION && (flags & 7) && (flags & 7) != 6) return 0;
         e->interaction = (int)bits;
     }
@@ -661,9 +696,11 @@ static void oso_sync_puzzle(const OsoEntity *e, unsigned long tick, int partial)
                     oso_apply_interaction(so,(unsigned)e->interaction);
                 return;
             }
-            if (kind==OSO_PUZZLE_PANEL && !strcmp(g_stEngineStructure.szLevelName,"Cask_10") &&
-                ((e->flags&GAM_C_Always) || !oso_snapshot_epoch() ||
-                 (s->ucMiscFlags&7u)!=(pass ? 2u : 6u))) return;
+            if (!strcmp(g_stEngineStructure.szLevelName,"Morb_10") ||
+                (kind==OSO_PUZZLE_PANEL && !strcmp(g_stEngineStructure.szLevelName,"Cask_10"))) {
+                if ((e->flags&GAM_C_Always) || !oso_snapshot_epoch() ||
+                    (kind==OSO_PUZZLE_PANEL && (s->ucMiscFlags&7u)!=(pass ? 2u : 6u))) return;
+            }
             if (!strcmp(g_stEngineStructure.szLevelName,"Water_10")) {
                 if ((e->flags&GAM_C_Always) || !oso_snapshot_epoch()) return;
                 action=oso_water_action(kind,e->flags,e->interaction,s->ucMiscFlags);
@@ -672,11 +709,12 @@ static void oso_sync_puzzle(const OsoEntity *e, unsigned long tick, int partial)
             obj=HIE_fn_hGetSuperObjectObject(so);
             if (!obj || !obj->h_3dData || !obj->h_SectInfo || obj->h_StandardGame!=s ||
                 s->eInitFlagWhenOutOfZone!=OI_NeverBackWhenTaken) return;
-            /* Bast_22 barrel 21 has OI_Always as a reset policy, despite
-             * being a fixed actor. GAM_C_Always and pool IDs were rejected
-             * by oso_world_actor. Cask_30 #23 and Water_10 #33 reset after death. */
-            if (s->eInitFlagWhenDeadOrTaken != (kind==OSO_PUZZLE_PANEL ? OI_WhenMapJustLoaded :
-                e->id==21 ? OI_Always : (e->id==40 || e->id==71) ? OI_WhenMapJustLoaded : OI_WhenPlayerIsDead)) return;
+            /* oso_local_puzzle checked the exact reset policy for every
+             * profile except Bast_22. Its fixed barrel #21 has OI_Always;
+             * that is distinct from the rejected GAM_C_Always pool flag. */
+            if (!strcmp(g_stEngineStructure.szLevelName,"Bast_22") &&
+                s->eInitFlagWhenDeadOrTaken!=(kind==OSO_PUZZLE_PANEL ?
+                    OI_WhenMapJustLoaded : OI_Always)) return;
             if (action==OSO_PUZZLE_REMOVE) {
                 fn_vKillEngineObjectNotAlways(obj);
                 event="REMOVE";
@@ -708,6 +746,56 @@ static void oso_collectible_log(const OsoEntity *e, unsigned long tick, unsigned
         g_stEngineStructure.szLevelName,tick,oso_seat(),oso_snapshot_epoch(),e->id,
         e->family,e->model,e->flags,before,(unsigned)st->ucMiscFlags);
     fclose(out);
+}
+
+/* The decoded row precedes the generic HP setter (which rejects 1/0).
+ * Hold only two byte values until registered CELLS accepts this snapshot. */
+typedef struct {
+    OsoGuestSwitch stamp;
+    unsigned char hp[2];
+    unsigned char upper_removed;
+} OsoLearnCageSample;
+static unsigned long oso_learn_apply_serial;
+static OsoLearnCageSample oso_learn_cages;
+
+static void oso_learn_cage_row(const OsoEntity *e,MS_tdxHandleToStandardGame s,
+                               unsigned long tick,int seat,long partial)
+{
+    unsigned long epoch=oso_snapshot_epoch();
+    if (partial || !tick || tick!=oso_snapshot_tick() || !epoch || seat<1 || seat>4 ||
+        seat!=oso_seat() || !oso_level() || _stricmp(oso_level(),"Learn_10") ||
+        _stricmp(g_stEngineStructure.szLevelName,"Learn_10") ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+        (e->id!=78 && e->id!=64) || s->otObjectPersonalType+1!=e->id ||
+        s->otObjectFamilyType!=27 || s->otObjectModelType!=36 || s->ucPlatFormType ||
+        (s->ucMiscFlags&(7|GAM_C_Always))!=6 || strcmp(e->family,"Cage") ||
+        strcmp(e->model,"ARG_CageLums") || e->interaction || e->cast_pose || e->maximum) return;
+    if (e->id==64 && e->flags==11 && !e->hp) {
+        oso_learn_cages.stamp=(OsoGuestSwitch){tick,epoch,seat};
+        oso_learn_cages.upper_removed=1;
+        return;
+    }
+    if (e->flags!=14 || (e->hp!=1 && e->hp!=2)) return;
+    oso_learn_cages.stamp=(OsoGuestSwitch){tick,epoch,seat};
+    oso_learn_cages.hp[e->id==64]=(unsigned char)e->hp;
+}
+
+/* GameEng.c includes entities before pickups. Keep the profile and animation
+ * dependencies in pickups; WORLD only asks whether cleanup is safe now. */
+static int oso_cage_cleanup(HIE_tdstSuperObject *,HIE_tdstSuperObject *,
+                            tdstEngineObject *,MS_tdxHandleToStandardGame,
+                            unsigned,tdxHandleToState *);
+
+static int oso_world_cage_safe(const OsoEntity *e,unsigned long tick,
+                               HIE_tdstSuperObject *so,HIE_tdstSuperObject *root,
+                               tdstEngineObject *obj,MS_tdxHandleToStandardGame s)
+{
+    if (oso_collectible_model(e->family,e->model)!=2) return 1;
+    return !e->interaction && (e->flags&(7|GAM_C_Always))==3 &&
+           e->id==s->otObjectPersonalType+1 && tick && tick==oso_snapshot_tick() &&
+           oso_level() && !_stricmp(oso_level(),g_stEngineStructure.szLevelName) &&
+           g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
+           oso_cage_cleanup(so,root,obj,s,0,NULL);
 }
 
 /* A late guest may have no local player in the pickup's sector. An explicit
@@ -746,6 +834,7 @@ static int oso_sync_dormant_collectibles(const OsoEntity *entries,int count,
             if (strcmp(family,e->family) || strcmp(model,e->model)) break;
             obj=HIE_fn_hGetSuperObjectObject(so);
             if (!obj || !obj->h_3dData || obj->h_StandardGame!=st) break;
+            if (!oso_world_cage_safe(e,tick,so,root,obj,st)) break;
             fn_vKillEngineObjectNotAlways(obj);
             oso_collectible_log(e,tick,before,st);
             ++removed;
@@ -762,6 +851,11 @@ extern int oso_boss_pool(long,const char *,const char *,int,int);
 extern int oso_boss_can_wake(void *);
 extern int oso_boss_identity(void *);
 extern int oso_guardian_rebased_pool(int hp,int maximum);
+
+#ifdef OSO_BAST_GUNNER
+static int oso_gunner_packet(const OsoEntity *,int);
+static void oso_gunner_signal(MS_tdxHandleToStandardGame,const OsoEntity *);
+#endif
 
 static int oso_retire_dormant_enemy(const OsoEntity *e,HIE_tdstSuperObject *second,int paired)
 {
@@ -788,6 +882,11 @@ static int oso_retire_dormant_enemy(const OsoEntity *e,HIE_tdstSuperObject *seco
         if (strcmp(family,e->family) || strcmp(model,e->model)) return 0;
         obj=HIE_fn_hGetSuperObjectObject(so);
         if (!obj || obj->h_StandardGame!=s || !obj->h_3dData || !obj->h_SectInfo) return 0;
+#ifdef OSO_BAST_GUNNER
+        int guard=oso_gunner_packet(e,0);
+        if (guard<0) return 0;
+        if (guard) oso_gunner_signal(s,e);
+#endif
         fn_vKillEngineObjectNotAlways(obj);
         return 1;
     }
@@ -959,6 +1058,8 @@ void oso_apply_world(const char *line)
     int i, j, seat, mapped = 0, placed = 0, hp_changed = 0, removed = 0;
     static FILE *audit;
     static int checked;
+    ++oso_learn_apply_serial;
+    oso_learn_cages=(OsoLearnCageSample){0};
     oso_guest_switch=(OsoGuestSwitch){0};
 #ifdef RAYMAN2_REGRESS
     oso_cs_reset();
@@ -1058,6 +1159,9 @@ void oso_apply_world(const char *line)
         if (e->id==33 && !strcmp(g_stEngineStructure.szLevelName,"Water_10") &&
             oso_module_item(family,model) && ((e->flags&GAM_C_DesactivateAtAll) ||
             oso_local_puzzle(so)!=OSO_PUZZLE_BARREL)) continue;
+        if (e->id==83 && !strcmp(g_stEngineStructure.szLevelName,"Morb_10") &&
+            ((e->flags&(7|GAM_C_Always))!=6 || !oso_snapshot_epoch() ||
+             oso_local_puzzle(so)!=OSO_PUZZLE_BARREL)) continue;
         if (e->id==28 && oso_linked_button(so,6)) continue;
 #ifdef RAYMAN2_REGRESS
         if (oso_cs_reserved(s)) continue;
@@ -1066,7 +1170,12 @@ void oso_apply_world(const char *line)
 #ifdef RAYMAN2_REGRESS
         if (oso_plum_mirror_apply(so,e,line,tick,partial)) continue;
 #endif
+        if (e->id==78 || e->id==64) oso_learn_cage_row(e,s,tick,seat,partial);
         enemy = oso_replicated_enemy(so);
+#ifdef OSO_BAST_GUNNER
+        int guard=oso_gunner_packet(e,partial);
+        if (guard<0 || (guard && !enemy)) continue;
+#endif
         /* Even an already matching pool can be the first authoritative
          * zero after a reconnect. Never bypass a refused enemy sample
          * through the ordinary collectible HP path. */
@@ -1076,6 +1185,10 @@ void oso_apply_world(const char *line)
                 ((e->flags&GAM_C_Active) && (e->flags&GAM_C_DesactivateAtAll))) continue;
             if (oso_apply_scaled_hp(so,e->hp,e->maximum)) hp_changed+=changed;
             else if (e->maximum && !(e->flags&GAM_C_DesactivateAtAll)) continue;
+#ifdef OSO_BAST_GUNNER
+            else if (guard) continue;
+            if (guard) oso_gunner_signal(s,e);
+#endif
         } else if (e->maximum != s->ucHitPointsMax || e->hp != s->ucHitPoints) {
             if (enemy_frame && oso_apply_scaled_hp(so, e->hp, e->maximum)) ++hp_changed;
             else if (oso_replicated_family(family) && s->ucHitPoints &&
@@ -1088,7 +1201,11 @@ void oso_apply_world(const char *line)
             oso_puzzle_kind(g_stEngineStructure.szLevelName,e->id,family,model)!=OSO_PUZZLE_BARREL &&
             !fn_ucStandardGameGetPlatFormType(s) &&
             (!(e->interaction >> 4) || (e->interaction & 240) == OSO_SCRIPT_ACTION)) continue;
-        if (e->interaction) oso_apply_interaction(so,(unsigned)e->interaction);
+        if (e->interaction
+#ifdef OSO_BAST_GUNNER
+            && !guard
+#endif
+            ) oso_apply_interaction(so,(unsigned)e->interaction);
         obj = (tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so);
         ++mapped;
         if ((e->flags & GAM_C_DesactivateAtAll) && !(e->flags & GAM_C_Active)) {
@@ -1097,6 +1214,7 @@ void oso_apply_world(const char *line)
                                                         (unsigned)e->id);
                 if (a && !a->reset) continue; /* Wait for all five CELLS bits. */
             }
+            if (!oso_world_cage_safe(e,tick,so,gp_stDynamicWorld,obj,s)) continue;
             if ((s->ucMiscFlags & GAM_C_Active) && obj->h_3dData &&
                 s->eInitFlagWhenDeadOrTaken != OI_Always) {
                 unsigned before=s->ucMiscFlags;
@@ -1114,7 +1232,8 @@ void oso_apply_world(const char *line)
             if (dyn) MEC_vImposeTranslation(dyn, &e->pos);
             /* The actor has already matched its fixed ID, family and model. */
             int turned=0, platform=fn_ucStandardGameGetPlatFormType(s)!=0;
-            if (platform || (enemy && oso_enemy_facing(so))
+            if (platform || (enemy && oso_enemy_facing(so)) ||
+                (e->cast_pose && oso_teensie_current(so,line,tick,partial))
 #ifdef RAYMAN2_REGRESS
                 || carmen==19
 #endif
@@ -1146,6 +1265,7 @@ void oso_apply_world(const char *line)
             }
             HIE_fn_vValidateGlobalMatrix(so);
             HIE_fn_vComputeNewRelativeMatrix(so);
+            if (e->cast_pose) oso_teensie_draw(so,e->cast_pose,line,tick,partial);
             if (platform && turned && turns[j].riders>0 && !enemy &&
                 tick==oso_snapshot_tick() && oso_level() &&
                 !_stricmp(oso_level(),g_stEngineStructure.szLevelName) &&

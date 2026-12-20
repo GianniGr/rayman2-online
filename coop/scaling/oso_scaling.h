@@ -112,6 +112,10 @@ int oso_dormant_enemy_pool(long id,const char *family,const char *model,
     unsigned base;
     if (id<=0 || (flags&(GAM_C_DesactivateAtAll|GAM_C_Active|GAM_C_Always))!=GAM_C_DesactivateAtAll ||
         !(oso_enemy_permissions(map,id-1,family,model)&OSO_POSE)) return 0;
+    /* #118 can also despawn #27 directly. Its positive residue is not a
+     * combat defeat and can never release the telescope relay. */
+    if (oso_bast_guard(map,id-1,family,model))
+        return (flags&7u)==3 && maximum==3 && (!hp || (id==27 && hp>0 && hp<=3));
     base=oso_script_max(map,id-1,family,model);
     if (!base || !oso_scale_valid_replica(base,0,hp,maximum)) return 0;
     /* Helic_30 I2/3/4 subtract 13 each. The third reaction enters I7
@@ -155,6 +159,13 @@ static OsoScaleEntry *oso_scale_match(HIE_tdstSuperObject *so,char family[16],ch
         HIE_fn_SO_bIsSuperimposed(so)) return NULL;
     oso_type_label(family,s->otObjectFamilyType,0);
     oso_type_label(model,s->otObjectModelType,1);
+    if (oso_bast_guard(g_stEngineStructure.szLevelName,s->otObjectPersonalType,family,model)) {
+        /* 15/0 before I1. Never feed either guard into host scaling. */
+        if (!oso_seat() || s->otObjectFamilyType!=18 || s->otObjectModelType!=25 ||
+            (s->ucHitPointsMax ? s->ucHitPointsMax!=3 || s->ucHitPoints>3 :
+             s->ucHitPoints && s->ucHitPoints!=15)) return NULL;
+        return oso_scale_record(s);
+    }
     if (!oso_scale_type(g_stEngineStructure.szLevelName,s->otObjectPersonalType,family,model)) return NULL;
     if ((!s->ucHitPointsMax || s->ucHitPoints>s->ucHitPointsMax) && (!oso_seat() ||
         !oso_script_max(g_stEngineStructure.szLevelName,s->otObjectPersonalType,family,model))) return NULL;
@@ -230,6 +241,8 @@ int oso_apply_scaled_hp(void *actor,int hp,int maximum)
     e=oso_scale_match((HIE_tdstSuperObject *)actor,family,model);
     if (!e) return 0;
     s=e->actor;
+    if (oso_bast_guard(g_stEngineStructure.szLevelName,e->id,family,model) &&
+        (maximum!=3 || hp<0 || hp>3 || (s->ucHitPointsMax==3 && !s->ucHitPoints && hp))) return 0;
     if (!e->stats.base || s->ucHitPointsMax!=e->stats.previous_max) {
         unsigned base=s->ucHitPointsMax;
         if (!base) base=oso_script_max(g_stEngineStructure.szLevelName,e->id,family,model);

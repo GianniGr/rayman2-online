@@ -161,6 +161,63 @@ static void check_movies(void)
     synthetic_clock=0;
 }
 
+static void check_split_votes(void)
+{
+    unsigned members,voted;
+    synthetic_clock=1;
+    simulated_ms=200;
+    subscribe(0);
+    row("LEVEL 1 Learn_10");
+    row("SCENE 5521 18");
+    row("MOVIE 5521 18 51 5521");
+    frame(5521,3,0,0);
+    row("VOTE 5521 18 3 0");
+    assert(oso_scene_votes(&members,&voted) && members==3 && !voted);
+    row("SCENE 5522 18");       /* split TCP delivery */
+    oso_vote_scene_skip();
+    printf("Split vote tick %lu token %lu\n",vote_tick,vote_token);
+#ifdef CHECK_OLD_SPLIT
+    assert(!vote_tick && !vote_token);
+#else
+    assert(vote_tick==5521 && vote_token==18);
+#endif
+    frame(5522,3,0,0);
+    row("VOTE 5522 18 3 3");
+    assert(oso_scene_votes(&members,&voted) && voted==3);
+    oso_send(20,1);
+    assert(!control);
+    row("SCENE 5523 0");
+    vote_tick=vote_token=0;
+    oso_vote_scene_skip();
+    assert(!vote_tick && !vote_token);
+    frame(5523,3,0,0);
+    assert(!oso_scene_votes(&members,&voted) && !oso_scene_active());
+    oso_send(0,1);
+    oso_send(20,1);
+    assert(control==20);  /* fresh left + Jump after host handback */
+    row("SCENE 5524 5524");
+    frame(5524,3,0,0);
+    oso_vote_scene_skip();
+    assert(vote_token==5524);
+    row("SCENE 5525 5525");
+    frame(5525,3,0,0);
+#ifndef CHECK_OLD_SPLIT
+    assert(!vote_tick && !vote_token);
+#endif
+    vote_tick=vote_token=0;
+    row("SCENE 5526 5525");
+    frame(5526,3,0,1);
+    oso_send(16,1);
+#ifndef CHECK_OLD_SPLIT
+    oso_vote_scene_skip();
+    assert(!vote_token);
+#endif
+    assert(!control);
+    frame(5527,3,0,0);
+    oso_leave();
+    synthetic_clock=0;
+}
+
 static void check_stalls(void)
 {
     float point[3];
@@ -525,9 +582,9 @@ static void check_command_replay(void)
         }
         if (n==12) assert(preview.x==.25f);
     }
-    /* Two unequal spans: 6..8 at .125, 9..13 at .0625. Carry half
-       the older command, then blend with the ordinary .25 lead. */
-    assert(oso_preview_offset(&hero,2,&x,&y,&z) && x==.1875f && !y && !z);
+    /* Two unequal spans: 6..8 at .125, 9..13 at .0625. Replay still
+       gives .1875 (checked below); split the final .25 before expiry. */
+    assert(oso_preview_offset(&hero,2,&x,&y,&z) && x==.125f && !y && !z);
     assert(oso_position(2,local) && !memcmp(local,host,sizeof host));
     assert(history.count==2 && sampled_seq==1 && prediction.latest==3);
     OsoPreview p=preview;
@@ -576,6 +633,141 @@ static void check_command_replay(void)
     assert(!oso_preview_offset(&hero,2,&x,&y,&z)); /* new anchor, no replay */
     fixture_heading=0;
     oso_leave();
+    synthetic_clock=0;
+}
+
+/* A confirmed crossing while one more matching write is pending.
+   The lead preceding a contact must shrink along its existing ray. */
+static void check_crossing(void)
+{
+    int hero=1;
+    float x,y,z,host[3],local[3]={4.125f,5,6};
+    synthetic_clock=1;
+    simulated_ms=2000;
+    subscribe(0);
+    row("LEVEL 1 Morb_00");
+    row("SAMPLE 1 0"); row("KEYS 1 0 0 0 0");
+    frame(1,3,0,0);
+    oso_send(8,1);
+    oso_trace_queue(&prediction,12,++seq,8,1,motion_epoch,1);
+    assert(oso_trace_written(&prediction,12) && oso_history_written(&history,&prediction));
+    for (unsigned n=2;n<=5;++n) {
+        row("SAMPLE %u 1",n);
+        row("KEYS %u 0 8 0 0 0 0 0 0 1 131073 0 0",n);
+        row("LIFE %u 0 0",n);
+        row("ACTIVE %u 3",n);
+        row("SCENE %u 0",n);
+        row("EGATE %u 0",n);
+        row("STATE %u 1 2 3 1 4 %.3f 6",n,n==5 ? 5.125 : 5.);
+        row("WORLD %u 3 3 0 0",n);
+        oso_send(8,1);
+        oso_preview_local(&hero,2,local);
+        if (n==4) {
+            oso_trace_queue(&prediction,12,++seq,8,n,motion_epoch,n);
+            assert(oso_trace_written(&prediction,12) && oso_history_written(&history,&prediction));
+        }
+    }
+    assert(oso_position(2,host) && host[0]==4 && host[1]==5.125f);
+    assert(oso_preview_offset(&hero,2,&x,&y,&z) && !z && x>0 && y<0);
+    assert(fabsf(x*x+y*y-.0625f)<.000001f);
+    OsoPreview p=preview;
+    OsoInputTrace t=prediction;
+    p.x=.375f; p.y=0;
+    t.remaining=1;
+    assert(!taper_walk(&p,&history,&t,131073,.25f,0,0,.125f));
+    t.remaining=0;
+    assert(!taper_walk(&p,&history,&t,131073,.25f,0,.125f,0)); /* aligned */
+    assert(!taper_walk(&p,&history,&t,131073,.25f,0,0,0)); /* no movement */
+    assert(!taper_walk(&p,&history,&t,262145,.25f,0,0,.125f)); /* jump */
+    assert(!taper_walk(&p,&history,&t,131073,.375f,0,0,.125f)); /* would step back */
+    assert(taper_walk(&p,&history,&t,131073,.25f,0,0,.125f) && p.x==.25f && !p.y);
+    simulated_ms+=151;
+    assert(!oso_preview_offset(&hero,2,&x,&y,&z)); /* stale WORLD and controls */
+    simulated_ms=last_control=last_world=2200;
+    oso_preview_cancel(); /* wall or change of support at the view boundary */
+    assert(!oso_preview_offset(&hero,2,&x,&y,&z) && !preview.count);
+    walk_frame(6,4);
+    oso_send(8,1);
+    oso_preview_local(&hero,2,local);
+    assert(!oso_preview_offset(&hero,2,&x,&y,&z)); /* repeated receipt */
+    oso_leave();
+    synthetic_clock=0;
+}
+
+/* Feed the real WORLD commit path. Even when the six-frame total resets
+   prediction, only a fully witnessed, flat and straight run can be eased. */
+static void check_ground_burst(void)
+{
+    enum { THREE, FOUR, FIVE, SIX, ONE, TWO, SEVEN, RIDER, AIR, CLIP, GAP, LEASE,
+           MISSING, BEND, REVERSE, WARP, HEIGHT, FAST, NEW_ACTOR, GENERATION,
+           COAST, RISE, EXPIRED, STALE, PARTIAL, CONTACT, ACTION, LOST, END };
+    int hero=1,other=2;
+    synthetic_clock=1;
+    for (int test=THREE;test<END;++test) {
+        simulated_ms=2000;
+        subscribe(0);
+        row("LEVEL 1 Morb_00");
+        row("SAMPLE 1 0"); row("KEYS 1 0 0 0 0");
+        frame(1,3,0,0);
+        oso_send(0,1);
+        oso_trace_queue(&prediction,12,++seq,0,1,motion_epoch,1);
+        assert(oso_trace_written(&prediction,12) && oso_history_written(&history,&prediction));
+        unsigned count=test<=SIX ? 3+test : test==ONE ? 1 : test==TWO ? 2 : test==SEVEN ? 7 : 6;
+        float base[3]={4,5,6},host[3],x,y,z;
+        for (unsigned n=2;n<=count+2;n++) {
+            if (n==4 && test==GAP) continue;
+            if (n==4 && test==LEASE) row("GENERATIONS 3 2 0 0");
+            if (n!=4 || test!=MISSING) row("SAMPLE %u 1",n);
+            unsigned anim=n==4 && test==AIR ? 262145u : n==4 && test==CLIP ? 1u : 131073u;
+            row("KEYS %u 0 0 0 0 0 0 0 0 1 %u 0 0",n,anim);
+            row("LIFE %u 0 0",n);
+            row("ACTIVE %u 3",n);
+            row("SCENE %u 0",n);
+            row("EGATE %u 0",n);
+            double a=4+(n-2)*.125,b=5,c=6;
+            if (test==BEND && n>=4) { a=4.125; b+=(n-3)*.125; }
+            if (test==REVERSE && n>=4) a-=.25;
+            if (test==WARP && n==4) a+=2.;
+            if (test==HEIGHT && n==4) c+=.01;
+            if (test==FAST && n>=4) a+=.0625;
+            row("STATE %u 1 2 3 1 %.5f %.5f %.5f",n,a,b,c);
+            if (n==4 && test==RIDER) row("PLATFORM 4 1 9,32767,0,0,0,32767,0,R2");
+            row("WORLD %u 3 3 0 0",n);
+            if (n==2) {
+                if (test==EXPIRED) prediction.step=12;
+                oso_send(0,1);
+                oso_preview_local(&hero,2,base);
+                assert(!preview_tick && burst.actor==&hero);
+            }
+        }
+        simulated_ms+=test==STALE ? 151 : 17;
+        oso_send(test==ACTION ? 32 : 0,test!=LOST);
+        if (test==PARTIAL) prediction.remaining=1;
+        if (test==COAST) base[0]-=.03f;
+        if (test==RISE) base[2]+=.01f;
+        const void *actor=test==NEW_ACTOR ? &other : &hero;
+        uint64_t gen=test==GENERATION ? 3 : 2;
+        if (test==CONTACT) oso_preview_cancel();
+        else oso_preview_local(actor,gen,base);
+        assert(oso_preview_offset(actor,gen,&x,&y,&z)==(test<=SIX));
+        if (test<=SIX) {
+            assert(!preview_tick && !preview.count && !preview.braking);
+            assert((preview.tick==0)==(count>=5)); /* original aggregate reset */
+            assert(fabsf(x+.04125f)<.000001f && !y && !z);
+            assert(!oso_preview_offset(&other,2,&x,&y,&z));
+            assert(!oso_preview_offset(&hero,3,&x,&y,&z));
+            assert(oso_position(2,host) && host[0]==4+count*.125f && host[1]==5 && host[2]==6);
+            simulated_ms+=151;
+            assert(!oso_preview_offset(&hero,2,&x,&y,&z));
+            simulated_ms-=151;
+            assert(oso_preview_offset(&hero,2,&x,&y,&z));
+            oso_send(0,1);
+            assert(!oso_preview_offset(&hero,2,&x,&y,&z));
+            oso_preview_local(&hero,2,host);
+            assert(!oso_preview_offset(&hero,2,&x,&y,&z));
+        }
+        oso_leave();
+    }
     synthetic_clock=0;
 }
 
@@ -947,10 +1139,13 @@ int main(int argc,char **argv)
     check_stalls();
     oso_leave();
     check_movies();
+    check_split_votes();
     check_jano();
     check_delayed_start();
     check_command_replay();
     check_walk_pacing();
+    check_crossing();
+    check_ground_burst();
     check_ascent();
     check_long_session();
     check_heartbeat();

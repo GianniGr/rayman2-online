@@ -72,6 +72,9 @@ typedef struct {
     unsigned long last_hit, third, change, arena, ready, life;
     unsigned long terminal, activate, control, play, token, flash_at, wait, request;
     unsigned long wait_time, pending, setter, outro_off;
+    unsigned long outro_call, outro_seen;
+    void *outro_target;
+    unsigned outro_flags;
     unsigned behavior, hp, cap, hits, falls, contacts, branch, before, amount, owner;
     int intro_playing, entered, invalid;
 } OsoRazorVictory;
@@ -318,6 +321,30 @@ static void oso_razor_native(const char *op,void *caller,void *target,void *next
     if (!r->root || r->invalid || !op || !target) return;
     st=oso_std(target);
     i=oso_ri_slot(st);
+    /* I12r1 keeps calling P84 until E1501 hides the defeated shell.
+     * Only the first dispatch may change flags. Corroborate every call
+     * here, before the independent post-action callback consumes it. */
+    if (i==OSRI_OUTRO && caller==r->body && caller && !strcmp(op,"ACTIVATE")) {
+        if (!(t=oso_razor_frame())) return;
+        if (!r->terminal || r->behavior!=12 || r->hp || r->outro_call ||
+            r->flash || r->outro_off || arg!=1 || before<0 ||
+            !oso_rv_pin(OSRI_SHELL,caller,oso_std(caller),0) ||
+            !(m=oso_ri_mind(caller)) || !oso_rv_site(m,12,1,next,21,4,84,-1) ||
+            (st->ucMiscFlags&7)!=6) goto bad;
+        if (!r->activate) {
+            if ((before&7) || st->ucMiscFlags!=(unsigned)(before|6)) goto bad;
+            r->outro_flags=st->ucMiscFlags;
+        } else if (target!=r->controller || t!=r->outro_seen+1 ||
+                   r->control!=r->activate || before!=(int)r->outro_flags ||
+                   st->ucMiscFlags!=r->outro_flags ||
+                   !(t==r->activate+1 ? !r->play :
+                     t==r->activate+2 && r->play==t-1 && r->token &&
+                     oso_movie_actor==55 && oso_scene_id()==r->token && oso_cut==r->token))
+            goto bad;
+        r->outro_target=target;
+        r->outro_call=t;
+        return;
+    }
     if (i<0 || i>=4 || !(t=oso_razor_frame())) return;
     if (!oso_rv_pin(i,target,st,0)) goto bad;
     if (!strcmp(op,"INIT") || !strcmp(op,"RETIRED")) goto bad;
@@ -580,8 +607,14 @@ void oso_razor_activate(void *caller,void *target)
     OsoRazorVictory *r=&oso_razor;
     unsigned long t;
     if (!r->body || caller!=r->body || !(t=oso_razor_frame())) return;
-    if (!r->terminal || r->activate || !oso_razor_actor(target,55,15,39) ||
-        !oso_razor_actor(caller,20,16,19) || r->behavior!=12) r->invalid=1;
+    if (r->outro_call!=t || target!=r->outro_target ||
+        !oso_razor_actor(target,55,15,39) || !oso_razor_actor(caller,20,16,19)) {
+        r->invalid=1;
+        return;
+    }
+    r->outro_call=0;
+    r->outro_seen=t;
+    if (r->activate) return; /* Keep the first transition's OSRV1 time. */
     r->controller=target;
     r->activate=t;
 }
@@ -739,7 +772,7 @@ void oso_razor_pair(unsigned long tick,unsigned long skipped)
     if (!t) return;
     if (t==1) r->first=tick;
     if (!tick || tick>=0xfffffffful || tick<r->first || tick-r->first!=t-1 ||
-        skipped || r->pending || r->setter || r->c2.forced || !r->body || oso_cut_group ||
+        skipped || r->pending || r->setter || r->outro_call || r->c2.forced || !r->body || oso_cut_group ||
         (r->request ? g_stEngineStructure.eEngineMode!=E_EM_ModeChangeLevel ||
          r->request!=t : !oso_director_host()) ||
         (r->start && (!oso_campaign_survivors() || !oso_razor_check_body() ||

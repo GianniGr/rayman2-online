@@ -165,12 +165,18 @@ Node *AI_g_a_p_stLoopInit[50],*AI_g_a_p_stLoopTree[50];
 long AI_g_a_lLoopCpt[50];
 static unsigned activations,deactivations,procedure_mask;
 int oso_departure_contact(void *a,void *b,void *c,unsigned d,void *e) { return 0; }
+/* The vent maps have neither Bast gunners nor Clark's grab. */
+void *oso_gunner_read(void *a,void *node,void *native) { return native; }
+void *oso_gunner_state(void *a,void *node,void *native) { return native; }
+int oso_cs_stale_grab(Actor *a,Actor *b,Actor *c,Node *n) { return 0; }
 void *oso_cs_face(void *a,void *b,Node *n) { return b; }
 void fn_vOperatorGetDsgVar(unsigned char id,unsigned char idx,Actor *a,Param *v)
 { fn_ucGetDsgVar(id,idx,AI_M_stGetMindOfSuperObj(a),v); }
 void fn_vOperatorGetField(tdeFieldId f,Actor *a,Param *v)
 { assert(!f); M_Full_GetSetParam_p_stVertex(v,&pos[a-actors]); }
 /* No unrelated adapters or suspended actions in the selected rules. */
+void *oso_foutch_running;
+int oso_foutch_step(Node *n) { (void)n; assert(0); return 0; }
 static void *oso_ball_running,*oso_teensie_running,*oso_tp_running,*oso_jano_contact_running;
 static void *oso_eco_running,*oso_colossus_running,*oso_morb_fade_running,*oso_staged_running;
 static void *oso_departure_site,*oso_prelude_world,*oso_direct_controller,*oso_cask_running;
@@ -196,14 +202,17 @@ void *oso_finish_ref(void *a,void *b,void *c) { assert(0);return c; }
 void *oso_guardian_player_ref(void *a,void *b,void *c) { (void)a; (void)b; return c; }
 /* The installed comparison dispatcher also visits the GLob_20 gate.
    No reunion controller is installed in this Learn_60 actor graph. */
+int oso_razor_launch_gate(void *a,void *b,void *c) { return 0; }
 long oso_g20_compare(void *a,void *b,void *c,long native) { return native; }
 void oso_ski_water_read(void *a,void *b,void *c,MTH3D_tdstVector *value) { }
 unsigned char fn_ucGetFunctionUltraOperator(enum tdeFuncId_ id) { assert(id==51 || id==54);return 1; }
 unsigned char fn_ucGetConditionUltraOperator(enum tdeCondId_ id) { assert(id==27);return 1; }
 int oso_g20_ground(void *a,void *b,void *c,long *d) { return 0; }
+int oso_mine_board_ground(void *a,void *b,void *c,long *d) { return 0; }
 void oso_lm_ground(void *a,void *b,void *c,long d) {}
 int oso_finish_ground(void *a,void *b,void *c,int d) { assert(0);return d; }
 void *oso_axel_origin(void *a,void *b,void *c) { return c; }
+void *oso_vulca_ref(void *a,void *b,void *c) { return c; }
 void *oso_axel_ref(void *a,void *b,void *c) { return c; }
 void *oso_glob_attack_target(void *a,void *b,Node *n) { return b; }
 void *oso_air_icon;
@@ -236,6 +245,7 @@ typedef int OsoMineDockSample;
 #define M_TEST_TRUNCATED(p,e,a,b) (void)fn_ucIsThereFloatIfYesConvertItToInteger(p)
 #define AI_FUNC_xReadReal(v) ((v)->eType==8 ? (v)->uParam.xValue : (float)(v)->uParam.lValue)
 #include "vent_math.inc"
+int oso_astro_pose(Actor *a,Node *n) { return 0; }
 #include "vent_native.inc"
 
 unsigned char fn_ucSetDsgVar(unsigned char id,unsigned char idx,AI_tdstMind *m,Param *v)

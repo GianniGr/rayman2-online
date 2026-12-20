@@ -11,6 +11,32 @@ static OsoSectorSet oso_sectors, oso_previous_sectors;
 static OsoSectorSet oso_occupied;
 
 #ifdef RAYMAN2_REGRESS
+#include <stdlib.h>
+
+/* The host's pre-step support scan runs between the keyboard and clone
+ * polls. Keep one append stream for this process's diagnostic path.
+ * Guests also write other passenger events through separate handles. */
+static FILE *oso_sector_log(int guest)
+{
+    static FILE *host;
+    const char *path;
+    FILE *out;
+    if (!guest && host) return host;
+    path=getenv("OSO_PASSENGER_LOG");
+    if (!path || !*path) return NULL;
+    out=fopen(path,"ab");
+    if (!out) exit(EXIT_FAILURE);
+    if (!guest) host=out;
+    return out;
+}
+
+static void oso_sector_logged(FILE *out,int guest)
+{
+    /* Win32 regression exit can bypass CRT cleanup. Make the whole scan
+     * visible now, including the last tick, or fail the capture. */
+    if (ferror(out) || (guest ? fclose(out) : fflush(out))) exit(EXIT_FAILURE);
+}
+
 #ifdef OSO_ENTITIES_H
 /* Read only current collision flags, never follow an obstacle pointer
    retained by the engine from a preceding sector. */
@@ -101,12 +127,11 @@ int oso_keep_occupied_platform(void *actor)
     for (int i=0;i<4;i++) {
         HIE_tdstSuperObject *hero=oso_sector_hero(i,guest,live);
         if (hero && hero->hFatherDyn==so && oso_sector_support(hero)==so) {
-            const char *path=getenv("OSO_PASSENGER_LOG");
-            FILE *log=path && *path ? fopen(path,"ab") : NULL;
+            FILE *log=oso_sector_log(guest);
             if (log) {
-                fprintf(log,"KEEP %lu %d %ld %d\n",(unsigned long)GAM_g_ulEngineTrameNumber,guest,
-                        (long)oso_std(so)->otObjectPersonalType+1,i+1);
-                fclose(log);
+                if (fprintf(log,"KEEP %lu %d %ld %d\n",(unsigned long)GAM_g_ulEngineTrameNumber,guest,
+                            (long)oso_std(so)->otObjectPersonalType+1,i+1)<0) exit(EXIT_FAILURE);
+                oso_sector_logged(log,guest);
             }
             oso_sector_add(&oso_occupied,so);
             return 1;
@@ -154,6 +179,7 @@ static int oso_sector_changed(HIE_tdstSuperObject *main_sector)
             g_stEngineStructure.eEngineMode == E_EM_ModePlaying &&
             *g_stEngineStructure.szLevelName && _stricmp(g_stEngineStructure.szLevelName, "Menu")) {
             unsigned live = oso_sector_live(guest);
+            FILE *log=NULL;
             int i;
             for (i = 0; i < 4; ++i) {
                 HIE_tdstSuperObject *hero = oso_sector_hero(i,guest,live);
@@ -161,14 +187,12 @@ static int oso_sector_changed(HIE_tdstSuperObject *main_sector)
                 if (!hero) continue;
                 HIE_tdstSuperObject *floor=oso_sector_support(hero);
                 if (floor) {
-                    const char *path=getenv("OSO_PASSENGER_LOG");
-                    FILE *log=path && *path ? fopen(path,"ab") : NULL;
+                    if (!log) log=oso_sector_log(guest);
                     if (log) {
-                        fprintf(log,"SUPPORT %lu %d %ld %d %lu %u\n",
-                                (unsigned long)GAM_g_ulEngineTrameNumber,guest,
-                                (long)oso_std(floor)->otObjectPersonalType+1,i+1,oso_snapshot_tick(),
-                                oso_support_contact(hero,floor));
-                        fclose(log);
+                        if (fprintf(log,"SUPPORT %lu %d %ld %d %lu %u\n",
+                                    (unsigned long)GAM_g_ulEngineTrameNumber,guest,
+                                    (long)oso_std(floor)->otObjectPersonalType+1,i+1,oso_snapshot_tick(),
+                                    oso_support_contact(hero,floor))<0) exit(EXIT_FAILURE);
                     }
                     oso_sector_add(&occupied,floor);
                 }
@@ -176,6 +200,7 @@ static int oso_sector_changed(HIE_tdstSuperObject *main_sector)
                 if (obj && obj->h_SectInfo)
                     oso_sector_add(&next, fn_h_SectInfoGetCurrentSector(obj->h_SectInfo));
             }
+            if (log) oso_sector_logged(log,guest);
 #ifdef OSO_GRAPPLE_PROGRESS_H
             if (!guest && live && !oso_team_wipe() && !oso_scene_active() &&
                 oso_encounter_kind()==OSO_FREE_PLAY)

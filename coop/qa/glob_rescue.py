@@ -29,7 +29,7 @@ from qa.astro_route import mailboxes
 from qa.boat_exit import visit
 from qa.bonus_finish import applied
 from qa.ending_handoff import ROOT, RULES, committed, digest, inventory, require, transfer
-from qa import glob_mast
+from qa import glob_guard, glob_mast
 from qa.grapple_script import KNOWN, read_level
 from qa.guide_guests import observe_votes
 from qa.learn30_exit import preserve
@@ -67,7 +67,7 @@ HIT = "eCond_HitByCollider"
 BIT = "eCond_IsCustomBitSet"
 COMPORT = "eProc_ChangeMyComport"
 ARRIVAL = 90
-REVISION = 5  # 3 = rain lead; 4 = flower jump; 5 = shoot the mast
+REVISION = 7  # 3 = rain; 4 = flower; 5 = mast; 6 = guard; 7 = guard spacing/recoil
 
 
 def has(words, key):
@@ -172,7 +172,7 @@ def flower_air(age, clearance, remaining, clip, released, glided):
 class Pilot:
     """One bounded P2 attempt. Only uses observations available to that socket."""
     def __init__(self, revision=REVISION):
-        require(revision in (1, 2, 3, 4, REVISION), "Unknown rescue pilot")
+        require(revision in (1, 2, 3, 4, 5, 6, REVISION), "Unknown rescue pilot")
         self.revision = revision
         self.phase, self.leg = "approach", 0
         self.since = self.progress = 0
@@ -186,6 +186,9 @@ class Pilot:
         self.pad = PAD_EAST
         self.brake = self.perched = None
         self.launches = []
+        if revision >= 6:
+            self.guard_history = []
+            self.guard_hop = None
         if revision >= 5:
             self.mast_shots = []
             self.mast_turn = False
@@ -469,6 +472,9 @@ class Pilot:
         if (returning or self.phase in ("approach", "pirate", "switch")) and p[2] < -18556:
             self.stop = "below rescue deck"
             return 0
+        if self.revision >= 6 and self.phase == "guard":
+            return glob_guard.step(self, t, p, seen.get(32), f["KEYS"], GUARD,
+                                   bank_clip(clip) or clip == 116)
         if self.revision >= 2 and self.phase in ("approach", "pirate", "guard"):
             foe = seen.get(32 if self.phase == "guard" else 31)
             if foe and foe[0] == 4 and foe[1] > 0:
@@ -1125,27 +1131,104 @@ class Wait:
     def __init__(self):
         self.offset = 0
 
-    def pending(self, path, through):
+    def pending(self, path, through, observe=None):
+        pending = False
         with path.open("rb") as source:
             source.seek(self.offset)
             for raw in source:
                 if not raw.endswith(b"\n"):
                     break
                 level, tick, *op = raw.split()
-                if int(tick) > through:
+                tick = int(tick)
+                if tick > through:
                     break
                 self.offset += len(raw)
-                if (level == b"GLob_10" and int(tick) >= through-6 and
-                        op == [b"73", b"1", b"eCond_PressedBut", b"0"]):
-                    return True
-        return False
+                if level == b"GLob_10":
+                    if observe:
+                        observe(tick, op)
+                    if op[:3] == [b"73", b"1", b"eCond_PressedBut"]:
+                        pending = tick >= through-6 and op[3:] == [b"0"]
+        return pending
+
+
+class Movie:
+    """One ordered ballot per seat. Only P1 tails the native movie."""
+    def __init__(self, seat):
+        self.seat = seat
+        self.start = self.last = self.watch = None
+        self.reader = Wait()
+        self.opened = self.closed = self.actions = 0
+        self.votes = 0
+        self.stamp = 0
+        self.sent = self.stalled = self.invalid = False
+
+    def status(self, stamp, token, roster, mask):
+        if self.sent or self.invalid:
+            return
+        if (self.votes >= self.seat or self.start is None or stamp < self.start or stamp <= self.stamp or
+                (token, roster, mask) != (1, 15, VOTE_MASKS[self.votes])):
+            self.invalid = True
+            return
+        self.stamp = stamp
+        self.votes += 1
+
+    def observe(self, tick, op):
+        if tick < self.start:
+            return  # #75's I1 bootstrap is not plan 1
+        if op == [b"73", b"1", b"eProc_ChangeMyComport", b"-1"]:
+            self.opened += 1
+            self.last = tick
+        elif op == [b"73", b"2", b"eProc_ChangeMyComport", b"-1"]:
+            self.closed += 1
+            self.last = tick
+        elif op == [b"75", b"1", b"eProc_ChangeAction", b"-1"]:
+            self.actions += 1
+            self.last = tick
+        elif op[:3] == [b"73", b"1", b"eCond_PressedBut"]:
+            if op[3:] != [b"0"] or (self.opened, self.closed, self.actions) != (8, 7, 7):
+                self.invalid = True
+        elif op == [b"74", b"3", b"eFunc_TextAffiche", b"-1"] and tick-self.last >= 960:
+            # Longer than the entire three-pause plan 20348. Only a
+            # continuing native clock can time out a pre-prompt stall.
+            self.stalled = True
+
+    def prompt(self, t, folder):
+        if self.watch is None:
+            paths = list(folder.glob("*.trace.ai"))
+            if len(paths) != 1:
+                return False
+            self.watch, = paths
+        pending = self.reader.pending(self.watch, t, self.observe)
+        return pending and (self.opened, self.closed, self.actions) == (8, 7, 7)
+
+    def vote(self, t, frame, folder):
+        if self.sent or self.invalid or self.stalled:
+            return False
+        if frame["SCENE"] != ["1"]:
+            self.invalid = self.start is not None
+            return False
+        if self.start is None:
+            self.start = self.last = t
+        if (frame["LIFE"][0] != "0" or frame["EGATE"] != ["0"] or
+                frame["ACTIVE"] != ["15"] or t > self.start and any(map(int, frame["KEYS"][:4]))):
+            self.invalid = True
+            return False
+        if self.votes != self.seat or t <= self.stamp:
+            return False
+        if self.seat == 1:
+            if not self.prompt(t, folder) or self.stalled or self.invalid:
+                return False
+        elif t-self.stamp > 45:
+            return False
+        self.sent = True
+        return True
 
 
 async def stream(client, work, folder, budget):
     seat = client.slot
-    pilot, wait = Pilot(), Wait()
-    level = status = None
-    voted = stopping = False
+    pilot, movie = Pilot(), Movie(seat)
+    level = None
+    stopping = False
     with (folder/f"p{seat}.log").open("xb") as out:
         out.write(f"ID {seat}\n".encode())
         client.writer.write(SUBSCRIBE+b"VOTES\n")
@@ -1177,7 +1260,7 @@ async def stream(client, work, folder, budget):
             if kind == "LEVEL":
                 level, first = fields[0], int(number)
             elif kind == "VOTE":
-                status = tuple(map(int, [number, *fields]))
+                movie.status(*map(int, [number, *fields]))
             elif kind == "LIFE" or frame:
                 frame[kind] = fields
             if kind != "WORLD":
@@ -1185,18 +1268,19 @@ async def stream(client, work, folder, budget):
             t = int(number)
             if t % 3 == 0 and t < budget:
                 await send(t, pilot.command(t, frame) if level == MAP and seat == 2 else 0)
-            if (not voted and level == MAP and frame["SCENE"] == ["1"] and status and t > status[0]
-                    and status[1:] == (1, 15, VOTE_MASKS[seat-1])):
-                watch = next(folder.glob("*.trace.ai"), None)
-                if seat != 1 or watch and wait.pending(watch, t):
-                    line = f"SKIP {t} 1\n".encode()
-                    client.writer.write(line)
-                    out.write(line)
-                    voted = True
-                    await client.writer.drain()
-            stopping = (t >= budget or level == TARGET and t-first+1 >= ARRIVAL or frame["LIFE"][0] != "0")
-            if seat == 1 and stopping and t < budget:
-                (work/"stop").touch()
+            if not stopping and level == MAP and t < budget and movie.vote(t, frame, folder):
+                line = f"SKIP {t} 1\n".encode()
+                client.writer.write(line)
+                out.write(line)
+                await client.writer.drain()
+            if not stopping and (t >= budget or level == TARGET and t-first+1 >= ARRIVAL or
+                                 frame["LIFE"][0] != "0" or movie.stalled):
+                stopping = True
+                if seat == 1 and t < budget:
+                    if movie.stalled:
+                        print(f"GLob_10 pre-vote stall: #73 {movie.opened}/{movie.closed}, "
+                              f"#75 actions {movie.actions}, last progress {movie.last}", flush=True)
+                    (work/"stop").touch()
             frame = {}
     if seat == 2:
         state = vars(pilot).copy()

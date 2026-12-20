@@ -19,10 +19,22 @@ def install(checkout):
              b"        }"),
         ],
         source / "AI" / "CAM_Proc.c": [
+            (b"    CAM_fn_vInitCameraStructure(_hSuperObjPerso,&stStruct);",
+             b"    extern int oso_ride_history(HIE_tdstSuperObject *,MS_tdxHandleToCineinfo);\n"
+             b"    extern int oso_ride_remind(MS_tdxHandleToCineinfo,DNM_tdstDynamics *);\n"
+             b"    int oso_ride=oso_ride_history(_hSuperObjPerso,hCineinfo);\n"),
+            (b"!MTH3D_M_bIsNullVector(MTH_M_p_stMoveGetLinear(DNM_M_p_stReportGetAbsoluteCurrPosition(DNM_M_p_stDynamicsGetReport(p_stDynamics))))",
+             b"(!oso_ride || !oso_ride_remind(hCineinfo,p_stDynamics)) &&\n        "),
             (b"    CAM_fn_vUpdateGeneralCamera(&stStruct);",
              b"    extern float oso_ski_lens_work(MS_tdxHandleToCineinfo);\n"
-             b"    float oso_step=oso_ski_lens_work(hCineinfo);\n",
-             b"\n    /* CAM_fn_vComputeSpeed's moving-target term for a mirrored skier.\n"
+             b"    extern float oso_jail_slide_step(MS_tdxHandleToCineinfo);\n"
+             b"    float oso_step=oso_ski_lens_work(hCineinfo);\n"
+             b"    float oso_slide=oso_step>0 ? 0 : oso_jail_slide_step(hCineinfo);\n"
+             b"    if (oso_slide>0 && g_stEngineStructure.stEngineTimer.ulUsefulDeltaTime) {\n"
+             b"        stStruct.cTgtPersoIsMovingRelative=1;\n"
+             b"        oso_step=oso_slide;\n"
+             b"    }\n",
+             b"\n    /* CAM_fn_vComputeSpeed's moving-target terms for a mirrored skier or slider.\n"
              b"     * Only raise the local parser speed; do not write a dynamics report. */\n"
              b"    if (oso_step>0 && stStruct.hCineinfoWork->hSuperObjectTargeted==g_stEngineStructure.g_hMainActor &&\n"
              b"        !stStruct.hCineinfoWork->hSecondSuperObjectTargeted && !(stStruct.hCineinfoWork->uwIAFlags &\n"
@@ -32,6 +44,10 @@ def install(checkout):
              b"        if (dt>0) {\n"
              b"            float speed=oso_step/dt*CAM_C_xDynSpeed_LinearMulPerso;\n"
              b"            if (speed>stStruct.stCptPos.xLinearSpeed) stStruct.stCptPos.xLinearSpeed=speed;\n"
+             b"            if (oso_slide>0 && !(stStruct.hCineinfoWork->uwDNMFlags & DNM_CAM_C_NoTargetParsing)) {\n"
+             b"                speed=oso_slide/dt*CAM_C_xDynSpeed_TargetMulPerso;\n"
+             b"                if (speed>stStruct.stCptPos.xTargetSpeed) stStruct.stCptPos.xTargetSpeed=speed;\n"
+             b"            }\n"
              b"        }\n"
              b"    }"),
         ],

@@ -93,6 +93,31 @@ unsigned oso_camera_heading(void)
 static OsoSpectator oso_watch;
 static int oso_cycle_requested;
 static int oso_new_camera_visit;
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
+typedef struct {
+    OsoAxisOwner owner;
+    unsigned long tick;
+    HIE_tdstSuperObject *hero,*camera;
+    float xyz[3];
+} OsoSlidePose;
+static OsoSlidePose oso_slide_previous,oso_slide_now;
+
+/* PC Fix.sna: the ground-mask entry changes Ray's intelligence and
+ * reflex together. I39 requests mode 9, which selects StdCamer I11.
+ * The two actors can leave those states at very different times. */
+#include "AI/AI_types.h"
+static int oso_slide_rule(HIE_tdstSuperObject *so,unsigned count,unsigned ordinal)
+{
+    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+    AI_tdstIntelligence *ai;
+    AI_tdstScriptAI *table;
+    if (!obj || !obj->h_Brain || !obj->h_Brain->p_stMind ||
+        !(ai=obj->h_Brain->p_stMind->p_stIntelligence) || !ai->p_p_stScriptAI ||
+        !(table=*ai->p_p_stScriptAI) || table->ulNbComport!=count || !table->p_stComport)
+        return 0;
+    return ai->p_stCurrentComport==(AI_tdstComport *)table->p_stComport+ordinal-1;
+}
+#endif
 
 /* A native reload may reuse a level name, a seat number and even an actor
    address without an intervening camera frame. Invalidate the previous
@@ -100,6 +125,9 @@ static int oso_new_camera_visit;
 static void oso_camera_exit(void)
 {
     unsigned i;
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
+    oso_slide_previous=oso_slide_now=(OsoSlidePose){0};
+#endif
     oso_waiting_owner=oso_rendered_owner=(OsoAxisOwner){0};
     oso_cycle_requested=0;
     oso_watch=(OsoSpectator){0};
@@ -255,8 +283,76 @@ static unsigned oso_host_camera_targets(HIE_tdstSuperObject *main)
 
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
 #include "MEC/dnmcame.h"
+/* Jail_20: Ray I39 requests StdCamer mode 9 (I11). Its constants 37/38
+ * raise target speed, not linear speed. MEC_vInitTranslation resets the
+ * guest's translation history each step. The native camera still uses
+ * local report speed, which can leave the lens capped at 10 units/s on
+ * a 40 units/s slide. After a visibility failure the stationary branch
+ * also reuses stLastFailedWanted. Supply motion to this camera pass only. */
+float oso_jail_slide_step(MS_tdxHandleToCineinfo info)
+{
+    static const OsoSkiType ray={1,0,0},standard={2,1,1};
+    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
+        g_stEngineStructure.a_hViewportArray;
+    MS_tdxHandleToInternalCineinfo w;
+    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO;
+    unsigned local=oso_watch.target,clip;
+    OsoSlidePose s={0},*old=&oso_slide_previous;
+    unsigned long span;
+    float d2;
+    const char *map=g_stEngineStructure.szLevelName;
+    int jail=!_stricmp(map,"Jail_20");
+    extern int oso_scene_current(unsigned long);
+    if (oso_watch.mode!=OSO_CAM_LOCAL || !local || local>4 ||
+        (!jail && _stricmp(map,"Learn_31") && _stricmp(map,"Water_20") &&
+         _stricmp(map,"Vulca_20") && _stricmp(map,"Boat01") && _stricmp(map,"Boat02")) ||
+        !view || !view->bValid || !view->hCamera || view->hCamera!=g_stEngineStructure.h_StdCamCaracter ||
+        !oso_ski_view_match(view->hCamera,&standard) || M_GetMSHandle(view->hCamera,Cineinfo)!=info ||
+        !info || !info->hCurrent || !(w=info->hWork) || !hero ||
+        info->hCurrent->hSuperObjectTargeted!=hero || info->hCurrent->hSecondSuperObjectTargeted ||
+        w->hSuperObjectTargeted!=hero || w->hSecondSuperObjectTargeted ||
+        (info->ucPerIAFlags&C_PerIAFlags_PosIsForced) ||
+        (w->uwIAFlags&(C_IAFlags_NoDynSpeed|C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_TargetIsAlreadyComputed)) ||
+        oso_link_stalled() || oso_encounter_held() || oso_control_sequence() ||
+        oso_view_slot!=(int)local || oso_view_actors[local-1]!=hero || hero!=oso_player_actor(local) ||
+        !oso_ski_view_match(hero,&ray) || !oso_std(hero)->ucHitPoints || oso_reflex(hero,14)) return 0;
+    s.owner=oso_axis_owner();
+    s.tick=oso_snapshot_tick();
+    if (s.owner.seat!=local || s.owner.vehicle || !oso_scene_current(s.tick) ||
+        !oso_position(local,s.xyz)) return 0;
+    if (jail) {
+        /* Retain the opening pipe's paired clip fallback. */
+        clip=oso_player_anim(local)>>16;
+        if (!oso_reflex(hero,15) && clip!=85 && clip!=152 && clip!=154 && clip!=157) return 0;
+    } else {
+        /* Later routes mix jumps, rides, fights and scripted cameras with
+           the slide. Require the live pair and I11 rule 3's Work distances. */
+        if (!oso_reflex(hero,15) || !oso_slide_rule(hero,46,39) ||
+            !oso_slide_rule(view->hCamera,11,11) || !hero->hFatherDyn ||
+            hero->hFatherDyn->ulTypeOfLinkedObject==HIE_C_ulActor ||
+            (oso_std(hero)->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+            w==info->hCurrent || w==info->hInit || w==info->hVisibility ||
+            w->xDistMin!=9 || w->xDistMax!=9 || (w->uwDNMFlags&DNM_CAM_C_NoLinearParsing))
+            return 0;
+    }
+    s.hero=hero;
+    s.camera=view->hCamera;
+    oso_slide_now=s;
+    span=s.tick-old->tick;
+    if (s.tick<=old->tick || span>4 || old->hero!=hero || old->camera!=s.camera ||
+        !oso_same_axis_owner(s.owner,old->owner)) return 0;
+    d2=oso_remote_distance2(s.xyz,old->xyz);
+    /* Later sections: only above the distance cap (10 units/s at 60 Hz).
+       Average across the packet span so a slow burst cannot qualify. */
+    if (!jail && 36.0f*d2<=span*span) return 0;
+    /* Reject warps. Recorded pipe motion peaks below 0.73 per tick.
+       Two packets placed together move the target by both steps in one
+       camera update. Repeated renders get no further motion allowance. */
+    return d2>0 && d2<=1.0f*span*span ? sqrtf(d2) : 0;
+}
+
 /* Scope the missing #36 M16 work settings to the ordinary pilot
- * viewport. The camera script can still select a cut or another target. */
+ * viewport and confirmed passengers. Only the pilot can steer. */
 static MS_tdxHandleToCineinfo oso_ski_lens;
 
 static MS_tdxHandleToCineinfo oso_ski_lens_begin(HIE_tdstSuperObject *camera,
@@ -269,7 +365,7 @@ static MS_tdxHandleToCineinfo oso_ski_lens_begin(HIE_tdstSuperObject *camera,
         info->hCurrent->hSuperObjectTargeted!=hero || info->hCurrent->hSecondSuperObjectTargeted ||
         s->pair!=oso_ski_view_60 || !hero || !subject || hero!=GAM_g_hMainCharacterSO ||
         oso_watch.mode!=OSO_CAM_LOCAL || oso_watch.target!=s->local ||
-        s->local!=s->frame.pilot || !s->frame.hp || oso_link_stalled() ||
+        !s->frame.hp || oso_link_stalled() ||
         subject!=oso_ski_view_subject(s->local) || !oso_ski_view_match(camera,&standard)) return NULL;
     return info;
 }
@@ -296,6 +392,51 @@ float oso_ski_lens_work(MS_tdxHandleToCineinfo info)
 }
 #endif
 
+#ifdef OSO_SHELL_PROXY_H
+/* Only live during the synchronous vehicle borrow. InitCameraStructure
+ * reads AverageSpeed before the engine notices a new target. */
+static MS_tdxHandleToCineinfo oso_ride_lens;
+static HIE_tdstSuperObject *oso_ride_subject;
+static int oso_ride_cut;
+
+int oso_ride_history(HIE_tdstSuperObject *camera,MS_tdxHandleToCineinfo info)
+{
+    MS_tdxHandleToInternalCineinfo w;
+    if (!info || info!=oso_ride_lens || camera!=g_stEngineStructure.h_StdCamCaracter ||
+        !oso_ride_subject || !oso_ride_subject->hGlobalMatrix ||
+        GAM_g_hMainCharacterSO!=oso_ride_subject || !info->hCurrent || !(w=info->hWork) ||
+        info->hCurrent->hSuperObjectTargeted!=oso_ride_subject ||
+        info->hCurrent->hSecondSuperObjectTargeted ||
+        w->hSuperObjectTargeted!=oso_ride_subject || w->hSecondSuperObjectTargeted ||
+        (info->ucPerIAFlags&C_PerIAFlags_PosIsForced) ||
+        (w->uwIAFlags&(C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_TargetIsAlreadyComputed)))
+        return 0;
+    if (oso_ride_cut)
+        memset(&info->AveragePosition,0,sizeof info->AveragePosition);
+    return 1;
+}
+
+/* ImposeActorMatrix updates matrices but leaves absolute report samples
+ * behind. Keep native sampling on continuous, matching reports. */
+int oso_ride_remind(MS_tdxHandleToCineinfo info,DNM_tdstDynamics *dyn)
+{
+    DNM_tdstReport *report=DNM_M_p_stDynamicsGetReport(dyn);
+    MTH_tdstMove position={0},still={0};
+    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(oso_ride_subject),
+                                 &position.m_stLinear);
+    if (!oso_ride_cut && report &&
+        MTH3D_M_bEqualVector(&position.m_stLinear,&report->m_stAbsoluteCurrPosition.m_stLinear))
+        return 0;
+    oso_ride_cut=0;
+    if (!MTH3D_M_bIsNullVector(&position.m_stLinear)) {
+        CAM_fn_vRemindSpeed(info,&still);
+        CAM_fn_vRemindPos(info,&position);
+        CAM_fn_vRemindTime(info,M_xGetUsefulDeltaTimeInSeconds(g_stEngineStructure.stEngineTimer));
+    }
+    return 1;
+}
+#endif
+
 /* Camera scripts read their own target handles as well as the main player.
  * Borrow only fields that reference this client's hero. Never redirect a
  * scripted NPC or a second target. The engine can copy current into work
@@ -309,7 +450,7 @@ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *su
     HIE_tdstSuperObject *original[3]={0}, *old_target=CAM_g_hOldTargetedPerso;
     MS_tdxHandleToCineinfo info=NULL;
 #ifdef C_PerIAFlags_VisibilityCopied
-    int empty_visibility;
+    int can_save_visibility;
 #endif
     int i;
     if (view && view->bValid && view->hCamera && HIE_fn_hGetSuperObjectObject(view->hCamera)) {
@@ -325,15 +466,27 @@ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *su
     for (i=0;i<3;i++)
         if (binding[i]) original[i]=binding[i]->hSuperObjectTargeted;
 #ifdef C_PerIAFlags_VisibilityCopied
-    /* A borrowed target can be saved by CAM_fn_vMakeAsNewIdealPosition
-       on any map. The next RestoreNormalState copies that slot back into
-       both Current and Work. Never put its old NULL into a fresh copy. */
-    empty_visibility=info && hero && subject && original[0]==hero && binding[2] &&
-        !original[2] && binding[2]!=binding[0] && binding[2]!=binding[1] &&
+    /* Reset clears VisibilityCopied but leaves the old target in storage.
+       A new visibility save overwrites that storage from Current. Restore
+       the hero in the fresh copy before RestoreNormalState can use it. */
+    can_save_visibility=info && hero && subject && original[0]==hero && binding[2] &&
+        binding[2]!=binding[0] && binding[2]!=binding[1] &&
         !(info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied);
 #endif
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
     oso_ski_lens=info ? oso_ski_lens_begin(view->hCamera,info,hero,subject) : NULL;
+#endif
+#ifdef OSO_SHELL_PROXY_H
+    /* A physical follow always borrows the placed adult. Only a validated
+       ride can supply a different subject for this occupied seat. */
+    if (info && hero && subject && original[0]==hero && oso_seat() &&
+        view->hCamera==g_stEngineStructure.h_StdCamCaracter &&
+        oso_watch.mode==OSO_CAM_FOLLOW && oso_watch.target && oso_watch.target<=4 &&
+        oso_view_actors[oso_watch.target-1] && subject!=oso_view_actors[oso_watch.target-1]) {
+        oso_ride_lens=info;
+        oso_ride_subject=subject;
+        oso_ride_cut=!continuous;
+    }
 #endif
     for (i=0;i<3;i++)
         if (binding[i] && original[i]==hero)
@@ -342,11 +495,16 @@ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *su
     GAM_g_hMainCharacterSO=subject;
     CAM_fn_vCameraManagement();
     GAM_g_hMainCharacterSO=hero;
+#ifdef OSO_SHELL_PROXY_H
+    oso_ride_lens=NULL;
+    oso_ride_subject=NULL;
+    oso_ride_cut=0;
+#endif
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
     oso_ski_lens=NULL;
 #endif
 #ifdef C_PerIAFlags_VisibilityCopied
-    if (empty_visibility && info->hCurrent==binding[0] && info->hVisibility==binding[2] &&
+    if (can_save_visibility && info->hCurrent==binding[0] && info->hVisibility==binding[2] &&
         (info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied) &&
         binding[0]->hSuperObjectTargeted==subject && binding[2]->hSuperObjectTargeted==subject)
         original[2]=hero;
@@ -384,6 +542,9 @@ static void oso_camera_pass(void)
     static unsigned last_local;
     static uint64_t local_generation;
     static int return_pending;
+#ifdef OSO_SHELL_PROXY_H
+    static unsigned vehicle_target;
+#endif
     static unsigned host_follow;
     static uint64_t host_lease;
     static int checked;
@@ -395,6 +556,9 @@ static void oso_camera_pass(void)
                    ? oso_watch.target : 0;
     void *actors[4]={0};
     if (oso_new_camera_visit) {
+#ifdef OSO_SHELL_PROXY_H
+        vehicle_target=0;
+#endif
         epoch=last_local=host_follow=0;
         watched_generation=local_generation=host_lease=0;
         return_pending=oso_cycle_requested=oso_new_camera_visit=0;
@@ -445,6 +609,9 @@ static void oso_camera_pass(void)
     }
     generation=oso_actor_generation(local);
     if (epoch!=oso_snapshot_epoch() || local!=last_local || local_generation!=generation) {
+#ifdef OSO_SHELL_PROXY_H
+        vehicle_target=0;
+#endif
         epoch=oso_snapshot_epoch();
         last_local=local;
         local_generation=generation;
@@ -454,6 +621,9 @@ static void oso_camera_pass(void)
         prior=0;
     } else if (oso_watch.follow && (!watched_generation ||
                watched_generation!=oso_actor_generation(oso_watch.follow))) {
+#ifdef OSO_SHELL_PROXY_H
+        vehicle_target=0;
+#endif
         oso_watch=(OsoSpectator){0};
         oso_cycle_requested=0;
         prior=0;
@@ -512,10 +682,6 @@ static void oso_camera_pass(void)
      * actor during AI, physics, world replication or checkpoint polling. */
 #if defined(OSO_SHELL_PROXY_H) || defined(OSO_RAZOR_VIEW_H)
     {
-#ifdef OSO_SHELL_PROXY_H
-        static unsigned long vehicle_epoch;
-        static unsigned vehicle_target;
-#endif
         unsigned target=oso_watch.target;
 #ifdef OSO_RAZOR_VIEW_H
         if (oso_razor_view_map() &&
@@ -537,8 +703,7 @@ static void oso_camera_pass(void)
             (mine ? oso_mine_view_subject(target) :
              ski ? oso_ski_view_subject(target) : oso_shell_proxy_subject(target)) : NULL;
         if (vehicle) {
-            oso_camera_follow(saved,vehicle,vehicle_epoch==epoch && vehicle_target==target);
-            vehicle_epoch=epoch;
+            oso_camera_follow(saved,vehicle,vehicle_target==target);
             vehicle_target=target;
             return_pending=1;
             if (trace) {
@@ -548,6 +713,9 @@ static void oso_camera_pass(void)
             }
             return;
         }
+        /* A spectator can keep the same seat through dismount. Let the
+         * native camera detect the change from vehicle to physical Ray. */
+        if (vehicle_target) prior=0;
         vehicle_target=0;
 #endif
     }
@@ -584,6 +752,11 @@ static void oso_camera_management(void)
 {
     OsoAxisOwner owner;
     oso_camera_pass();
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
+    /* No matching update this pass (including a cut): break continuity. */
+    oso_slide_previous=oso_slide_now;
+    oso_slide_now=(OsoSlidePose){0};
+#endif
     owner=oso_axis_owner();
     if (!owner.seat || oso_watch.mode!=OSO_CAM_LOCAL || oso_watch.target!=owner.seat ||
         oso_view_slot!=(int)owner.seat || !GAM_g_hMainCharacterSO ||

@@ -28,8 +28,12 @@ def vulca(src, edits, after):
         raise ValueError(f"Existing {header}")
     edits[header] = Path(__file__).with_name(header.name).read_bytes()
     after("Function", "oso_tm_range(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,p_stTree,xReal); }",
-          "{ extern void oso_vulca_range(void *,void *,void *,void *,float); "
-          "oso_vulca_range(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,p_stTree,xReal); }")
+          "{ extern float oso_vulca_range(void *,void *,void *,void *,float); "
+          "xReal=oso_vulca_range(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,p_stTree,xReal); }")
+    after("Intell", "oso_axel_ref(p_SuperObjPerso,p_stTree,M_GetSetParam_p_stEngineObjValue(p_stValue)); }",
+          "{ extern void *oso_vulca_ref(void *,void *,void *); "
+          "M_GetSetParam_p_stEngineObjValue(p_stValue)="
+          "oso_vulca_ref(p_SuperObjPerso,p_stTree,M_GetSetParam_p_stEngineObjValue(p_stValue)); }")
     after("Procedur", "oso_tm_active(p_SuperObjPerso,p_stTree,p_stActivateObject); }",
           "{ extern void oso_vulca_active(void *,void *,void *); "
           "oso_vulca_active(p_SuperObjPerso,p_stTree,p_stActivateObject); }")

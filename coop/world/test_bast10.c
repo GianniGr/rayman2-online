@@ -151,6 +151,17 @@ static int oso_grapple_report(void *actor,void *collider,int owner,unsigned last
 #define oso_enemy_driven(actor) 0
 #define oso_impact_trace(a,b,c,d,e) ((void)0)
 #include "bast10_impact.inc"
+/* Only the Rhop_10 bomb pool can veto a stale rebound. */
+static int oso_rebound_stale_write(HIE_tdstSuperObject *source,HIE_tdstSuperObject *actor)
+{
+    assert(source && actor && !strcmp(g_stEngineStructure.szLevelName,"Bast_10"));
+    return 0;
+}
+static int oso_rebound_stale_read(HIE_tdstSuperObject *actor,void *collider)
+{
+    assert(actor && collider && !strcmp(g_stEngineStructure.szLevelName,"Bast_10"));
+    return 0;
+}
 #include "oso_bast10.h"
 #define light objects[4]
 #define door objects[5]

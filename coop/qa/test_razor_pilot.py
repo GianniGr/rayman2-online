@@ -185,6 +185,64 @@ class Pilot(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "before rearm"):
             self.check()
 
+    def test_repeat_receipt_needs_the_entire_poll_chain(self):
+        path = self.folder/"native.input.log"
+        original = path.read_text()
+        single = "POLL 2821 1 10 1 0 0 OK 0"
+        first = "POLL 2819 1 10 1 0 0 OK 0"
+        last = "POLL 2821 1 10 1 0 1 OK 0"
+        marker = (0, "RAZOR_NEUTRAL_REPEAT", 10)
+        self.r.ops[28, 24] = [marker, *STILL]
+        with self.assertRaisesRegex(ValueError, "unbacked repeated neutral"):
+            self.check()
+        for middle in ("", "POLL 2820 1 10 1 0 1 OK 13\n"):
+            path.write_text(original.replace(single, first+"\n"+middle+last))
+            polls, _ = pilot.timing(self.r, 4, 31)
+            self.assertTrue(polls[28].repeat)
+            self.assertEqual((polls[28].age, polls[28].first), (1, 28))
+            self.assertFalse(polls[29].repeat)
+            proof = self.check()["input_audit"]
+            self.assertEqual(proof["gaps"][0]["neutral"], 28)
+            self.assertEqual(proof["gaps"][0]["resumed"], 31)
+            self.assertEqual(proof["launches"], [31])
+            self.assertTrue(proof["verified"])
+        self.mutate("native.input", "POLL 2820 1 10 1 0 1 OK 13",
+                    "POLL 2820 1 0 0 0 1 OPEN 13", "unbacked repeated neutral")
+        for ops in ([marker, marker, *STILL], [*STILL, marker],
+                    [(1, marker[1], 10), *STILL], [(0, marker[1], 11), *STILL]):
+            self.r.ops[28, 24] = ops
+            with self.assertRaisesRegex(ValueError, "unbacked repeated neutral"):
+                self.check()
+        self.r.ops[28, 24] = [marker, *TURN]
+        self.r.frames[28].vehicle[12] = b"99"
+        with self.assertRaisesRegex(ValueError, "before rearm"):
+            self.check()
+
+    def test_repeat_receipt_cannot_cross_frame_or_back_held_input(self):
+        marker = "RAZOR_NEUTRAL_REPEAT"
+        for t, seq in ((26, 4), (27, 9), (29, 10), (31, 11)):
+            self.r.ops[t, 24] = [(0, marker, seq), *self.r.ops[t, 24]]
+            with self.assertRaisesRegex(ValueError, "unbacked repeated neutral"):
+                self.check()
+            self.r.ops[t, 24] = self.r.ops[t, 24][1:]
+
+    def test_receipt_must_be_live_from_recv_not_commit(self):
+        self.r.ops[28, 24] = [(0, "RAZOR_NEUTRAL_REPEAT", 10), *STILL]
+        native = self.folder/"native.input.log"
+        native.write_text(native.read_text().replace("POLL 2821 1 10 1 0 0 OK 0",
+                          "POLL 2820 1 10 1 0 0 OK 0\nPOLL 2821 1 10 1 0 1 OK 0"))
+        # RECV 2801, COMMIT 2811: cross 350 ms at the second POLL only.
+        for path in (native, self.folder/"relay.input.log"):
+            lines = []
+            for line in path.read_text().splitlines():
+                kind, ns, tail = line.split(" ", 2)
+                if int(ns) >= 2821:
+                    ns = str(int(ns)+350_000_000-20)
+                lines.append(f"{kind} {ns} {tail}\n")
+            path.write_text("".join(lines))
+        with self.assertRaisesRegex(ValueError, "unbacked repeated neutral"):
+            self.check()
+
     def test_no_fabricated_public_sample_or_keys(self):
         self.r.frames[26].samples = (1, 4)
         with self.assertRaisesRegex(ValueError, "POLL/SAMPLES/KEYS"):

@@ -156,6 +156,7 @@ static unsigned long oso_vulca_prompt(void);
 static unsigned long oso_g20_prompt(void);
 static void oso_g20_flush(void);
 static unsigned long oso_learn_movie_prompt(void);
+static unsigned oso_learn_children_pose(void);
 static void oso_learn_movie_flush(void);
 static unsigned long oso_jano_prompt(void);
 static int oso_jano_publish(unsigned long,unsigned long *,unsigned *,unsigned *);
@@ -814,7 +815,9 @@ static void oso_director_flush(void)
             if (safe && oso_return_to_support(p,&landing)) placed |= 1u << (i-1);
 #ifndef OSO_DIRECTOR_TEST
             else if (air && oso_morb_air_rider(i,p,oso_arrival)) placed |= 1u << (i-1);
-            else if (plum && (placed&1) && oso_pr_air_rider(i,p,oso_arrival))
+            /* A vacant or dead primary supplies only Basic's matrix. A
+               surviving P1 must still have completed its own placement. */
+            else if (plum && (!(alive&1) || (placed&1)) && oso_pr_air_rider(i,p,oso_arrival))
                 placed |= 1u << (i-1);
 #endif
         } else if (p->hFatherDyn == gp_stDynamicWorld && oso_view_place(p, oso_arrival))
@@ -860,6 +863,13 @@ void oso_publish_movie(FILE *out,unsigned long tick,unsigned long published)
         oso_movie_start=tick;
         oso_movie_token=oso_cut;
     }
+#ifndef OSO_DIRECTOR_TEST
+    if (oso_movie_actor==51) {
+        OsoMoviePose children={50,oso_learn_children_pose()};
+        oso_write_movie(out,tick,oso_cut,oso_movie_actor,oso_movie_start,&children,children.pose!=0);
+        return;
+    }
+#endif
     fprintf(out,"MOVIE %lu %lu %ld %lu\n",tick,oso_cut,oso_movie_actor,oso_movie_start);
 }
 
@@ -935,9 +945,62 @@ long oso_rescue_button(void *actor,long pressed)
 #if !defined(OSO_DIRECTOR_TEST) || defined(OSO_GUIDE_FIXTURE)
 static OsoGuideSync oso_guest_guide[OSO_GUIDE_COUNT];
 static void *oso_guest_prompt[OSO_GUIDE_COUNT];
+static unsigned long oso_guide_final_visit;
 
+#ifndef OSO_DIRECTOR_TEST
+/* Only retain a witnessed walk. A retired baseline alone also occurs on
+   revisits. A fresh #79 page is independent evidence after a late join. */
+typedef struct {
+    unsigned long epoch, visit, tick;
+    int seat, handed;
+} OsoWalk79;
+static OsoWalk79 oso_walk79;
+
+static void oso_sample_walk79(unsigned long epoch,unsigned long scene)
+{
+    static OsoEntity rows[OSO_ENTITY_CAP];
+    const OsoEntity *guide=NULL,*walker=NULL;
+    unsigned long stamp,t=oso_snapshot_tick(),visit=oso_scene_visit();
+    int seat=oso_seat();
+    const char *line;
+    long hp[2],n,partial,i;
+    OsoWalk79 prev=oso_walk79;
+    oso_walk79=(OsoWalk79){0};
+    if (scene || !visit || t<visit || !oso_scene_current(t) || oso_party_paused() ||
+        seat<1 || seat>4 || !(line=oso_world_line())) return;
+    if (prev.epoch!=epoch || prev.visit!=visit || prev.seat!=seat || t<prev.tick)
+        prev=(OsoWalk79){0};
+    /* Poll and AI may consume the same immutable paired snapshot. */
+    if (prev.tick==t) {
+        oso_walk79=prev;
+        return;
+    }
+    /* Cheap negative filter outside the walk. Never accept a substring. */
+    if (!prev.tick && !strstr(line," 82,rayman,ARG_Rayseau,46,")) return;
+    if (!oso_decode_world(line,rows,hp,&stamp,&n,&partial) || stamp!=t || partial) return;
+    for (i=0;i<n;++i) {
+        if (rows[i].id==79) guide=rows+i;
+        if (rows[i].id==82) walker=rows+i;
+    }
+    if (!guide || strcmp(guide->family,"murfy") || strcmp(guide->model,"SDZ_MurfyAOJ") ||
+        (guide->flags!=78 && guide->flags!=110) || guide->interaction || guide->cast_pose ||
+        !walker || strcmp(walker->family,"rayman") || strcmp(walker->model,"ARG_Rayseau") ||
+        walker->interaction || walker->cast_pose) return;
+    if (walker->flags==46) oso_walk79=(OsoWalk79){epoch,visit,t,seat,0};
+    else if (prev.tick && walker->flags==41) {
+        /* #82 I3 -> I9 at the radius-five terminal waypoint. The wire
+           rounds positions; an ambiguous boundary waits for a page. */
+        double x=walker->pos.xX+12.113674, y=walker->pos.xY-290.924103, z=walker->pos.xZ+13.867881;
+        if (x*x+y*y+z*z<=25.0) oso_walk79=(OsoWalk79){epoch,visit,t,seat,1};
+    }
+}
+#endif
 static void oso_reset_guides(void)
 {
+#ifndef OSO_DIRECTOR_TEST
+    oso_walk79=(OsoWalk79){0};
+#endif
+    oso_guide_final_visit=0;
     memset(oso_guest_guide,0,sizeof oso_guest_guide);
     memset(oso_guest_prompt,0,sizeof oso_guest_prompt);
 }
@@ -954,6 +1017,15 @@ static int oso_sync_guide(void)
         return 0;
     }
     if (oso_guest_guide[0].epoch!=epoch) oso_reset_guides();
+#ifndef OSO_DIRECTOR_TEST
+    oso_sample_walk79(epoch,scene);
+#endif
+    /* A latched scene without a current SCENE row cannot establish release.
+       Only a valid final #54 token followed by explicit zero in this visit
+       can close its range. Keep local page approvals independent. */
+    if (!oso_scene_current(oso_snapshot_tick())) oso_guide_final_visit=0;
+    else if (scene) oso_guide_final_visit=slot==0 && oso_page_number(scene)==oso_guides[0].pages
+        ? oso_scene_visit() : 0;
     for (i=0;i<OSO_GUIDE_COUNT;++i) {
         OsoGuideSync *s=oso_guest_guide+i;
         if (slot>=0 && slot!=i) {
@@ -972,6 +1044,64 @@ void oso_guide_poll(void)
     /* Poll even while the local guide has not reached its first prompt.
        An off-camera client can miss entire redraws between AI checks. */
     if (oso_seat()) (void)oso_sync_guide();
+}
+#endif
+
+#ifndef OSO_DIRECTOR_TEST
+/* I2r2 runs before the first local 4 -> 11. A distant guest can have
+   received the entire lesson while this guide is still waiting for Ray.
+   Reject only its initial F3 poll; I3 onward owns the native handback. */
+int oso_guide_range_closed(void *actor,void *origin,void *target,void *after)
+{
+    HIE_tdstSuperObject *ray=g_stEngineStructure.g_hMainActor;
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    OsoGuideSync *s=oso_guest_guide;
+    /* Learn_10 #79, before its first flight only. The controller arms
+       d3 locally; that says nothing about the host's walk. */
+    if (actor==origin && ray && target==ray && oso_seat()>=1 && oso_seat()<=4 &&
+        (st=oso_std(actor)) && st->otObjectPersonalType==78) {
+        unsigned long t=oso_snapshot_tick(),visit=oso_scene_visit();
+        if (g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+            !oso_director_map_equal(g_stEngineStructure.szLevelName,"Learn_10") ||
+            !oso_director_map_equal(oso_level(),"Learn_10") ||
+            actor!=oso_ly_find(79,23,32,"JCP_SDZ_MurfyAOJ_I1") ||
+            !(m=oso_ly_mind(actor,11,42,675,1,2)) || !oso_ly_rule(m,2) ||
+            !oso_ly_value(m,0,674,eDsgVarType_0To255,7) ||
+            !oso_ly_value(m,3,96,eDsgVarType_Integer,20) ||
+            !oso_ly_value(m,19,336,eDsgVarType_Integer,1175) ||
+            !oso_ly_value(m,34,668,eDsgVarType_0To255,1)) return 0;
+        c=m->p_stIntelligence->p_stCurrentComport;
+        if (c->ucNbRules!=2 || !c->p_stRules || !(n=AI_M_GetNodeInterpret(c->p_stRules+1)) ||
+            after!=n+8 || n[5].eType!=E_ti_Condition || n[5].uId.eCondId!=eCond_Lesser ||
+            n[6].eType!=E_ti_Function || n[6].uId.eFuncId!=eFunc_DistanceToPerso ||
+            n[7].eType!=E_ti_PersoRef || n[7].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(ray) ||
+            n[8].eType!=E_ti_DsgVarRef || n[8].uParam.lValue!=3) return 0;
+        if (!oso_sync_guide() || !visit || t<visit || !oso_scene_current(t) ||
+            oso_party_paused()) return 1;
+        if (oso_guide_token_slot(oso_scene_id())==1) return 0;
+        return !oso_walk79.handed;
+    }
+    if (!oso_guide_final_visit || actor!=origin || !ray || target!=ray ||
+        !(st=oso_std(actor)) || st->otObjectPersonalType!=53 ||
+        !oso_sync_guide() || !oso_guide_final_visit || oso_guide_final_visit!=oso_scene_visit() ||
+        oso_scene_id() || s->tick!=oso_snapshot_tick() || s->page || s->local || s->waiting ||
+        s->approved!=oso_guides[0].pages || oso_party_paused() ||
+        actor!=oso_ly_find(54,23,32,"JCP_SDZ_MurfyAOJ_Iun") ||
+        !(m=oso_ly_mind(actor,11,42,675,1,2)) || !oso_ly_rule(m,2) ||
+        !oso_ly_value(m,0,674,eDsgVarType_0To255,9) ||
+        !oso_ly_value(m,3,96,eDsgVarType_Integer,17) ||
+        !oso_ly_value(m,19,336,eDsgVarType_Integer,1176) ||
+        !oso_ly_value(m,34,668,eDsgVarType_0To255,1)) return 0;
+    c=m->p_stIntelligence->p_stCurrentComport;
+    if (c->ucNbRules!=2 || !c->p_stRules || !(n=AI_M_GetNodeInterpret(c->p_stRules+1)) ||
+        after!=n+8) return 0;
+    return n[5].eType==E_ti_Condition && n[5].uId.eCondId==eCond_Lesser &&
+           n[6].eType==E_ti_Function && n[6].uId.eFuncId==eFunc_DistanceToPerso &&
+           n[7].eType==E_ti_PersoRef && n[7].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(ray) &&
+           n[8].eType==E_ti_DsgVarRef && n[8].uParam.lValue==3;
 }
 #endif
 
@@ -1458,6 +1588,16 @@ static void oso_portal_edge(void *actor, const OsoRule *edge)
     slot=oso_portal_slot(actor,1);
     if (!slot) return;
     if (slot->actor) *slot=(OsoPortal){0};
+    /* Council #12 I4r1 has one DistanceToPerso(Fix Ray) < d2. Only
+       that range test sees the party. I2 is a different counter script;
+       the two World counts, movie choice and door remain native. */
+    if (edge->actor==12 && edge->family==10 && edge->model==11 &&
+        edge->from==1 && edge->to==4 && oso_director_map_equal(edge->level,"Nego_10")) {
+        oso_type_label(name,edge->model,1);
+        if (!strcmp(name,"DS1_ZyvaEnvoieT"))
+            *slot=(OsoPortal){actor,edge->actor,edge->family,edge->model,edge->to};
+        return;
+    }
     if (edge->actor > 65536 ||
         !((edge->to == 7 && (edge->from == 1 || edge->from == 4 || edge->from == 2)) ||
           (edge->to == 2 && edge->from == 7))) return;
@@ -1505,6 +1645,8 @@ int oso_portal_choices(void *actor, void *origin, void *target, void **choices, 
         !((origin == actor && target == main) || (origin == main && target == actor)) ||
         !(slot=oso_portal_slot(actor,0)) || (center && slot->state!=2) ||
         !oso_director_host()) return 0;
+    if (slot->state==4 && (origin!=actor || target!=main ||
+        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Nego_10"))) return 0;
     if (slot->state==3 && (actor!=oso_learn_hub.gate || oso_learn_hub.state!=3 ||
         !oso_director_map_equal(g_stEngineStructure.szLevelName,"Learn_10"))) {
         *slot=(OsoPortal){0};
@@ -1518,17 +1660,21 @@ int oso_portal_choices(void *actor, void *origin, void *target, void **choices, 
     }
     /* No live hero means no contact. A vacant P1 still has a native actor. */
     live = oso_campaign_survivors();
+    if (slot->state==4 && (oso_party_paused() || oso_reconnecting() || oso_life_wiped() ||
+        !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&GAM_C_DesactivateAtAll))) live=0;
     if (slot->state==3) oso_learn_hub.approach_seat=0;
     for (i = 0; i < 4; ++i) {
         HIE_tdstSuperObject *so = (live & (1u << i)) ? oso_player_actor(i+1) : NULL;
         st = oso_std(so);
         choices[i] = st && st->ucHitPoints && so->hGlobalMatrix &&
             (st->ucMiscFlags & GAM_C_Active) && !(st->ucMiscFlags & GAM_C_DesactivateAtAll) ? so : NULL;
+        if (slot->state==4 && !oso_owner_id(i)) choices[i]=NULL;
         if (slot->state==3 && !oso_learn_approach(actor,choices[i],i)) choices[i]=NULL;
     }
     return 1;
 }
 
+#include "oso_shared_skip.h"
 void oso_director_change(void *actor, int reflex, void *intel, void *old)
 {
     AI_tdstIntelligence *ai = (AI_tdstIntelligence *)intel;
@@ -1644,18 +1790,25 @@ void oso_director_change(void *actor, int reflex, void *intel, void *old)
     if (oso_learn_movie_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
     if (oso_jano_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
 #endif
+    if (oso_shared_return(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport)) return;
     for (i = 0; i < oso_count; ++i)
         if (oso_same_edge(&edge, &oso_rules[i])) {
             if (!strcmp(oso_rules[i].event, "GATHER")) {
                 if (!oso_final_group && oso_queue_gather(actor)) oso_applied(&oso_rules[i],oso_token());
-            } else oso_dispatch(&oso_rules[i]);
+            } else {
+                unsigned long before=oso_cut;
+                oso_dispatch(&oso_rules[i]);
+                if (!before && oso_cut) oso_shared_open(actor,oso_rules+i,(*ai->p_p_stScriptAI)->ulNbComport);
+            }
             return;
         }
+    unsigned long before=oso_cut;
     if (!oso_learn_hub_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport))
         oso_shared_edge(&edge,actor);
 #ifndef OSO_DIRECTOR_TEST
     oso_poloc_edge(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport);
 #endif
+    if (!before && oso_cut) oso_shared_open(actor,&edge,(*ai->p_p_stScriptAI)->ulNbComport);
 }
 
 void oso_director_reset(void)
@@ -1681,6 +1834,7 @@ void oso_director_reset(void)
         (void)oso_life_finish(&oso_life, (OsoEncounter)oso_kind, oso_outer);
 #endif
     oso_cut = oso_cut_group = oso_outer = oso_group = 0;
+    memset(&oso_shared,0,sizeof oso_shared);
     oso_cinematic_scene(NULL);
     oso_chair_reset();
 #ifndef OSO_DIRECTOR_TEST

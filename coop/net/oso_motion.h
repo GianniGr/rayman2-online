@@ -63,17 +63,17 @@ static unsigned oso_focus_sample(OsoInputFocus *f, unsigned mask, int acquired)
     return mask & 32767u & ~f->blocked;
 }
 
-/* A control sample can be shorter than the 50 ms heartbeat. Permit two
-   early jump transitions in any 50 ms, without storing or extending masks. */
+/* A control sample can be shorter than the 50 ms heartbeat. Give FIRE its
+   own pair of early sends so a short shot cannot spend Jump's allowance. */
 typedef struct {
-    uint32_t source, early[2];
-    unsigned used, jump;
+    uint32_t source, early[2][2];
+    unsigned used[2], actions;
 } OsoJumpPace;
 
 static void oso_jump_invalidate(OsoJumpPace *p)
 {
     p->source=0;
-    p->jump=0;
+    p->actions=0;
 }
 
 static int oso_jump_fresh(const OsoJumpPace *p, uint32_t tick, uint32_t age_ms)
@@ -94,15 +94,18 @@ static uint32_t oso_control_source(uint32_t tick, uint32_t now, uint32_t last_wo
 static int oso_input_due(OsoJumpPace *p, uint32_t now, uint32_t sent,
                          unsigned mask, int allow_edges)
 {
-    unsigned jump=mask & 16u;
+    unsigned actions=mask & (16u|32u);
     if ((uint32_t)(now-sent)<50u) {
-        if (!allow_edges || p->jump==jump ||
-            (p->used==2 && (uint32_t)(now-p->early[0])<50u)) return 0;
-        if (p->used==2) p->early[0]=p->early[1];
-        else ++p->used;
-        p->early[p->used-1]=now;
+        unsigned changed=p->actions ^ actions;
+        unsigned lane=(changed & 16u) ? 0 : 1; /* A chord uses one Jump send. */
+        uint32_t *early=p->early[lane];
+        if (!allow_edges || !changed ||
+            (p->used[lane]==2 && (uint32_t)(now-early[0])<50u)) return 0;
+        if (p->used[lane]==2) early[0]=early[1];
+        else ++p->used[lane];
+        early[p->used[lane]-1]=now;
     }
-    p->jump=jump;
+    p->actions=actions;
     return 1;
 }
 

@@ -11,12 +11,14 @@ from pathlib import Path
 import re
 
 if __package__:
+    from . import health_transfer
     from .fixed_lums import PROFILES as FIXED_LUMS
     from .checkpoints import (HEADER, MAX_STATE, validate, valid_entry, retains_generation,
                               retains_progress, local_awards, weighted_items,
                               read_ledger, retains_ledger, registered_awards, registered_world,
                               bounded as _read, replace_bytes as _replace)
 else:
+    import health_transfer
     from fixed_lums import PROFILES as FIXED_LUMS
     from checkpoints import (HEADER, MAX_STATE, validate, valid_entry, retains_generation,
                              retains_progress, local_awards, weighted_items,
@@ -56,7 +58,7 @@ def _verified_lums(level, state):
     return bool(FIXED_LUMS.get(level.casefold()) and weighted_items(state) and registered_world(state))
 
 
-def _charge_changed(state, tick, prior, committed_entry):
+def _charge_changed(state, tick, prior, committed_entry, cold_epoch):
     # Compare complete host generations, never a missing cell against zero.
     # OSC8 and OSP3 validation requires the full registered World.
     if state[:4] != b"OSC8":
@@ -67,7 +69,16 @@ def _charge_changed(state, tick, prior, committed_entry):
             return False
     else:
         source = committed_entry
-        if not source or source[:4] != b"OSP3" or HEADER.unpack_from(source)[2] >= tick:
+        if not source or source[:4] != b"OSP3":
+            return False
+        # Both blocks passed validation. A transfer tick from a previous
+        # listener is not a lower bound for its cold successor's first CP2.
+        if cold_epoch is not None:
+            start = -4 - health_transfer.SIZE
+            if (health_transfer.decode(source[start:-4]).epoch == cold_epoch
+                    or health_transfer.decode(state[start:-4]).epoch != cold_epoch):
+                return False
+        elif HEADER.unpack_from(source)[2] >= tick:
             return False
     return registered_awards(state, _CHARGE_KEYS) != registered_awards(source, _CHARGE_KEYS)
 
@@ -133,6 +144,7 @@ class Progress:
     def __init__(self, path):
         self.path = Path(path)
         self.backup = self.path.with_name(self.path.name + ".bak")
+        self.cold_epoch = None
         self.entry_sha256 = None
         self.revisit = None
         self.entry = self.path.with_name(self.path.name + ".entry")
@@ -252,7 +264,7 @@ class Progress:
                 rescue, row, state, incoming or self.entry, level)):
             return
         older = self.candidate(level, tick-1)
-        if (_charge_changed(state, tick, older, incoming if self.entry_sha256 else None)
+        if (_charge_changed(state, tick, older, incoming if self.entry_sha256 else None, self.cold_epoch)
                 and retains_generation(older, row, state, incoming or self.entry, level)):
             _replace(self.earned, self._seal(self.earned, _CHARGE_TAG + raw))
 
@@ -281,7 +293,7 @@ class Progress:
         prior = self.candidate(level, 0xffffffff)
         if not retains_generation(prior, row, state, incoming or self.entry, level):
             return None
-        changed = _charge_changed(state, tick, prior, incoming if self.entry_sha256 else None)
+        changed = _charge_changed(state, tick, prior, incoming if self.entry_sha256 else None, self.cold_epoch)
         if prior and not changed:
             self._retry_charge_reserve(level, prior, incoming)
         if not prior or prior[3] != raw:

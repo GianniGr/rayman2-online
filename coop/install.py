@@ -82,7 +82,7 @@ def setup(root, headless=False, staged=False):
     actions = src / "AI/Procedur.c"
     actions.write_bytes(guard_script_actions(actions.read_bytes()))
     for name in ("oso_scene.h", "oso_scene.c", "oso_camera_follow.h", "oso_spectator.h",
-                 "oso_shell_proxy.h", "oso_ski_view.h", "oso_mine_view.h", "oso_razor_view.h", "oso_bonus_view.h"):
+                 "oso_shell_proxy.h", "oso_ski_view.h", "oso_mine_view.h", "oso_razor_view.h", "oso_bonus_view.h", "oso_learn_children.h"):
         shutil.copyfile(KIT / "view" / name, src / name)
     gameplay = src / "GAM/GameEng.c"
     from world.sector_install import instrument as install_sectors, keep_active, deck_visibility
@@ -103,7 +103,14 @@ def setup(root, headless=False, staged=False):
     # fighter has a lease. Do not advance the encounter or its checkpoint.
     for before, after in (
         (b'#include "../oso_combat.h"', b'#include "../oso_shell_proxy.h"\n#include "../oso_ski_view.h"\n#include "../oso_mine_view.h"\n#include "../oso_razor_view.h"\n#include "../oso_combat.h"'),
-        (b'#include "../oso_director.h"', b'#include "GAM/Actions/CollSet.h"\n#include "../oso_director.h"'),
+        (b'#include "../oso_director.h"', b'#include "GAM/Actions/CollSet.h"\n#include "../oso_director.h"\n#include "../oso_learn_children.h"'),
+        (b"        oso_view_apply();",
+         b"        oso_view_apply();\n"
+         b"        if (oso_seat()) {\n"
+         b"            unsigned long tick=oso_snapshot_tick();\n"
+         b"            unsigned pose=oso_movie_pose(tick,51,50);\n"
+         b"            if (pose) oso_learn_children_apply(tick,pose);\n"
+         b"        }"),
         (b"        if (g_stEngineStructure.g_hNextMainActor != NULL)",
          b"        oso_shell_proxy_suppress_promotion();\n        oso_ski_view_suppress_promotion();\n"
          b"        oso_mine_view_suppress_promotion();\n        oso_razor_view_suppress_promotion();\n"
@@ -244,6 +251,8 @@ static const char *oso_sync_name(const char *base)
         out.write(b"\n# OpenSpace Online (Windows)\ntarget_sources(Rayman2 PRIVATE Rayman2.exe/src/oso_net.c Rayman2.exe/src/oso_scene.c)\ntarget_link_libraries(Rayman2 PRIVATE ws2_32 opengl32)\n")
     from actors.inert_install import install as install_inert_helpers
     install_inert_helpers(root)
+    from walking_install import install as install_walking_guards
+    install_walking_guards(root)
     run("campaign/ly_rescue_install.py")
     run("campaign/glob_install.py")
     run("actors/seat_departure_install.py")
@@ -261,6 +270,8 @@ static const char *oso_sync_name(const char *base)
         path.write_bytes(data)
     from campaign.teensie_install import install as install_teensie
     install_teensie(root)
+    from world.install import hook_teensie_animation
+    gameplay.write_bytes(hook_teensie_animation(gameplay.read_bytes()))
     run("campaign/ball_install.py")
     from campaign.prelude_install import splices as prelude_splices
     for path, data in prelude_splices(src).items():
@@ -320,6 +331,15 @@ static const char *oso_sync_name(const char *base)
     install_vents(src)
     from world.plum_expiry_install import install as install_plum_expiry
     install_plum_expiry(src)
+    from campaign.astro_board_install import overlay as astro_board
+    for path, data in astro_board(src).items():
+        (src / path).write_bytes(data)
+    from campaign.astro_survivor_install import overlay as astro_survivor
+    from campaign.manual_board_install import overlay as manual_board
+    from campaign.manual_crash_install import overlay as manual_crash
+    for overlay in (astro_survivor, manual_board, manual_crash):
+        for path, data in overlay(src).items():
+            (src / path).write_bytes(data)
     from wgl.pc import install as install_pc
     install_pc(root)
 

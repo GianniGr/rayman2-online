@@ -12,8 +12,9 @@ from qa.rejoin_live import check, replay_preview
 
 def audit_air(world, logs, row, keys, *, require_jump=True):
     """Run after validating timelines, correction records and input retirement."""
-    heights = {tick: unpack("=fff", xyz)[2] for (tick, seat), xyz in _targets(world).items()
+    path = {tick: unpack("=fff", xyz) for (tick, seat), xyz in _targets(world).items()
                if seat == row.seat}
+    heights = {t: p[2] for t,p in path.items()}
     prefix = f"client-{row.client}"
     history, corrections, points = {}, {}, {}
     for line in (logs / f"{prefix}.history.log").read_text().splitlines():
@@ -30,17 +31,78 @@ def audit_air(world, logs, row, keys, *, require_jump=True):
     previous = anchor = None
     presented, steering, rises = set(), set(), set()
     falls, fall_pairs = set(), set()
+    settling = last_trail = 0
     passes = []
     for line in (logs / f"{prefix}.preview.log").read_text().splitlines():
         kind, *fields = line.split()
-        if kind in ("PREVIEW", "BRAKE"):
+        if kind in ("PREVIEW", "BRAKE", "BURST"):
             previous = offset = anchor = None
             continue
         if kind == "PRESENT":
             check(offset is None and fields[-1] == "1", "Unexpected ground pass")
             continue
+        if kind == "AIR_PREVIEW" and len(fields) == 15 and fields[12] in ("TRAIL", "SETTLE"):
+            follow = fields[12] == "SETTLE"
+            epoch, tick, step, seat, seq, ack = map(int, fields[:6])
+            actual, prior = corrections.get(step), corrections.get(step-1)
+            check(step > last_step and actual and prior and seat == row.seat and
+                  actual[:5] == (epoch, tick, seat, seq, 0) and prior[0] == epoch and
+                  not prior[4] and history.get((epoch, seq)) == ack and ack < step <= ack+12 and
+                  fields[6:9] == ["0","1",str(step)] and fields[11] == "0" and
+                  (tick-prior[1] == 1 if follow else 2 <= tick-prior[1] <= 7), f"Unverified fall trail at step {step}")
+            start = prior[1]
+            count = tick-start
+            if follow:
+                check(settling and step == last_trail+1 and last_step == last_trail and
+                      0 <= heights[start]-heights[tick]-(heights[start-1]-heights[start]) <= .016,
+                      f"Interrupted fall recovery at step {step}")
+            if count > 4:
+                check(seq > prior[3] and all(corrections.get(n, ())[:5] == prior[:5]
+                      for n in range(step-count,step)) and all(
+                      0 < heights[start]-points[n][0][2] <= .25001 and
+                      math.dist(points[n][0][:2],path[start][:2]) <= .01001
+                      for n in range(step-count+1,step)),
+                      f"Unverified read stall at step {step}")
+            native = points[step][0]
+            check((follow or .5 < heights[start]-heights[tick]) and
+                  0 < heights[start]-native[2] <= .25001 and
+                  math.dist(native[:2],path[start][:2]) <= .01001 and
+                  all(not keys[t][seat-1] and keys[t][seat+7] >> 16 == 8 and
+                      keys[t][seat+7] & 65535 for t in range(start,tick+1)),
+                  f"Invalid fall trail at step {step}")
+            drops = [heights[t-1]-heights[t] for t in range(start+1,tick+1)]
+            check(all(.10 <= v <= .32 for v in drops) and
+                  all(0 <= b-a <= .016 for a,b in zip(drops,drops[1:])) and
+                  all(math.dist(path[t-1][:2],path[t][:2]) <= .01001 for t in range(start+1,tick+1)),
+                  f"Interrupted fall trail at step {step}")
+            cap = .336-drops[-1] if len(drops)==2 else .19
+            if follow:
+                delay = expected_delay - max(.002,.296-drops[-1])
+                check(delay >= .001, f"Expired fall recovery at step {step}")
+                settling -= 1
+            else:
+                settling = 3 if count > 4 else 0
+                if settling:
+                    cap = min(cap,sum(max(0.,.296-drops[-1]-.012*j) for j in range(1,5)))
+                    check(cap >= .001, f"No fall recovery budget at step {step}")
+                delay = min(cap,.5*sum(drops[:-1]))
+            fraction = min(.8,delay/drops[-1])
+            expected_delay = fraction*drops[-1]
+            last_trail = step
+            target = tuple((a-b)*fraction for a,b in zip(path[tick-1],path[tick]))
+            offset = tuple(map(float, (fields[9],fields[10],fields[13])))
+            check(abs(float(fields[14])+drops[-1]) < .00001 and math.dist(offset,target)<.00001,
+                  f"Bad fall interpolation at step {step}")
+            last_step, previous_z = step, offset[2]
+            peak_lag = max(peak_lag, previous_z)
+            previous = anchor = None
+            passes = []
+            falls.add(step)
+            continue
+
         paced = len(fields) == 15 and fields[12] == "ASCENT"
-        if kind == "AIR_PREVIEW" and (len(fields) == 14 or paced):
+        descent = len(fields) == 15 and fields[12] == "DESCENT"
+        if kind == "AIR_PREVIEW" and (len(fields) == 14 or paced or descent):
             epoch, tick, step, seat, seq, ack, mask, count, first = map(int, fields[:9])
             x, y = map(float, fields[9:11])
             z, rise = map(float, fields[-2:])
@@ -90,6 +152,14 @@ def audit_air(world, logs, row, keys, *, require_jump=True):
                         heights[t] > heights[t-1] for t in range(prior[1]+1, tick+1)):
                     carry = max(0., previous_z+native-host)
                 expected = min(cap, (cap+carry)*.5)
+            if descent:
+                # The last confirmed slope is signed here. Reconstruct the
+                # reduced delay from host heights, not the reported offset.
+                budget = max(.125, (-host + .75*slope)*.5)
+                check(rise < 0 and step-ack < 12 and not mask and not keys[tick][seat-1] and
+                      keys[tick][seat+7] >> 16 == 8 and expected > budget+.00099,
+                      f"Unconfirmed descent pacing at step {step}")
+                expected = budget
             if paced:
                 excess = host - max(native, rise)
                 check(rise > 0 and tick >= prior[1]+2 and expected > .00799 and excess > .00199,

@@ -510,6 +510,10 @@ int oso_teensie_step(void *actor,AI_tdstNodeInterpret *node)
         if (!c->seat && !oso_teensie_choose(s)) goto reject;
         s->started=1;
     }
+    /* A reserved seat can change sockets while the native If is running.
+     * Recheck before either write sequence, while loss can still undo I9. */
+    if (((s->phase==9 && node==r+30) || (s->phase==13 && node==r+8)) &&
+        (!c->connection || c->connection!=oso_staged_connection(c->seat))) goto reject;
     if (s->phase==9 && node==r+30) {
         if (!oso_teensie_live(s) || s->locked || s->body[519]==4 ||
             (oso_std(c->hero)->ulCustomBits&GAM_C_CustBitNoAI)) goto reject;

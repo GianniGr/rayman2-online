@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 import signal
@@ -427,6 +428,7 @@ class Route:
         self.last_yellow = None
         self.razor = None
         self.last_flags = self.last_cells = 0
+        self.cell_row = self.published_cells = None
         self.registered_world = False
         self.completion = None
         self.saved_tick = 0
@@ -454,14 +456,17 @@ class Route:
             self.last_state = tick
         elif kind == b"WORLD" and tick == self.last_state:
             self.last_world = tick
-        # Observe schema coverage only. A map script can update the live
-        # values after the last published FLAGS/CELLS pair on its exit tick.
-        if not self.registered_world and kind in (b"FLAGS", b"CELLS"):
+            if tick == self.last_flags == self.last_cells:
+                self.published_cells = tick, self.cell_row
+        # Stream supplies validated host companions before their STATE.
+        # Keep one complete frame, not the union of a visit across wipes.
+        if kind in (b"FLAGS", b"CELLS"):
             if kind == b"FLAGS":
                 self.last_flags = tick
             else:
                 self.last_cells = tick
-            self.registered_world = self.last_flags == self.last_cells
+                self.cell_row = line
+            self.registered_world |= self.last_flags == self.last_cells
         if not self.confirmed:
             suffix = "" if self.entry is None else " " + " ".join(map(str,self.entry))
             self.record = f"LEVEL {self.first} {self.level}{suffix}\n".encode("ascii")
@@ -472,6 +477,17 @@ class Route:
                     self.commit_ending()
                 self.confirmed = True
                 print("CAMPAIGN", self.progress.revision, self.level, tick, flush=True)
+
+    def departure_options(self, engine_base):
+        # ModeChangeLevel can suppress both registrations on the last tick.
+        # Never reach back through a wipe, even for a one-frame new process.
+        cells = None
+        if self.published_cells:
+            tick, line = self.published_cells
+            if engine_base < tick and tick in (self.last_world, self.last_world - 1):
+                cells = tuple(map(int, line.split()[2:]))
+        return dict(require_world=self.registered_world, last_yellow=self.last_yellow,
+                    published_cells=cells)
 
 
 def terminal_frame(marker, route):
@@ -714,6 +730,30 @@ def recovery_report(path, progress=None):
     return report
 
 
+async def periodic_save(pool, slot, folder, level):
+    """The host must await each call before using the slot again."""
+    loop = asyncio.get_running_loop()
+    pending = loop.run_in_executor(pool, slot.save, folder, level)
+    cancelled = None
+    while not pending.done():
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError as exc:
+            # Cancelling the waiter cannot stop an in-progress file replacement.
+            # Drain even under repeated cancellation before teardown can proceed.
+            cancelled = exc
+        except Exception:
+            break  # Propagate the original worker exception via result() below.
+    if cancelled is not None:
+        # Python 3.8 can lose the cause of CancelledError at a task boundary.
+        # Do not let the live PermissionError retry path swallow cancellation.
+        failure = pending.exception()
+        if failure is not None:
+            raise RuntimeError("Checkpoint failed during cancellation") from failure
+        raise cancelled
+    return pending.result()
+
+
 async def session(folder, args, closed):
     rules, trace_dir = campaign_options(args)
     continuous, remaining = frame_budget(args)
@@ -794,7 +834,10 @@ async def session(folder, args, closed):
                 pass
         return True
 
-    def persist_checkpoint():
+    save_pool = None
+
+    async def persist_checkpoint(*, periodic=False):
+        nonlocal save_pool
         nonlocal slot, slot_revision
         if route and route.confirmed:
             checkpoints.commit_departure()
@@ -804,7 +847,20 @@ async def session(folder, args, closed):
             slot_revision = progress.revision
             slot = Progress.for_campaign(campaign_path, slot_revision)
         try:
-            committed = slot.save(folder, route.level)
+            if periodic:
+                # The supervisor retains exclusive use of this visit until the
+                # save drains. Only relay callbacks and peer I/O run alongside it.
+                if save_pool is None:
+                    save_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="story-save")
+                visit = (slot, slot_revision, route.first, route.level)
+                committed = await periodic_save(save_pool, slot, folder, route.level)
+                if (not route.confirmed or checkpoints.requested or
+                        visit != (slot, progress.revision, route.first, route.level)):
+                    raise RuntimeError("Checkpoint visit changed during save")
+            else:
+                # The outgoing engine is stopped. Finish synchronously before
+                # the checkpoint can be used for a wipe, transfer or shutdown.
+                committed = slot.save(folder, route.level)
             # A restored checkpoint predates this engine. Never announce a
             # restore, a partial native publication or a failed disk write.
             if committed and route.first <= committed <= route.last_world:
@@ -814,6 +870,15 @@ async def session(folder, args, closed):
             # two files is transient. Do not mask failures of the final flush.
             if proc is None or proc.poll() is not None:
                 raise
+
+    def finish_on_stop():
+        # A clean shutdown may race the last relay poll or the drain itself.
+        # Only a fully drained, earned dismissal can supersede the saved visit.
+        if (campaign_path and permission == STORY_CREDITS and route.credits and route.credits.earned
+                and finale.is_file() and (folder / "credits-dismissed.txt").is_file()
+                and not wipe.exists() and not transition.exists() and not recovery.has_proof(folder)):
+            if finish_credits(folder, route, permission, campaign_path):
+                return "complete"
 
     options = {"route": route} if route else {}
     lobby = None
@@ -864,6 +929,10 @@ async def session(folder, args, closed):
             return
         print("Starting", level, flush=True)
         env = engine_environment(args, folder, stop, capacity)
+        # An entry-only resume starts this listener at tick zero. Bind just
+        # this visit's slot; next_map obtains a new Progress instance.
+        if slot and not initial_tick and transfer and transfer[:4] == b"OSP3":
+            slot.cold_epoch = int(env["OSO_HEALTH_EPOCH"])
         env.update(world_config)
         env = recovery.clean(env)
         env.pop("OSO_BOUNDED_WORLD",None)
@@ -944,21 +1013,27 @@ async def session(folder, args, closed):
                 if running > active_timeout:
                     raise RuntimeError("Engine exceeded the active session timeout")
                 if ready_to_save and campaign_path and now >= saved_at:
-                    persist_checkpoint()
+                    await persist_checkpoint(periodic=True)
                     saved_at = now + .5
                 await asyncio.sleep(.05)
             if closed.is_set():
                 await stop_engine(proc, stop)
                 code, proc = proc.returncode, None
-                if ticketed and code:
+                # A stop request can race an engine failure. Only clean exits
+                # may flush the child's final checkpoint, including ordinary play.
+                if code:
                     raise RuntimeError(f"Game launcher exited with code {code}")
                 if (campaign_path or ticketed) and not invalid_rules.exists():
                     checkpoint_ready(final=True)
                     # The destination may have published its first pair just
                     # before an orderly stop, ahead of the relay's next poll.
-                    if not code and campaign_path and route.prepare_entry and not route.confirmed:
-                        await drain_world(folder, relay, timeout=1, stopping=True)
-                    persist_checkpoint()
+                    drained = None
+                    if campaign_path and ((route.prepare_entry and not route.confirmed)
+                                          or (route.credits and finale.is_file())):
+                        drained = await drain_world(folder, relay, timeout=1, stopping=True)
+                    await persist_checkpoint()
+                    if drained is not None:
+                        return finish_on_stop()
                 return
             check_campaign_rules(invalid_rules)
             if proc.returncode:
@@ -969,9 +1044,9 @@ async def session(folder, args, closed):
             # route. Even a one-frame visit must be committed in trace mode.
             await drain_world(folder, relay)
             checkpoint_ready(final=True)
-            persist_checkpoint()
+            await persist_checkpoint()
             if closed.is_set():
-                return
+                return finish_on_stop()
             armed = recovery.has_proof(folder)
             if armed and (not supervisor or not wipe.exists()):
                 raise ValueError("Wipe: evidence outside a supervised wipe")
@@ -980,8 +1055,7 @@ async def session(folder, args, closed):
                     break
                 switching = route and transition.exists() and not wipe.exists()
                 if switching:
-                    require_world = route.registered_world
-                    last_yellow = route.last_yellow
+                    departure = route.departure_options(int(env.get("OSO_TICK_BASE", "0")))
                     tick = next_map(folder, route, permission)
             except ValueError:
                 if route:
@@ -989,8 +1063,7 @@ async def session(folder, args, closed):
                 raise
             if switching:
                 transfer = checkpoints.change_map(route.level, tick, fallback=slot,
-                                                  require_world=require_world, last_yellow=last_yellow,
-                                                  health_epoch=int(env["OSO_HEALTH_EPOCH"]))
+                                                  health_epoch=int(env["OSO_HEALTH_EPOCH"]), **departure)
                 route.prepare_entry = Progress.prepare_transfer(transfer, checkpoints=checkpoints)
                 transition.unlink()
                 env.pop("OSO_TEST_LEVEL_NEXT", None)
@@ -1059,6 +1132,8 @@ async def session(folder, args, closed):
             if proc is not None:
                 await stop_engine(proc, stop)
         finally:
+            if save_pool is not None:
+                save_pool.shutdown(wait=True)
             relay.cancel()
             await asyncio.gather(relay, return_exceptions=True)
             if getattr(args, "record_world", False):

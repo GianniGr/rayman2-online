@@ -1,6 +1,14 @@
 #ifndef OSO_SCALE_TYPES_H
 #define OSO_SCALE_TYPES_H
 #include <string.h>
+/* PC OLD_SBIRE_shoot_sol truncates to 15 bytes. These two stationary
+ * guards have a scripted three-hit pool, not a party-scaled life. */
+static inline int oso_bast_guard(const char *map,long personal,const char *family,const char *model)
+{
+    return (personal==26 || personal==80) && map && family && model &&
+        !strcmp(map,"Bast_20") && !strcmp(family,"pirate_sbire") &&
+        !strcmp(model,"OLD_SBIRE_shoot");
+}
 /* Match the exact family/model labels produced by oso_type_label. These
  * pairs were observed in the native game. Never match "boss" substrings. */
 static int oso_scale_type(const char *level, long personal, const char *family, const char *model)
@@ -55,6 +63,7 @@ static int oso_scale_type(const char *level, long personal, const char *family, 
 static inline unsigned oso_script_max(const char *level, long personal,
                                       const char *family, const char *model)
 {
+    if (oso_bast_guard(level,personal,family,model)) return 3;
     if (!oso_scale_type(level,personal,family,model)) return 0;
     /* Astro_00 #22 I10 sets current and maximum to 15 after the 3/3
      * spawn. Guests must accept the combat tiers and the final zero. */
@@ -78,6 +87,7 @@ static inline unsigned oso_enemy_permissions(const char *level, long personal,
                                             const char *family, const char *model)
 {
     int kind = oso_scale_type(level,personal,family,model);
+    if (oso_bast_guard(level,personal,family,model)) return OSO_POSE|OSO_AIM|OSO_PROXY_AI;
     if (!kind || !strcmp(model,"OLD_SBIRE_alarm")) return 0;
     if (kind == 2) {
         /* During free play, guardians and Clark may redirect spatial

@@ -26,8 +26,9 @@ def patch(src):
     anchor = b'    oso_primary_held=0;\n'
     sub('oso.h', anchor, anchor +
         b'    if (oso_scene_active()) {\n'
+        b'        extern unsigned long oso_shared_prompt(void);\n'
         b'        oso_primary_input.sampled = 0;\n'
-        b'        if (!oso_tutorial_scene() && oso_campaign_skip()) keys[oso_credits_group ? 0x01 : 0x1C] = INO_C_ucKeyDown;\n'
+        b'        if (!oso_tutorial_scene() && !oso_shared_prompt() && oso_campaign_skip()) keys[oso_credits_group ? 0x01 : 0x1C] = INO_C_ucKeyDown;\n'
         b'        return;\n    }\n')
     sub('oso.h', b'            FILE *signal = oso_open("/wipe.txt","wt");\n'
         b'            if (signal) { fprintf(signal,"%lu\\n",tick); fclose(signal); gs_lFrames = 0; }',
@@ -72,6 +73,7 @@ def patch(src):
     anchor = b'case eCond_JustPressedBut:  *p_lValue = (long)IPT_fn_bIsJustValidated(hHandle);   return p_stTree;'
     sub('AI/Cond.c', anchor, b'''case eCond_JustPressedBut: {
         extern long oso_tutorial_button(void *, long);
+        extern long oso_shared_button(void *,void *,void *,long);
         extern long oso_hub_button(void *,void *,long);
         extern long oso_jail_button(void *,void *,void *,long);
         extern long oso_ski_movie_button(void *,void *,void *,long);
@@ -79,6 +81,7 @@ def patch(src):
         extern long oso_mine_movie_button(void *,void *,void *,int,long);
         extern long oso_bonus_button(void *,void *,int,long);
         long pressed=oso_tutorial_button(p_SuperObjPerso,(long)IPT_fn_bIsJustValidated(hHandle));
+        pressed=oso_shared_button(p_SuperObjPerso,hHandle,p_stTree,pressed);
         pressed=oso_hub_button(p_SuperObjPerso,hHandle,pressed);
         pressed=oso_mine_movie_button(p_SuperObjPerso,hHandle,p_stTree,1,pressed);
         pressed=oso_jail_button(p_SuperObjPerso,hHandle,p_stTree,pressed);
@@ -189,6 +192,11 @@ def install_portals(sub):
         morb = b'' if center else b'''
     {
         extern int oso_morb_distance(void *,void *,void *,void *,float *);
+        extern int oso_guide_range_closed(void *,void *,void *,void *);
+        if (oso_guide_range_closed(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,p_stTree)) {
+            M_Full_GetSetParam_Float(p_stValue,MTH_C_InfinitPlus);
+            return p_stTree;
+        }
         float distance;
         if (oso_morb_distance(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,p_stTree,&distance)) {
             M_Full_GetSetParam_Float(p_stValue,distance);
@@ -447,7 +455,7 @@ def install(checkout):
     header.write_bytes(Path(__file__).with_name(header.name).read_bytes())
     director.write_bytes(Path(__file__).with_name(director.name).read_bytes())
     watch.write_bytes(Path(__file__).with_name(watch.name).read_bytes())
-    for name in ('oso_shell_exit.h', 'oso_hub_delegate.h', 'oso_guardian_fight.h', 'oso_guardian_outro.h',
+    for name in ('oso_shared_skip.h', 'oso_shell_exit.h', 'oso_hub_delegate.h', 'oso_guardian_fight.h', 'oso_guardian_outro.h',
                  'oso_razor_victory.h', 'oso_razor_intermission.h', 'oso_morb_change.h',
                  'oso_temple_fight.h', 'oso_poloc_dialogue.h',
                  'oso_jail_movie.h',

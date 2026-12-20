@@ -28,24 +28,42 @@ static unsigned long oso_learn_movie_prompt(void)
 static int oso_lm_connections(unsigned long *voters)
 {
     OsoLearnMovie *s=&oso_lm;
+    if (!(oso_active_roster()&1u)) return 0;
     return oso_movie_connections(s->ray,s->token,&s->mask,s->owner,s->lease,s->socket,voters);
+}
+
+/* During a reserved disconnect the engine still runs #51 and its fixed
+ * Ray. Keep observing that same lease through E104, without making the
+ * absent seat eligible for input or accepting a replacement owner. */
+static int oso_lm_primary(void)
+{
+    OsoLearnMovie *s=&oso_lm;
+    if (!(s->mask&1u) || !s->owner[0] || s->owner[0]!=oso_owner_id(0) || !s->lease[0]) return 0;
+    if (!(oso_active_roster()&1u))
+        return s->lease[0]==oso_reserved_main_generation(s->ray);
+    return s->ray==oso_player_actor(1) && s->lease[0]==oso_actor_generation(1);
 }
 
 static void oso_learn_movie_flush(void)
 {
     OsoLearnMovie *s=&oso_lm;
     if (!s->token) return;
-    s->mask&=oso_active_roster();
+    if (!oso_lm_primary()) s->mask&=~1u;
+    s->mask&=(oso_active_roster()|1u);
     for (unsigned i=1;i<4;i++)
         if (s->owner[i]!=oso_owner_id(i)) s->mask&=~(1u<<i);
 }
 
-static int oso_lm_approved(void)
+/* Verify the same native pass and actors that spent the vote. The
+ * controller is already in I8 when this runs. A second drivers.txt read
+ * could sample a later socket and strand the observer on the I4 track. */
+static int oso_lm_approved(unsigned long now)
 {
-    unsigned long before[4];
-    memcpy(before,oso_lm.socket,sizeof before);
-    return oso_lm.mask==oso_active_roster() && oso_lm_connections(NULL) &&
-           !memcmp(before,oso_lm.socket,sizeof before);
+    OsoLearnMovie *s=&oso_lm;
+    if (!s->approved || s->approved!=now || s->mask!=oso_active_roster()) return 0;
+    for (unsigned i=0;i<4;i++) if ((s->mask&(1u<<i)) &&
+        (s->owner[i]!=oso_owner_id(i) || s->lease[i]!=oso_actor_generation(i+1))) return 0;
+    return 1;
 }
 
 static int oso_lm_free(void)
@@ -68,8 +86,7 @@ static int oso_lm_bound(void)
            s->actor==oso_ly_find(51,20,29,"SUN_THX_3B_Globox") &&
            s->movie && s->movie==oso_mine_movie_mind(s->actor,9,0,0,120,4147) &&
            s->ray && s->ray==oso_clark_ray() && s->ray==oso_mine_movie_find(1,0,0,0) &&
-           (!s->token || ((s->mask&oso_active_roster()&1u) && s->ray==oso_player_actor(1) &&
-            s->owner[0]==oso_owner_id(0) && s->lease[0]==oso_actor_generation(1))) &&
+           (!s->token || oso_lm_primary()) &&
            s->hero && s->hero==oso_mine_movie_mind(s->ray,46,0,0,115,523) &&
            oso_ly_cast_link(s->movie,3,s->ray) &&
            oso_ly_value(s->movie,49,2384,eDsgVarType_Integer,1092) &&
@@ -344,8 +361,8 @@ static int oso_learn_movie_edge(void *actor,OsoRule *r,unsigned long count)
         }
     } else if (oso_learn_movie_prompt() && r->from==s->via) {
         if (r->from==4 && r->to==8 && s->phase==LM_PLAY && oso_ly_rule(m,2) &&
-            s->approved && s->approved==now && oso_lm_locked() && oso_lm_cast() &&
-            oso_ly_value(m,83,4128,eDsgVarType_0To255,0) && oso_lm_approved()) s->via=8;
+            oso_lm_approved(now) && oso_lm_locked() && oso_lm_cast() &&
+            oso_ly_value(m,83,4128,eDsgVarType_0To255,0)) s->via=8;
         else if (r->to==2 && s->phase==LM_R14 && s->frame==now && oso_ly_rule(m,s->via==8 ? 2 : 3) &&
                  oso_ly_value(m,96,2520,eDsgVarType_Integer,104) &&
                  oso_ly_value(m,110,2608,eDsgVarType_Integer,1) && oso_lm_released(0,10,14))

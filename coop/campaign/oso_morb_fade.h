@@ -1,6 +1,6 @@
-/* GameEng.c after oso_director.h. Morb_00 #81/#82 have separate minds
- * but share all three rules. Only evaluate private, immediate copies of
- * I2/I3. See python -B -m campaign.morb_fade_profiles for the retail proof. */
+/* GameEng.c after oso_director.h. Morb_00 #81/#82 and GLob_30 #46
+ * share the three rule shapes. Only evaluate private, immediate copies
+ * of I2/I3. See morb_fade_profiles.py and canopy_profiles.py. */
 #ifndef OSO_MORB_FADE_H
 #define OSO_MORB_FADE_H
 #include <stdint.h>
@@ -75,12 +75,20 @@ static int oso_fade_index(HIE_tdstSuperObject *actor)
 {
     MS_tdxHandleToStandardGame st;
     const char *dir,*opt;
-    if (!oso_director_map_equal(g_stEngineStructure.szLevelName,"Morb_00") ||
-        oso_seat() || !(st=oso_std(actor)) || st->otObjectPersonalType<80 ||
-        st->otObjectPersonalType>81) return -1;
+    int index;
+    /* Slots are visit-local. Reserve malformed records too, so that a
+     * mismatched #46 cannot fall through to a generic controller exit. */
+    if (oso_director_map_equal(g_stEngineStructure.szLevelName,"Morb_00")) {
+        if (oso_seat() || !(st=oso_std(actor)) || st->otObjectPersonalType<80 ||
+            st->otObjectPersonalType>81) return -1;
+        index=(int)st->otObjectPersonalType-80;
+    } else if (oso_director_map_equal(g_stEngineStructure.szLevelName,"GLob_30")) {
+        if (oso_seat() || !(st=oso_std(actor)) || st->otObjectPersonalType!=45) return -1;
+        index=0;
+    } else return -1;
     dir=getenv("OSO_DIR");
     opt=getenv("OSO_CAMPAIGN");
-    return dir && *dir && opt && !strcmp(opt,"1") ? (int)st->otObjectPersonalType-80 : -1;
+    return dir && *dir && opt && !strcmp(opt,"1") ? index : -1;
 }
 
 static int oso_fade_shape(OsoFade *s,AI_tdstNodeInterpret *n,const OsoFadeNode *spec)
@@ -123,8 +131,10 @@ static int oso_fade_controller(OsoFade *s,int bind)
     AI_tdstDsgVar *model;
     AI_tdstDsgVarInfo *v;
     int found=0,i;
-    if (!s->actor || !s->world || s->world!=gp_stDynamicWorld ||
-        !oso_director_host() || !expected || !oso_director_map_equal(expected,"Morb_00") ||
+    int canopy=oso_director_map_equal(g_stEngineStructure.szLevelName,"GLob_30");
+    long personal=canopy ? 45 : 80+(long)s->index;
+    if (s->index>(canopy ? 0u : 1u) || !s->actor || !s->world || s->world!=gp_stDynamicWorld ||
+        !oso_director_host() || !expected || !oso_director_map_equal(expected,canopy ? "GLob_30" : "Morb_00") ||
         !oso_visit_started || !oso_world_required() || oso_world_preview.active ||
         oso_stage==OSO_ENCOUNTER_DEFEATED || oso_collect==2 || oso_life_wiped() ||
         oso_reconnecting() || oso_scene_active() || oso_control_sequence() ||
@@ -135,9 +145,11 @@ static int oso_fade_controller(OsoFade *s,int bind)
         st->otObjectModelType || (st->ucMiscFlags&GAM_C_Always)) return 0;
     for (so=s->world->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
         st=oso_std(so);
-        if (!st || st->otObjectPersonalType!=80+(long)s->index) continue;
+        if (!st || st->otObjectPersonalType!=personal) continue;
         if (found || so!=s->actor || so->hFatherDyn!=s->world || !so->hGlobalMatrix ||
-            st->h_SuperObject!=so || st->otObjectFamilyType!=26 || st->otObjectModelType!=35 ||
+            st->h_SuperObject!=so || st->otObjectFamilyType!=(canopy ? 16 : 26) ||
+            st->otObjectModelType!=(canopy ? 24 : 35) ||
+            (canopy && !(st->ulCustomBits&(1ul<<29))) ||
             !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) ||
             (st->ulCustomBits&GAM_C_CustBitNoAI) ||
             !(name=fn_szFindPersonalTypeNameOfPersonalType(st->otObjectPersonalType)) ||
@@ -281,6 +293,7 @@ static int oso_fade_current(OsoFadeRun *r)
         !g_stEngineStructure.g_hNextMainActor && s->submap==g_stEngineStructure.lSubMapNumber &&
         (st=oso_std(s->actor)) && st->h_SuperObject==s->actor && (st->ucMiscFlags&GAM_C_Active) &&
         !(st->ucMiscFlags&GAM_C_DesactivateAtAll) && !(st->ulCustomBits&GAM_C_CustBitNoAI) &&
+        (st->otObjectPersonalType!=45 || (st->ulCustomBits&(1ul<<29))) &&
         s->ai->p_stCurrentComport==s->table+i && s->ai->p_stPrevComport==s->table+i-1 &&
         (r->entering ? oso_fade_live(s) && (!s->connection || oso_fade_connected(s)) :
          oso_fr_watch(s,0));

@@ -34,13 +34,23 @@ def procedures(raw):
     ):
         obj = "p_stObject" if b"p_stObject" in call else "M_GetSetParam_p_stEngineObjValue(&stParam)"
         native = call.decode("ascii").replace(obj, "oso_hp_object")
+        before = ""
         if call == b"fn_vSetHitPoints(p_stObject,ucValue);":
+            before = """
+#ifdef RAYMAN2_REGRESS
+        unsigned oso_before_hp = oso_hp_token >= 0 && oso_hp_actor ? oso_hp_object->h_StandardGame->ucHitPoints : 0u;
+#endif"""
             native += "\n            oso_razor_set(p_SuperObjPerso,oso_hp_actor,0,ucValue);"
+            native += """
+#ifdef RAYMAN2_REGRESS
+            { extern void oso_poloc_refill(void *,void *,void *,unsigned,unsigned);
+              oso_poloc_refill(p_SuperObjPerso,oso_hp_actor,p_stTree,oso_before_hp,ucValue); }
+#endif"""
         code = f"""do {{
         struct tdstEngineObject_ *oso_hp_object = {obj};
         void *oso_hp_actor = oso_hp_object && oso_hp_object->h_StandardGame
             ? M_GetSuperObject(oso_hp_object) : NULL;
-        int oso_hp_token = oso_combat_begin(p_SuperObjPerso, oso_hp_actor, {subtract}, {value});
+        int oso_hp_token = oso_combat_begin(p_SuperObjPerso, oso_hp_actor, {subtract}, {value});{before}
         if (oso_hp_token >= 0) {{
             {native}
             if (oso_hp_token) oso_combat_end(oso_hp_actor, oso_hp_token);

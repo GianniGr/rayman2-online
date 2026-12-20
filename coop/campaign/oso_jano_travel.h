@@ -3,24 +3,24 @@
 #ifndef OSO_JANO_TRAVEL_H
 #define OSO_JANO_TRAVEL_H
 
-/* Restrict delegation to one unambiguous survivor. Do not mix bodies in
- * I12's four-way comparison, pick a race leader, or treat a hidden P1 as
- * dead. Reacquire the live body on every call; no lease spans a rejoin. */
-static HIE_tdstSuperObject *oso_jano_runner(void *ray)
+/* Collect eligible guests in menu seat order. No cached loans. */
+static unsigned oso_jano_runners(void *ray,HIE_tdstSuperObject **heroes,unsigned limit)
 {
-    unsigned live,seat;
-    HIE_tdstSuperObject *hero;
+    unsigned live,count=0;
     if (!ray || ray!=g_stEngineStructure.g_hMainActor ||
         !oso_director_map_equal(g_stEngineStructure.szLevelName,"Vulca_20") ||
         !oso_vulca_free() || g_stEngineStructure.xDemoMode || oso_jano.token ||
-        ray!=oso_clark_ray() || ray!=oso_mine_movie_find(1,0,0,0)) return NULL;
-    live=oso_campaign_live(0);
-    if (live!=2 && live!=4 && live!=8) return NULL;
-    seat=live==2 ? 2 : live==4 ? 3 : 4;
-    if (!oso_jano_seat(seat,ray) ||
-        !(hero=oso_morb_hero(seat,oso_campaign_live(1)&~oso_fresh_clones())) ||
-        (oso_std(hero)->ulCustomBits&0x12000ul) || !oso_jano_connection(seat)) return NULL;
-    return hero;
+        ray!=oso_clark_ray() || ray!=oso_mine_movie_find(1,0,0,0)) return 0;
+    live=oso_campaign_live(1)&~oso_fresh_clones();
+    if (live&1u) return 0;
+    for (unsigned seat=2;seat<=4 && count<limit;seat++) {
+        HIE_tdstSuperObject *hero=oso_morb_hero(seat,live);
+        if (!hero || (oso_std(hero)->ulCustomBits&0x12000ul) || !oso_jano_seat(seat,ray)) continue;
+        /* One binding validates every active socket against this roster. */
+        if (!count && !oso_jano_connection(seat)) return 0;
+        heroes[count++]=hero;
+    }
+    return count;
 }
 
 /* Exact static vertices, radius and null parent. The last point belongs
@@ -40,25 +40,26 @@ static const uint32_t oso_jano_wp[][5]={
     {0xc41bfadb,0x435ac8f6,0xc4051431,0x41000000,0}
 };
 
-/* I1 is checkpoint placement. Only the chase behaviors reached through
- * the d24 dispatch macro and I17's direct branch to I24 are candidates. */
-static int oso_jano_chase_site(void *actor,HIE_tdstSuperObject *ray,void *wp,AI_tdstNodeInterpret *next)
+/* Only mark single-waypoint < tests whose branch advances d24. I12's
+ * compound tests must describe one body. I18r2 sets bit 28 instead. */
+static int oso_jano_chase_site(void *actor,HIE_tdstSuperObject *ray,void *wp,
+                               AI_tdstNodeInterpret *next,float *gate)
 {
     static const struct {
-        unsigned char behavior,stage,rules,rule,cursor,depth,cond,radius,point;
+        unsigned char behavior,stage,rules,rule,cursor,depth,cond,radius,point,advance;
     } sites[]={
         {12,0,1,1,30,4,6,21,0}, {12,0,1,1,36,4,6,21,1},
         {12,0,1,1,59,4,6,21,2}, {12,0,1,1,65,4,6,21,3},
         {12,0,1,1,133,7,7,30,1}, {12,0,1,1,139,7,7,30,2},
         {12,0,1,1,146,7,7,30,0}, {12,0,1,1,152,7,7,30,3},
-        {13,2,2,1,23,3,6,21,4}, {13,2,2,1,50,4,7,25,4},
-        {14,3,2,1,23,3,6,8,5},  {14,3,2,1,50,4,7,26,5},
-        {15,4,3,1,6,2,6,25,6},  {15,4,3,2,17,3,7,37,6},
-        {16,5,3,2,11,3,6,35,7}, {17,6,3,1,6,2,6,23,7},
-        {17,6,3,2,17,4,7,26,8}, {18,7,4,1,6,2,6,22,9},
+        {13,2,2,1,23,3,6,21,4,1}, {13,2,2,1,50,4,7,25,4},
+        {14,3,2,1,23,3,6,8,5,1},  {14,3,2,1,50,4,7,26,5},
+        {15,4,3,1,6,2,6,25,6,1},  {15,4,3,2,17,3,7,37,6},
+        {16,5,3,2,11,3,6,35,7,1}, {17,6,3,1,6,2,6,23,7,1},
+        {17,6,3,2,17,4,7,26,8},   {18,7,4,1,6,2,6,22,9,1},
         {18,7,4,2,6,2,6,10,8},  {18,7,4,3,26,4,7,26,9},
         {19,8,3,1,4,2,6,30,0},  {19,8,3,2,9,3,7,40,0},
-        {24,67,3,1,6,2,6,8,10}, {24,67,3,2,11,3,7,10,8}
+        {24,67,3,1,6,2,6,8,10,1}, {24,67,3,2,11,3,7,10,8}
     };
     AI_tdstMind *m;
     AI_tdstNodeInterpret *n;
@@ -79,6 +80,7 @@ static int oso_jano_chase_site(void *actor,HIE_tdstSuperObject *ray,void *wp,AI_
             return next[-3].ucDepth==d && oso_tm_arg(next-3,1,sites[i].cond) &&
                    next[-2].ucDepth==d+1 && oso_tm_arg(next-2,3,7) &&
                    next[-1].ucDepth==d+2 && oso_tm_ref(next-1,ray);
+        *gate=sites[i].advance ? next->uParam.xValue : 0.f;
         return next[-5].ucDepth==d && oso_tm_arg(next-5,1,sites[i].cond) &&
                next[-4].ucDepth==d+1 && oso_tm_arg(next-4,2,24) &&
                next[-3].ucDepth==d+2 && oso_tm_ref(next-3,ray) &&
@@ -108,14 +110,31 @@ static int oso_jano_reward_site(void *actor,void *ray,void *wp,void *next)
 
 int oso_jano_travel_wp(void *actor,void *origin,void *wp,void *next,float *out)
 {
-    HIE_tdstSuperObject *hero;
+    HIE_tdstSuperObject *heroes[3];
+    unsigned count;
+    float best=-1.f,gate=0;
     MS_tdxHandleToStandardGame st;
     if (!actor || !wp || !next || !out || !(st=oso_std(actor)) ||
         (st->otObjectPersonalType!=40 && st->otObjectPersonalType!=64) ||
-        !(hero=oso_jano_runner(origin))) return 0;
-    if (st->otObjectPersonalType==40 ? !oso_jano_chase_site(actor,origin,wp,next) :
-                                      !oso_jano_reward_site(actor,origin,wp,next)) return 0;
-    *out=fn_xDistanceBetweenPersoAndWP(hero,wp);
+        !(count=oso_jano_runners(origin,heroes,3))) return 0;
+    if (st->otObjectPersonalType==40) {
+        if (!oso_jano_chase_site(actor,origin,wp,next,&gate)) return 0;
+        /* A lagging or rebound lower seat cannot mask a crossing. Keep
+         * its exact distance if nobody crosses or this is a pressure read. */
+        best=fn_xDistanceBetweenPersoAndWP(heroes[0],wp);
+        for (unsigned i=1;i<count && gate>0 && best>=gate;i++) {
+            float d=fn_xDistanceBetweenPersoAndWP(heroes[i],wp);
+            if (d>=0 && d<gate) best=d;
+        }
+    } else {
+        if (!oso_jano_reward_site(actor,origin,wp,next)) return 0;
+        for (unsigned i=0;i<count;i++) {
+            float d=fn_xDistanceBetweenPersoAndWP(heroes[i],wp);
+            if (d>=0 && (best<0 || d<best)) best=d;
+        }
+    }
+    if (!(best>=0)) return 0;
+    *out=best;
     return 1;
 }
 
@@ -124,7 +143,7 @@ void *oso_jano_travel_xy(void *actor,void *origin,void *target,void *next)
     HIE_tdstSuperObject *hero;
     MS_tdxHandleToStandardGame st;
     if (actor && origin==actor && next && (st=oso_std(actor)) && st->otObjectPersonalType==40 &&
-        (hero=oso_jano_runner(target)) && oso_jano_chase_site(actor,target,NULL,next)) return hero;
+        oso_jano_runners(target,&hero,1) && oso_jano_chase_site(actor,target,NULL,next,NULL)) return hero;
     return target;
 }
 #endif

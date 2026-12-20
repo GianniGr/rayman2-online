@@ -86,7 +86,9 @@ def guardian_record(visit, fields, previous, pending, sequence):
                 visit["rows"][-1][2][1:] == (14,11,13,0,1,2), "missing guardian pursuit")
         intro = [(tick, key[2:], visit["applied"].get(line))
                  for line, tick, key in visit["rows"] if key[1] == 30 and not key[4]]
-        require([key for _,key,_ in intro] == [(16,20,0,1,6), (16,20,0,6,4), (16,20,0,4,2)],
+        require([key for _,key,_ in intro] in (
+                    [(16,20,0,1,6), (16,20,0,6,4), (16,20,0,4,2)],
+                    [(16,20,0,1,6), (16,20,0,6,4), (16,20,0,4,8), (16,20,0,8,2)]),
                 "missing guardian intro playback")
         scene, handoff = intro[0][2], intro[-1][0]
         require(scene and scene[:2] == ("SCENE",2) and intro[-1][2] == ("END_SCENE",2,scene[2])
@@ -753,6 +755,15 @@ def parse_trace(raw):
                 movie = actor,token
             else:
                 returned = ((not channel and actor==source and old==4) or (channel and old==14))
+                if movie==(actor,token) and not channel and actor==source and (old,new)==(8,2):
+                    # The automatic OLD_THX skip track remains active in I8.
+                    # Require this movie's own 6->4, 4->8 and 8->2 edges.
+                    start = next(line for line, tag in reversed(visit["automatic"].items())
+                                 if tag==("SCENE",actor,token))
+                    changes = [k[2:] for ln,_,k in visit["rows"]
+                               if ln>=start and k[1]==actor and not k[4]]
+                    returned = changes == [(family,model,0,6,4), (family,model,0,4,8),
+                                           (family,model,0,8,2)]
                 if (name.lower(),actor) in TEMPLE_MOVIES:
                     returned = False
                 if name.lower()=="ski_60" and actor==46:
@@ -1011,8 +1022,19 @@ def check_applied(traces, rule_text, require_final=False):
             boundary = visit["boundary"]
             wiped = (boundary or {}).get("event") == "WIPE"
             regroups = Counter(frame for frame,alive,moved in visit["placements"] if alive and alive == moved)
+            intro = []
             for line, frame, edge in visit["rows"]:
                 edge = edge_key(edge)
+                # The installed OLD_THX skip plan returns from I8. Require
+                # the full controller path to the configured I2 handback.
+                if edge[:5] in (("helic_30",30,16,20,0), ("learn_10",49,20,29,0),
+                                ("rodeo_10",32,22,29,0)):
+                    intro.append(edge[5:])
+                    if intro[-4:] == [(1,6),(6,4),(4,8),(8,2)] and edge not in rules:
+                        normal = edge[:5] + (4,2)
+                        start = rules.get(edge[:5] + (1,6))
+                        if start and start[0] == "SCENE" and rules.get(normal) == ("END_SCENE",start[1]):
+                            edge = normal
                 tag = rules.get(edge)
                 applied = visit["applied"].get(line)
                 if not tag and not applied:

@@ -35,7 +35,7 @@ typedef struct {
     WP_tdhWayPoint points[3];
     unsigned long frame;
     HIE_tdstSuperObject *world;
-    int logging,shortened;
+    int logging,lateral;
     unsigned leg;
 } OsoGwPass;
 static OsoGwPass oso_gw;
@@ -171,6 +171,132 @@ static int oso_gw_graph(AI_tdstDsgMem *mem)
            oso_gw.points[1]->m_stVertex.xZ==-13.867881f;
 }
 
+/* Cold restore can defer fixed #81's first thought. Only #80 may
+ * release it. Check this image's parked profile without touching the AI. */
+static int oso_gw_yellow(const char *buf)
+{
+    float radius;
+    int key;
+    if (!buf || buf[50]!=1 || buf[49] || buf[48]) return 0;
+    memcpy(&radius,buf,sizeof radius);
+    memcpy(&key,buf+8,sizeof key);
+    return radius==5.0f && key==1399;
+}
+
+static int oso_gw_operand(const AI_tdstNodeInterpret *n,unsigned depth,unsigned type,long arg)
+{
+    return n->ucDepth==depth && n->eType==type && n->uParam.lValue==arg;
+}
+
+static int oso_gw_flag(const AI_tdstNodeInterpret *n,unsigned depth,const void *obj,
+                       long proc,long bit,long value)
+{
+    return oso_gw_operand(n,depth,E_ti_Operator,eOperator_Ultra) &&
+           n[1].ucDepth==depth+1 && oso_gw_link(n+1,obj) &&
+           oso_gw_operand(n+2,depth+1,E_ti_Procedure,proc) &&
+           oso_gw_operand(n+3,depth+2,E_ti_Constant,bit) &&
+           oso_gw_operand(n+4,depth+2,E_ti_Constant,value);
+}
+
+static int oso_gw_change(const AI_tdstNodeInterpret *n,unsigned depth,const AI_tdstComport *to)
+{
+    return oso_gw_operand(n,depth,E_ti_Procedure,eProc_ChangeMyComport) &&
+           n[1].ucDepth==depth+1 && n[1].eType==E_ti_ComportRef && n[1].uParam.pComport==to;
+}
+
+/* Called after the common identity, key and script checks, including the
+ * lengths and relocated references in #80 I4 and I6r2. Repeated on rebind. */
+static int oso_gw_cold_lum(const OsoGwActor *lum)
+{
+    static const unsigned offsets[11]={50,0,4,8,49,12,24,48,36,40,44};
+    static const unsigned types[11]={eDsgVarType_0To255,eDsgVarType_Float,eDsgVarType_Perso,
+        eDsgVarType_Integer,eDsgVarType_Boolean,eDsgVarType_Vector,eDsgVarType_Vector,
+        eDsgVarType_0To255,eDsgVarType_Float,eDsgVarType_Float,eDsgVarType_Float};
+    const AI_tdstDsgVarInfo *fields=(*lum->mem->p_p_stDsgVar)->p_stDsgVarInfo;
+    const AI_tdstComport *c=oso_gw.controller.table,*l=lum->table;
+    const AI_tdstNodeInterpret *park,*release,*init,*next,*start,*h=oso_gw.handoff;
+    const void *obj=lum->obj,*world;
+    MS_tdxHandleToStandardGame st=lum->obj->h_StandardGame;
+    unsigned i;
+    if (oso_gw_state(lum)!=1 ||
+        (oso_gw_state(&oso_gw.walker)!=4 && !(oso_gw_state(&oso_gw.controller)==6 &&
+          oso_gw_state(&oso_gw.walker)==3)) ||
+        st->eInitFlagWhenOutOfZone!=OI_NeverBackWhenTaken ||
+        st->eInitFlagWhenDeadOrTaken!=OI_WhenMapJustLoaded ||
+        (st->ulCustomBits & ~GAM_C_CustBitOutOfVisibility)!=GAM_C_CustBitNoAI ||
+        lum->obj->h_Brain->p_stMind->p_stReflex || lum->ai->p_stCurrentSchedule ||
+        lum->ai->p_stPrevComport!=l || lum->ai->ulNoComportInit!=(uintptr_t)l ||
+        (*lum->ai->p_p_stScriptAI)->ulNoComportInitDefault!=(uintptr_t)l) return 0;
+    for (i=0;i<11;i++)
+        if (!oso_gw_field(lum,i,types[i],offsets[i]) || fields[i].eSaveType ||
+            fields[i].eInitType!=OTI_PlayerDead) return 0;
+    if (!oso_gw_yellow(lum->mem->p_cDsgMemBufferInit) ||
+        !oso_gw_yellow(lum->mem->p_cDsgMemBuffer)) return 0;
+
+    if (l->p_stSchedule || l->ucNbRules!=2 || !l->p_stRules ||
+        !(init=l->p_stRules[0].p_stNodeInterpret) || !(next=l->p_stRules[1].p_stNodeInterpret) ||
+        c[0].p_stSchedule || c[0].ucNbRules!=2 || !c[0].p_stRules ||
+        !(park=c[0].p_stRules[1].p_stNodeInterpret) ||
+        c[2].p_stSchedule || c[2].ucNbRules!=1 || !c[2].p_stRules ||
+        !(release=c[2].p_stRules[0].p_stNodeInterpret) ||
+        !oso_gw_tree(init,87) || !oso_gw_tree(next,4) ||
+        !oso_gw_tree(park,38) || !oso_gw_tree(release,60)) return 0;
+    start=c[3].p_stRules[0].p_stNodeInterpret;
+    if (start[3].eType!=E_ti_PersoRef || !(world=start[3].uParam.p_stEngObjValue) ||
+        !oso_gw_operand(start+4,4,E_ti_DsgVarRef,42)) return 0;
+
+    /* I1r2 parks #81 before FrozenWait. Its action must match the single
+     * yellow branch of #81 I1r1; compare relocated references only. */
+    if (!oso_gw_operand(park+5,1,E_ti_Operator,eOperator_Ultra) ||
+        park[6].ucDepth!=2 || !oso_gw_link(park+6,obj) ||
+        !oso_gw_operand(park+7,2,E_ti_Procedure,eProc_ChangeAction) ||
+        park[8].ucDepth!=3 || park[8].eType!=E_ti_ActionRef || !M_ActionInterpret(park+8) ||
+        !oso_gw_flag(park+9,1,obj,eProc_ActChangeSpoFlag,1,1) ||
+        !oso_gw_flag(park+14,1,obj,eProc_ChangeOneCustomBit,17,1) ||
+        !oso_gw_operand(park+19,1,E_ti_MetaAction,eMetaAction_FrozenWait) ||
+        !oso_gw_operand(park+20,2,E_ti_Constant,10) ||
+        !oso_gw_flag(park+21,1,oso_gw.walker.obj,eProc_ChangeOneCustomBit,17,1) ||
+        !oso_gw_change(park+36,1,c+3)) return 0;
+    /* I4 shows #81. I6r2 reads its position after arming #79. */
+    if (!oso_gw_flag(start+37,2,oso_gw.walker.obj,eProc_ChangeOneCustomBit,17,0) ||
+        !oso_gw_flag(start+47,2,obj,eProc_ActChangeSpoFlag,1,0) ||
+        !oso_gw_change(start+52,2,c+5) ||
+        !oso_gw_operand(h+46,4,E_ti_DsgVarRef,3) || !oso_gw_operand(h+47,3,E_ti_Constant,20) ||
+        !oso_gw_operand(h+52,3,E_ti_Operator,eOperator_VectorMinusVector) ||
+        !oso_gw_operand(h+53,4,E_ti_Operator,eOperator_Dot) || h[54].ucDepth!=5 ||
+        !oso_gw_operand(h+55,5,E_ti_Field,eField_Position) || !oso_gw_change(h+67,2,c+2)) return 0;
+    /* I3: World.d21, then d2 < 5. Clear bit 17, set #81.d1=2, enter I2. */
+    if (!oso_gw_operand(release,1,E_ti_KeyWord,eKeyWord_If) ||
+        !oso_gw_operand(release+1,2,E_ti_Operator,eOperator_Dot) || !oso_gw_link(release+2,world) ||
+        !oso_gw_operand(release+3,3,E_ti_DsgVarRef,21) ||
+        !oso_gw_operand(release+4,1,E_ti_KeyWord,eKeyWord_Then) ||
+        !oso_gw_operand(release+36,2,E_ti_KeyWord,eKeyWord_If) ||
+        !oso_gw_operand(release+37,3,E_ti_Condition,eCond_Lesser) ||
+        !oso_gw_operand(release+38,4,E_ti_DsgVarRef,2) ||
+        release[39].ucDepth!=4 || release[39].eType!=E_ti_Real || release[39].uParam.xValue!=5.0f ||
+        !oso_gw_operand(release+40,2,E_ti_KeyWord,eKeyWord_Then) ||
+        !oso_gw_flag(release+46,3,obj,eProc_ChangeOneCustomBit,17,0) ||
+        !oso_gw_operand(release+51,3,E_ti_Operator,eOperator_Affect) ||
+        !oso_gw_operand(release+52,4,E_ti_Operator,eOperator_Dot) ||
+        release[53].ucDepth!=5 || !oso_gw_link(release+53,obj) ||
+        !oso_gw_operand(release+54,5,E_ti_DsgVarRef,1) ||
+        !oso_gw_operand(release+55,4,E_ti_Constant,2) ||
+        !oso_gw_operand(release+56,3,E_ti_Procedure,eProc_SetActionReturn) ||
+        !oso_gw_operand(release+57,4,E_ti_Constant,1) || !oso_gw_change(release+58,3,c+1)) return 0;
+    /* #81 late initialization: existing key check, single action, I1r2 -> I3. */
+    return oso_gw_operand(init+41,3,E_ti_Condition,eCond_Equal) &&
+           oso_gw_operand(init+42,4,E_ti_DsgVarRef,0) && oso_gw_operand(init+43,4,E_ti_Constant,1) &&
+           oso_gw_operand(init+46,4,E_ti_Function,eFunc_GetBooleanInArray) &&
+           oso_gw_operand(init+47,5,E_ti_Operator,eOperator_Dot) && oso_gw_link(init+48,world) &&
+           oso_gw_operand(init+49,6,E_ti_DsgVarRef,42) && oso_gw_operand(init+50,5,E_ti_DsgVarRef,3) &&
+           oso_gw_operand(init+55,4,E_ti_DsgVarRef,4) &&
+           oso_gw_operand(init+62,4,E_ti_Procedure,eProc_ChangeAction) &&
+           init[63].ucDepth==5 && init[63].eType==E_ti_ActionRef &&
+           M_ActionInterpret(init+63)==M_ActionInterpret(park+8) &&
+           oso_gw_operand(next,1,E_ti_Procedure,eProc_SetActionReturn) &&
+           oso_gw_operand(next+1,2,E_ti_Constant,1) && oso_gw_change(next+2,1,l+2);
+}
+
 static int oso_gw_bind(void)
 {
     HIE_tdstSuperObject *so,*actors[4]={0},*hero=g_stEngineStructure.g_hMainActor;
@@ -198,14 +324,15 @@ static int oso_gw_bind(void)
         !oso_gw_actor(w,actors[3],0,42,14,17,86) ||
         !oso_gw_actor(&guide,actors[0],23,32,11,42,675) || oso_gw_state(&guide)!=2 ||
         !oso_gw_field(&guide,3,eDsgVarType_Integer,96) || oso_gw_int(&guide,96) ||
-        !oso_gw_actor(&lum,actors[2],9,13,6,11,51) || oso_gw_state(&lum)!=3 ||
+        !oso_gw_actor(&lum,actors[2],9,13,6,11,51) ||
         !oso_gw_field(&lum,3,eDsgVarType_Integer,8) || oso_gw_int(&lum,8)!=1399 ||
         !oso_world_cell_value(26,&cage) || !(cage&128u) ||
         !oso_world_cell_value(43,&key) || (key&4194304u)) return 0;
     return oso_gw_field(w,0,eDsgVarType_Graph,0) && oso_gw_field(w,3,eDsgVarType_WayPoint,8) &&
            oso_gw_field(w,4,eDsgVarType_Boolean,84) && oso_gw_field(w,6,eDsgVarType_Integer,16) &&
            oso_gw_field(w,8,eDsgVarType_Integer,24) && oso_gw_field(w,16,eDsgVarType_Integer,80) &&
-           oso_gw_script(HIE_fn_hGetSuperObjectObject(hero),guide.obj,lum.obj) && oso_gw_graph(w->mem);
+           oso_gw_script(HIE_fn_hGetSuperObjectObject(hero),guide.obj,lum.obj) && (oso_gw_state(&lum)==3 || oso_gw_cold_lum(&lum)) &&
+           oso_gw_graph(w->mem);
 }
 
 static OsoGwActor *oso_gw_match(void *actor)
@@ -338,15 +465,17 @@ static void oso_stride_stage(OsoGwActor *w,const char *event)
             return;
         }
         oso_gw.leg=STRIDE_WALK;
-        /* One shorter animation stride, before normal transformation and
-         * collision. Saturate even if the native solver rejects it too. */
+        /* Turn a single animation stride away from the bank edge. Keep its
+         * length, normal transformation, support checks and collision solver. */
         if (oso_stride.blocked==32) {
             if (!oso_stride_recheck()) {
                 oso_gw.leg=0;
                 return;
             }
-            v->xY*=.5f;
-            oso_gw.shortened=1;
+            oso_stride.blocked=33;
+            v->xX=v->xY;
+            v->xY=0.f;
+            oso_gw.lateral=1;
         }
     } else if (!strcmp(event,"returned")) {
         oso_gw.leg=oso_gw.leg==STRIDE_RETURN ? STRIDE_HANDOFF : 0;
@@ -389,8 +518,8 @@ void oso_guide_watch_stage(void *actor,const char *event)
     st=a->obj->h_StandardGame;
     anim=a->obj->h_3dData;
     oso_gw_row(a,event);
-    if (oso_gw.shortened && a==&oso_gw.walker && !strcmp(event,"dispatch"))
-        fprintf(oso_gw_output," short_stride=1");
+    if (oso_gw.lateral && a==&oso_gw.walker && !strcmp(event,"dispatch"))
+        fprintf(oso_gw_output," short_stride=1 lateral=1");
     fprintf(oso_gw_output," misc=%u bits=%lu last=%lu",(unsigned)st->ucMiscFlags,
             st->ulCustomBits,st->ulLastTrame);
     if (anim) fprintf(oso_gw_output," brain=%d,%u,%u",(int)anim->cBrainCounter,
@@ -527,7 +656,8 @@ static void oso_guide_watch_begin(void)
 
 static void oso_guide_watch_end(void)
 {
-    if (oso_gw.leg!=STRIDE_BLOCKED) memset(&oso_stride,0,sizeof oso_stride);
+    if (!oso_gw.lateral && oso_gw.leg!=STRIDE_BLOCKED)
+        memset(&oso_stride,0,sizeof oso_stride);
     else if (oso_stride.blocked<33) oso_stride.blocked++;
     if (oso_gw.logging) {
         fprintf(oso_gw_output,"GW %lu 0 end\n",oso_gw.frame);

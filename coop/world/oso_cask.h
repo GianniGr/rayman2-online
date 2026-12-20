@@ -6,7 +6,7 @@
 /* GameEng.c after oso_plum_keys.h. Reuse its checked PC hero schema,
  * private-mind checks and native actor accessors. No script is copied.
  * The three fixed wrappers on a Cask map can be in different cycles at
- * once. Morb_10 uses only slot zero for #71 and its local flame #200. */
+ * once. Morb_10 has independent shore (#71) and exit (#83) wrappers. */
 enum { CASK_MORB=71 };
 enum { CASK_FREE, CASK_REQUEST, CASK_HELD, CASK_TURN, CASK_FLIGHT, CASK_THROW };
 enum { CASK_ITEM, CASK_FIRE, CASK_SPRAY, CASK_STALE };
@@ -96,6 +96,13 @@ static int oso_cask_model(HIE_tdstSuperObject *so,AI_tdstMind *m,unsigned id)
         !(p=oso_key_field(m,9,1,eDsgVarType_Integer,4))) return 0;
     memcpy(&value,p,4);
     if (id==71) return value==10000;
+    if (id==83) {
+        /* The exit-room wrapper has a current buffer only. d4 is the
+         * authored selector, distinct from #71 (7) and #80/#86 (4). */
+        if (value!=10000 || !(p=oso_key_field(m,9,4,eDsgVarType_Integer,4))) return 0;
+        memcpy(&value,p,4);
+        return value==0;
+    }
     return value==fuel[id>=40 ? id-40 : id-23+3];
 }
 
@@ -148,7 +155,7 @@ static void oso_cask_abandon(OsoCask *b)
         /* I29 can clear bit 8 before R6 (ground) or R1 (catch) observes
          * the take. Losing a guest here would strand I4/R2 without a pin.
          * An ordinary I2 projectile still has bit 8 or no new request. */
-        int catch_lost=b->phase==CASK_REQUEST && b->seat>1 && b->id!=CASK_MORB && i==2 && r==1;
+        int catch_lost=b->phase==CASK_REQUEST && b->seat>1 && i==2 && r==1;
         if ((i==4 || i==3 || (i==6 && r==6) || catch_lost) &&
             !(s->ulCustomBits&GAM_C_CustBitCollectable)) {
             oso_carry_status(&oso_carried,b->id,b->seat);
@@ -241,6 +248,20 @@ static int oso_cask_candidate(OsoCaskTurn *t,unsigned seat,unsigned zone)
     rule=oso_barrel_rule(m->p_stIntelligence);
     return !zone || t->opening || rule==2 || rule==43 ||
         (zone==2 && (rule==7 || rule==19 || rule==37));
+}
+
+/* #23 starts at I1 -> I5 -> I6/R5 without a dispenser return. Reserve
+ * the scripted entry and an eligible P1's first approach. Otherwise let
+ * ordinary ground selection run, including its guest acceptance checks.
+ * Re-evaluate at R6: P1 can leave after waking the barrel. */
+static int oso_cask_reserve_opening(OsoCaskTurn *t,int i,int r)
+{
+    if (oso_barrel_returned) return 0;
+    if (i!=6 || (r!=5 && r!=6) || t->barrel->seat || oso_scripted_entry() ||
+        !(oso_std(t->actor)->ulCustomBits&GAM_C_CustBitCollectable) ||
+        oso_carry_status(&oso_carried,23,0)) return 1;
+    return oso_cask_candidate(t,1,0) &&
+        fn_xExtendedDistanceBetweenPerso(t->actor,g_stEngineStructure.g_hMainActor,C_DISTANCE_XYZ)<3.0f;
 }
 
 static AI_tdstNodeInterpret *oso_cask_macro(AI_tdstNodeInterpret *call)
@@ -377,7 +398,9 @@ static OsoCask *oso_cask_controller(HIE_tdstSuperObject *so,int spray)
         OsoCask *b=oso_casks+i;
         AI_tdstMind *h;
         float d;
-        if (b->phase!=(spray ? CASK_FLIGHT : CASK_HELD) || !(h=oso_cask_bound(b)) ||
+        /* #200 serves the shore only. A second held barrel must neither
+         * steal its recipient nor acquire a launch on the exit route. */
+        if (b->id==83 || b->phase!=(spray ? CASK_FLIGHT : CASK_HELD) || !(h=oso_cask_bound(b)) ||
             oso_cask_collectable(b)) continue;
         if (spray) {
             if (oso_key_byte(h,115,9)!=19 || !oso_cask_flying(b,h)) continue;
@@ -587,11 +610,10 @@ static void oso_cask_react(HIE_tdstSuperObject *so)
     r=oso_barrel_rule(m->p_stReflex);
     if (turn.role==CASK_ITEM) {
         if (!oso_cask_model(so,m,id)) return;
-        b=oso_casks+(map==CASK_MORB ? 0 : map==10 ? id-40 : id-23);
+        b=oso_casks+(map==CASK_MORB ? (id==83) : map==10 ? id-40 : id-23);
         oso_cask_check(b);
         if (!(s->ucMiscFlags&GAM_C_Active)) return;
         if (b->seat && b->item!=so) return;
-        turn.opening=id==23 && !oso_barrel_returned;
         if ((i==4 || r==2 || i==3 || r==3) && !b->seat) return;
         if (b->phase==CASK_TURN && !oso_cask_wait(b)) {
             oso_cask_abandon(b);
@@ -620,6 +642,7 @@ static void oso_cask_react(HIE_tdstSuperObject *so)
     turn.actor=so;
     turn.mind=m;
     turn.barrel=b;
+    if (turn.role==CASK_ITEM && id==23) turn.opening=oso_cask_reserve_opening(&turn,i,r);
     oso_cask_turn=&turn;
     oso_cask_running=so;
     oso_observe_reaction(so,b ? b->seat : 0);

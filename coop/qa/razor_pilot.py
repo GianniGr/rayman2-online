@@ -10,7 +10,7 @@ from qa.astro_route import INPUT_LIFETIME
 
 
 Write = namedtuple("Write", "ns seq gen mask world source reason")
-Poll = namedtuple("Poll", "ns write age status first")
+Poll = namedtuple("Poll", "ns write age status first repeat", defaults=(False,))
 
 
 def records(path, kinds):
@@ -52,6 +52,7 @@ def joined(r, first, last, outside, relay, native):
     previous_write, pending, last_number = {}, {}, {}
     world = closed = changed = frame_ns = 0
     identity = primary = None
+    primary_recv = 0
     order = []
     backed = False
     # Independent events may share a QPC quantum. Process relay first so
@@ -64,6 +65,10 @@ def joined(r, first, last, outside, relay, native):
             frame_ns = ns
             if first <= t <= last:
                 require(primary and order == [1, 2, 3, 4], f"missing or ambiguous mounted POLLs at {t}")
+                # Guest POLLs precede seat apply. Even the last of these
+                # must still be inside the original P1 receipt deadline.
+                if primary.repeat and last_poll-polled_recv >= RELEASE_AFTER*1_000_000_000:
+                    primary = primary._replace(repeat=False)
                 polls[t] = primary
             primary, order, closed = None, [], t
             continue
@@ -106,8 +111,11 @@ def joined(r, first, last, outside, relay, native):
                         f"unmatched earlier P{seat} POLL before COMMIT {seq}")
             previous_write[seat] = prior
             writes[seat] = Write(ns, seq, value, mask, tick, source, reason)
+            if seat == 1:
+                primary_recv = at
             continue
 
+        last_poll = ns
         _, seq, gen, mask, age, status, error = fields
         require(prior and age <= INPUT_LIFETIME and seat not in pending, f"unbacked P{seat} POLL at {t}")
         matched = prior.ns < ns
@@ -138,7 +146,12 @@ def joined(r, first, last, outside, relay, native):
             require(age == expected, f"wrong P1 native age at {t}: {age}, expected {expected}")
             if first <= t <= last and status == "OK" and gen:
                 require(backed, f"unbacked first P1 POLL at {changed}")
-            primary = Poll(ns, prior, age, status, changed)
+            repeat = bool(primary and primary.first == t and primary.write == prior
+                          and primary.status == status == "OK" and gen and not mask and age == 1
+                          and 0 < ns-primary_recv < RELEASE_AFTER*1_000_000_000
+                          and (not primary.age or primary.repeat))
+            polled_recv = primary_recv
+            primary = Poll(ns, prior, age, status, changed, repeat)
         if seat != 1 or not order or order[-1] != 1:
             order.append(seat)
     # A final keyboard read after the last published WORLD is not a sample.
@@ -208,6 +221,7 @@ def launches(r, first, last):
     for _, t, key in r.visit["rows"]:
         if first <= t <= last+1 and key[2:] == (6, 12, 0, 1, 4):
             edges[t, key[1]-65537] += 1
+    hands = set()
     previous = 0
     # Native tracing opens charge.log lazily, on the first event.
     idle = not shots and not edges and not any(r.frames[t].keys[0] & live.FIRE for t in range(first, last+1))
@@ -220,11 +234,13 @@ def launches(r, first, last):
         previous = t
         actor, slot, serial, allocated, *owner = map(int, p[4:])
         if p[3] == "I9_R2":
+            hands.update(owner[4:])
             require(actor == 20 and not any([slot, serial, allocated, *owner[:4]]), "wrong I9 receipt")
             continue
         require(owner == [1, 1, 1, 1, 0, 0] and shots.get(serial) == (allocated, slot),
                 f"unpaired #25 charge at {t}")
         if p[3] != "ALLOC":
+            hands.add(serial)
             require(actor in (21, 22) and charges.get(allocated) == (slot, serial),
                     f"unpaired hand charge at {t}")
             continue
@@ -247,7 +263,8 @@ def launches(r, first, last):
         if t < first or not hit[-1]:
             continue
         beam = victory.beam_contact(r.contacts[t])
-        require(beam and t <= last and (beam.seat, beam.owner, beam.lease, beam.generation) == (1, 1, 1, 1)
+        require(beam and beam.serial not in hands and t <= last
+                and (beam.seat, beam.owner, beam.lease, beam.generation) == (1, 1, 1, 1)
                 and charges.get(beam.allocated) == (beam.slot, beam.serial), f"unbacked pilot BEAM at {t}")
         victory.verify_beam_life(beam, t, r.living, r.scenes)
         beams.append(t)
@@ -286,10 +303,19 @@ class Proof:
                 self.report["gaps"].append(self.gap)
             self.gap["missing"].append([t, poll.status if poll.status != "OK" else w.reason, w.seq])
             self.start, self.armed, self.waiting = t, False, True
+        receipts = [op for op in ops if op[1] == "RAZOR_NEUTRAL_REPEAT"]
+        if receipts:
+            require(measured and self.sequence and not self.armed and poll.repeat
+                    and poll.first == t and poll.age == 1 and not w.mask
+                    and w.seq > self.sequence and w.source >= self.start
+                    and receipts == [(0, "RAZOR_NEUTRAL_REPEAT", w.seq)]
+                    and (3, "eProc_ReadAnalogJoystick", -1) in ops
+                    and ops.index(receipts[0]) < ops.index((3, "eProc_ReadAnalogJoystick", -1)),
+                    f"unbacked repeated neutral at {t}")
         enabled = measured and self.armed
         if measured:
             require(self.armed or self.gap or not w.mask, f"pilot command before fresh neutral at {t}")
-            if not self.armed and not poll.age and not w.mask and w.seq > self.sequence and w.source >= self.start:
+            if not self.armed and (not poll.age or receipts) and not w.mask and w.seq > self.sequence and w.source >= self.start:
                 self.armed = True  # this neutral itself is swallowed
                 if self.gap:
                     self.gap["neutral"] = t

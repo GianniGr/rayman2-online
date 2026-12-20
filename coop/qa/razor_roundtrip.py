@@ -201,11 +201,24 @@ def verify(visit, setup, report, world, scenes, living, calls, hits, returns, fi
                 elif "off" in marks and "on" not in marks:
                     require(op in ("FORCED_ON", "ACTIVATE"), "unexpected inactive mutation")
                 require((e.hp, e.maximum) == (expected_hp, maximum), f"wrong native pool at {t}")
+            if target == 55 and op == "FORCED_ON" and death and t >= death:
+                require(target not in forced, "duplicate ending force")
+                forced[target] = e
             if target == 55 and op == "ACTIVATE":
-                require(caller == 20 and e.intel == 12 and site == (1, 21, 1)
-                        and e.after & 7 == 6, "wrong ending activation")
+                f = forced.pop(target, None)
+                require(caller == 20 and (e.intel, e.reflex) == (12, 2) and site == (1, 21, 1)
+                        and e.after & 7 == 6 and f and f[4:8] == e[4:8] and
+                        "outro_off" not in marks, "wrong ending activation")
                 watched(20, 1, "eProc_ActivateObject")
-                mark("outro", "terminal")
+                if "outro" not in marks:
+                    require(e.before & 7 == 0 and e.after == e.before | 6, "inactive ending expected")
+                    mark("outro", "terminal")
+                    outro_flags = e.after
+                else:
+                    step = t - marks["outro"]
+                    require(step in (1, 2) and e.before == e.after == outro_flags and
+                            phases.get((55, 0)) == (6 if step == 1 else 4), "wrong ending reassertion")
+                    mark("repeat"+str(step), "outro" if step == 1 else "repeat1")
             if target not in (18, 20, 49, 51):
                 continue
             if op in ("FORCED_ON", "FORCED_OFF"):
@@ -331,6 +344,11 @@ def verify(visit, setup, report, world, scenes, living, calls, hits, returns, fi
             marks["off"] < marks["clear"] < marks["finish"] < marks["on"] < marks["handoff"],
             "incomplete C2 lifecycle")
     require(not death or "outro_off" in marks, "missing native ending activation or shutdown")
+    if death:
+        dispatch = [t for t in range(death, last+1) for _, op, _ in watches.get((t, 20), ())
+                    if op == "eProc_ActivateObject"]
+        require(dispatch == [marks[k] for k in ("outro", "repeat1", "repeat2") if k in marks],
+                "ending activation watch mismatch")
     if window:
         movie_cleanup(window, dict(marks, controller_on=marks["controller"], speaker_on=marks["speaker"],
                                    deactivate=marks["off"], end=marks["finish"], reactivate=marks["on"],

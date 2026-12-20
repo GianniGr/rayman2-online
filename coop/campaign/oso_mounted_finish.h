@@ -323,6 +323,9 @@ int oso_finish_distance(void *actor,void *origin,void *target,void *next,float d
         next!=s->nodes[wp ? MF_WP : MF_RANGE]+(wp ? 6 : 4) ||
         origin!=(wp ? s->shell : s->controller) || target!=(wp ? s->waypoint : s->shell)) return 0;
     oso_finish_proxy=s->proxy;
+#ifdef OSO_ASTRO_SURVIVOR
+    if (!wp && !oso_astro_finish(0)) return 0;
+#endif
     s->phase=MF_NEAR;
     return 1;
 }
@@ -546,6 +549,12 @@ void *oso_finish_ref(void *actor,void *node,void *obj)
         oso_finish_reject();
         return obj;
     }
+#ifdef OSO_ASTRO_SURVIVOR
+    if (s->map==19 && !oso_astro_finish(s->refs ? 2 : 1)) {
+        oso_finish_reject();
+        return obj;
+    }
+#endif
     s->refs++;
     return oso_finish_object(s->pilot);
 }
@@ -567,6 +576,9 @@ int oso_finish_hp(void *actor,void *next,void *obj,long hp,int saved)
 
 static int oso_finish_dispatch(OsoFinish *s,void *actor)
 {
+#ifdef OSO_ASTRO_SURVIVOR
+    if (s->map==19 && !oso_astro_finish(2)) return 0;
+#endif
     return oso_finish_current(s,actor,1) && oso_finish_pair_ok(s) &&
            oso_direct_connection(s->seat)==s->connection && s->hp &&
            oso_std(s->pilot)->ucHitPoints==s->hp && oso_std(s->pilot)->ucSaveHitPoints==s->hp;
@@ -621,6 +633,9 @@ int oso_finish_map(void *actor,void *next,int autosave,const char *literal,long 
     }
     /* Only the same native call can consume this proof inside the save lock. */
     s->phase=ok && map==62 ? MF_REQUEST : MF_SPENT;
+#ifdef OSO_ASTRO_SURVIVOR
+    if (map==19 && oso_ride.astro) oso_ride.astro_request=ok;
+#endif
     return ok;
 }
 #endif

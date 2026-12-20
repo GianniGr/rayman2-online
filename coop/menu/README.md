@@ -1,6 +1,6 @@
 # Multiplayer menu
 
-The Windows client uses the game's own main menu and in-game pause menu. Press Escape during gameplay to open the pause menu. **Multiplayer** occupies the old **Port Options** slot in both menus. **Port Options** is still available inside **Multiplayer** without a connection. The labels added here are English.
+The Windows client uses the game's own main menu and in-game pause menu. Press Escape during gameplay to open the pause menu. Open **Options → Video → Port Options** for the port settings, including **Graphics**. **Port Options** sits between **Toggle Fullscreen** and **Luminosity**. Back returns to Video with Port Options selected. The labels added to Multiplayer are English.
 
 In the private kit, **Play.cmd** runs the game and supervises an optional hidden server. **Multiplayer** opens the same page in the main menu and during solo play. Once connected it shows the party roster and **Disconnect**.
 

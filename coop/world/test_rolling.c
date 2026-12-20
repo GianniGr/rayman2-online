@@ -134,6 +134,8 @@ Node *oso_air_step(Node *tree_node) { assert(0); return tree_node; }
 #define oso_whale_command(a,b,c) (b)
 #define oso_bast10_ref(a,b,c) (c)
 static void *oso_prelude_world,*oso_plum_key_running,*oso_departure_site;
+void *oso_foutch_running;
+int oso_foutch_step(Node *n) { (void)n; assert(0); return 0; }
 static int oso_ball_running,oso_tp_running,oso_ai_watch,oso_jano_contact_running;
 static int oso_colossus_running,oso_eco_running,oso_morb_fade_running,oso_staged_running;
 #define oso_ai_observe(a,b,c,d) ((void)0)
@@ -169,9 +171,12 @@ static int oso_colossus_running,oso_eco_running,oso_morb_fade_running,oso_staged
 #define M_AIFatalError(x) assert(0)
 void *oso_finish_ref(void *a,void *b,void *c) { (void)a; (void)b; return c; }
 /* No Guardian scene is active in the rolling interpreter fixture. */
+void *oso_vulca_ref(void *a,void *b,void *c) { return c; }
+void *oso_axel_ref(void *a,void *b,void *c) { (void)a; (void)b; return c; }
 void *oso_guardian_player_ref(void *a,void *b,void *c) { (void)a; (void)b; return c; }
 void oso_prelude_wait(void *a,void *b,long t) { (void)a; assert(b==tree+40 && t==50); }
 void oso_mine_loss_wait(void *a,void *b,long t) { oso_prelude_wait(a,b,t); }
+void oso_manual_crash_wait(void *a,void *b,long t) { oso_prelude_wait(a,b,t); }
 void oso_razor_wait(void *a,long t) { (void)a; assert(t==50); }
 void oso_rf_wait(void *a,void *node,long t) { oso_prelude_wait(a,node,t); }
 void oso_razor_recovery_wait(void *a,void *node,long t)

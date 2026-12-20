@@ -31,6 +31,27 @@ uint64_t oso_damage_lease(unsigned seat)
         ? oso_native.slot[seat - 1].lease : 0;
 }
 
+/* Morb_20: a reservation can start and end between host samples. Keep
+ * the last validated driver binding through a missing sample. Ordinary
+ * vacancy and actor replacement already expire by presence and lease. */
+unsigned oso_morb_rotated(void)
+{
+    unsigned changed=0;
+#ifdef OSO_DRIVER_PAD_H
+    static unsigned long previous[4];
+    static uint64_t leases[4];
+    for (unsigned i=0;i<4;i++) {
+        unsigned long socket=oso_socket_generation[i];
+        uint64_t lease=oso_damage_lease(i+1);
+        if (!socket || !lease) continue;
+        if (lease==leases[i] && previous[i]!=socket) changed|=1u<<i;
+        previous[i]=socket;
+        leases[i]=lease;
+    }
+#endif
+    return changed;
+}
+
 int oso_damage_generator(void *, unsigned long);
 extern int oso_combat_projectile(void *);
 extern unsigned oso_refresh_combat_owners(void);

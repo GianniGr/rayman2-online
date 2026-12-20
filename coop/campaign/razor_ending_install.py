@@ -10,19 +10,54 @@ def overlay(src):
     changes = {header: Path(__file__).with_name(header).read_bytes()}
     func, proc, action = "AI/Function.c", "AI/Procedur.c", "AI/ActMain.c"
 
-    def insert(name, anchor, code, before=False):
+    def insert(name, anchor, code, before=False, case=None):
         if name not in changes:
             changes[name] = (src / name).read_bytes()
             if b"oso_rf_" in changes[name]:
                 raise ValueError(f"{name}: existing Razor ending hooks")
         lines = changes[name].splitlines(keepends=True)
         matches = [i for i, line in enumerate(lines) if line.strip() == anchor.encode("ascii")]
+        if case:
+            scope = None
+            selected = []
+            for i, line in enumerate(lines):
+                if line.strip().startswith(b"case "):
+                    scope = line.strip()
+                if i in matches and scope == case.encode("ascii"):
+                    selected.append(i)
+            matches = selected
         if len(matches) != 1:
             raise ValueError(f"{name}: missing or ambiguous Razor ending hook: {anchor}")
         pos = matches[0]
         nl = b"\r\n" if lines[pos].endswith(b"\r\n") else b"\n"
         lines.insert(pos if before else pos+1, code.encode("ascii").replace(b"\n", nl) + nl)
         changes[name] = b"".join(lines)
+
+    # P242: the evaluated comparison, state cap and two HP reads.
+    insert("AI/Cond.c", "*p_lValue = (M_GetSetParam_lValue(&stParam1) < M_GetSetParam_lValue(&stParam2));",
+           """#ifdef RAYMAN2_REGRESS
+                if (lIsFloat==E_vt_Integer && M_GetSetParam_lValue(&stParam1)==28 &&
+                    M_GetSetParam_lValue(&stParam2)==6) {
+                    extern int oso_razor_launch_gate(void *,void *,void *);
+                    *p_lValue=oso_razor_launch_gate(p_SuperObjPerso,oso_water_args,p_stTree);
+                }
+#endif""")
+    insert("AI/Cond.c", "*p_lValue = ((h_State != (tdxHandleToState)0 && "
+           "(fn_ucGetStateCustomBits(h_State) & ulMask)) ? TRUE : FALSE);",
+           """#ifdef RAYMAN2_REGRESS
+            if (*p_lValue && ulMask==1) {
+                extern int oso_razor_launch_pose(void *,void *,void *);
+                if (oso_razor_launch_pose(p_SuperObjPerso,hNewSuperObjPerso,p_stTree)) *p_lValue=0;
+            }
+#endif""")
+    for maximum, suffix in enumerate(("", "Max")):
+        insert(func, f"lValue = (long)fn_ucGetHitPoints{suffix}(p_stObject);",
+               f"""#ifdef RAYMAN2_REGRESS
+        if (g_ucIsInMacro) {{
+            extern long oso_razor_launch_read(void *,void *,void *,long,int);
+            lValue=oso_razor_launch_read(p_SuperObjPerso,p_stTree,p_stObject,lValue,{maximum});
+        }}
+#endif""", case=f"case eFunc_GetHitPoints{suffix}:")
 
     # Read native HP only inside the successful subtraction branch. No
     # repeated operand evaluation; combat_end still consumes the original token.

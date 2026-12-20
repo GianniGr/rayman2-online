@@ -1,5 +1,21 @@
-"""Splice Rhop charge and contact observers after the rebound and pool hooks."""
+"""Install Rhop charge observers and the host's stale pilot contact gates."""
 from pathlib import Path
+
+
+def guard_contacts(proc, cond):
+    # Keep the original argument evaluation and the unconditional C66 drain.
+    write = b"        if (!oso_impact_write(p_SuperObjPerso,hNewSuperObjPerso,hCollSet,"
+    read = b"                if (*p_lValue) oso_rebound_consume(p_SuperObjPerso,hCollSet,"
+    if (proc.count(write) != 1 or cond.count(read) != 1 or
+            b"oso_charge_stale_write(" in proc or b"oso_charge_stale_read(" in cond):
+        raise ValueError("Missing, ambiguous or patched charge contact gate")
+    proc = proc.replace(write, b"""        if (ucPriority==100 && oso_charge_stale_write(
+            p_SuperObjPerso,hNewSuperObjPerso,hCollSet,p_stTree)) return p_stTree;
+""" + write)
+    cond = cond.replace(read, b"""                if (*p_lValue && fn_ucCollSetGetColliderPriority(hCollSet)==100 &&
+                    oso_charge_stale_read(p_SuperObjPerso,hCollSet,p_stTree)) *p_lValue=0;
+""" + read)
+    return proc, cond
 
 
 def install(src):
@@ -32,6 +48,7 @@ def install(src):
     args = b"(p_SuperObjPerso,hCollSet,fn_ucCollSetGetColliderPriority(hCollSet)"
     after(cond, b"if (*p_lValue) oso_rebound_consume" + args + b");",
           b"                oso_charge_consume" + args + b",!!*p_lValue,p_stTree);")
+    edits[src / proc], edits[src / cond] = guard_contacts(edits[src / proc], edits[src / cond])
     after(query, b"wIndex = fn_ucCollSetGetColliderType(_hCollSet);",
           b"              if (p_SuperObjPerso==hNewSuperObjPerso) "
           b"oso_charge_type(p_SuperObjPerso,_hCollSet,wIndex,p_stTree);")

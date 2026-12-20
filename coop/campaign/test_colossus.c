@@ -82,6 +82,9 @@ static int oso_director_map_equal(const char *a,const char *b) { return !strcmp(
 static int oso_director_host(void) { return host && !client; }
 static int oso_seat(void) { return client; }
 static int oso_life_wiped(void) { return !(active&~dead); }
+static unsigned oso_campaign_deaths(void) { return dead; }
+static unsigned oso_hero_terminal(HIE_tdstSuperObject *h)
+{ return terminal&(1u<<(h-heroes)); }
 static int oso_party_paused(void) { return paused; }
 static int oso_reconnecting(void) { return reconnect; }
 static int oso_scene_active(void) { return scene; }
@@ -91,6 +94,18 @@ static unsigned oso_fresh_clones(void) { return fresh; }
 static unsigned long oso_owner_id(unsigned i) { return identities[i]; }
 static uint64_t oso_actor_generation(unsigned seat) { return leases[seat-1]; }
 static unsigned long oso_direct_connection(unsigned seat) { return connections[seat-1]; }
+static unsigned oso_active_roster(void) { return active; }
+static int oso_fr_snapshot(unsigned long sockets[4])
+{
+    for (unsigned i=0;i<4;i++) {
+        sockets[i]=(active&(1u<<i)) ? connections[i] : 0;
+        if (!(active&(1u<<i))) continue;
+        if (!sockets[i] || !identities[i] || sockets[i]<identities[i]) return 0;
+        for (unsigned j=0;j<i;j++)
+            if (sockets[i]==sockets[j]) return 0;
+    }
+    return 1;
+}
 static unsigned oso_campaign_live(unsigned require_active)
 { assert(require_active); return active&~dead&~terminal; }
 static HIE_tdstSuperObject *oso_player_actor(unsigned seat) { return bound[seat-1]; }
@@ -263,6 +278,18 @@ static void fn_p_stIntelligenceEvalTreeEngine(HIE_tdstSuperObject *actor,AI_tdst
         dy=sample.y-camera.pos.y;
         dz=sample.z-camera.pos.z;
         if (!(dx*dx+dy*dy+dz*dz>n[8].uParam.xValue*n[8].uParam.xValue)) return;
+        if (n[10].eType==4) {
+            assert((dead || oso_col_pin.lost==COL_LEFT) && !n[14].ucDepth);
+            if (!dead) assert(!oso_col_pin.hero && !oso_col_pin.recipient && !oso_col_pin.vars);
+            STEP(10);
+            assert(n[10].uParam.lValue==88 && n[11].uParam.lValue==1);
+            STEP(12);
+            assert(n[12].uParam.lValue==69 && n[13].uParam.pComport==c+1);
+            head.ai.p_stPrevComport=c+2;
+            head.ai.p_stCurrentComport=n[13].uParam.pComport;
+            value->changed=1;
+            return;
+        }
         h=subject(n+11);
         if (fault==LOST_BEFORE_ALIGN) ++leases[h-heroes];
         STEP(10);
@@ -327,6 +354,38 @@ static void ready(void)
 int main(void)
 {
     int i;
+    setup(3); dead=1; ride(1);
+    assert(run()==1 && boarded==2);
+    camera.pos.z+=6;
+    assert(run()==1 && centered==2 && moves==1 && run()==0);
+    for (i=0;i<3;i++) {
+        setup(3); ride(0); ride(1);
+        assert(run()==1 && boarded==1 && writes==1);
+        ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+        if (i==1) {
+            terminal=1;
+            oso_colossus_tick();
+            assert(run()<0 && !moves);
+        }
+        dead=1;
+        heroes[0].dyn.support=NULL;
+        heroes[0].hFatherDyn=&world;
+        camera.pos.z+=5;
+        if (i!=2) oso_colossus_tick();
+        run();
+        assert(head.ai.p_stCurrentComport==c+2 && !aligns && !moves);
+        ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+        camera.pos.z+=1;
+        oso_colossus_tick();
+        run();
+        if (head.ai.p_stCurrentComport!=c+1) return 70;
+        assert(!centered && !aligns && !moves && writes==1);
+        assert(oso_live_support(2)==&head && heroes[1].pos.y==2);
+        assert(!oso_col_pin.seat && run()==0); /* native I2 follows #70 */
+    }
+    setup(3); ride(0); ride(1); assert(run()==1 && boarded==1);
+    dead=1; ++connections[0]; camera.pos.z+=6;
+    assert(run()<0 && head.ai.p_stCurrentComport==c+2 && !moves);
     setup(15);
     assert(run()==1 && follows==1 && !writes && !reads);
     heroes[1].hFatherDyn=&head;
@@ -388,6 +447,25 @@ int main(void)
     setup(3); ride(1); fault=NO_BIT; assert(run()<0 && !boarded);
     setup(3); ride(1); fault=NO_EDGE; assert(run()<0 && !boarded && writes==1);
     setup(3); ride(1); fault=LOST_BEFORE_BIT; assert(run()<0 && !writes);
+    /* A confirmed vacancy is different from losing only a support,
+     * pointer, lease or input sample. Never promote the other rider. */
+    ready(); active=13; bound[1]=NULL; leases[1]=0;
+    oso_colossus_tick();
+    assert(run()==1 && run()==0 && !aligns && !moves && !centered && writes==1);
+    ready(); connections[1]=100;
+    assert(run()==1 && run()==0 && !aligns && !moves && !centered);
+    ready(); connections[1]=80; assert(run()<0 && !aligns && !moves);
+    ready(); connections[1]=100; oso_colossus_tick(); connections[1]=83;
+    assert(run()<0 && !moves && !aligns);
+    ready(); connections[1]=100; fresh=15;
+    assert(run()<0 && !moves && !aligns);
+    ready(); connections[1]=100; oso_colossus_tick(); head.vars[sizeof(void *)]^=1;
+    assert(run()<0 && !moves && !aligns);
+    ready(); connections[1]=100; oso_colossus_tick(); body.st.ulCustomBits&=~(1ul<<27);
+    assert(run()<0 && !moves && !aligns);
+    ready(); connections[1]=0; heroes[1].dyn.support=NULL; oso_colossus_tick();
+    connections[1]=83; ride(1);
+    assert(run()<0 && !moves && !aligns);
     ready(); ++identities[1]; assert(run()<0 && !moves);
     ready(); leases[1]+=UINT64_C(1)<<32; assert(run()<0 && !moves);
     ready(); ++connections[1]; assert(run()<0 && !moves);

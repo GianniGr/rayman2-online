@@ -19,6 +19,7 @@ typedef struct {
     SDL_Joystick *joy;
     SDL_Gamepad *pad;
     int armed;
+    unsigned previous;
 } Pad;
 static Pad pads[8];
 static SDL_JoystickID owner;
@@ -26,6 +27,40 @@ static Uint64 next_scan;
 static LONG volatile lost;
 static LONG volatile blur_generation;
 static int initialized, context=-1;
+
+/* Track actual presses before merge_keys synthesizes keyboard scans.
+ * The last device survives neutral frames and changes of input context. */
+static SDL_JoystickID prompt_pad;
+static const char *prompt_button;
+
+static const char *south_label(SDL_GamepadButtonLabel label)
+{
+    switch (label) {
+    case SDL_GAMEPAD_BUTTON_LABEL_CROSS: return "CROSS";
+    case SDL_GAMEPAD_BUTTON_LABEL_A: return "A";
+    case SDL_GAMEPAD_BUTTON_LABEL_B: return "B";
+    case SDL_GAMEPAD_BUTTON_LABEL_X: return "X";
+    case SDL_GAMEPAD_BUTTON_LABEL_Y: return "Y";
+    case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: return "CIRCLE";
+    case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: return "SQUARE";
+    default: return "SOUTH";
+    }
+}
+
+const char *oso_vote_button(void)
+{
+    return prompt_pad ? prompt_button : "ENTER";
+}
+
+static void physical_keys(const unsigned char *keys)
+{
+    static unsigned char previous[256];
+    int i;
+    for (i=0;i<256;++i) {
+        if (keys[i] & ~previous[i] & 0x80) prompt_pad=0;
+        previous[i]=keys[i];
+    }
+}
 
 int oso_pad_enabled(void)
 {
@@ -50,6 +85,7 @@ static void release(Pad *p)
     if (p->pad) SDL_CloseGamepad(p->pad);
     else if (p->joy) SDL_CloseJoystick(p->joy);
     if (owner==p->id) owner=0;
+    if (prompt_pad==p->id) prompt_pad=0;
     memset(p,0,sizeof *p);
 }
 
@@ -176,14 +212,20 @@ static unsigned sample(int mode)
         else if (p->armed) {
             owner=p->id;
             b=value;
+            if (value & ~p->previous) {
+                prompt_button=p->pad ? south_label(SDL_GetGamepadButtonLabel(
+                    p->pad,SDL_GAMEPAD_BUTTON_SOUTH)) : "BTN 1";
+                prompt_pad=p->id;
+            }
         }
+        p->previous=value;
     }
     return b;
 }
 
 static void merge_keys(unsigned char *keys,unsigned b,int mode)
 {
-    /* Menu confirm and scene voting must never be inferred from Jump. */
+    /* sample() requires neutral input on entry, so held Jump cannot vote. */
 #define PRESS(flag,scan) if (b&(flag)) keys[scan]|=0x80
     PRESS(UP,0xc8); PRESS(DOWN,0xd0); PRESS(LEFT,0xcb); PRESS(RIGHT,0xcd);
     if (mode==FRONT || mode==PAUSE) {
@@ -191,7 +233,7 @@ static void merge_keys(unsigned char *keys,unsigned b,int mode)
         PRESS(SOUTH,0x1c); PRESS(EAST,0x01);
         if (mode==PAUSE) { PRESS(START,0x01); }
     } else if (mode==MOVIE) {
-        PRESS(START,0x1c); PRESS(WEST,0x39);
+        PRESS(START|SOUTH,0x1c); PRESS(WEST,0x39);
     } else {
         PRESS(SOUTH,0x1e); PRESS(WEST,0x39); PRESS(START,0x01);
         PRESS(BACK,0x24); PRESS(R3,0x40); PRESS(L3,0x1c);
@@ -211,6 +253,7 @@ void oso_pad_read(HWND window,unsigned char *keys)
         oso_pad_blur();
         return;
     }
+    physical_keys(keys);
     if (!start_pads()) return;
     mode=oso_pad_context();
     merge_keys(keys,sample(mode),mode);

@@ -2,7 +2,7 @@
  * rule dispatch (after logging and controller tracking), flush immediately
  * before oso_release_encounter, reset on visit teardown.
  * The controller's verified rising bit is latched by oso_guardian_world_bit.
- * No new AI change, World write, kill credit or scene is synthesized here. */
+ * The only recovery is a validated lost I6 pursuit, after LIFE settles. */
 #if defined(OSO_DIRECTOR_TEST) && !defined(OSO_GUARDIAN_FIGHT_FIXTURE)
 #define oso_guardian_fight_edge(actor,edge,count) ((void)0)
 #define oso_guardian_fight_flush() ((void)0)
@@ -20,13 +20,24 @@ typedef struct {
     unsigned long movie, handoff, hero, token, last_hit, deactivated;
     unsigned long behavior;
     unsigned hits, hp, maximum;
-    int attempted, invalid;
+    int attempted, invalid, skipped_intro;
+    unsigned pursuit;
+    uint64_t lease;
+    void *root;
+    unsigned long retry;
 } OsoGuardianFight;
 static OsoGuardianFight oso_guardian_fight;
+
+#if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
+static void oso_guardian_resume(void);
+#endif
 
 static void oso_guardian_fight_reset(void)
 {
     memset(&oso_guardian_fight,0,sizeof oso_guardian_fight);
+#if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
+    oso_guardian_capture_target=(OsoGuardianContact){0};
+#endif
 }
 
 /* These are observations, not APPLIED rows. In particular there is no
@@ -131,7 +142,12 @@ static void oso_guardian_fight_edge(void *actor, const OsoRule *edge, unsigned l
             g->attempted=1;
         } else if (edge->from==6 && edge->to==4 && !g->movie) {
             g->movie=oso_cut;
-        } else if (g->movie==oso_cut && edge->from==4 && edge->to==2 && !g->handoff) {
+        } else if (g->movie==oso_cut && count==9 && edge->from==4 && edge->to==8 &&
+                   !g->skipped_intro && !g->handoff) {
+            g->skipped_intro=1;
+        } else if (g->movie==oso_cut && (!g->skipped_intro || count==9) &&
+                   edge->from==(g->skipped_intro ? 8u : 4u) &&
+                   edge->to==2 && !g->handoff) {
             g->handoff=frame;
         } else g->attempted=1;
         return;
@@ -163,6 +179,8 @@ static void oso_guardian_fight_edge(void *actor, const OsoRule *edge, unsigned l
         return;
     }
     g->behavior=edge->to;
+    g->pursuit=0;
+    g->retry=0;
     before=oso_guardian_fight_hp(st->ucHitPointsMax);
     if (edge->to!=5 && edge->to!=7) {
         if (st->ucHitPoints!=before) g->invalid=1;
@@ -204,6 +222,10 @@ static void oso_guardian_fight_flush(void)
     unsigned long frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
     MS_tdxHandleToStandardGame st;
     int key;
+#if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
+    if (g->retry && g->retry==frame) oso_guardian_resume();
+    g->retry=0;
+#endif
     if (g->hits!=3 || !oso_guardian_fight_bound() || !oso_visit_started || !oso_director_host() ||
         !oso_director_map_equal(g_stEngineStructure.szLevelName,"Helic_30") ||
         GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() ||

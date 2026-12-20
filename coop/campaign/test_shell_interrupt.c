@@ -115,6 +115,8 @@ static int oso_life_floor(Actor *actor,OsoStand *out) { (void)actor; *out=(OsoSt
 int oso_clark_defer(void *a,void *n) { return 0; }
 void *oso_clark_wall_tree(void *a,void *n) { return n; }
 #define oso_mushroom_rule(...) 0
+int oso_astro_dead_rule(Actor *a,AI_tdstIntelligence *i,Node *n,Param *p) { return 0; }
+int oso_manual_rule(Actor *a,AI_tdstIntelligence *i,Node *n,Param *p) { return 0; }
 #define oso_staged_rule(...) 0
 #define oso_morb_fade_rule(...) 0
 #define oso_colossus_rule(...) 0

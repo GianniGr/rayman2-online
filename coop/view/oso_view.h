@@ -140,8 +140,7 @@ static int oso_view_predictable(HIE_tdstSuperObject *actor)
 #if defined(OSO_LANDING_H) && defined(OSO_JOIN_PLACEMENT_H)
     /* Reuse the late joiner's read-only action/reflex pair check. */
     OsoRecovery jump;
-    return !DNM_M_bDynamicsIsOnGround(dyn) && !DNM_M_bDynamicsIsSlidingGround(dyn) &&
-           !DNM_M_bDynamicsIsPlatformCrash(dyn) && !oso_support_hazard(dyn) &&
+    return !DNM_M_bDynamicsIsOnGround(dyn) && oso_view_clear_ground(dyn) &&
            oso_join_jump(actor,&jump);
 #else
     return 0;

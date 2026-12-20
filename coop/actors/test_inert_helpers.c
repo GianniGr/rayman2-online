@@ -85,6 +85,19 @@ static void setup(unsigned rank,int cks)
 #define MATCH(r) oso_inert_helper(&children[r],&obj,&slots[r])
 #define REJECT(change) do { setup(3,0); change; assert(!MATCH(3)); } while (0)
 
+static void glob(unsigned rank)
+{
+    setup(rank,0);
+    g_stEngineStructure.szLevelName="GLob_10";
+    /* #83 (0x1616d) -> ALW_Gen_PTC_BigFile (0x4915), after activation. */
+    owner.otObjectFamilyType=st.otObjectFamilyType=15;
+    owner.otObjectModelType=52;
+    owner.otObjectPersonalType=82;
+    st.otObjectModelType=19;
+}
+
+#define REJECT_GLOB(change) do { glob(35); change; assert(!MATCH(35)); } while (0)
+
 int main(void)
 {
     unsigned i;
@@ -159,6 +172,34 @@ int main(void)
     assert(!oso_inert_helper(&children[4],&obj,&slots[3]));
     assert(!oso_inert_helper(&children[3],&obj,&slots[4]));
     assert(!oso_inert_helper(&children[3],&source,&slots[3]));
-    puts("P34 Learn_10: live BigFile/CKS, reuse, mismatched and interactive guards passed");
+    for (i=3;i<40;i++) {
+        glob(i);
+        assert(MATCH(i));
+        st.ulCustomBits|=GAM_C_CustBitOutOfVisibility;
+        owner.ulCustomBits|=GAM_C_CustBitOutOfVisibility;
+        assert(MATCH(i));
+        /* Reusing the same backing store for text invalidates eligibility. */
+        st.otObjectFamilyType=1;
+        assert(!MATCH(i));
+    }
+    REJECT(g_stEngineStructure.szLevelName="GLob_10");
+    REJECT_GLOB(g_stEngineStructure.szLevelName="Learn_10");
+    REJECT_GLOB(g_stEngineStructure.szLevelName="GLob_20");
+    REJECT_GLOB(owner.otObjectFamilyType=12);
+    REJECT_GLOB(owner.otObjectPersonalType=83);
+    REJECT_GLOB(owner.otObjectModelType=54);
+    REJECT_GLOB(owner.otObjectPersonalType=84; owner.otObjectModelType=54; st.otObjectModelType=20);
+    REJECT_GLOB(st.ulCustomBits=0xa000);
+    REJECT_GLOB(st.ulCustomBits|=0x80);
+    REJECT_GLOB(st.otObjectModelType=15);
+    REJECT_GLOB(st.ucMiscFlags^=GAM_C_Active);
+    REJECT_GLOB(st.ucPlatFormType=1);
+    REJECT_GLOB(obj.h_Dynam=parts);
+    REJECT_GLOB(obj.h_CollSet=parts);
+    REJECT_GLOB(children[35].busy=1);
+    REJECT_GLOB(children[35].superimposed=1);
+    REJECT_GLOB(oso_native.slot[1].actor=&children[35]);
+    REJECT_GLOB(slots[35]=(HIE_tdstSuperObject *)1);
+    puts("Learn_10 BigFile/CKS and GLob_10 #83 BigFile guards passed");
     return 0;
 }

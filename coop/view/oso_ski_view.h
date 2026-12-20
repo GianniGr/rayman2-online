@@ -28,7 +28,7 @@ typedef struct {
     unsigned long epoch;
     uint64_t lease[4];
     unsigned local,members,valid;
-    float camera_step;
+    float camera_step,repeat_step;
 } OsoSkiView;
 static OsoSkiView oso_ski_view;
 
@@ -273,7 +273,7 @@ static float oso_ski_view_motion(const OsoSkiView *old,const OsoSkiView *s)
 {
     unsigned long span=s->frame.tick-old->frame.tick;
     float x,y,z,d2;
-    if (s->pair!=oso_ski_view_60 || s->local!=s->frame.pilot ||
+    if (s->pair!=oso_ski_view_60 || !(s->members&(1u<<(s->local-1))) ||
         !span || span>4 || s->frame.tick<=old->frame.tick ||
         s->world!=old->world || s->root!=old->root || s->epoch!=old->epoch ||
         s->pair!=old->pair || s->local!=old->local || s->members!=old->members ||
@@ -288,6 +288,66 @@ static float oso_ski_view_motion(const OsoSkiView *old,const OsoSkiView *s)
     if (fabsf(z)>1.25f*span || d2>(span==1 ? 16.0f : 64.0f)) return 0;
     return sqrtf(d2)/span;
 }
+
+#ifdef OSO_ACTORS_H
+/* Only the dormant guest copy of the Ski_60 rider. The launch script
+ * normally clears these bits; leave the entire action player asleep.
+ * The supplied clip is a level asset number, never a state index. */
+static void oso_ski_60_pose(const OsoSkiView *s)
+{
+    const unsigned long asleep=GAM_C_CustBitNoAnimPlayer|GAM_C_CustBitNoAI|GAM_C_CustBitNoMechanic;
+    HIE_tdstSuperObject *so=s->body[0].actor;
+    MS_tdxHandleTo3dData d;
+    tdxHandleToState state[16];
+    tdstAnim3d *clip;
+    unsigned id=s->frame.animation>>16, frame=(s->frame.animation&65535u)-1u;
+    unsigned index,length;
+    if (s->pair!=oso_ski_view_60 || s->frame.phase!=2 ||
+        GAM_g_bInGameMenu || GAM_g_bEngineFrozen || oso_party_paused() ||
+        oso_link_stalled() || oso_encounter_held() || oso_control_sequence() ||
+        !oso_ski_view_context(s) || !oso_ski_view_ready(s)) return;
+    switch (id) {
+    case 338: index=1;  length=7;  break;
+    case 342: index=6;  length=4;  break;
+    case 343: index=7;  length=8;  break;
+    case 344: index=8;  length=4;  break;
+    case 349: index=15; length=15; break;
+    default: return;
+    }
+    /* GameEng still owes an empty hierarchy its first native display pass. */
+    if (frame>=length || so->lNumberOfElementsDyn<=0 ||
+        (oso_std(so)->ulCustomBits&(asleep|GAM_C_CustBitSoundWhenInvisible))!=asleep ||
+        !(d=M_GetMSHandle(so,3dData)) || !d->h_Family || d->h_Family->otObjectFamilyType!=20 ||
+        !d->hArrayOfChannels || !d->hFirstActiveChannel ||
+        d->ulNumberOfChannels!=20 || d->h_Family->ulNumberOfChannels!=20 ||
+        LST2_M_StaticGetNumberOfElements(&d->h_Family->hForStateArray)!=20 ||
+        !d->h_CurrentObjectsTable || d->h_CurrentObjectsTable!=d->h_InitialObjectsTable ||
+        d->h_CurrentObjectsTable!=d->h_Family->h_DefaultObjectsTable ||
+        !d->h_CurrentObjectsTable->d_stObjectsTable || d->h_CurrentObjectsTable->wNumberOfElement!=28 ||
+        !d->stFrame3d.p_stArrayOfElts3d || d->wSizeOfArrayOfElts3d<9 ||
+        d->ucFlagEndState || d->ucFlagEndOfAnim || d->uwForcedFrame ||
+        d->uwCurrentFrame || d->h_CurrentState!=d->h_InitialState ||
+        d->h_WantedState!=d->h_CurrentState) return;
+    state[0]=LST2_M_StaticGetFirstElement(&d->h_Family->hForStateArray);
+    for (unsigned i=0;i<16;++i) {
+        if (i) state[i]=LST2_M_StaticGetNextElement(state[i-1]);
+        if (!state[i]) return;
+    }
+    if (state[8]!=d->h_InitialState || state[8]->h_NextState!=state[8] ||
+        !state[8]->p_stAnim || state[8]->p_stAnim->uwNumOfA3dGENERAL!=344 ||
+        state[8]->p_stAnim->uwNumberOfFrames!=4 || state[8]->p_stAnim->ucNumberOfEvents!=1 ||
+        state[15]->h_NextState!=state[1] || state[1]->h_NextState!=state[1] ||
+        state[7]->h_NextState!=state[6] || state[6]->h_NextState!=state[6] ||
+        !(clip=state[index]->p_stAnim) || clip->uwNumOfA3dGENERAL!=id ||
+        clip->uwNumberOfFrames!=length || clip->ucFrameRate!=(id==338 ? 25 : 30) ||
+        clip->ucMaxNumberOfElements!=9 || clip->d_stMorphDataArray ||
+        clip->ucNumberOfEvents!=(id==344)) return;
+    /* PlayAnim.c's display pass only. In particular 344 has an event:
+     * never seek the action cursor, change state or run the event pass. */
+    PLA_fn_vInitAllChildInHeapNewAnim(so,clip,(unsigned short)frame);
+    PLA_fn_vDoFrame(clip,(unsigned short)frame,so);
+}
+#endif
 
 static int oso_ski_view_apply(void)
 {
@@ -347,8 +407,26 @@ static int oso_ski_view_apply(void)
             s.body[1].actor!=old->body[1].actor ||
             memcmp(&s.body[1].to,&old->body[1].to,sizeof s.body[1].to))) return 0;
         if (!oso_ski_view_place(&s,axes)) return 0;
-        if (previous) s.camera_step=oso_ski_view_motion(old,&s);
-        if (!repeat && f->animation) oso_view_pose(s.body[0].actor,0,f->animation);
+        /* A duplicate sample otherwise drops the parser back to 10 units/s
+         * and restarts its acceleration ramp. Keep at most one extra pass
+         * of ordinary ride speed, always toward the same confirmed pose.
+         * A second repeat, missing pair or rejected placement drains it. */
+        if (previous && !GAM_g_bInGameMenu && !GAM_g_bEngineFrozen &&
+            !oso_party_paused() && !oso_link_stalled() && !oso_encounter_held() &&
+            !oso_control_sequence()) {
+            if (repeat) s.camera_step=old->repeat_step;
+            else {
+                s.camera_step=oso_ski_view_motion(old,&s);
+                if (s.camera_step<=1.0f) s.repeat_step=s.camera_step;
+            }
+        }
+        if (!repeat && f->animation) {
+#ifdef OSO_ACTORS_H
+            if (s.pair==oso_ski_view_60) oso_ski_60_pose(&s);
+            else
+#endif
+                oso_view_pose(s.body[0].actor,0,f->animation);
+        }
     }
     oso_ski_view=s;
     return 1;

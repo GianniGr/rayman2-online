@@ -51,7 +51,7 @@ typedef struct {
     DNM_tdstDynamics *dyn;
     char *vars,*head_vars;
     long submap;
-    unsigned seat;
+    unsigned seat,lost;
     unsigned long owner,connection;
     uint64_t lease;
     char sample[12];
@@ -266,19 +266,71 @@ static int oso_col_owned(OsoColPin *s)
         oso_col_rider(s,s->seat,oso_campaign_live(1)&~oso_fresh_clones(),0);
 }
 
+/* Death detaches the rider. Keep only the head's authority to resume
+ * following #70. An early terminal frame must never rearm a rider. */
+static int oso_col_pending(OsoColPin *s)
+{
+    if (!s->lost && oso_col_owned(s)) return 1;
+    if (!s->seat || !s->connection || s->hero!=oso_player_actor(s->seat) ||
+        s->owner!=oso_owner_id(s->seat-1) || s->lease!=oso_actor_generation(s->seat) ||
+        s->standard!=oso_std(s->hero) ||
+        !(oso_campaign_live(1)&~oso_fresh_clones()&~(1u<<(s->seat-1))) ||
+        (!(oso_campaign_deaths()&(1u<<(s->seat-1))) && s->standard->ucHitPoints &&
+         !oso_hero_terminal(s->hero))) return 0;
+    s->lost=1;
+    return 1;
+}
+
+enum { COL_LEFT=2, COL_UNCERTAIN };
+
+/* GameEng polls before actor_tick. The relay publishes drivers first, so
+ * the old roster may not match until presence is applied. -1 defers only
+ * outside evaluation. Never change recipients inside a running copy. */
+static int oso_col_watch(OsoColPin *s,int review)
+{
+    unsigned long sockets[4],owner;
+    unsigned bit;
+    if (!s->seat || s->seat>4 || !s->connection || !oso_col_ready() ||
+        !oso_col_controller(s,0) || s->ai->p_stCurrentComport!=s->table+2 ||
+        s->ai->p_stPrevComport!=s->table || !(oso_std(s->body)->ulCustomBits&(1ul<<27)) ||
+        memcmp(s->sample,s->head_vars+sizeof s->body,sizeof s->sample)) return 0;
+    if (!oso_fr_snapshot(sockets)) {
+        if (!review || oso_party_paused()) return 0;
+        /* A support loss during skew must not rearm the old rider. */
+        if (!s->lost && !oso_col_pending(s)) s->lost=COL_UNCERTAIN;
+        return -1;
+    }
+    if (sockets[s->seat-1]==s->connection)
+        return s->lost<COL_LEFT && oso_col_pending(s);
+
+    /* A held seat keeps its owner. A resume can keep even its actor and
+     * lease across a host pause, but the relay generation always advances. */
+    bit=1u<<(s->seat-1);
+    owner=oso_owner_id(s->seat-1);
+    if ((!review && s->lost!=COL_LEFT) ||
+        (owner && owner!=s->owner && owner<=s->connection) ||
+        ((oso_active_roster()&bit) ? sockets[s->seat-1]<=s->connection :
+         oso_player_actor(s->seat)!=NULL || oso_actor_generation(s->seat))) return 0;
+    s->lost=COL_LEFT;
+    s->hero=NULL;
+    s->recipient=NULL;
+    s->standard=NULL;
+    s->dyn=NULL;
+    s->vars=NULL;
+    /* The only survivor after an empty-host pause can be the returning seat. */
+    if (!(oso_campaign_live(1)&~oso_fresh_clones())) return review ? -1 : 0;
+    return 1;
+}
+
 static int oso_col_waiting(OsoColPin *s)
 {
-    return oso_col_ready() && oso_col_controller(s,0) && oso_col_owned(s) &&
-        s->connection==oso_direct_connection(s->seat) &&
-        s->ai->p_stCurrentComport==s->table+2 && s->ai->p_stPrevComport==s->table &&
-        (oso_std(s->body)->ulCustomBits&(1ul<<27)) &&
-        !memcmp(s->sample,s->head_vars+sizeof s->body,sizeof s->sample);
+    return oso_col_watch(s,0)==1;
 }
 
 /* Poll even while reconnect suppresses AI. No fallback target on I3. */
 static void oso_colossus_tick(void)
 {
-    if (oso_col_pin.seat && !oso_col_waiting(&oso_col_pin)) oso_colossus_reset();
+    if (oso_col_pin.seat && !oso_col_watch(&oso_col_pin,1)) oso_colossus_reset();
 }
 
 static void oso_col_subject(AI_tdstNodeInterpret *n,tdstEngineObject *obj)
@@ -319,6 +371,12 @@ int oso_colossus_step(void *actor,AI_tdstNodeInterpret *node)
         if (at==25 && prev==20 && (oso_std(s->body)->ulCustomBits&(1ul<<27))) return 1;
     } else {
         if (at==0 && prev==-1) return 1;
+        if (s->lost) {
+            if (at==12 && prev==10) return 1;
+            if (at==10 && prev==0 && oso_col_waiting(s) &&
+                (s->lost==COL_LEFT || (oso_campaign_deaths()&(1u<<(s->seat-1))))) return 1;
+            goto fail;
+        }
         if (at==38 && prev==36) return 1;
         if (s->ai->p_stPrevComport!=s->table || !oso_col_owned(s)) goto fail;
         if (at==10 && prev==0 && oso_col_waiting(s)) return 1;
@@ -368,7 +426,12 @@ int oso_colossus_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
         s->submap=g_stEngineStructure.lSubMapNumber;
         s->ai=ai;
         if (!oso_col_controller(s,1) || tree!=s->board) goto reject;
-    } else if (actor!=s->head || ai!=s->ai || tree!=s->center || !oso_col_waiting(s)) goto reject;
+    } else {
+        if (actor!=s->head || ai!=s->ai || tree!=s->center) goto reject;
+        int status=oso_col_watch(s,1);
+        if (!status) goto reject;
+        if (status<0) return -1;
+    }
     if (oso_party_paused() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu) {
         if (run.boarding) oso_colossus_reset();
         return -1;
@@ -377,7 +440,11 @@ int oso_colossus_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
         copy[i]=tree[i];
         copy[i].uwNodeToSkip=0;
     }
-    if (!run.boarding) {
+    if (s->lost) {
+        /* Keep the native camera test and P88/P69 pair, omit all hero commands. */
+        if (s->lost!=COL_LEFT && !(oso_campaign_deaths()&(1u<<(s->seat-1)))) return -1;
+        memcpy(copy+10,copy+36,5*sizeof *copy);
+    } else if (!run.boarding) {
         oso_col_subject(copy+11,s->recipient);
         oso_col_subject(copy+19,s->recipient);
         oso_col_subject(copy+31,s->recipient);
@@ -396,8 +463,9 @@ int oso_colossus_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
         else if (run.previous==25 && oso_col_waiting(s))
             oso_ai_observe(actor,1,"COLOSSUS_BOARD_SEAT",(int)s->seat);
         else goto reject;
-    } else if (run.previous==38 && ai->p_stCurrentComport==c+1 && ai->p_stPrevComport==c+2) {
-        oso_ai_observe(actor,1,"COLOSSUS_CENTER_SEAT",(int)s->seat);
+    } else if (run.previous==(s->lost ? 12 : 38) &&
+               ai->p_stCurrentComport==c+1 && ai->p_stPrevComport==c+2) {
+        if (!s->lost) oso_ai_observe(actor,1,"COLOSSUS_CENTER_SEAT",(int)s->seat);
         oso_colossus_reset();
     } else if (run.previous!=0 || !oso_col_waiting(s)) goto reject;
     return 1;

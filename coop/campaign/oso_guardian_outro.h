@@ -145,6 +145,154 @@ static HIE_tdstSuperObject *oso_guardian_visitor(HIE_tdstSuperObject *actor)
     return NULL;
 }
 
+#if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
+static int oso_fr_idle(AI_tdstIntelligence *);
+extern void oso_director_change(void *,int,void *,void *);
+
+/* PC I2r3 switches to period one and I6. Both I6 rules loop forever:
+ * steering/contact and particles, with no C75(29) or outgoing edge.
+ * Track the actual scoped chase, not the closest seat after a casualty.
+ * A live target change is normal; I22/clip 143 alone is not a death. */
+static int oso_guardian_lost(unsigned deaths)
+{
+    OsoGuardianFight *g=&oso_guardian_fight;
+    unsigned bit;
+    if (!g->pursuit || g->pursuit>4 || !g->lease || g->root!=gp_stDynamicWorld) return 0;
+    bit=1u<<(g->pursuit-1);
+    return (!(oso_active_roster()&bit) || (deaths&bit) ||
+            oso_actor_generation(g->pursuit)!=g->lease) &&
+           (oso_campaign_live(1)&~oso_fresh_clones()&~bit);
+}
+
+static AI_tdstMind *oso_guardian_chase(HIE_tdstSuperObject *so)
+{
+    OsoGuardianFight *g=&oso_guardian_fight;
+    AI_tdstMind *m;
+    AI_tdstComport *t;
+    AI_tdstNodeInterpret *n,*enter,*run,*init;
+    MS_tdxHandleToStandardGame st;
+    if (!so || so!=g->body || g->behavior!=6 || !oso_guardian_fight_bound() ||
+        !oso_boss_active() || oso_life.token!=g->token || !oso_guardian_playing() ||
+        oso_encounter_waiting() || oso_guardian_outro.stopped ||
+        g->hits>=3 || oso_guardian_fight_key()!=0 || so!=oso_ly_find(14,11,13,"STN_fayagwod") ||
+        !(st=oso_guardian_fight_body(so)) || (st->ucMiscFlags&OSO_GUARDIAN_FLAGS)!=6u ||
+        st->ucHitPoints!=oso_guardian_fight_hp(st->ucHitPointsMax) ||
+        !M_GetMSHandle(so,3dData) || M_GetMSHandle(so,3dData)->ucBrainComputationFrequency!=1 ||
+        !(m=oso_ly_mind(so,7,17,84,2,6)) || !oso_fr_idle(m->p_stIntelligence) ||
+        !oso_ly_value(m,12,64,eDsgVarType_Integer,g->hits)) return NULL;
+    t=(*m->p_stIntelligence->p_p_stScriptAI)->p_stComport;
+    init=oso_tm_rule(t,1,1);
+    run=oso_tm_rule(t+1,1,5);
+    enter=oso_tm_rule(t+1,3,5);
+    n=oso_tm_rule(t+5,1,2);
+    if (!init || !run || !enter || !n || t[1].p_stSchedule || t[5].p_stSchedule ||
+        !oso_tm_arg(init+4,4,341) || !oso_tm_arg(init+5,12,2) ||
+        init[117].eType!=28 || init[117].uParam.pComport!=t+1 ||
+        !oso_tm_arg(enter+17,4,341) || !oso_tm_arg(enter+18,12,1) ||
+        !oso_tm_arg(enter+19,4,69) || enter[20].eType!=28 || enter[20].uParam.pComport!=t+5 ||
+        !oso_tm_arg(run+14,1,75) || !oso_tm_arg(run+15,12,29) ||
+        !oso_tm_arg(run+38,4,5) || !oso_tm_arg(run+39,0,11) || !oso_tm_arg(run+40,12,13) ||
+        !oso_tm_arg(n+4,4,182) || !oso_tm_arg(n+8,0,12) || !oso_tm_arg(n+14,3,3) ||
+        !oso_tm_arg(n+16,13,0x40400000) || !oso_tm_arg(n+20,4,232) ||
+        !oso_tm_arg(n+21,12,255) || !oso_tm_arg(n+22,12,52) || !oso_tm_arg(n+25,4,233) ||
+        !oso_tm_arg(n+26,12,255) || !oso_tm_arg(n+27,12,0) || n[32].ucDepth) return NULL;
+    return m;
+}
+
+static int oso_guardian_pursuit(HIE_tdstSuperObject *so,void *tree)
+{
+    OsoGuardianFight *g=&oso_guardian_fight;
+    AI_tdstMind *m;
+    unsigned seat;
+    if (g_ucNRule!=1 || oso_enemy.actor!=so || !oso_enemy.target || oso_enemy.spatial_only ||
+        !(m=oso_guardian_chase(so)) || !oso_ly_rule(m,1) ||
+        tree!=oso_tm_rule(m->p_stIntelligence->p_stCurrentComport,1,2)) return 0;
+    if (oso_guardian_lost(oso_campaign_deaths())) {
+        /* Don't run the old catch on the survivor or change the table
+         * during its traversal. Recheck after the final LIFE callbacks. */
+        g->retry=g_stEngineStructure.stEngineTimer.ulTrameNumber;
+        return 1;
+    }
+    for (seat=1;seat<=4;++seat) if (oso_player_actor(seat)==oso_enemy.target) {
+        if (oso_campaign_live(1)&~oso_fresh_clones()&(1u<<(seat-1))) {
+            g->pursuit=seat;
+            g->lease=oso_actor_generation(seat);
+            g->root=gp_stDynamicWorld;
+        }
+        break;
+    }
+    return 0;
+}
+
+static void oso_guardian_resume(void)
+{
+    HIE_tdstSuperObject *so=oso_guardian_fight.body;
+    AI_tdstMind *m;
+    AI_tdstIntelligence *ai;
+    AI_tdstComport *old;
+    if (!oso_guardian_lost((unsigned)oso_dead_mask()) || !(m=oso_guardian_chase(so))) return;
+    ai=m->p_stIntelligence;
+    old=ai->p_stCurrentComport;
+    /* Return to the actual predecessor. I2 reads the existing waypoint
+     * direction and handles any real bit 29 on its next native turn. */
+    if (!fn_ucChangeComportIntell(ai,ai->p_stPrevComport)) return;
+    fn_v3dDataSetBrainComputationFrequency(M_GetMSHandle(so,3dData),2);
+    oso_guardian_capture_target=(OsoGuardianContact){0};
+    oso_director_change(so,0,ai,old);
+}
+#endif
+
+/* Water_20 #23 B9r1. A survivor can satisfy the landing test before
+ * P1's native P79/P92. The following P67/P68 replace fixed Ray's running
+ * death script with I21/R2. Retry the fresh rule until life has the event;
+ * a vacant template and an already notified casualty need no delay. */
+static int oso_axel_defer(HIE_tdstSuperObject *actor,AI_tdstNodeInterpret *n)
+{
+    HIE_tdstSuperObject *ray;
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *hero;
+    AI_tdstScriptAI *reflex;
+    AI_tdstComport *intel;
+    if (!actor || actor!=oso_enemy.actor || !oso_enemy.spatial_only || !n || g_ucNRule!=1 ||
+        !(st=oso_std(actor)) || !(st->ulCustomBits&(1ul<<28)) ||
+        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Water_20") ||
+        (oso_campaign_deaths()&1u) || !(ray=oso_clark_ray()) || ray!=oso_player_actor(1) ||
+        !(st=oso_std(ray)) || !(st->ucMiscFlags&GAM_C_Active) || !st->ucHitPointsMax ||
+        (st->ucHitPoints && !oso_hero_terminal(ray)) || !oso_axel_target(actor) ||
+        n!=oso_clark_nodes(oso_ly_mind(actor,9,16,80,3,9),1,1) ||
+        !(hero=oso_mine_movie_mind(ray,46,0,0,115,523)) || !hero->p_stReflex ||
+        !hero->p_stReflex->p_p_stScriptAI || !(reflex=*hero->p_stReflex->p_p_stScriptAI) ||
+        reflex->ulNbComport!=16 || !reflex->p_stComport) return 0;
+    intel=(*hero->p_stIntelligence->p_p_stScriptAI)->p_stComport;
+    return oso_tm_arg(n,0,0) && oso_tm_arg(n+1,1,1) && oso_tm_arg(n+2,1,68) &&
+           oso_tm_ref(n+3,ray) && n[4].eType==28 && n[4].uParam.pComport==intel+7 &&
+           oso_tm_arg(n+5,2,24) && oso_tm_ref(n+6,ray) && oso_tm_arg(n+7,1,27) &&
+           oso_tm_arg(n+8,0,8) && oso_tm_arg(n+98,4,67) && oso_tm_ref(n+99,ray) &&
+           n[100].eType==28 && n[100].uParam.pComport==intel+20 &&
+           oso_tm_arg(n+101,4,68) && oso_tm_ref(n+102,ray) && n[103].eType==28 &&
+           n[103].uParam.pComport==(AI_tdstComport *)reflex->p_stComport+1;
+}
+
+/* The relay can publish empty presence between the host's pause poll
+ * and AI. Council #22 I2r1 clears its one-shot 99 before ChangeMap,
+ * which cannot succeed without a survivor. Leave that mailbox intact
+ * for the next occupied turn. #13 and all other signals run normally. */
+static int oso_council_defer(HIE_tdstSuperObject *actor,AI_tdstNodeInterpret *n)
+{
+    MS_tdxHandleToStandardGame st;
+    const char *expected;
+    if (!actor || !n || g_ucNRule!=1 || !oso_visit_started ||
+        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Nego_10") ||
+        !(st=oso_std(actor)) || st->otObjectPersonalType!=21 || st->ucHitPointsMax!=99 ||
+        !oso_director_host() || !(expected=getenv("OSO_EXPECT_MAP")) || !*expected ||
+        actor!=oso_ly_find(22,15,17,"NIK_Ptizetre_nego_cine") ||
+        n!=oso_clark_nodes(oso_ly_mind(actor,2,5,14,1,2),1,1)) return 0;
+    return oso_tm_arg(n,2,11) && oso_tm_arg(n+1,11,0) &&
+           oso_tm_arg(n+2,3,46) && oso_tm_arg(n+3,0,11) &&
+           oso_tm_arg(n+9,4,6) && oso_tm_arg(n+10,0,11) && oso_tm_arg(n+11,12,0) &&
+           oso_tm_arg(n+155,1,4) && oso_tm_arg(n+156,11,0) && oso_tm_arg(n+157,12,99);
+}
+
 /* The main sector can stay active with only a dead or vacant Ray inside.
  * Falling back to his literal can pass #13's height test, or let #25 I6
  * clear d16 and deactivate itself (P85) before a survivor arrives. Skip
@@ -152,7 +300,13 @@ static HIE_tdstSuperObject *oso_guardian_visitor(HIE_tdstSuperObject *actor)
 int oso_guardian_defer(void *actor,void *tree)
 {
     HIE_tdstSuperObject *arena;
+    if (!oso_active_roster() && oso_council_defer(actor,tree)) return 1;
+    if (oso_axel_defer(actor,tree)) return 1;
     if (!oso_guardian_fight.token || !actor || !tree) return 0;
+#if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
+    if (actor==oso_guardian_fight.body && oso_guardian_fight.behavior==6)
+        return oso_guardian_pursuit(actor,tree);
+#endif
     if (actor==oso_guardian_outro.controller)
         return tree==oso_guardian_room(actor,0) && !oso_guardian_visitor(actor);
     arena=oso_guardian_arena(actor,tree,0);

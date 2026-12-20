@@ -356,7 +356,10 @@ static void test_expiry(void)
         case 15: ++oso_native.revision; break;
         }
         tick();
-        assert(!oso_ch.shots[1].serial && !oso_ch.box[0].stage);
+        if (k<=3 || k==5) {
+            assert(oso_ch.shots[1].expired && oso_ch.shots[1].serial==oso_shots[1].serial);
+            assert(oso_ch.box[0].stage==OSO_CH_VECTOR1 && oso_ch.box[0].shot.expired);
+        } else assert(!oso_ch.shots[1].serial && !oso_ch.box[0].stage);
         consume(21);
         deliver(1,22);
         assert(used==3);
@@ -451,6 +454,51 @@ static void poll_shell(int next)
     g_ucNRule=1;
     oso_charge_consume(a+20,&a[20].mailbox,100,1,reflex.nodes+next);
     a[20].mailbox.priority=0;
+}
+
+/* Delays relative to the complete I15/R2 delivery. The host samples the
+ * preceding AI state on each tick. No diagnostic files or receipt writer. */
+static void test_closed_cycle(void)
+{
+    enum { CLEAN, EDGE, TOO_OLD, REWRITE, BAD_REAL, GAP, SWITCH, SKIP, REVERSE, LATE };
+    for (int fault=CLEAN;fault<=LATE;++fault) {
+        unsigned delay=fault==EDGE ? 225 : fault==TOO_OLD ? 226 : 0;
+        unsigned read=1311+delay+(fault==LATE ? 2 : 0);
+        uint64_t serial=0,original;
+        setup(1);
+        trace_disabled=1;
+        window(15,4);
+        spawn(1,20);
+        original=oso_shots[1].serial;
+        window(15,2);
+        deliver(1,20);
+        release(1);
+        for (unsigned n=1;n<=read;++n) {
+            if (n==57 && fault!=SKIP) window(10,2);
+            if (n==123) window(8,1);
+            if (n==650) {
+                if (fault==REWRITE)
+                    oso_charge_field(NULL,a+20,&a[20].mailbox,100,100,OSO_RB_TYPE,0,NULL);
+                if (fault==BAD_REAL) a[20].mailbox.real=2;
+                if (fault==GAP) ++oso_native.tick;
+                if (fault==SWITCH) ++oso_socket_generation[0];
+                if (fault==REVERSE) window(10,2);
+            }
+            if (n==651) { a[20].mailbox.real=3; window(8,1); }
+            if (n==1102+delay) window(9,2);
+            if (n==1310+delay) window(15,4);
+            tick();
+            if (n==1309+delay) assert(!oso_charge_damage(a+20,NULL,&serial));
+        }
+        poll_shell(13);
+        oso_charge_type(a+20,&a[20].mailbox,0,reflex.nodes+17);
+        if (fault==CLEAN || fault==EDGE) {
+            assert(oso_charge_damage(a+20,reflex.nodes+100,&serial)==1 && serial==original);
+            assert(oso_charge_finish(a+20,serial,1,3,2));
+            assert(!oso_charge_finish(a+20,serial,1,3,2));
+        } else assert(!oso_charge_damage(a+20,reflex.nodes+100,&serial));
+        assert(!used);
+    }
 }
 
 static void test_shell(void)
@@ -553,5 +601,6 @@ int main(void)
     test_expiry();
     test_spoofs();
     test_shell();
+    test_closed_cycle();
     return 0;
 }

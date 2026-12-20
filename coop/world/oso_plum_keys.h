@@ -16,6 +16,9 @@ typedef struct {
     unsigned seat,phase,request;
 } OsoPlumKey;
 static OsoPlumKey oso_plum_keys[OSO_KEY_COUNT];
+/* Cleared even on cancellation followed by an identical rebind. */
+static OsoPlumKey *oso_plum_retry_binding;
+static int oso_plum_retry_copied;
 
 /* Stack-scoped to a single native reaction. R2's Wait resumes with the
  * original interpreter cursor, never a pointer into a copied tree. */
@@ -148,6 +151,7 @@ static AI_tdstMind *oso_key_player(unsigned seat,HIE_tdstSuperObject *hero)
 static void oso_key_unpublish(OsoPlumKey *k)
 {
     unsigned id=oso_plum_key_profiles[k-oso_plum_keys].ball;
+    if (oso_plum_retry_binding==k) oso_plum_retry_binding=NULL;
     if (k->seat && oso_modules[k->seat-1].id==id)
         oso_modules[k->seat-1]=(OsoModuleHold){0};
 }
@@ -163,6 +167,7 @@ static void oso_key_cancel(OsoPlumKey *k)
 static void oso_plum_key_forget(void *hero)
 {
     int i;
+    if (!hero) oso_plum_retry_binding=NULL;
     for (i=0;i<OSO_KEY_COUNT;++i)
         if (!hero) oso_plum_keys[i]=(OsoPlumKey){0};
         else if (oso_plum_keys[i].hero==hero) oso_key_cancel(oso_plum_keys+i);
@@ -456,6 +461,7 @@ static void oso_plum_key_copy(void *child,void *owner)
         k->phase!=OSO_KEY_HELD || !oso_key_bound(k)) return;
     id=oso_plum_key_profiles[k-oso_plum_keys].ball;
     oso_modules[k->seat-1]=(OsoModuleHold){GAM_g_ulEngineTrameNumber,id,k->lease};
+    if (oso_plum_retry_binding==k) oso_plum_retry_copied=1;
     oso_carry_status(&oso_carried,id,k->seat);
 }
 

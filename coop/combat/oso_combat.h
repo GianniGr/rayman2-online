@@ -162,12 +162,21 @@ static int oso_fixed_combat_identity(HIE_tdstSuperObject *actor, char family[16]
     return 1;
 }
 
+static int oso_guard_standard(MS_tdxHandleToStandardGame s)
+{
+    return s && s->otObjectFamilyType==18 && s->otObjectModelType==25 &&
+        (s->otObjectPersonalType==26 || s->otObjectPersonalType==80) &&
+        !strcmp(g_stEngineStructure.szLevelName,"Bast_20");
+}
+
 static int oso_combat_enemy(HIE_tdstSuperObject *actor, char family[16])
 {
     MS_tdxHandleToStandardGame s;
     char model[16];
     if (!oso_fixed_combat_identity(actor,family,model)) return 0;
     s=oso_std(actor);
+    if (oso_bast_guard(g_stEngineStructure.szLevelName,s->otObjectPersonalType,family,model))
+        return oso_guard_standard(s);
     return oso_scale_type(g_stEngineStructure.szLevelName, s->otObjectPersonalType,
                           family, model) != 0;
 }
@@ -202,6 +211,8 @@ static unsigned oso_actor_permissions(void *actor)
     char family[16], model[16];
     MS_tdxHandleToStandardGame s = oso_std(actor);
     if (!s || !oso_fixed_combat_identity(actor,family,model)) return 0;
+    if (oso_bast_guard(g_stEngineStructure.szLevelName,s->otObjectPersonalType,family,model) &&
+        !oso_guard_standard(s)) return 0;
     return oso_enemy_permissions(g_stEngineStructure.szLevelName,
                                  s->otObjectPersonalType, family, model);
 #else
@@ -271,6 +282,11 @@ static int oso_plum_spider_ready(HIE_tdstSuperObject *so);
 int oso_jano_attack_phase(void *actor);
 #endif
 
+#ifdef OSO_BAST_GUNNER
+static int oso_gunner_aim(HIE_tdstSuperObject *);
+static int oso_gunner_flight(HIE_tdstSuperObject *);
+#endif
+
 int oso_enemy_aim_mode(void *actor)
 {
     unsigned permissions = oso_actor_permissions(actor);
@@ -305,6 +321,9 @@ int oso_enemy_aim_mode(void *actor)
     }
 #endif
     if (!(permissions & OSO_AIM)) return 0;
+#ifdef OSO_BAST_GUNNER
+    if (oso_guard_standard(oso_std((HIE_tdstSuperObject *)actor))) return oso_gunner_aim(actor);
+#endif
     return (permissions & OSO_SPATIAL_ONLY) ? 2 : 1;
 }
 
@@ -316,6 +335,13 @@ static int oso_same_proxy(const OsoEnemyPosition *p,HIE_tdstSuperObject *so,MS_t
         p->family==s->otObjectFamilyType && p->model==s->otObjectModelType &&
         !strncmp(p->level,g_stEngineStructure.szLevelName,sizeof p->level);
 }
+
+/* During the delay between I8 and KillPerso, #81 must keep the relay
+ * alert. Do not let the guest restart I1 or decide the defeat locally. */
+static int oso_guard_waiting_for_retirement(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame s)
+{
+    return oso_guard_standard(s) && oso_confirmed_enemy_death(so);
+}
 #endif
 
 void oso_enemy_positioned(void *actor, unsigned long tick)
@@ -326,7 +352,8 @@ void oso_enemy_positioned(void *actor, unsigned long tick)
     if (!oso_seat() || !tick || !gp_stDynamicWorld || !(oso_actor_permissions(actor) & OSO_PROXY_AI)) return;
     s = oso_std(actor);
     if (!(s->ucMiscFlags&GAM_C_Active) || (s->ucMiscFlags&GAM_C_DesactivateAtAll) ||
-        !s->ucHitPoints || !s->ucHitPointsMax || s->ucHitPoints>s->ucHitPointsMax) return;
+        (!s->ucHitPoints && !oso_guard_waiting_for_retirement(actor,s)) ||
+        !s->ucHitPointsMax || s->ucHitPoints>s->ucHitPointsMax) return;
     p = oso_position_record(s->otObjectPersonalType);
     if (!p) return;
     if (oso_same_proxy(p,actor,s) && tick<=p->packet) return;
@@ -349,7 +376,8 @@ static int oso_enemy_driven(HIE_tdstSuperObject *so)
 {
     MS_tdxHandleToStandardGame s = oso_std(so);
     OsoEnemyPosition *p;
-    if (!s || !s->ucHitPoints || s->ucHitPoints>s->ucHitPointsMax ||
+    if (!s || (!s->ucHitPoints && !oso_guard_waiting_for_retirement(so,s)) ||
+        s->ucHitPoints>s->ucHitPointsMax ||
         !(s->ucMiscFlags&GAM_C_Active) || (s->ucMiscFlags&GAM_C_DesactivateAtAll) ||
         s->otObjectPersonalType < 0 ||
         s->otObjectPersonalType >= C_AlwaysObjectType) return 0;
@@ -618,7 +646,7 @@ typedef struct {
     unsigned long index;
     uint64_t serial,lease;
     long personal;
-    int swung,consumed;
+    int swung,consumed,held;
 } OsoGrappleContact;
 static OsoGrappleContact oso_grapples[4];
 extern int oso_reflex(void *,unsigned);
@@ -655,7 +683,7 @@ static int oso_grapple_contact(HIE_tdstSuperObject *shot,HIE_tdstSuperObject *an
     if (owner<=0 || OSO_GRAPPLE_PHASE(shot)!=2) return 0;
     index=(unsigned long)(oso_std(shot)->otObjectPersonalType-C_AlwaysObjectType);
     oso_grapples[owner-1]=(OsoGrappleContact){anchor,shot,oso_player_actor(owner),index,
-        oso_direct_serial(shot,index),oso_damage_lease(owner),oso_std(anchor)->otObjectPersonalType,0,0};
+        oso_direct_serial(shot,index),oso_damage_lease(owner),oso_std(anchor)->otObjectPersonalType,0,0,0};
     return owner;
 }
 
@@ -689,7 +717,7 @@ void *oso_launch_reference(void *actor,void *query,int id)
 /* Reflex 1 tests hero.DSG[59] for the actual tether. Reflex 2 watches
  * hero.DSG[9] until the swing ends. A retired or reused shot must make
  * these tests false, never borrow another player's current action. */
-void *oso_grapple_anchor(void *actor,void *query,int id)
+static void *oso_grapple_resolve(void *actor,void *query,int id,int observe)
 {
 #ifdef RAYMAN2_REGRESS
     int i,known=0,owner=0;
@@ -703,12 +731,27 @@ void *oso_grapple_anchor(void *actor,void *query,int id)
         if (c->serial && c->serial==oso_direct_serial(c->shot,c->index) &&
             oso_grapple_owner(c->shot,0)==i+1) {
             if (owner && id==59) return NULL; /* ambiguous single collider */
+            if (owner) observe=0;
             owner=i+1;
         }
+    }
+    /* A second swinger's hit stays queued in R2. Only a native d9
+     * read of that guest alone can confirm the handoff, never the
+     * visibility probe or an ambiguous pair of live tethers. */
+    if (observe && id==9 && owner>1) {
+        OsoGrappleContact *c=&oso_grapples[owner-1];
+        if (c->swung && oso_grapple_seat(c,owner) && oso_grapple_lum(actor) &&
+            c->personal==oso_std((HIE_tdstSuperObject *)actor)->otObjectPersonalType)
+            c->held=1;
     }
     if (known) return owner ? oso_player_actor(owner) : NULL;
 #endif
     return query;
+}
+
+void *oso_grapple_anchor(void *actor,void *query,int id)
+{
+    return oso_grapple_resolve(actor,query,id,1);
 }
 
 /* Null means a known stale or unavailable player's gate, which is false.
@@ -847,7 +890,8 @@ void oso_combat_retired(void *actor)
 
 /* A reserved return can restore the same lease before the Lum's next
  * poll. A death can leave the original actor bound throughout. Neither
- * restores the tether. Require the exact R1 contact and retirement. */
+ * restores the tether. Require R1 consumption or a confirmed R2 hold
+ * and retirement of that exact contact. */
 #ifdef RAYMAN2_REGRESS
 static int oso_interrupted_swing(const OsoGrappleContact *c,int seat)
 {
@@ -855,7 +899,7 @@ static int oso_interrupted_swing(const OsoGrappleContact *c,int seat)
     if (!oso_player_actor(seat))
         return oso_recent_grapple_departure(c->index,c->serial) ||
                oso_recent_grapple_release(c->index,c->serial);
-    if (!c->consumed || !c->lease || c->lease!=oso_damage_lease(seat) ||
+    if ((!c->consumed && !c->held) || !c->lease || c->lease!=oso_damage_lease(seat) ||
         !(oso_combat_roster() & bit)) return 0;
     if (oso_recent_grapple_departure(c->index,c->serial)) return 1;
     return c->hero==oso_player_actor(seat) &&
@@ -890,7 +934,7 @@ int oso_grapple_due(void *actor)
          * player's authenticated tether on this same Lum. */
         if (holding && c->swung && oso_interrupted_swing(c,i+1) &&
             g_stEngineStructure.g_hMainActor &&
-            !oso_grapple_anchor(actor,g_stEngineStructure.g_hMainActor,9)) {
+            !oso_grapple_resolve(actor,g_stEngineStructure.g_hMainActor,9,0)) {
             for (int seat=1;seat<=4;++seat)
                 if (seat!=i+1 && oso_live_shooter(seat)) return 1;
         }
@@ -931,7 +975,10 @@ int oso_combat_script(void *source, void *target, int op, unsigned value)
     if (oso_seat()) {
         /* Only the host can change a replicated hero's maximum. A client
          * without a paired MAXHP/EXTRA record still needs native init. */
-        if (op == 0) return !player && !s->ucHitPoints && oso_confirmed_enemy_death(victim);
+        /* An active 0/3 row is still I8. Only WORLD may retire these guards,
+         * including when the proxy timed out before the next packet. */
+        if (op == 0) return !player && !oso_guard_standard(s) &&
+            !s->ucHitPoints && oso_confirmed_enemy_death(victim);
         if (op == 1) {
             if (player) {
                 int slot, maximum;
@@ -1230,6 +1277,9 @@ static void oso_combat_react(HIE_tdstSuperObject *so)
      * Only skip the duplicate decision when the host just drove this enemy. */
     if (oso_seat() && g_stEngineStructure.eEngineMode == E_EM_ModePlaying &&
         oso_enemy_driven(so)) return;
+#ifdef OSO_BAST_GUNNER
+    if (oso_gunner_flight(so)) return;
+#endif
     /* A lost owner cannot lend the active grapple to P1 or a replacement.
      * Use the same removal path as the projectile's own KillPerso(Me). */
     if (oso_grapple_owner(so,0)<0) {

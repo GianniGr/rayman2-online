@@ -26,6 +26,27 @@ SUBSCRIBE = b"SCENES\nMOVIES\n"
 
 
 class MovieWire(unittest.TestCase):
+    def test_complete_cast_only(self):
+        prefix = b"MOVIE 8 3 51 6 CAST "
+        good = b"8 1,1 2,65535 3,65537 4,21495809 5,2 6,3 7,4 65536,4294967295"
+        for ending in (b"\n", b"\r\n"):
+            self.assertEqual(frame_key(prefix + good + ending), (b"MOVIE", 8))
+        route = Mock(record=b"LEVEL 1 Learn_10\n", first=1)
+        scene = server.SceneVotes()
+        scene.observe(b"SCENE", 8, SCENE % (8, 3), route)
+        for tail in (b"0", b"01 50,1", b"1", b"1 0,1", b"1 65537,1", b"1 050,1", b"1 50,01",
+                     b"1 50,0", b"1 50,65536", b"1 50,4294967296", b"1 50,-1", b"1 50,+1",
+                     b"1 50,1.0", b"1 50,1,", b"1 50,1\x00", b"1 50,1 ", b"1 50,1 51,2",
+                     b"2 50,1", b"2 50,1 50,2", b"9" + good[1:] + b" 8,1"):
+            line = prefix + tail + b"\n"
+            self.assertIsNone(frame_key(line), line)
+            scene.observe(b"MOVIE", 8, line, route)
+            self.assertIsNone(scene.movie)
+        for header in (b"65 6", b"65 6 1 12", b"51 2", b"51 6 0 12"):
+            self.assertIsNone(frame_key(b"MOVIE 8 3 " + header + b" CAST 1 50,1\n"))
+        scene.observe(b"MOVIE", 8, b"MOVIE 8 3 51 6", route)
+        self.assertIsNotNone(scene.movie)
+
     def test_choice_is_a_bounded_extension(self):
         row = b"MOVIE 8 3 65 6 0 12\n"
         self.assertEqual(frame_key(row), (b"MOVIE", 8))
@@ -133,7 +154,8 @@ class MovieBaseline(unittest.IsolatedAsyncioTestCase):
         seats.skip.refresh(peers, seats)
         # A ready socket catching up from a complete, same-generation frame.
         scene, movie = SCENE % (9, 3), MOVIE % (9, 3, 102, 5)
-        for line in (scene, OWNERS % 9, movie, STATE % 9, WORLD % 9):
+        extended = movie[:-1] + b" CAST 1 53,1\n"
+        for line in (scene, OWNERS % 9, extended, STATE % 9, WORLD % 9):
             key = frame_key(line)
             seats.skip.observe(*key, line, route)
             baseline.observe(*key, line)
@@ -185,6 +207,55 @@ class MovieRelay(unittest.IsolatedAsyncioTestCase):
     async def rows(self, client, *expected):
         for row in expected:
             self.assertEqual(await asyncio.wait_for(client.reader.readline(), 2), row)
+
+    async def test_cast_is_per_socket_and_does_not_change_vote_identity(self):
+        modern = await self.join(SUBSCRIBE + b"CAST1\r\n", claim=True)
+        legacy = await self.join(SUBSCRIBE + b"CAST1 1\nCAST1 \ncast1\n")
+        marker = self.root / "skip.txt"
+
+        async def publish(n, viewer, suffix=b"", token=1):
+            scene = SCENE % (n, token)
+            base = MOVIE % (n, token, 51, token) if token else b""
+            movie = base[:-1] + suffix + b"\n" if token else b""
+            self.append(scene, TWO % n, movie, STATE % n, WORLD % n)
+            for peer, row in ((viewer, movie), (legacy, base)):
+                if n == 1:
+                    await self.rows(peer, self.route.record)
+                await self.rows(peer, scene)
+                if row:
+                    await self.rows(peer, row)
+                await self.rows(peer, STATE % n, WORLD % n)
+
+        await publish(1, modern, b" CAST 2 50,21495809 53,1")
+        modern.writer.write(b"SKIP 1 1\n")
+        await modern.send(0)
+        await self.expect(lambda: (self.root / "input1.txt").read_bytes() == b"2 0\n")
+        await publish(2, modern, b" CAST 1 50,21495810")
+        await publish(3, modern)
+        legacy.writer.write(b"SKIP 3 1\n")
+        await self.expect(lambda: marker.read_bytes() == b"3 1 Learn_10 3 1 2 0 0\n")
+        await publish(4, modern, b" CAST 1 50,21495811")
+        await modern.close()
+        await self.expect(lambda: (self.root / "roster.txt").read_bytes() == b"2\n")
+        fresh = await self.join(SUBSCRIBE + b"CAST1\n", resume=modern.token)
+        fresh.writer.write(b"BASELINE\n")
+        await self.rows(fresh, self.route.record, SCENE % (4, 1), STATE % 4, WORLD % 4)
+        await self.expect(lambda: marker.read_text().strip() == server.NO_SKIP)
+        await publish(5, fresh, b" CAST 1 50,21495812")
+        await publish(6, fresh, token=0)
+
+    async def test_cast_alone_does_not_subscribe_and_malformed_is_absent(self):
+        viewer = await self.join(SUBSCRIBE + b"CAST1\n")
+        other = await self.join(b"SCENES\nCAST1\n")
+        movie = b"MOVIE 1 1 51 1 CAST 1 50,1\n"
+        self.append(SCENE % (1, 1), TWO % 1, movie, STATE % 1, WORLD % 1,
+                    SCENE % (2, 1), TWO % 2, b"MOVIE 2 1 51 1 CAST 1 50,65536\n",
+                    STATE % 2, WORLD % 2)
+        for peer in (viewer, other):
+            await self.rows(peer, self.route.record, SCENE % (1, 1))
+            if peer is viewer:
+                await self.rows(peer, movie)
+            await self.rows(peer, STATE % 1, WORLD % 1, SCENE % (2, 1), STATE % 2, WORLD % 2)
 
     async def test_exact_subscription_host_only_vehicle_and_platform_order(self):
         viewer = await self.join(b"VEHICLE\nACTIVE\nPLATFORMS\nSCENES\nMOVIES\r\nMOVIES\n")

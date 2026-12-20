@@ -121,6 +121,7 @@ typedef float MTH_tdxReal;
 #define fn_vCollSetSetColliderType(c,v) (((Coll *)c)->type=v)
 #define fn_vCollSetSetColliderVector(...) assert(0)
 #define oso_rebound_field(...) ((void)oso_previous)
+#define oso_charge_stale_write(...) 0
 #define oso_charge_field(...) ((void)0)
 #define oso_rhop_type(...) ((void)0)
 #define oso_ai_observe(...) ((void)0)

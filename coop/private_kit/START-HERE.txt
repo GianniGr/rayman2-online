@@ -1,15 +1,20 @@
 OPENSPACE   /   2-4 PLAYER ONLINE CO-OP
-Private Windows playtest r24 for the GOG PC edition of Rayman 2
+Rayman 2 Online Windows playtest for the GOG PC edition of Rayman 2
 
 1   ALL PLAYERS
 Extract the same original ZIP on every PC in a short, writable folder
 outside the game. Keep the subfolders together. Each player needs their
 own game installation, OpenGL 3.3, the Microsoft Visual C++ Redistributable
-x86 (2015 or newer) and Python 3.8 or later on PATH. No pip packages.
-The launcher tries python first, then py -3. Leave space for temporary
+x86 (current v14). Standalone scripts require Python 3.8 or later on
+PATH. Use a supported release such as 3.12. No pip packages needed.
+Standalone scripts try python first, then py -3. Leave space for temporary
 copies of the game, two copies on the server PC.
 
-Run Setup.cmd and paste the installed game folder or Rayman2.exe path.
+RayTogether.exe needs 64-bit Windows and .NET Framework 4.8. It can
+set up its own Python runtime and install the x86 redistributable.
+
+For standalone play, run Setup.cmd and paste
+the installed game folder or Rayman2.exe path.
 Play.cmd and Server.cmd check the ZIP and installed levels automatically
 when you connect. To compare in advance, ask your friend for the code
 shown by Setup.cmd. Open a command prompt in the extracted folder and run
@@ -71,6 +76,8 @@ Keep the game open. Disconnect or exit the host game to end the session.
 Use the latest confirmed checkpoint when resuming.
 
 Guest PC
+Join Game remembers the last valid address in your profile.
+For graphics settings, open Options > Video > Port Options.
 Choose Join Game, enter the host's address, leave port 28772 and press
 Connect. Your game follows the host's campaign. Only the host chooses
 a save. A normal join starts with the host. A join during a boss fight
@@ -139,9 +146,15 @@ A checkpoint includes a saved position. A map entrance uses shared
 progress without a saved position. The game checks the selected
 checkpoint when both players join. CHECKPOINT SAVED appears when the
 server confirms a new checkpoint on disk during gameplay.
-Opening movies can take about 90 seconds. Both players can press Enter
-to request a skip. The shared save route has reached the Fairy Glade.
+Opening movies can take about 90 seconds. Release Jump before voting.
+Each player can vote with Enter, Start or the bottom face button,
+even after the two-second prompt disappears. CANNOT SKIP means the
+scene must play. CONTINUE advances dialogue.
+The shared save route has reached the Fairy Glade.
 Full story completion, boss releases and separate-PC play are unverified.
+After a standalone Play.cmd crash you can choose to open a draft in
+Rayman 2 Online Issues. The browser sends the build ID and exit code
+to GitHub. Posting is optional. Omit names, addresses, paths and saves.
 For a bug report, note the map, player number, last action and whether
 the other player could still move. Keep the host's whole coop-saves folder.
 
@@ -196,6 +209,6 @@ authentication. Never expose it publicly or forward router ports.
 Keep the firewall enabled. Confirm the same IP, port and network on
 both PCs. Keep profiles and diagnostic files private.
 
-Unofficial mod based on OpenSpace-Parallel and the rayman2-pc-sdl
-engine based on rayman2-pc-decomp. No retail game data is included.
+Unofficial mod based on OpenSpace-Parallel and Torisutan/rayman2-pc-sdl,
+built on Torisutan/rayman2-pc-decomp. No retail game data is included.
 Base revision 0379c83877bb864177912c00306d3f8db1423332.

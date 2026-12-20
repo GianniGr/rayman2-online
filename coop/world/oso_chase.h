@@ -257,6 +257,143 @@ static HIE_tdstSuperObject *oso_chase_hero(unsigned seat)
         !oso_razor_recovery_staged(h) ? h : NULL;
 }
 
+#ifdef OSO_WHALE_H
+/* Pair 34, world/oso_chase.h after oso_chase_root. Both controllers
+ * finish in their last intelligence. Neither needs another AI turn. */
+static AI_tdstMind *oso_chase_grant_mind(HIE_tdstSuperObject *so,unsigned phases,
+                                         unsigned fields,unsigned bytes)
+{
+    AI_tdstMind *m=oso_key_mind(so);
+    AI_tdstIntelligence *ai;
+    AI_tdstComport *table;
+    AI_tdstDsgVarInfo *info=oso_bast_fields(m,bytes,fields);
+    unsigned i;
+    if (!info || m->p_stReflex || m->p_stAIModel->p_stScriptAIReflex ||
+        !(ai=m->p_stIntelligence) || ai->p_p_stScriptAI!=&m->p_stAIModel->p_stScriptAIIntell ||
+        !(table=oso_mushroom_table(ai,phases)) || (*ai->p_p_stScriptAI)->ulNbComport!=phases ||
+        ai->p_stCurrentComport!=table+phases-1 || ai->p_stCurrentSchedule) return NULL;
+    for (i=0;i<fields;i++) if (info[i].eSaveType) return NULL;
+    return m;
+}
+
+/* Snapshot of the native grant only. The caller owns the host, I5 entry,
+ * pre-kill bit and same-turn reset checks. Never follow a Perso value. */
+static int oso_chase_granted(HIE_tdstSuperObject *so)
+{
+    HIE_tdstSuperObject *code,*action;
+    AI_tdstMind *b,*c,*a;
+    AI_tdstNodeInterpret *init,*gate,*grant;
+    AI_tdstListOfMacro *list;
+    const char *lhs,*rhs;
+    unsigned mask=GAM_C_SavedMiscFlags|GAM_C_AlwaysActive;
+    if (oso_chase_map()!=10 || !(b=oso_chase_mind(so,33)) ||
+        !oso_whale_tree(oso_chase_root(b,5,1,1),16,0x32bb5093u)) return 0;
+
+    /* P354 resolves both lists. #143 retires (misc 11), #144 stays
+     * AlwaysActive (78). GAM_C_Always is a different, rejected pool bit. */
+    code=oso_ly_find(143,16,54,"DS1_GEN_PTC_CodeActif_Tonneau");
+    action=oso_ly_find(144,16,52,"DS1_GEN_PTC_Action_Tonneau");
+    if (!code || !action ||
+        (oso_std(code)->ucMiscFlags&mask)!=(GAM_C_DesactivateAtAll|GAM_C_Activable) ||
+        (oso_std(action)->ucMiscFlags&mask)!=(GAM_C_Active|GAM_C_Activable|GAM_C_AlwaysActive) ||
+        !(oso_std(action)->ulCustomBits&GAM_C_CustBitNoAI) ||
+        !(c=oso_chase_grant_mind(code,2,9,3044)) ||
+        !(a=oso_chase_grant_mind(action,1,13,40)) ||
+        !oso_ly_link(c,6,1032,action) || !oso_ly_link(a,1,4,so)) return 0;
+
+    /* I2r1 compares live integers. The serialized d4 is not its live value.
+     * I1r1 clamps the accumulator; 7 awaiting consumption is not a grant. */
+    lhs=oso_poloc_field(c,2,eDsgVarType_Integer,4);
+    rhs=oso_poloc_field(c,4,eDsgVarType_Integer,4);
+    if (!lhs || !rhs || lhs!=c->p_stDsgMem->p_cDsgMemBuffer+812 ||
+        rhs!=c->p_stDsgMem->p_cDsgMemBuffer+1024 || memcmp(lhs,rhs,4) ||
+        !oso_ly_value(c,7,1036,eDsgVarType_Integer,7) ||
+        !oso_ly_value(a,0,0,eDsgVarType_Integer,3) ||
+        !oso_ly_value(a,12,28,eDsgVarType_Integer,3) ||
+        !oso_ly_value(a,2,8,eDsgVarType_Integer,16) ||
+        !oso_ly_value(a,3,39,eDsgVarType_Boolean,0) ||
+        !oso_ly_value(a,4,12,eDsgVarType_Integer,0) ||
+        !oso_ly_value(a,6,16,eDsgVarType_Integer,0) ||
+        !oso_ly_value(a,8,36,eDsgVarType_Boolean,0)) return 0;
+
+    /* oso_whale_tree omits relocated operands. Bind the I2 destination
+     * and both #144 casts separately, including the native grant macro. */
+    init=oso_chase_root(c,1,1,1);
+    gate=oso_chase_root(c,2,2,1);
+    list=c->p_stAIModel->p_stListOfMacro;
+    if (!list || list->ucNbMacro!=1 || !list->p_stMacro || !list->p_stMacro->p_stInitTree) return 0;
+    grant=list->p_stMacro->p_stInitTree->p_stNodeInterpret;
+    return oso_whale_tree(init,11,0x91e08299u) &&
+        init[9].uParam.pComport==c->p_stIntelligence->p_stCurrentComport &&
+        oso_whale_tree(gate,24,0xdfa10a6cu) && gate[8].uParam.p_stModel==a->p_stAIModel &&
+        oso_whale_tree(oso_chase_root(c,2,2,2),3,0xb0904920u) &&
+        oso_whale_tree(grant,13,0xc9ea1e16u) && grant[3].uParam.p_stModel==a->p_stAIModel &&
+        oso_whale_tree(oso_chase_root(a,1,2,1),54,0x1e9db93fu) &&
+        oso_whale_tree(oso_chase_root(a,1,2,2),4,0xb136a808u);
+}
+
+/* Chase_10: #144 grants #33 motion once, then sleeps. Its latched grant
+ * survives #33's I5 self-kill, but OTI_Always reloads the disabled PC seed.
+ * Bind both sides of that one synchronous think. Never change the seed,
+ * the reset-frame mechanics decision, or the AI's next placement and rise. */
+void *oso_chase_before_reset(void *actor)
+{
+    HIE_tdstSuperObject *so=actor;
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    AI_tdstMind *m;
+    if (!st || oso_chase_id(st)!=33 || !oso_whale_host() || !oso_impact_online() ||
+        oso_scripted_entry() || !so->hGlobalMatrix || HIE_fn_SO_bIsSuperimposed(so) ||
+        fn_h_StandardGameGetSuperObject(st)!=so || fn_ucStandardGameGetPlatFormType(st)!=1 ||
+        fn_bStandardGameIsTooFar(st) || fn_ulStandardGameGetLastTrame(st)!=GAM_g_ulEngineTrameNumber ||
+        st->ulSaveCustomBits!=0x002c9242ul ||
+        (st->ulCustomBits&~GAM_C_CustBitOutOfVisibility)!=0x002c1242ul ||
+        !(m=oso_chase_mind(so,33)) || oso_barrel_rule(m->p_stIntelligence)!=5 ||
+        !oso_ly_value(m,0,0,eDsgVarType_Integer,4) ||
+        !oso_ly_value(m,14,92,eDsgVarType_Integer,20) ||
+        oso_key_bool(m,32,15)!=1 || !oso_chase_granted(so)) return NULL;
+    return m;
+}
+
+void oso_chase_after_reset(void *actor,void *standard,void *before)
+{
+    HIE_tdstSuperObject *so=actor;
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    AI_tdstMind *m;
+    if (!before || !st || st!=standard || oso_chase_id(st)!=33 ||
+        fn_h_StandardGameGetSuperObject(st)!=so || fn_ucStandardGameGetPlatFormType(st)!=1 ||
+        st->ulSaveCustomBits!=0x002c9242ul || st->ulCustomBits!=st->ulSaveCustomBits ||
+        !oso_whale_host() || !oso_impact_online() || oso_scripted_entry() ||
+        !(m=oso_chase_mind(so,33)) || m!=before || oso_barrel_rule(m->p_stIntelligence)!=2 ||
+        fn_ulStandardGameGetLastTrame(st)==GAM_g_ulEngineTrameNumber ||
+        oso_key_bool(m,32,15)!=0 || !oso_chase_granted(so)) return;
+    fn_vStandardGameSetCustomBits(st,st->ulCustomBits&~GAM_C_CustBitNoMechanic);
+}
+#endif
+
+/* I3r2 proposes speed after the host camera loses #33. Recheck support
+ * after AI, before the ordinary mechanics vetoes. A nearby player or
+ * the independent bit-28 start alone must not keep this platform moving. */
+int oso_chase_ridden_motion(void *actor)
+{
+    HIE_tdstSuperObject *so=actor;
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    AI_tdstMind *m;
+    unsigned seat;
+    if (!st || st->otObjectPersonalType!=32 || oso_chase_id(st)!=33 ||
+        oso_seat() || !oso_impact_online() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
+        oso_party_paused() || oso_scene_active() || oso_scripted_entry() ||
+        oso_team_wipe() || oso_reconnecting() || g_stEngineStructure.xDemoMode ||
+        !g_stEngineStructure.g_hMainActor || g_stEngineStructure.g_hNextMainActor ||
+        !so->hGlobalMatrix || HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so) ||
+        fn_h_StandardGameGetSuperObject(st)!=so || fn_ucStandardGameGetPlatFormType(st)!=1 ||
+        fn_bStandardGameIsTooFar(st) || fn_ulStandardGameGetLastTrame(st)!=GAM_g_ulEngineTrameNumber ||
+        !(m=oso_chase_mind(so,33)) || oso_barrel_rule(m->p_stIntelligence)!=3 ||
+        !oso_whale_tree(oso_chase_root(m,3,2,1),23,0xb1e4de88u)) return 0;
+    for (seat=2;seat<=4;seat++)
+        if (oso_chase_hero(seat) && oso_live_support(seat)==so) return 1;
+    return 0;
+}
+
 /* ia_dnm.c calls this only for frozen, unseen reactions. Never override
  * NoAI, NoAIWhenTooFar, an inactive sector, or the I5 visibility kill. */
 int oso_chase_due(void *actor)
