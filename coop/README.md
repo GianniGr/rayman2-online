@@ -4,6 +4,12 @@ This directory contains the Windows co-op playtest source. The game port comes f
 
 Clone the fork with history so setup can archive the engine base. See [launcher integration](net/LAUNCHER.md) for the dedicated host and save interface. For prebuilt downloads and checksums, see [Releases](https://github.com/GianniGr/rayman2-online/releases).
 
+## Crash reports
+
+If the game crashes during a standalone **Play.cmd** session, you can open a draft in [Rayman 2 Online Issues](https://github.com/GianniGr/rayman2-online/issues). Opening the draft sends the public build ID and game exit code to GitHub through your browser. You decide whether to post. Please include the level, player count and what happened. Leave out personal details, network addresses and save files.
+
+If the RayTogether launcher itself crashes, use [RayTogether Issues](https://github.com/GianniGr/RayTogether-Launcher/issues).
+
 ## Build on Windows
 
 Use a short checkout path, PowerShell 7, Git, `tar.exe`, `curl.exe`, Python 3.8+, and Visual Studio 18 Community with C++ x86 tools, a Windows SDK, CMake and Ninja. The controller installer downloads and verifies the pinned SDL3 development archive. You need the GOG PC game for gameplay and installed-data checks.

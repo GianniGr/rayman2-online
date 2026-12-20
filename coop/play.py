@@ -2,12 +2,51 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+
+
+def crash_draft(result, compatibility):
+    """Only the public build ID and game exit code belong in the browser."""
+    from urllib.parse import urlencode
+    code = result & 0xffffffff
+    if not (code in (3, 0x80000003, 0x80000004) or
+            0xc0000000 <= code < 0xffffffff and code != 0xc000013a):
+        return None
+    build = (compatibility or "").partition("-")[0]
+    if not re.fullmatch("[0-9a-f]{12}", build):
+        build = "unknown"
+    title = f"[Crash] Rayman 2 Online: 0x{code:08X}"
+    body = (f"Co-op build: {build}\nGame exit code: 0x{code:08X}\n\n"
+            "Level, number of players and host or guest:\n\nWhat happened just before the crash?\n\n"
+            "Please omit player names, IP addresses, local paths and saves.")
+    return "https://github.com/GianniGr/rayman2-online/issues/new?" + urlencode(
+        dict(template="crash-report.md", labels="crash-report", title=title, body=body))
+
+
+def offer_game_report(result, compatibility):
+    # RayTogether calls main() directly and handles the exit code itself.
+    # Only interactive standalone Play.cmd sessions reach this prompt.
+    if os.name != "nt" or not compatibility:
+        return
+    url = crash_draft(result, compatibility)
+    if not url:
+        return
+    import ctypes
+    message = ("Rayman 2 Online closed unexpectedly.\n\n"
+               "Open a draft in GianniGr/rayman2-online on GitHub? The browser will receive "
+               "the co-op build and game exit code. You can review it before posting publicly.")
+    if ctypes.windll.user32.MessageBoxW(None, message, "Rayman 2 Online", 0x134) == 6:
+        try:
+            os.startfile(url)
+        except OSError:
+            ctypes.windll.user32.MessageBoxW(None, "Open https://github.com/GianniGr/rayman2-online/issues "
+                                            "to report the crash.", "Rayman 2 Online", 0x30)
 
 
 def client_environment(profile, gl, world_config, trace_dir=None):
@@ -33,7 +72,7 @@ def client_environment(profile, gl, world_config, trace_dir=None):
     return env
 
 
-def main():
+def main(*, standalone=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare-only", action="store_true", help="Check staging without opening any window")
     parser.add_argument("--compatibility", help=argparse.SUPPRESS)
@@ -85,13 +124,18 @@ def main():
         if args.compatibility:
             env["OSO_COMPAT"] = args.compatibility
             from net.menu_host import run_client
-            return run_client(ROOT,box,local,env,args.compatibility)
-        return subprocess.call([local],cwd=folder,env=env)
+            result = run_client(ROOT,box,local,env,args.compatibility)
+        else:
+            result = subprocess.call([local],cwd=folder,env=env)
+    if standalone:
+        offer_game_report(result, args.compatibility)
+    return result
 
 
 if __name__=="__main__":
     try:
-        sys.exit(main())
+        status = main(standalone=True)
+        sys.exit(status - 0x100000000 if 0x80000000 <= status <= 0xffffffff else status)
     except Exception as error:
         if os.name!="nt" or "--compatibility" not in sys.argv or "--prepare-only" in sys.argv:
             raise
