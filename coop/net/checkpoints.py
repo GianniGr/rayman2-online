@@ -310,6 +310,10 @@ def registered_awards(state, keys=PERMANENT_KEYS):
             expected.discard((index, kind))
     if expected or cells.keys() != set(range(45)):
         return None
+    return _award_bits(cells, keys)
+
+
+def _award_bits(cells, keys):
     return frozenset(key for key in keys
                      if cells[(key-1)//32] & (1 << ((key-1)%32)))
 
@@ -341,6 +345,10 @@ def world_entry(path, level):
     return None if keys is None else 1095 in keys
 
 
+def _visit_keys(level):
+    return LOCAL_AWARDS.get(level.casefold(), frozenset()) | gl.GATE_KEYS
+
+
 def retains_progress(level, newer, entry, *snapshots):
     """Preserve each verified unlock independently. Other fields may change."""
     keys = PERMANENT_KEYS | gl.GATE_KEYS
@@ -351,7 +359,7 @@ def retains_progress(level, newer, entry, *snapshots):
         return incoming is None and all(item is None for item in observed)
     if incoming and not incoming <= current:
         return False
-    local = LOCAL_AWARDS.get(level.casefold(), frozenset()) | gl.GATE_KEYS
+    local = _visit_keys(level)
     return all(not keys or (local & keys) <= current for keys in observed)
 
 
@@ -715,7 +723,7 @@ class Checkpoints:
         env["OSO_HEALTH_ENTRY"] = f"{tick}:{committed[-4:][::-1].hex()}"
 
     def change_map(self, level, transition=None, *, fallback=None, require_world=False,
-                   health_epoch=None, last_yellow=None):
+                   health_epoch=None, last_yellow=None, published_cells=None):
         outgoing = None
         staged = None
         if transition is not None:
@@ -735,6 +743,13 @@ class Checkpoints:
                 raise ValueError("Missing requested OSP3 health transfer at departure")
             if require_world and not registered_world(outgoing):
                 raise ValueError("Missing complete World transfer after registered host frames")
+            # A guest can see a grant before any checkpoint or retirement.
+            # Compare only reviewed ownership, allowing new exit-script writes.
+            if published_cells is not None:
+                required = _award_bits(published_cells, _visit_keys(self.level))
+                missing = required - (registered_awards(outgoing, required) or frozenset())
+                if missing:
+                    raise ValueError(f"Departure would lose published World awards {sorted(missing)}")
             # A quick exit can precede the first checkpoint. Keep the
             # complete incoming transfer intact if the next one is torn.
             prior = fallback.candidate(self.level, transition, self.rejected) if fallback else None

@@ -186,6 +186,11 @@ failed:
     for (unsigned i = 0; i < 4; ++i) if (created & (1u << i)) {
         OsoSeat *p = &s->slot[i];
         if (p->restore_hp) oso_seat_refresh(s, i, p->restore_hp, p->restore_max);
+        /* A later spawn failed after this reserved guest was created.
+         * The next frame may reuse readiness without a fresh presence read.
+         * Match the lease left behind when the guest's own spawn fails. */
+        else if (s->local==1 && i && p->lease && p->lease==s->reserved[i])
+            oso_seat_refresh(s,i,0,0);
         else oso_seat_remove(s, i);
     }
     return -2;

@@ -29,7 +29,7 @@ typedef struct {
     HIE_tdstSuperObject *world,*hero,*ship;
     uint64_t session,revision,ticket,lease[4];
     unsigned long owner[4],connection[4],seq[4],frame,swap,loss_connection;
-    unsigned phase,pilot,authorized,vacant,keys[4],armed,behavior,loss_departures,boarding;
+    unsigned phase,pilot,authorized,vacant,keys[4],armed,behavior,loss_departures,boarding,resuming;
     unsigned char hp[4],maximum[4];
 } OsoMineRide;
 static OsoMineRide oso_mine;
@@ -359,6 +359,12 @@ unsigned oso_mine_pilot(void)
         !(st->ulCustomBits&(GAM_C_CustBitNoAI|(1ul<<27)|(1ul<<28))) ? s->pilot : 0;
 }
 
+static int oso_mine_electing(void)
+{
+    unsigned b=oso_mine.behavior;
+    return oso_mine.phase==OSO_MINE_RIDING && (b==2 || b==3 || b==4 || b==7);
+}
+
 int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame)
 {
     OsoMineRide *s=&oso_mine;
@@ -369,7 +375,7 @@ int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame)
         if (!oso_scene_active()) s->boarding=0;
         if (!s->boarding) return 0;
     }
-    s->ticket=s->authorized=0;
+    s->ticket=s->authorized=s->resuming=0;
     if (!oso_mine_bound() || !frame || frame->session!=s->session ||
         frame->revision!=s->revision || frame->tick!=native->tick+1) return !!s->phase;
     s->vacant|=~oso_active_roster()&15u;
@@ -395,6 +401,7 @@ int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame)
                    !((frame->dead|oso_campaign_deaths())&(1u<<i))) {
             p->restore_hp=s->hp[i];
             p->restore_max=s->maximum[i];
+            s->resuming|=frame->ready&s->vacant&(1u<<i);
         }
     }
     if (!s->phase) return 0; /* dialogue still owns staging and input */
@@ -405,7 +412,7 @@ int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame)
         s->ticket=frame->tick;
         /* Freeze the loss identity at the lethal edge. A missing input
          * sample never changes the election, even for an entire flight. */
-        if (s->phase==OSO_MINE_RIDING && s->behavior!=5 && s->behavior!=6) {
+        if (oso_mine_electing()) {
             unsigned eligible=0,live=oso_campaign_live(0)&frame->ready&~frame->dead;
             for (unsigned i=0;i<4;i++) if (frame->lease[i]==s->lease[i] &&
                 oso_mine_alive(i,live)) eligible|=1u<<i;
@@ -437,10 +444,17 @@ void oso_mine_applied(const OsoInputAge *primary,const OsoInputAge applied[4],
             ((s->vacant&(1u<<j)) && gen==s->owner[j])) continue;
         /* A reserved reconnect may complete between two presence polls.
          * Record only the relay binding applied to the original pilot lease. */
-        if (j && s->pilot==j+1 && s->connection[j] &&
+        if (s->pilot==j+1 && s->connection[j] &&
             (s->behavior==5 || s->behavior==6 || s->behavior==8) &&
             s->owner[j]==oso_owner_id(j) && s->lease[j]==oso_actor_generation(j+1))
             s->loss_connection=gen;
+        /* A reserved passenger can be rebuilt in the same batch that
+         * removed the last pilot. Finish the empty election on that new
+         * binding before I2r2 M10 can hit. Keep the pre-apply pilot local:
+         * this batch supplied no steering sample for the new occupant. */
+        if (!s->pilot && (s->resuming&(1u<<j)) && oso_mine_electing() &&
+            oso_mine_vehicle() && oso_mine_alive(j,oso_campaign_live(0)))
+            s->pilot=j+1;
         s->connection[j]=gen;
         s->vacant&=~(1u<<j);
         s->seq[j]=0;

@@ -139,6 +139,28 @@ extern void *oso_bast_barrel_position(void *,void *,void *);""")
         }""", before=True)
     require(not (src / HEADER.name).exists(), "Already installed")
     edits[src / HEADER.name] = HEADER.read_bytes()
+    header = HEADER.with_name("oso_bast_gunner.h")
+    require(not (src / header.name).exists(), "Existing Bast gunner hooks")
+    edits[src / header.name] = header.read_bytes()
+
+    def gunner(name, anchor, code, before=False):
+        insert(name, anchor, b"#ifdef RAYMAN2_REGRESS\n" + code + b"\n#endif", before)
+
+    gunner("GAM/GameEng.c", b'#include "../oso_entities.h"',
+           b'#define OSO_BAST_GUNNER 1\n#include "../oso_scale_types.h"', True)
+    gunner("GAM/GameEng.c", b'#include "../oso_bast_barrel.h"', b'#include "../oso_bast_gunner.h"')
+    gunner("AI/Intell.c", b"    (void)fn_ucGetDsgVar(ucId, 0, AI_M_stGetMindOfSuperObj(p_SuperObjPerso), p_stValue);",
+           b"""    if ((ucId==1 || ucId==2) && M_GetSetParam_Type(p_stValue)==E_vt_Perso) {
+        extern void *oso_gunner_read(void *,void *,void *);
+        M_GetSetParam_p_stEngineObjValue(p_stValue)=oso_gunner_read(p_SuperObjPerso,p_stTree,
+            M_GetSetParam_p_stEngineObjValue(p_stValue));
+    }""")
+    gunner("AI/Operator.c", b"                hSuperObjPerso=oso_glob_attack_target(p_SuperObjPerso,hSuperObjPerso,p_stTree);",
+           b"""                { extern void *oso_gunner_state(void *,void *,void *);
+                  hSuperObjPerso=oso_gunner_state(p_SuperObjPerso,p_stTree,hSuperObjPerso); }""")
+    gunner("AI/Function.c", b"                    oso_jano_contact_spawn(p_SuperObjPerso,p_SuperObjPersoGenerated,p_stTree);",
+           b"""                    { extern void oso_gunner_spawn(void *,void *,void *,void *);
+                      oso_gunner_spawn(p_SuperObjPerso,p_stEngineObject,p_SuperObjPersoGenerated,p_stTree); }""")
     return edits
 
 

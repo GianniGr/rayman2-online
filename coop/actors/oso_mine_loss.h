@@ -28,6 +28,22 @@ static void oso_mine_loss_reset(void)
     oso_mine_loss=(OsoMineLoss){0};
 }
 
+/* Actor tick installs Ray before life sync. From M5 through I8 the exact
+ * post-penalty HP (including zero) selects the ship's native P92 or P79.
+ * A returning P1 can be the pilot OR a passenger of a guest-led flight. */
+int oso_mine_loss_holds_hp(void *actor)
+{
+    OsoMineLoss *p=&oso_mine_loss;
+    OsoMineRide *s=&oso_mine;
+    return p->state>=OSO_ML_SWAP && s->phase==OSO_MINE_LANDING &&
+        actor && actor==p->hero && actor==s->hero && actor==g_stEngineStructure.g_hMainActor &&
+        !g_stEngineStructure.g_hNextMainActor && p->ship==s->ship && p->swap==s->swap &&
+        p->native==s->native && p->root==s->world && p->session==s->session &&
+        p->revision==s->revision && oso_mine_bound() && s->owner[0] &&
+        s->owner[0]==oso_owner_id(0) && s->lease[0]==s->native->localLease &&
+        s->lease[0]==oso_actor_generation(1) && p->hp==oso_std(s->hero)->ucHitPoints;
+}
+
 static AI_tdstMind *oso_mine_loss_mind(HIE_tdstSuperObject *so)
 {
     tdstEngineObject *obj=so ? HIE_fn_hGetSuperObjectObject(so) : NULL;
@@ -126,8 +142,24 @@ static int oso_mine_loss_pilot(void)
                    !oso_mine_loss_member(oso_player_actor(p->seat))) return 0;
         return oso_mine_loss_witness();
     }
+    /* A reserved P1 leaves Ray allocated, unlike a released guest clone.
+     * Only after the verified hit can an original passenger corroborate
+     * this exact template. A return must have a newer applied socket. */
+    if (!i && p->state && ((s->vacant&bit) || s->connection[i]!=p->connection)) {
+        OsoSeats *n=s->native;
+        if (!p->connection || p->holder!=p->hero || n->slot[0].actor!=p->hero ||
+            n->localLease!=p->lease || n->slot[0].lease!=p->lease ||
+            (oso_campaign_deaths()&bit) || !oso_mine_loss_witness()) return 0;
+        if (s->connection[0]!=p->connection &&
+            (s->connection[0]<p->connection || s->connection[0]!=s->loss_connection)) return 0;
+        if (!(oso_active_roster()&bit)) {
+            MS_tdxHandleToStandardGame st=oso_std(p->hero);
+            return (s->vacant&bit) && !oso_player_actor(1) &&
+                st->ucHitPoints<=st->ucHitPointsMax &&
+                (st->ucHitPoints || (p->state>=OSO_ML_SWAP && !p->hp));
+        }
+    } else if (p->connection!=s->connection[i]) return 0;
     if (!(oso_active_roster()&oso_combat_roster()&bit) || (s->vacant&bit) ||
-        p->connection!=s->connection[i] ||
         p->lease!=oso_actor_generation(p->seat) || p->holder!=oso_player_actor(p->seat) ||
         p->holder!=s->native->slot[i].actor || !oso_mine_loss_member(p->holder)) return 0;
     if (oso_campaign_deaths()&bit)
@@ -253,7 +285,7 @@ static void oso_mine_loss_edge(void *actor,const OsoRule *r)
         if (!oso_mine_loss_current(5,2,1) || !oso_mine_loss_macro(10)) goto invalid;
         memcpy(&hit,p->mind->p_stDsgMem->p_cDsgMemBuffer+72,sizeof hit);
         if (hit!=g_stEngineStructure.stEngineTimer.ulCurrentTimerCount) goto invalid;
-        if (i) {
+        if (p->connection) {
             unsigned live=oso_campaign_live(0)&~s->vacant;
             for (unsigned j=0;j<4;j++) if (j!=i && s->connection[j] &&
                 oso_mine_alive(j,live) && oso_mine_loss_member(oso_player_actor(j+1))) {

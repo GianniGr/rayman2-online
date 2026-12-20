@@ -3,6 +3,7 @@
 #define OSO_TEST_SECTOR_FIXTURE_H
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
 #define _stricmp strcmp
@@ -87,7 +88,9 @@ static int local, oso_view_slot;
 static void *oso_view_actors[4];
 static unsigned long tick;
 static const char *level = "Map", *host_dir = "host";
-#define getenv(name) (!strcmp((name), "OSO_DIR") ? host_dir : NULL)
+static const char *passenger_log;
+#define getenv(name) (!strcmp((name), "OSO_DIR") ? host_dir : \
+                      !strcmp((name), "OSO_PASSENGER_LOG") ? passenger_log : NULL)
 static int oso_seat(void) { return local; }
 static unsigned oso_active_roster(void) { return active; }
 static unsigned oso_campaign_deaths(void) { return host_dead; }

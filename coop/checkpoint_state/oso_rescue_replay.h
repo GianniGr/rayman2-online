@@ -43,6 +43,9 @@ static inline int oso_replay_outstanding(const OsoCageLumProfile *p,const uint32
  * see defaults (or a provisional preview) consumes its one ownership test.
  * The caller gates this on a staged host arrival and !oso_cp_read_restore. */
 static int oso_replay_pending;
+#ifdef OSO_CREDIT_H
+static int oso_replay_fixed_ready;
+#endif
 
 #ifdef OSO_CAGE_LUM_NATIVE_H
 static inline const OsoCageLumProfile *oso_replay_actor(HIE_tdstSuperObject *so)
@@ -93,7 +96,21 @@ static inline int oso_replay_dock(HIE_tdstSuperObject *so)
 
 static inline int oso_replay_wait(HIE_tdstSuperObject *so,int read_restore)
 {
-    return oso_replay_pending && !read_restore && (oso_replay_fresh(so) || oso_replay_dock(so));
+    if (!oso_replay_pending || read_restore) return 0;
+#ifdef OSO_CREDIT_H
+    /* A delayed OSC or OSL replaces the whole credit bitmap and weights.
+     * Let a verified fixed yellow react only after that replacement. I1
+     * then sees authoritative ownership, and I2 can earn fresh credit. */
+    if (!oso_replay_fixed_ready && so && gp_stDynamicWorld &&
+        so->hFatherDyn==gp_stDynamicWorld && !oso_seat() &&
+        g_stEngineStructure.eEngineMode==E_EM_ModePlaying) {
+        MS_tdxHandleToStandardGame st=oso_std(so);
+        if (st && st->otObjectFamilyType==9 &&
+            (st->ucMiscFlags&(GAM_C_Always|GAM_C_Active|GAM_C_DesactivateAtAll))==GAM_C_Active &&
+            oso_lum_weight(so)) return 1;
+    }
+#endif
+    return oso_replay_fresh(so) || oso_replay_dock(so);
 }
 
 /* Until native retirement the fixed receipt is still required by the next

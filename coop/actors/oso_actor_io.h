@@ -262,14 +262,16 @@ static inline uint64_t oso_mailbox_ns(void)
 }
 #endif
 
-static inline unsigned oso_mailbox_keys(OsoInputAge *a, FILE *file)
+typedef struct {
+    unsigned long fields[4];
+    uint64_t receipt;
+} OsoMailboxRecord;
+
+static inline int oso_mailbox_read(FILE *file, OsoMailboxRecord *record)
 {
-    unsigned long seq, mask, generation = 0;
+    unsigned long *fields=record->fields;
     int c;
-    int timeout = 0;
-    unsigned long fields[4]={0};
-    a->sampled = a->valid = a->raw = a->heading = 0;
-    if (a->age < 15) ++a->age;
+    *record=(OsoMailboxRecord){0};
     if (!file) return 0;
     /* Read the entire atomic record before updating the current sample.
        A legacy writer supplies two numbers, a subscribed seat adds its
@@ -288,10 +290,9 @@ static inline unsigned oso_mailbox_keys(OsoInputAge *a, FILE *file)
         if (i==3 && !fields[3]) return 0;
         if (i>=1 && c!=' ') break;
     }
-    seq=fields[0]; mask=fields[1]; generation=fields[2];
-    if (!seq && mask) return 0;
+    if (!fields[0] && fields[1]) return 0;
 #if defined(_WIN32) && defined(_MSC_VER)
-    if (c=='@' && generation) {
+    if (c=='@' && fields[2]) {
         uint64_t received=0, now;
         unsigned digits=0;
         while ((c=fgetc(file))>='0' && c<='9') {
@@ -301,33 +302,66 @@ static inline unsigned oso_mailbox_keys(OsoInputAge *a, FILE *file)
         }
         now=oso_mailbox_ns();
         if (!received || received>now) return 0;
-        timeout=now-received>=350000000ull;
+        record->receipt=received;
     }
 #endif
     if (c == '\r') c = fgetc(file);
     if (c == '\n') c = fgetc(file);
-    if (c != EOF || ferror(file)) return 0;
+    return c==EOF && !ferror(file);
+}
+
+/* The EOF probe and fclose can both block. Check the original receipt
+   after the last file operation, before stamping POLL under the fence.
+   Keep identity and frame age for TIMEOUT, including neutral commands. */
+static inline unsigned oso_mailbox_finish(OsoInputAge *a, const OsoMailboxRecord *record)
+{
+    unsigned long seq, generation;
+    a->sampled = a->valid = a->raw = a->heading = 0;
+    if (a->age < 15) ++a->age;
+    if (!record) return 0;
+    seq=record->fields[0];
+    generation=record->fields[2];
     a->valid = 1;
-    a->raw = (unsigned)mask;
+    a->raw = (unsigned)record->fields[1];
     if (!a->seen || seq != a->seq || generation != a->generation) {
         a->generation = generation;
         a->seq = seq;
         a->age = 0;
         a->seen = 1;
     }
-    if (timeout) return 0; /* Preserve raw identity and real frame age for the audit. */
+#if defined(_WIN32) && defined(_MSC_VER)
+    if (record->receipt) {
+        uint64_t now=oso_mailbox_ns();
+        if (now<record->receipt || now-record->receipt>=350000000ull) return 0;
+    }
+#endif
     a->sampled = a->age < 15 && generation;
-    if (a->sampled) a->heading=(unsigned)fields[3];
-    return a->age < 15 ? (unsigned)mask : 0;
+    if (a->sampled) a->heading=(unsigned)record->fields[3];
+    return a->age < 15 ? a->raw : 0;
+}
+
+static inline unsigned oso_mailbox_keys(OsoInputAge *a, FILE *file)
+{
+    OsoMailboxRecord record;
+    return oso_mailbox_finish(a,oso_mailbox_read(file,&record) ? &record : NULL);
+}
+
+static inline const char *oso_sample_status(const OsoInputAge *a)
+{
+    if (!a->seq) return "RELEASE";
+    if (a->generation && !a->sampled && a->age<15) return "TIMEOUT";
+    return a->age >= 15 ? "EXPIRED" : "OK";
+}
+
+static inline const char *oso_read_status(FILE *file)
+{
+    if (!file) return "OPEN";
+    return ferror(file) ? "IO" : "INVALID";
 }
 
 static inline const char *oso_input_status(const OsoInputAge *a, FILE *file)
 {
-    if (!file) return "OPEN";
-    if (!a->valid) return ferror(file) ? "IO" : "INVALID";
-    if (!a->seq) return "RELEASE";
-    if (a->generation && !a->sampled && a->age<15) return "TIMEOUT";
-    return a->age >= 15 ? "EXPIRED" : "OK";
+    return file && a->valid ? oso_sample_status(a) : oso_read_status(file);
 }
 
 #ifdef RAYMAN2_REGRESS
@@ -399,7 +433,7 @@ typedef FILE *(*OsoInputOpen)(const char *name, const char *mode);
 /* A Windows replacement may outlast the first immediate reopen. Only
    after two sharing violations, yield once before the final fresh open.
    Parse and age once; an unreadable mailbox still supplies no sample. */
-static inline unsigned oso_poll_input(unsigned seat, OsoInputAge *a,
+static inline unsigned oso_poll_receipted(uint64_t *receipt, unsigned seat, OsoInputAge *a,
                                       OsoInputOpen open_record, const char *name)
 {
 #if defined(RAYMAN2_REGRESS) && defined(_WIN32) && defined(_MSC_VER)
@@ -421,23 +455,38 @@ static inline unsigned oso_poll_input(unsigned seat, OsoInputAge *a,
         if (file) recovered = EACCES;
     }
 #endif
-    unsigned mask = oso_mailbox_keys(a, file);
+    OsoMailboxRecord record;
+    int valid=oso_mailbox_read(file,&record);
 #ifdef RAYMAN2_REGRESS
-    int error = a->valid ? recovered : errno;
-    const char *status = oso_input_status(a, file);
-    if (!a->valid && file && !ferror(file)) error = recovered;
+    int error = valid || (file && !ferror(file)) ? recovered : errno;
+    const char *status = valid ? NULL : oso_read_status(file);
 #else
     (void)seat;
     (void)recovered;
 #endif
-    if (file) fclose(file);
+    if (file && fclose(file)) {
+        valid=0;
 #ifdef RAYMAN2_REGRESS
+        status="IO";
+        error=errno;
+#endif
+    }
+    unsigned mask=oso_mailbox_finish(a,valid ? &record : NULL);
+    if (receipt && valid) *receipt=record.receipt;
+#ifdef RAYMAN2_REGRESS
+    if (!status) status=oso_sample_status(a);
     oso_audit_input(seat, a, status, error);
 #if defined(_WIN32) && defined(_MSC_VER)
     if (fence!=INVALID_HANDLE_VALUE) UnlockFile(fence,seat,0,1,0);
 #endif
 #endif
     return mask;
+}
+
+static inline unsigned oso_poll_input(unsigned seat, OsoInputAge *a,
+                                      OsoInputOpen open_record, const char *name)
+{
+    return oso_poll_receipted(NULL,seat,a,open_record,name);
 }
 
 static inline unsigned oso_actor_limit(const char *players)

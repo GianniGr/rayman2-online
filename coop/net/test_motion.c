@@ -41,14 +41,17 @@ static void test_jump_pace(void)
     p.source=oso_control_source(121,501,501);
     assert(oso_jump_fresh(&p,121,0));
 
-    /* A one-step press and release between heartbeats. Changes in movement
-       or charging alone never trigger a packet. Neither adds a held key. */
+    /* A one-step shot while moving cannot starve the next jump. Only
+       transitions trigger early packets, never steering or held charge. */
     assert(oso_input_due(&p,100,50,8,1));
-    assert(!oso_input_due(&p,101,100,8|32,1));
-    assert(oso_input_due(&p,102,100,8|16|32,1));
-    assert(!oso_input_due(&p,103,102,16,1));
-    assert(oso_input_due(&p,118,102,4,1));
-    assert(!p.jump);
+    assert(oso_input_due(&p,101,100,8|32,1));
+    assert(!oso_input_due(&p,102,101,4|32,1));
+    assert(oso_input_due(&p,103,101,4,1));
+    assert(!oso_input_due(&p,104,103,4|32,1));
+    assert(oso_input_due(&p,105,103,8|16|32,1));
+    assert(!oso_input_due(&p,106,105,16,1));
+    assert(oso_input_due(&p,118,105,4,1));
+    assert(!p.actions);
     assert(!oso_input_due(&p,119,118,4,1));
 
     /* Rate limited presses are never replayed after the newer release.
@@ -62,7 +65,7 @@ static void test_jump_pace(void)
     assert(oso_input_due(&p,168,118,0,0));   /* idle heartbeat */
     assert(oso_input_due(&p,169,168,16,1));
     oso_jump_invalidate(&p);
-    assert(!p.jump && !p.source);
+    assert(!p.actions && !p.source);
     assert(!oso_input_due(&p,170,169,0,0));
 
     /* The Windows millisecond clock wraps. */

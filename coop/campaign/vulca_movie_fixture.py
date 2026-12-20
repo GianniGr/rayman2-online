@@ -89,13 +89,23 @@ def installed():
         nodes(data, base+8*at, *pairs)
         names={s.rule(3):"gate",s.rule(4,2):"poll",s.rule(4,3):"normal",s.rule(8,2):"skip"}
         for j,(k,x) in enumerate(pairs,at):
-            if base in names and k in (0,1,2,3,4,11,12):
+            if base in names and k in (0,1,2,3,4,11,12,13,37):
                 samples.append(f"scalar({names[base]}+{j},{data[base+8*j+6]},{k},{x});")
 
-    span(s.rule(1,4),18,(4,69),(28,table+24))
-    span(s.rule(3),1,(1,6),(2,24),(11,3),(3,17),(11,1),(11,6))
-    span(s.rule(3),165,(4,84),(11,4))
+    span(s.rule(1,4),6,(3,248),(2,12),(23,0x1b5ad8),(11,42),(11,49),(11,115),
+         (0,8),(4,88),(12,1),(4,69),(28,table+96),(0,9),(4,69),(28,table+24))
+    span(s.rule(3),0,(0,3),(1,6),(2,24),(11,3),(3,17),(11,1),(11,6))
+    span(s.rule(3),8,(0,0),(2,24),(23,0x1a22d8),(1,78),(37,1),(0,8))
+    for at in (17,23):
+        span(s.rule(3),at,(23,0x1a22d8),(11,16))
+    span(s.rule(3),28,(1,6),(3,43),(23,0x1a22d8),(13,0x3f800000),(0,8),(4,85),(0,11),(0,9))
+    require([data[s.rule(3)+j*8+6] for j in (8,13,28,30,35,46)]==[2,2,5,7,2,3],
+            "C78 true arm contains F43; false arm enters the d12 split")
+    span(s.rule(3),46,(0,0),(1,0),(1,2),(11,12),(2,24),(11,3),(1,27))
+    span(s.rule(3),140,(4,69),(28,table+48),(0,9),(0,0),(11,12))
+    span(s.rule(3),165,(4,84),(11,4),(4,200),(11,4),(3,18),(11,1))
     span(s.rule(3),180,(23,0x1a22d8))
+    span(s.rule(3),182,(0,1),(1,56),(23,0x1a22d8),(0,8),(5,0),(12,1))
     span(s.rule(3),209,(4,174),(12,14),(12,1),(2,24),(11,3),(4,174),(12,17),(12,1))
     span(s.rule(3),264,(2,12),(23,0x1b5ad8),(11,21),(12,0))
     span(s.rule(3),283,(4,69),(28,table+36))
@@ -112,7 +122,8 @@ def installed():
         for at in ([25,38] if via==4 else [10]):
             span(n,at,(3,158),(11,97))
             span(n,at+6,(2,26),(11,15 if via==4 else 48),(11,83),(11,95))
-        span(n,810-bias,(4,6),(11,4),(11,96))
+        span(n,795-bias,(0,0),(1,0),(1,7),(11,96),(13,0),(1,6),(11,96),(13,0x42c80000),
+             (0,8),(0,1),(1,76),(11,4),(0,8),(4,84),(11,4),(4,6),(11,4),(11,96))
         span(n,158-bias,(1,4),(11,96),(12,104))
         span(n,172-bias,(2,11),(11,110),(12,1))
         span(n,201-bias,(2,11),(2,12),(23,0x1a22d8),(11,8),(12,0))
@@ -126,17 +137,26 @@ def installed():
     require((intel+9*12,reflex+13*12)==(0x2280c4c,0x229023c) and
             fw(fp(hero.model+4)+4)==16, "I10/R14")
     nodes(fix,hero.rule(10)+75*8,(1,4),(11,8),(12,0))
+    nodes(fix,hero.rule(10)+90*8,(4,72),(24,0x1a2510),(39,0x22915a0))
     macro=fp(fp(fp(hero.rule(10)+92*8)))
+    nodes(fix,macro+21*8,(0,0),(1,65),(3,197),(12,1),(17,1),(0,8))
+    nodes(fix,macro+42*8,(0,9),(2,11),(11,9),(12,0),(39,0x2291598))
     for at,i,r in ((39,39,15),(47,2,4)):
         nodes(fix,macro+at*8,(4,71),(28,intel+(i-1)*12),(28,reflex+(r-1)*12))
     receiver=script(71).rule(2)
     require(receiver==0xe741f,"#71 rule")
     span(receiver,0,(2,11),(11,0),(3,46),(0,11))
-    span(receiver,88,(1,4),(11,0),(12,6),(0,8),(4,200))
+    landing=by_id[50]
+    require(landing.name=="DS1_teleport_I1" and w(p(landing.std+12)+4)==0x7e5fca0, "E6 landing")
+    span(receiver,88,(1,4),(11,0),(12,6),(0,8),(4,200),(0,11),(2,24),(23,0x7e5fca0),
+         (3,0),(2,11),(2,12),(23,0x1b5ad8),(11,59),(12,1),(2,11),(2,12),(23,0x1a22d8),(11,87))
     span(receiver,138,(1,4),(11,0),(12,97),(0,8))
     span(receiver,148,(4,351),(2,12),(23,0x1b5ad8),(11,42),(12,1120),(12,1))
     destination(data,p,receiver+170*8,"Ski_10")
-    print("Fix I10 d8=0 -> I2/R4 or I39/R15; #71 I2r1 97 -> 1120 -> P86 n169 ski_10")
+    span(receiver,173,(1,4),(11,0),(12,99),(0,8),(2,24),(11,5),(4,174),(12,14),(12,1),
+         (4,139),(0,11),(4,200),(0,12),(3,0))
+    print("I3 C78/F43, d12=1 -> P84/P200; Fix I10 d8=0 -> I2/R4 or I39/R15;"
+          " #71 E6 != E97/1120/ski_10")
     return "\n".join(samples)+"\n"
 
 
@@ -207,10 +227,44 @@ def check_overlay():
             edits={x:x.read_bytes() for x in (src/"AI").glob("*.c")}
         else:
             edits=overlay(src)
-        for name,unit in (("range","Function"),("active","Procedur"),("event","Intell"),
+        require(b"xReal=oso_vulca_range(" in edits[src/"AI"/"Function.c"], "F17 result unused")
+        for name,unit in (("range","Function"),("ref","Intell"),("active","Procedur"),("event","Intell"),
                           ("signal","Procedur"),("button","Cond")):
             require(edits[src/"AI"/(unit+".c")].count(("oso_vulca_"+name+"(").encode())==2, name)
         print("PASS",tree,"in-memory hook check")
+
+
+def party():
+    def part(file, first, last):
+        text=(SOURCE/file).read_text(encoding="utf-8")
+        return text[text.index(first):text.index(last,text.index(first))]
+    return (part("oso_director.h","static unsigned oso_campaign_live(unsigned require_active)\n{",
+                 "static unsigned oso_campaign_survivors(void) {") +
+            part("oso_morb_change.h","static HIE_tdstSuperObject *oso_morb_hero(",
+                 "static float oso_morb_square(") +
+            part("oso_jano_choice.h","static unsigned long oso_jano_connection(unsigned seat)\n{",
+                 "static void oso_jano_tick("))
+
+
+def build(work,samples,before=False):
+    temple=(SOURCE/"oso_temple_movie.h").read_text(encoding="utf-8")
+    readers=temple[temple.index("static AI_tdstNodeInterpret *oso_tm_rule("):temple.index("/* A cursor alone")]
+    campaign=(SOURCE/"oso_campaign.h").read_text(encoding="utf-8")
+    votes=campaign[campaign.index("static unsigned long oso_last_campaign_tick;"):
+                   campaign.index("static void oso_campaign_wipe(")]
+    votes+=campaign[campaign.index("static int oso_same_audience("):campaign.index("/* Submap suffixes")]
+    typed=types().replace("*hFirstElementDyn,", "*hGlobalMatrix,*hFirstElementDyn,")
+    typed=typed.replace("static unsigned oso_campaign_survivors(void) { return live; }",
+                        "static unsigned oso_campaign_survivors(void);")
+    (work/"vm_types.h").write_text(typed+readers,encoding="utf-8")
+    (work/"vm_party.h").write_text(party(),encoding="utf-8")
+    (work/"vm_votes.h").write_text(votes,encoding="utf-8")
+    (work/"vm_nodes.inc").write_text(samples,encoding="ascii")
+    (work/"test_vulca_movie.c").write_bytes((HERE/"test_vulca_movie.c").read_bytes())
+    (work/"oso_vulca_movie.h").write_bytes(((SOURCE if before else HERE)/"oso_vulca_movie.h").read_bytes())
+    subprocess.run(["cl","/nologo","/std:c11","/W3","/WX","/utf-8","/I.",f"/I{SOURCE.parent/'actors'}",
+                    *(["/DVM_BEFORE"] if before else []),"test_vulca_movie.c"],cwd=work,check=True)
+    subprocess.run([str(work/"test_vulca_movie.exe")],cwd=work,check=True)
 
 
 def fixture():
@@ -219,20 +273,8 @@ def fixture():
     traces()
     if len(sys.argv)>1:
         history(Path(sys.argv[1]))
-    temple=(SOURCE/"oso_temple_movie.h").read_text(encoding="utf-8")
-    readers=temple[temple.index("static AI_tdstNodeInterpret *oso_tm_rule("):temple.index("/* A cursor alone")]
-    campaign=(SOURCE/"oso_campaign.h").read_text(encoding="utf-8")
-    votes=campaign[campaign.index("static unsigned long oso_last_campaign_tick;"):
-                   campaign.index("static void oso_campaign_wipe(")]
-    votes+=campaign[campaign.index("static int oso_same_audience("):campaign.index("/* Submap suffixes")]
     with tempfile.TemporaryDirectory() as temp:
-        work=Path(temp)
-        (work/"vm_types.h").write_text(types()+readers,encoding="utf-8")
-        (work/"vm_votes.h").write_text(votes,encoding="utf-8")
-        (work/"vm_nodes.inc").write_text(samples,encoding="ascii")
-        subprocess.run(["cl","/nologo","/std:c11","/W3","/WX","/utf-8","/I.",
-                        str(HERE/"test_vulca_movie.c")],cwd=work,check=True)
-        subprocess.run([str(work/"test_vulca_movie.exe")],cwd=work,check=True)
+        build(Path(temp),samples)
 
 
 if __name__=="__main__":

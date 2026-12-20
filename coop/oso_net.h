@@ -1,5 +1,6 @@
 #ifndef OSO_NET_H
 #define OSO_NET_H
+#include <stdio.h>
 #include <stdint.h>
 int oso_join(const char *ipv4, unsigned short port);
 void oso_leave(void);
@@ -22,6 +23,7 @@ int oso_team_wipe(void);
 int oso_encounter_held(void);
 void oso_vote_scene_skip(void);
 int oso_scene_votes(unsigned *eligible,unsigned *accepted);
+const char *oso_scene_vote_title(void);
 const char *oso_name(int slot);
 void oso_set_name(const char *name);
 int oso_labels(void);
@@ -75,7 +77,15 @@ int oso_air_hud(char text[24]);
 void oso_scene_disconnect(void);
 int oso_scene_active(void);
 unsigned long oso_scene_id(void);
+unsigned long oso_scene_visit(void);
+int oso_scene_current(unsigned long tick);
 int oso_movie_snapshot(unsigned long actor,unsigned long *start);
+/* Complete poses only: up to eight distinct one-based personal IDs.
+ * The caller resolves the actor and checks its native clip and frame limits. */
+typedef struct { uint32_t actor,pose; } OsoMoviePose;
+int oso_write_movie(FILE *out,unsigned long tick,unsigned long token,long movie,
+                    unsigned long start,const OsoMoviePose *cast,unsigned count);
+unsigned oso_movie_pose(unsigned long tick,unsigned long movie,unsigned long actor);
 unsigned long oso_movie_preroll(void);
 int oso_scene_enter_map(unsigned long revision);
 int oso_scene_snapshot(unsigned long revision, unsigned long tick, unsigned long id);

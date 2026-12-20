@@ -304,6 +304,45 @@ int oso_valid_ip(const char *s)
     return !*s && nonzero;
 }
 
+/* Only the interactive Windows client uses the launcher's per-user INI.
+ * Read once so backing out and reopening Join Game keeps unfinished edits. */
+static void oso_join_preference(int save)
+{
+#if defined(_WIN32) && defined(OSO_WGL_GAMEPAD)
+    static int loaded;
+    WCHAR path[1024], value[sizeof oso_ip + 1];
+    char candidate[sizeof oso_ip];
+    DWORD length, i;
+    if (!save && loaded) return;
+    if (getenv("R2_REGRESS_OUT") || getenv("R2_REGRESS_INPUT") ||
+        getenv("OSO_DEMO_WINDOW") || getenv("OSO_DIR")) return;
+#ifdef RAYMAN2_REGRESS
+    if (REGRESS_fn_bActive()) return;
+#endif
+    length = GetEnvironmentVariableW(L"OSO_SETTINGS", path, 1024);
+    if (length < 3 || length >= 1024 || path[1] != L':' ||
+        (path[2] != L'\\' && path[2] != L'/')) return;
+    if (save) {
+        /* Connect has already checked the complete address and port. */
+        for (i = 0; oso_ip[i]; ++i) value[i] = oso_ip[i];
+        value[i] = 0;
+        WritePrivateProfileStringW(L"Client", L"LastJoinIP", value, path);
+        return;
+    }
+    loaded = 1;
+    /* One extra character distinguishes a full-length IP from truncation. */
+    length = GetPrivateProfileStringW(L"Client", L"LastJoinIP", L"", value,
+                                      sizeof value / sizeof value[0], path);
+    if (!length || length >= sizeof candidate) return;
+    for (i = 0; i < length; ++i) {
+        if (value[i] > 127) return;
+        candidate[i] = (char)value[i];
+    }
+    candidate[length] = 0;
+    if (oso_valid_ip(candidate)) strcpy(oso_ip, candidate);
+#endif
+}
+
 static void oso_commit_name(void)
 {
     if (oso_editing_name) {
@@ -649,6 +688,7 @@ static void oso_action(const char *action)
         oso_lobby_refresh(1);
         oso_panel = !strcmp(action,"OSO:JoinGame") ? OSO_JOINING :
                     oso_lobby.port ? OSO_LOBBY : OSO_HOSTING;
+        if (oso_panel == OSO_JOINING) oso_join_preference(0);
         oso_menu_cancel();
     } else if (oso_panel==OSO_LOBBY) {
         if (strcmp(action,"OSO:Slot1")) return;
@@ -686,10 +726,13 @@ static void oso_action(const char *action)
         if (oso_online_save_lock) oso_exit_online();
         else if (!oso_valid_ip(oso_ip)) oso_note_set("INVALID IP ADDRESS");
         else if (port < 1 || port > 65535) oso_note_set("PORT 1 TO 65535");
-        else if (oso_join(oso_ip, (unsigned short)port)) {
-            oso_waiting = 1;
-            oso_note_set("CONNECTING");
-        } else oso_note_set(oso_status());
+        else {
+            if (oso_panel == OSO_JOINING) oso_join_preference(1);
+            if (oso_join(oso_ip, (unsigned short)port)) {
+                oso_waiting = 1;
+                oso_note_set("CONNECTING");
+            } else oso_note_set(oso_status());
+        }
     } else if (!strcmp(action, "OSO:Name")) {
         if (oso_editing_name) oso_commit_name();
         else { oso_replace[2] = 1; oso_note_set("TYPE TO REPLACE"); }

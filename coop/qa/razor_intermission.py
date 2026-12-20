@@ -118,7 +118,7 @@ def recording(folder):
     raw = trace.read_bytes()
     # The ride reader understands the optional VEHICLE subscription, mounted
     # commands and WIPE display. It in turn uses this module's OSRI1 parser.
-    if b" Rhop_10 24 17 22 " in raw or (folder/"wipe.txt").exists():
+    if b" EXIT " in raw or b" Rhop_10 24 17 22 " in raw or (folder/"wipe.txt").exists():
         from qa import razor_flight as flight
         return flight.recording(folder)  # includes the opening isolation check
     plan = json.loads((folder/"route.json").read_bytes())
@@ -250,7 +250,7 @@ def rebounds(r, history):
     if entry and entry not in r.pools:
         end -= 1
     r.hits, r.contacts, returns = victory.damage_rows(
-        r.combat, r.impact, r.last, 5012, reset, r.shots)
+        r.combat, r.impact, r.last, 5012, reset, r.shots, evidence=(r.visit, r.living, r.scenes))
     require(all(t <= end for t in returns), "late return after phase 24")
     prefix = dict(r.visit, rows=[row for row in r.visit["rows"] if row[1] <= end], boundary=None)
     report = live.first_arena(
@@ -283,7 +283,7 @@ def check_life(r, h):
                 "partial peer VEHICLE delivery")
         phases = [(t, a, b) for t, axis, a, b in r.ride if not axis]
         board = next((t for t, a, b in phases if a in (1, 21) and b == 13), None)
-        stop = next((t for t, a, b in phases if a == 13), r.last+1)
+        stop = next((t for t, a, b in phases if a == 13), getattr(r, "ending_start", r.last+1))
         require(board and h["left_playback"] and h["left_playback"] < board and
                 max(board+1, h["phase8"]) < stop and
                 (board, 1, 1, 3) in r.ride and vehicles.get(start-1) == flight.ZERO and
@@ -308,7 +308,7 @@ def check_life(r, h):
                     "unbound ride release")
             pauses.append(f"PAUSE {release} 0 0")
         death = next((t for t, f in r.frames.items() if f.dead == 15), None)
-        require(bool(death) == bool(r.visit["boundary"]), "unpaired ride death/WIPE")
+        require(bool(death) == (bool(r.visit["boundary"]) and not hasattr(r, "ending_start")), "unpaired ride death/WIPE")
         if death:
             # Only the delayed P92 branch, not the #51 kill or #24 crash,
             # can corroborate a shared DEATH followed by a WIPE display.
@@ -498,7 +498,7 @@ def arena_subget(t, hit, contacts, calls, edges, living, event=None):
                 f"wrong SUBGET branch at {t}")
 
 
-def check_timeline(r, h, death=None, *, shared_required=False):
+def check_timeline(r, h, death=None, *, shared_required=False, ending=None):
     """Reconcile the *whole* recording, including the tail outside first_arena."""
     entry, change, reset, ready = (h[k] for k in ("phase24", "handoff", "reset_candidate", "phase8"))
     require(len(r.returns) == 3, f"need 3 verified returns, found {len(r.returns)}")
@@ -514,7 +514,7 @@ def check_timeline(r, h, death=None, *, shared_required=False):
     r.casualty = None
     if movie:
         require(hasattr(r, "ride") and movie["board"] < r.last and
-                not any(e.id == 55 for edges in r.edges.values() for e in edges),
+                (ending or not any(e.id == 55 for edges in r.edges.values() for e in edges)),
                 "missing #24 installation window or unexpected ending")
         stop = movie["play"]-1
         if "survivor" in movie or r.frames[stop].dead == 2:
@@ -531,7 +531,7 @@ def check_timeline(r, h, death=None, *, shared_required=False):
         require(all(not any(r.frames[t].keys + r.frames[t].samples) for t in range(3, 5007)),
                 "non-neutral shared intro")
     for t in range(5012, r.last+1):
-        token = movie_token(movie, t)
+        token = ending["token"] if ending and t >= ending["playback"] else movie_token(movie, t)
         require(bool(r.living[t]) == (not death or t < death) and r.scenes[t] == token,
                 f"wrong survivor state or unexpected scene at {t}")
         if token:
@@ -1190,7 +1190,8 @@ def audit(folder, sidecar=None, *, shared_required=False):
     folder = Path(folder)
     # A tagged visit may never fall back to the archival, intermission-only
     # verdict. The ride verifier calls check_timeline and Intermission below.
-    if shared_required or any(map(tagged_movie, parse_trace(live.one_file(folder, "*.trace").read_bytes()))):
+    if shared_required or any(tagged_movie(v) or (v["boundary"] or {}).get("event") == "EXIT"
+                              for v in parse_trace(live.one_file(folder, "*.trace").read_bytes())):
         from qa import razor_flight as flight
         return flight.audit(folder, sidecar, shared_required=True)
     r = recording(folder)

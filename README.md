@@ -30,9 +30,11 @@ The host owns the story saves. Stop hosting before backing up or moving the **en
 
 ### Playtest status
 
-**v0.3.0 (r25)** improves shared checkpoints, collectible recovery, reconnects, passenger controls and guest movement. It also fixes cases where a puzzle, boss encounter or cutscene could stall after a player died or left.
+**v0.4.0** improves checkpoint saving, passenger recovery, guest movement and camera tracking. Join Game remembers your last address. Port Options is under **Options → Video**. For skippable scenes, each player can vote with Enter, Start or the bottom face button (Cross on PlayStation). Some scenes require a full first viewing.
 
-Local four-player tests reached the Marshes of Awakening, rescued Ssssam and confirmed that the party could reload the dock checkpoint and ride again after a crash. The full Marshes crossing, final boss handoff, end-to-end campaign and multi-PC playthrough still need verification.
+With [RayTogether v0.1.4](https://github.com/GianniGr/RayTogether-Launcher/releases/tag/v0.1.4), choose **Download ZIP** after a game crash to save a local report. **Report game crash** opens a GitHub draft after you confirm. Standalone `Play.cmd` can also offer a draft. You decide what to submit.
+
+Local parties have completed the Woods of Light, the Fairy Glade and the Marshes of Awakening and reached the Bayou. A full Story run through the ending and testing across multiple PCs are still pending. Some scripted sequences, guest animations and recovery after a fall need further testing.
 
 ## Development
 

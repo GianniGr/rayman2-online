@@ -175,6 +175,41 @@ static int oso_mine_movie_full(void)
     return ship && oso_mine_movie_byte(ship,11,eDsgVarType_0To255,85,4);
 }
 
+#ifdef OSO_DEATH_HEALTH
+/* Success has no M5. #19 stays main, even when OLD_THX hides it.
+ * Bind the passenger ticket to the original adult, never to the pilot. */
+static MS_tdxHandleToStandardGame oso_mine_passenger_fixed(void)
+{
+    OsoMineMovie *s=&oso_mine_movie;
+    if (!oso_mine_electing() || !oso_mine_active() || !oso_mine_movie_visit() ||
+        !s->ship || s->ship!=oso_mine.ship || s->ray!=oso_mine.hero ||
+        s->ship!=g_stEngineStructure.g_hMainActor || g_stEngineStructure.g_hNextMainActor ||
+        s->ship!=oso_mine_movie_find(19,14,18,0) || !oso_std(s->ship)->ucHitPoints) return NULL;
+    return oso_std(s->ray);
+}
+
+/* After native ChangeMap, ModePlaying predicates are no longer available.
+ * Only the accepted #41 outro and its #46 I2r1 signal 10 can export. */
+static MS_tdxHandleToStandardGame oso_mine_finish_fixed(void *caller,void *main_actor)
+{
+    OsoMineMovie *s=&oso_mine_movie;
+    AI_tdstMind *m;
+    const char *field;
+    int signal;
+    if (!s->ending || !s->killed || !s->token || s->token!=oso_cut ||
+        oso_scene_id()!=s->token || oso_movie_actor!=41 || oso_cut_group || oso_scene_destination ||
+        s->world!=gp_stDynamicWorld || s->inactive!=gp_stInactiveDynamicWorld ||
+        !main_actor || main_actor!=s->ship || main_actor!=oso_mine_movie_find(19,14,18,0) ||
+        !oso_std(s->ship)->ucHitPoints || !s->ray || s->ray!=oso_mine_movie_find(1,0,0,0) ||
+        !caller || caller!=oso_mine_movie_find(46,21,29,1) ||
+        !oso_mine_movie_rule(m=oso_mine_movie_mind(caller,2,1,2,15,57),1) ||
+        !oso_mine_movie_link(m,1,s->ship) ||
+        !(field=oso_poloc_field(m,0,eDsgVarType_Integer,sizeof signal))) return NULL;
+    memcpy(&signal,field,sizeof signal);
+    return signal==10 ? oso_std(s->ray) : NULL;
+}
+#endif
+
 /* #42 I2r1 n15..17 is inside BOTH native tests: DistanceToWP < 32
  * and #19.d11 == 4. Observe the actual rising assignment, before KillPerso. */
 void oso_mine_movie_bit(void *actor,void *target,void *next,unsigned long before,unsigned long after)

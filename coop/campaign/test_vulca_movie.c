@@ -9,18 +9,55 @@
 enum { eDsgVarType_WayPoint=8,eDsgVarType_Float=7,eDsgVarType_PersoArray=18,
        eCond_JustPressedBut=45,E_EM_ModePlaying=1 };
 #include <vm_types.h>
+#include "oso_driver_binding.h"
 
 static struct { int active; } oso_world_preview;
 static unsigned long GAM_g_ulAccumulatedTime,owners[4]={1,2,3,4};
 static unsigned starts,ends,lease,reflex,seen,alternate;
 static struct Actor *controller,*hero,*proxy;
 static struct Actor *oso_credit_world(void) { return a+3; }
-static unsigned oso_campaign_live(unsigned active) { assert(active); return live; }
+enum { C_AlwaysObjectType=65536 };
+#define MTH_C_InfinitPlus 1.e30f
+static float distances[4];
+static unsigned fresh,dead,stopped;
+static void *terminal;
+static unsigned long sockets[4];
+static uint64_t generations[4];
 static unsigned oso_active_roster(void) { return live; }
-static unsigned oso_campaign_deaths(void) { return 0; }
+static unsigned oso_campaign_deaths(void) { return dead; }
+static unsigned oso_combat_roster(void) { return live; }
+static unsigned oso_fresh_clones(void) { return fresh; }
+static unsigned oso_hero_terminal(void *actor) { return actor==terminal; }
+static int oso_life_stopped(void *actor) { return actor==hero && stopped; }
 static unsigned long oso_owner_id(unsigned i) { return owners[i]; }
-static uint64_t oso_actor_generation(unsigned seat) { assert(seat==1); return lease; }
-static void *oso_player_actor(unsigned seat) { assert(seat==1); return hero; }
+static void *oso_player_actor(unsigned seat)
+{
+    return live&(1u<<(seat-1)) ? (seat==1 ? hero : a+80+seat) : NULL;
+}
+static uint64_t oso_actor_generation(unsigned seat)
+{
+    return oso_player_actor(seat) ? (seat==1 ? lease : generations[seat-1]) : 0;
+}
+static uint32_t wp[2][4];
+float fn_xDistanceBetweenPersoAndWP(HIE_tdstSuperObject *so,void *point)
+{
+    assert(point==wp[controller==a+70]);
+    for (unsigned seat=2;seat<=4;seat++)
+        if (so==oso_player_actor(seat)) return distances[seat-1];
+    assert(0);
+    return -1;
+}
+FILE *oso_open_driver_snapshot(void)
+{
+    FILE *f=fopen("drivers.test","w+b");
+    assert(f);
+    fprintf(f,"%u %lu %lu %lu %lu",live,owners[0],owners[1],owners[2],owners[3]);
+    for (unsigned i=0;i<4;i++) fprintf(f," %lu",(live&(1u<<i)) ? sockets[i] : 0ul);
+    rewind(f);
+    return f;
+}
+#include <vm_party.h>
+static unsigned oso_campaign_survivors(void) { return oso_campaign_live(0); }
 static int oso_reflex(void *o,unsigned ordinal) { return o==hero && reflex==ordinal; }
 static int oso_clark_bit(unsigned key)
 {
@@ -53,7 +90,6 @@ static FILE *oso_open(const char *file,const char *mode) { return fopen(file+1,m
 static AI_tdstNodeInterpret gate[291],normal[1100],skip[1040],poll[266];
 static Rule wait={gate},play[6]={{0},{poll},{normal}},fast[5]={{0},{skip}};
 static char initial[2][4147];
-static uint32_t wp[2][4];
 #define FRAME g_stEngineStructure.stEngineTimer.ulTrameNumber
 
 static void scalar(AI_tdstNodeInterpret *n,unsigned depth,unsigned kind,int value)
@@ -96,12 +132,25 @@ static void setup(unsigned site)
     assert(sizeof(void *)==4);
     oso_vulca_reset();
     starts=ends=guest=denied=seen=alternate=oso_movie_actor=oso_cut=published=0;
-    live=15; lease=42; reflex=4; owners[1]=2;
+    live=15; lease=42; reflex=4; fresh=dead=stopped=0; terminal=NULL;
     memset(a,0,sizeof a);
     world.hFirstElementDyn=inactive.hFirstElementDyn=NULL;
     g_stEngineStructure.szLevelName="Vulca_20";
     FRAME=100;
     actor(1,0,0,"Rayman",46,115,523); hero=a+1;
+    for (int i=0;i<4;i++) {
+        struct Actor *x=oso_player_actor(i+1);
+        if (i) {
+            actor(81+i,0,0,"clone",46,115,523);
+            x->st.ucMiscFlags|=GAM_C_Always;
+            x->st.otObjectPersonalType=C_AlwaysObjectType+i;
+        }
+        x->st.ucHitPoints=x->st.ucHitPointsMax=5;
+        x->hGlobalMatrix=x;
+        distances[i]=1000.f;
+        owners[i]=sockets[i]=i+1;
+        generations[i]=42+i;
+    }
     actor(3,2,2,"global",1,100,900);
     actor(63,21,26,"MOM_JanoC_Vulca12",2,15,60);
     actor(65,19,24,"MOM_OLD_THX2",9,120,4147);
@@ -110,6 +159,7 @@ static void setup(unsigned site)
     number(hero,8,28,0);
     array(a+66,0,0,40)->d_ArrayElement[0].lValue=129;
 #include <vm_nodes.inc>
+    ref(gate+10,1); ref(gate+17,1); ref(gate+23,1); ref(gate+30,1);
     ref(gate+180,1); ref(gate+265,3); ref(poll+3,3); ref(poll+15,3);
     for (unsigned j=8;j<=106;j+=98) {
         poll[j+1].eType=14; poll[j+1].uId.hInputAction=actions+20;
@@ -153,9 +203,14 @@ static void setup(unsigned site)
     select_site(site);
     assert(!starts && !ends && !oso_vulca_prompt());
 }
-static void approach(float distance)
+static float approach(float distance)
 {
+#ifdef VM_BEFORE
     oso_vulca_range(controller,hero,wp[p->id==70],gate+6,distance);
+    return distance;
+#else
+    return oso_vulca_range(controller,hero,wp[p->id==70],gate+6,distance);
+#endif
 }
 static void activate(void)
 {
@@ -226,9 +281,135 @@ static void release(unsigned i,unsigned r)
     assert(!edge(1,10,i,1,0));
     assert(edge(1,14,r,1,1));
 }
+/* The old observer sees neither a guest crossing nor a native template
+ * crossing while P1 is vacant. Evaluate C6 before feeding P84/I4. */
+static void crossing(unsigned site)
+{
+    setup(site); live=10; owners[0]=owners[2]=0; distances[3]=p->radius-1;
+    float result=approach(p->radius+10);
+    assert(!starts && !published && !seen && !cell);
+#ifdef VM_BEFORE
+    assert(result>=p->radius);
+    result=approach(1);
+    assert(result<p->radius);
+    activate(); edge(p->id,3,4,1,0);
+    assert(!starts && !button(10));
+    printf("BEFORE #%ld guest inside ignored; parked template crosses without SCENE\n",p->id);
+#else
+    assert(result==distances[3]);
+    assert(oso_vulca_ref(controller,gate+10,&hero->obj)==&a[84].obj);
+    for (int j=0;j<285;j++) if (j!=10 && j!=30)
+        assert(oso_vulca_ref(controller,gate+j,&hero->obj)==&hero->obj);
+    assert(oso_vulca_ref(a+65,gate+10,&hero->obj)==&hero->obj && !starts);
+    activate(); assert(!starts);
+    assert(edge(p->id,3,4,1,0) && oso_vulca_prompt()==97);
+    sent(4,p->signal); cleanup(4); release(2,4);
+    assert(ends==1 && !published && !seen && !cell);
+    printf("AFTER #%ld P4 F17/C78 -> native P84/I4, E%u/E104 -> I2/R4\n",p->id,p->signal);
+#endif
+}
+
+#ifndef VM_BEFORE
+static void guest_setup(unsigned site,unsigned seat)
+{
+    setup(site); live=1u<<(seat-1);
+    for (unsigned i=0;i<4;i++) if (i!=seat-1) owners[i]=0;
+    distances[seat-1]=p->radius-.25f;
+}
+static void guest_gate(unsigned seat)
+{
+    assert(approach(0)==distances[seat-1]);
+    assert(oso_vulca_ref(controller,gate+10,&hero->obj)==&a[80+seat].obj);
+    activate();
+    assert(!starts && !published);
+}
+static void party(unsigned site)
+{
+    guest_setup(site,4);
+    assert(approach(100)<p->radius);
+    assert(oso_vulca_ref(controller,gate+10,&hero->obj)==&a[84].obj);
+    assert(oso_vulca_ref(controller,gate+30,&hero->obj)==&a[84].obj);
+    activate(); edge(p->id,3,4,1,0); assert(!starts); /* impossible mixed arms */
+    guest_setup(site,4); guest_gate(4); edge(p->id,3,4,1,0);
+    sent(4,p->signal); cleanup(4);
+    state(1,10,2,1); /* table values alone cannot substitute for an edge */
+    assert(edge(1,14,4,1,1) && !ends);
+    guest_setup(site,4); guest_gate(4); edge(p->id,3,4,1,0);
+    sent(4,p->signal); cleanup(4);
+    edge(1,10,39,1,0); ++FRAME;
+    assert(edge(1,14,15,1,1) && !ends);
+    for (unsigned seat=2;seat<=4;seat++) {
+        unsigned i=seat-1;
+        guest_setup(site,seat); distances[i]=p->radius;
+        assert(approach(0)>=p->radius && !starts);
+        guest_setup(site,seat); fresh=live; assert(approach(0)>=p->radius);
+        guest_setup(site,seat); dead=live; assert(approach(0)>=p->radius);
+        guest_setup(site,seat); stopped=1; assert(approach(0)>=p->radius);
+        guest_setup(site,seat); terminal=a+80+seat; assert(approach(0)>=p->radius);
+        guest_setup(site,seat); a[80+seat].st.ucHitPoints=0; assert(approach(0)>=p->radius);
+        guest_setup(site,seat); a[80+seat].st.ulCustomBits=0x2000; assert(approach(0)>=p->radius);
+        guest_setup(site,seat); sockets[i]=0; assert(approach(0)>=p->radius);
+        guest_setup(site,seat); gate[11].uParam.lValue=27; assert(approach(0)>=p->radius);
+        guest_setup(site,seat); gate[169].uParam.lValue=17; assert(approach(0)>=p->radius);
+        guest_setup(site,seat); guest=1; assert(approach(123)==123); guest=0;
+        guest_setup(site,seat); assert(approach(100)<p->radius); activate();
+        edge(p->id,3,4,1,0); assert(!starts); /* C78 missing */
+        guest_setup(site,seat); guest_gate(seat); generations[i]++;
+        edge(p->id,3,4,1,0); assert(!starts);
+        guest_setup(site,seat); guest_gate(seat); sockets[i]+=10;
+        edge(p->id,3,4,1,0); assert(!starts);
+        guest_setup(site,seat); guest_gate(seat); owners[i]=sockets[i]=10;
+        edge(p->id,3,4,1,0); assert(!starts);
+        guest_setup(site,seat); guest_gate(seat); live=0;
+        edge(p->id,3,4,1,0); assert(!starts);
+        guest_setup(site,seat); guest_gate(seat); dead=live;
+        edge(p->id,3,4,1,0); assert(!starts);
+        guest_setup(site,seat); guest_gate(seat);
+        assert(edge(p->id,3,4,1,0) && oso_vulca_prompt()==97);
+        sent(4,p->signal); cleanup(4); release(39,15);
+        assert(ends==1 && !oso_cut && !published && !cell);
+    }
+    setup(site); distances[1]=.5f;
+    assert(approach(1)==1 && oso_vulca_ref(controller,gate+10,&hero->obj)==&hero->obj);
+    setup(site); distances[1]=2; distances[3]=1;
+    assert(approach(100)==1 && oso_vulca_ref(controller,gate+10,&hero->obj)==&a[84].obj);
+    for (unsigned second=0;second<2;second++) {
+        unsigned at=second ? 108 : 10;
+        guest_setup(site,2);
+        live=10; owners[0]=1; owners[3]=4; /* held P1 has no body or vote */
+        guest_gate(2);
+        assert(edge(p->id,3,4,1,0) && oso_vulca_prompt()==97);
+        oso_skip_scene=published; oso_last_campaign_tick=oso_skip_first=101;
+        oso_track_audience(1);
+        alternate=second; GAM_g_ulAccumulatedTime=2999;
+        vote("101 97 Vulca_20 10 1 2 0 4\n");
+        assert(!button(at) && !oso_skip_pressed); /* unseen or too early */
+        seen=!second; GAM_g_ulAccumulatedTime=3000;
+        vote("101 97 Vulca_20 2 1 2 0 4\n"); assert(!button(at));
+        vote("101 97 Vulca_20 10 1 2 0 4\n");
+        live=8; owners[1]=0; oso_track_audience(0); /* visitor left, P4 remains */
+        assert(!button(at) && !oso_skip_pressed && oso_vulca_prompt()==97);
+        oso_last_campaign_tick=++FRAME;
+        vote("102 97 Vulca_20 8 1 0 0 4\n");
+        assert(!button(second ? 10 : 108) && button(at) && !ends);
+        assert(edge(p->id,4,8,2,0) && oso_vulca_live->playing==8 && !ends);
+        sent(8,p->signal); assert(!ends);
+        if (site) {
+            oso_vulca_event(controller,skip+20,2100);
+            assert(oso_vulca_live->phase==VM_SENT && !ends);
+        }
+        cleanup(8); assert(!ends);
+        release(2,4); assert(ends==1 && !published && !cell);
+    }
+}
+#endif
 int main(void)
 {
     for (unsigned i=0;i<2;i++) {
+        crossing(i);
+#ifndef VM_BEFORE
+        party(i);
+#endif
         setup(i); approach(p->radius); activate(); edge(p->id,3,4,1,0); assert(!starts);
         setup(i); approach(1); edge(p->id,3,4,1,0); assert(!starts);
         setup(i); live=14; approach(1); activate(); edge(p->id,3,4,1,0); assert(!starts);

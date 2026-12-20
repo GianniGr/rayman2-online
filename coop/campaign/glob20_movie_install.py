@@ -34,7 +34,9 @@ def overlay(src):
     ulSurfState = DNM_M_ulReportGetSurfaceState(p_stDynamReport);
     switch (eCondId)""", """    if (eCondId==eCond_CollideWithGround) {
         extern int oso_g20_ground(void *,void *,void *,long *);
+        extern int oso_mine_board_ground(void *,void *,void *,long *);
         if (oso_g20_ground(p_SuperObjPerso,hNewSuperObjPerso,p_stTree,p_lValue)) return p_stTree;
+        if (oso_mine_board_ground(p_SuperObjPerso,hNewSuperObjPerso,p_stTree,p_lValue)) return p_stTree;
     }""", before=True)
     splice("Cond", "        *p_lValue = MTH_M_bLess(xParam1, xParam2);",
            """        if (xParam2==5.f && lIsFloat==E_vt_Float && M_GetSetParam_Type(&stParam2)==E_vt_Float) {

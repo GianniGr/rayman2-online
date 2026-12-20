@@ -492,6 +492,10 @@ static void oso_cp_first_update(void)
     if ((!late || strcmp(late,"1")) && (!base || *base) &&
         oso_saved_transfer_mode(entry,level,0,base ? base : "")) {
         oso_cp_applied_player=1;
+#ifdef OSO_RESCUE_REPLAY_H
+        /* A player-only arrival has no deferred credit replacement. */
+        oso_replay_fixed_ready=oso_cp_absent("collectibles.entry");
+#endif
         oso_cp_log("ENTRY",level,"PLAYER");
     }
     fclose(entry);
@@ -635,7 +639,22 @@ static void oso_cp_tick(void)
     OsoStand landing={0};
     /* A delayed marker cannot outlive this roster or a pending resume. */
     oso_cp_pending=0;
-    if (oso_shell_active() || oso_ski_active() || oso_mine_active() || oso_razor_recovery_active()) return;
+    if (oso_shell_active() || oso_ski_active()) {
+#ifdef OSO_HAS_ENTRY
+        /* These rides start in the first AI pass. An applied player entry
+         * excludes both placement files. World I1 has now run, so finish the
+         * revisit before mounted pickups or an exit without a dismount. */
+        if (!oso_cp_read_restore && oso_cp_applied_player && oso_sim &&
+            oso_cp_host() && SECT_hFatherSector &&
+            (!_stricmp(g_stEngineStructure.szLevelName,"Ski_60") ||
+             !_stricmp(g_stEngineStructure.szLevelName,"Astro_10"))) {
+            oso_cp_read_restore=1;
+            oso_cp_entry();
+        }
+#endif
+        return;
+    }
+    if (oso_mine_active() || oso_razor_recovery_active()) return;
 #ifdef OSO_HAS_ENTRY
     if (oso_world_preview.active && oso_cp_wait_for_release(&landing)) return;
     /* Retract the live-only preview before reading the authoritative pair

@@ -236,10 +236,32 @@ static void oso_draw_guide(int local)
 #endif
 }
 
+/* One wall-clock window per vote. Only start after successful submission.
+ * Neither a roster update nor a brief loss of feedback restarts the hint. */
+extern unsigned long oso_scene_visit(void);
+extern unsigned long oso_vote_session(void);
+static unsigned long oso_hint_session,oso_hint_visit,oso_hint_token;
+static unsigned long long oso_hint_start;
+
+static const char *oso_hint_button(void)
+{
+#ifdef OSO_WGL_GAMEPAD
+    extern const char *oso_vote_button(void);
+    return oso_vote_button();
+#else
+    return "ENTER";
+#endif
+}
+
 static void oso_draw_vote(int local)
 {
     GLD_tdstViewportAttributes *hud=&g_stEngineStructure.stFixViewportAttr;
     unsigned members,accepted,i,yes=0,total=0;
+    unsigned long visit=oso_scene_visit(),token=oso_scene_id();
+    unsigned long session=oso_vote_session();
+    int fresh=session!=oso_hint_session || visit!=oso_hint_visit || token!=oso_hint_token;
+    unsigned long long now;
+    char hint[24];
     char title[48],line[48];
     unsigned page=!_stricmp(g_stEngineStructure.szLevelName,"Learn_10") ?
                   oso_page_number(oso_scene_id()) : 0;
@@ -256,16 +278,37 @@ static void oso_draw_vote(int local)
         }
     }
     if (!oso_scene_votes(&members,&accepted) || oso_party_paused() || oso_encounter_held()) return;
+#ifdef _WIN32
+    now=GetTickCount64();
+#else
+    now=(unsigned long long)oso_snapshot_tick()*1000/60;
+#endif
+    if (!fresh && now-oso_hint_start>=2000) return;
     for (i=1;i<=8;i<<=1) {
         if (members&i) ++total;
         if (accepted&i) ++yes;
     }
     if (page) snprintf(title,sizeof title,"PAGE %u",page);
-    else strcpy(title,"SKIP");
-    snprintf(line,sizeof line,"%s  %s  %u OF %u",title,
-             accepted&(1u<<(local-1)) ? "VOTED" : "ENTER TO VOTE",yes,total);
+    {
+        const char *action=page ? title : oso_scene_vote_title();
+        if (!action) strcpy(line,"CANNOT SKIP");
+        else if (!*action) return;
+        else {
+            if (accepted&(1u<<(local-1))) strcpy(hint,"VOTED");
+            else snprintf(hint,sizeof hint,"%s TO VOTE",oso_hint_button());
+            /* The WGL HUD cache accepts up to 31 characters. */
+            snprintf(line,sizeof line,strlen(action)+strlen(hint)>21 ?
+                     "%s %s %u OF %u" : "%s  %s  %u OF %u",action,hint,yes,total);
+        }
+    }
     if (!oso_line(line,(int)strlen(line),hud->dwWidth*.5f,hud->dwHeight*.09f,hud->dwHeight*.032f,0))
         return;
+    if (fresh) {
+        oso_hint_session=session;
+        oso_hint_visit=visit;
+        oso_hint_token=token;
+        oso_hint_start=now;
+    }
     if (getenv("R2_REGRESS_OUT") && getenv("OSO_VOTE_LOG")) {
         FILE *trace=fopen(getenv("OSO_VOTE_LOG"),"a");
         if (trace) {

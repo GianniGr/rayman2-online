@@ -263,6 +263,13 @@ static double oso_enemy_dist(HIE_tdstSuperObject *so, HIE_tdstSuperObject *hero,
 }
 #endif
 
+#ifdef OSO_BAST_GUNNER
+static int oso_guard_standard(MS_tdxHandleToStandardGame);
+static int oso_water_gunner(HIE_tdstSuperObject *);
+static int oso_gunner_candidate(int);
+static void oso_gunner_react(HIE_tdstSuperObject *,int);
+#endif
+
 static void oso_react_enemy(HIE_tdstSuperObject *so)
 {
 #ifdef RAYMAN2_REGRESS
@@ -286,6 +293,9 @@ static void oso_react_enemy(HIE_tdstSuperObject *so)
         double d[4] = {-1.0, -1.0, -1.0, -1.0};
         int i, slot = 0, present = 0, captured = 0;
         unsigned reads = 0, main_reads = 0, scope_mode = 0;
+#ifdef OSO_BAST_GUNNER
+        int gunner=oso_guard_standard(oso_std(so)) || oso_water_gunner(so);
+#endif
 #if defined(OSO_COMBAT_TARGETING)
         int mode=oso_enemy_aim_mode(so);
         int catching=id==14 && (mode==2 || mode==3) && !strcmp(level,"Helic_30") &&
@@ -300,6 +310,9 @@ static void oso_react_enemy(HIE_tdstSuperObject *so)
         for (i = 0; i < 4; ++i) {
             HIE_tdstSuperObject *hero = (HIE_tdstSuperObject *)oso_player_actor(i + 1);
             if (!hero) continue;
+#ifdef OSO_BAST_GUNNER
+            if (gunner && !oso_gunner_candidate(i+1)) continue;
+#endif
             ++present;
             d[i] = oso_enemy_dist(so, hero, 1u << i, i+1==captured, 1);
             if (d[i] >= 0.0 && (!slot || d[i] < d[slot - 1])) {
@@ -339,7 +352,11 @@ static void oso_react_enemy(HIE_tdstSuperObject *so)
             oso_enemy.spatial_only = 0;
             oso_enemy.pirate = !_stricmp(family, "pirate_sbire");
 #endif
-            fn_vMakeCharacterReact(so);
+#ifdef OSO_BAST_GUNNER
+            if (gunner) oso_gunner_react(so,slot);
+            else
+#endif
+                fn_vMakeCharacterReact(so);
 #if defined(OSO_COMBAT_TARGETING)
             if (catching && oso_enemy.guardian_pair) oso_guardian_capture_target=candidate;
 #endif

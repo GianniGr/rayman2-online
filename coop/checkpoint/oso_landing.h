@@ -7,7 +7,7 @@
 enum OsoLandingPhase {
     OSO_LAND_OFF, OSO_LAND_START, OSO_LAND_BOSS, OSO_LAND_MOVIE,
     OSO_LAND_FALL, OSO_LAND_WAIT, OSO_LAND_RESET, OSO_LAND_PLAY, OSO_LAND_READY,
-    OSO_LEARN_START, OSO_LEARN_ENTER, OSO_LEARN_HELD, OSO_LEARN_MOVIE,
+    OSO_LEARN_START, OSO_LEARN_ENTER, OSO_LEARN_HELD, OSO_LEARN_MOVIE, OSO_LEARN_SKIP,
     OSO_LEARN_RELEASE, OSO_LEARN_WALK, OSO_LEARN_FALL, OSO_LEARN_RESET, OSO_LEARN_READY
 };
 typedef struct {
@@ -36,6 +36,14 @@ static struct {
     unsigned long until;
     int preview;
     OsoSceneParty party;
+    void *learn_controller;
+    /* Rhop normal opening: #1 is the movie actor even without a P1.
+     * Its landing evidence is visit-local, never a life/respawn sample. */
+    void *world;
+    HIE_tdstSuperObject *ray,*boss;
+    OsoStand floor;
+    unsigned long held;
+    unsigned normal,stable,hp;
 } oso_landing;
 
 extern int oso_has_interaction(void *actor);
@@ -45,7 +53,11 @@ static void oso_cp_entry_start(void)
     HIE_tdstSuperObject *hero;
     int learn=!_stricmp(g_stEngineStructure.szLevelName,"Learn_10");
     if ((!learn && _stricmp(g_stEngineStructure.szLevelName,"Rhop_10")) || !oso_cp_host() ||
-        oso_sim || !(hero=oso_player_actor(1)) || hero!=g_stEngineStructure.g_hMainActor ||
+        oso_sim) return;
+    hero=oso_player_actor(1);
+    if (!hero && !learn && !(oso_active_roster()&1u) && (oso_active_roster()&14u))
+        hero=g_stEngineStructure.g_hMainActor;
+    if (!hero || hero!=g_stEngineStructure.g_hMainActor ||
         !hero->hGlobalMatrix || hero->hFatherDyn!=gp_stDynamicWorld) return;
     oso_landing.spawn=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
     if (!oso_cp_valid(oso_landing.spawn)) return;
@@ -53,7 +65,12 @@ static void oso_cp_entry_start(void)
         if (!oso_owner_id(0)) return;
         oso_regroup_begin(&oso_landing.party);
         oso_landing.phase=OSO_LEARN_START;
-    } else oso_landing.phase=OSO_LAND_START;
+    } else {
+        oso_regroup_begin(&oso_landing.party);
+        oso_landing.ray=hero;
+        oso_landing.world=gp_stDynamicWorld;
+        oso_landing.phase=OSO_LAND_START;
+    }
 }
 
 /* traversal-q2_ln0tv. Actor 49 releases the hero above the playable
@@ -64,11 +81,18 @@ static void oso_cp_learn_edge(void *actor,long id,long family,long model,
 {
     enum OsoLandingPhase phase=oso_landing.phase;
     if (id==49 && family==20 && model==29 && !reflex) {
-        if (phase==OSO_LEARN_START && !oso_sim && from==1 && to==6)
+        /* Ignore other objects carrying this ID, as the scene director does.
+         * I8 plays #49's alternate track. Both tracks end with E29/E104. */
+        if (!actor || (phase!=OSO_LEARN_START && actor!=oso_landing.learn_controller)) return;
+        if (phase==OSO_LEARN_START && !oso_sim && from==1 && to==6) {
+            oso_landing.learn_controller=actor;
             oso_landing.phase=OSO_LEARN_ENTER;
-        else if (phase==OSO_LEARN_HELD && from==6 && to==4)
+        } else if (phase==OSO_LEARN_HELD && from==6 && to==4)
             oso_landing.phase=OSO_LEARN_MOVIE;
-        else if (phase==OSO_LEARN_MOVIE && from==4 && to==2) {
+        else if (phase==OSO_LEARN_MOVIE && from==4 && to==8)
+            oso_landing.phase=OSO_LEARN_SKIP;
+        else if ((phase==OSO_LEARN_MOVIE && from==4 && to==2) ||
+                 (phase==OSO_LEARN_SKIP && from==8 && to==2)) {
             oso_landing.phase=OSO_LEARN_RELEASE;
             oso_landing.until=oso_sim+100;
         } else oso_landing.phase=OSO_LAND_OFF;
@@ -103,20 +127,24 @@ static void oso_cp_entry_edge(void *actor,long id,long family,long model,
         return;
     }
     if (id==20 && family==16 && model==19 && !reflex) {
-        if (phase==OSO_LAND_START && !oso_sim && from==1 && to==20)
+        if (phase==OSO_LAND_START && !oso_sim && from==1 && to==20) {
+            oso_landing.boss=actor;
             oso_landing.phase=OSO_LAND_BOSS;
-        else if ((phase==OSO_LAND_FALL || phase==OSO_LAND_PLAY) && from==20 && to==17) {
+        } else if ((phase==OSO_LAND_FALL || phase==OSO_LAND_PLAY) &&
+                   actor==oso_landing.boss && from==20 && to==17) {
             oso_landing.phase=phase==OSO_LAND_PLAY ? OSO_LAND_READY : OSO_LAND_WAIT;
             oso_landing.until=oso_sim+60;
         } else oso_landing.phase=OSO_LAND_OFF;
     } else if (actor==g_stEngineStructure.g_hMainActor && id==1 && !family && !model && reflex) {
-        if (phase==OSO_LAND_BOSS && !oso_sim && from==1 && to==14)
+        if (actor!=oso_landing.ray) oso_landing.phase=OSO_LAND_OFF;
+        else if (phase==OSO_LAND_BOSS && !oso_sim && from==1 && to==14)
             oso_landing.phase=OSO_LAND_MOVIE;
         else if (phase==OSO_LAND_MOVIE && from==14 && to==3)
             oso_landing.phase=OSO_LAND_FALL;
-        else if (phase==OSO_LAND_MOVIE && from==14 && to==4 && !oso_landing.preview)
+        else if (phase==OSO_LAND_MOVIE && from==14 && to==4 && !oso_landing.preview) {
+            oso_landing.normal=1;
             oso_landing.phase=OSO_LAND_PLAY;
-        else if (phase==OSO_LAND_WAIT && from==3 && to==1)
+        } else if (phase==OSO_LAND_WAIT && from==3 && to==1)
             oso_landing.phase=OSO_LAND_RESET;
         else if (phase==OSO_LAND_RESET && from==1 && to==4)
             oso_landing.phase=OSO_LAND_READY;
@@ -275,7 +303,7 @@ static unsigned oso_cp_learn_hold(void)
         _stricmp(g_stEngineStructure.szLevelName,"Learn_10") ||
         !oso_regroup_same(&oso_landing.party,0,g_stEngineStructure.g_hMainActor) ||
         oso_dead_mask() || oso_life_wiped() || oso_encounter_kind()) return 0;
-    if (oso_landing.phase==OSO_LEARN_MOVIE) {
+    if (oso_landing.phase==OSO_LEARN_MOVIE || oso_landing.phase==OSO_LEARN_SKIP) {
         if (!oso_scene_active() || oso_sim>1800) return 0;
     } else if (!oso_landing.until || oso_sim>oso_landing.until) return 0;
     for (unsigned i=1;i<4;i++) if (active&(1u<<i)) {
@@ -361,6 +389,57 @@ static void oso_cp_gather_learn(HIE_tdstSuperObject **heroes,MTH3D_tdstVector *p
     if (placed) oso_cp_note_landing("LEARN",placed|1u,&stand);
 }
 
+/* The movie moves fixed #1 off the shelf before #20 enters I17. LIFE
+ * deliberately clears the history of an unoccupied seat. Observe the
+ * actual script actor across a disconnect, without populating that slot.
+ * Require twelve consecutive stationary samples, never a walking trail. */
+static int oso_cp_rhop_floor(OsoStand *stand)
+{
+    HIE_tdstSuperObject *ray=g_stEngineStructure.g_hMainActor;
+    MS_tdxHandleToStandardGame st;
+    if (!oso_landing.normal || !oso_landing.boss ||
+        (oso_landing.phase!=OSO_LAND_PLAY && oso_landing.phase!=OSO_LAND_READY) ||
+        !ray || ray!=oso_landing.ray || gp_stDynamicWorld!=oso_landing.world ||
+        _stricmp(g_stEngineStructure.szLevelName,"Rhop_10") || !oso_cp_host() ||
+        oso_scene_active() || oso_scripted_entry() || oso_encounter_kind() ||
+        oso_dead_mask() || oso_life_wiped() || !oso_cp_past_movie() ||
+        !(st=oso_std(ray)) || !oso_cp_mobile(ray) || !oso_reflex(ray,4) ||
+#ifdef OSO_LIFE_H
+        st->h_SuperObject!=ray || st->otObjectPersonalType || st->otObjectFamilyType ||
+        st->otObjectModelType || !(st->ucMiscFlags&GAM_C_Active) ||
+        (st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) || oso_hero_terminal(ray) ||
+        st->ulLastTrame!=GAM_g_ulEngineTrameNumber || g_stEngineStructure.g_hNextMainActor ||
+#endif
+        !oso_life_floor(ray,stand) || stand->tick!=oso_sim || !stand->sector ||
+        oso_cp_at_spawn(stand->pos) || !SECT_hFatherSector ||
+        SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&stand->pos)!=stand->sector) {
+        oso_landing.stable=0;
+        return 0;
+    }
+    if (!oso_landing.stable || oso_landing.floor.tick+1!=oso_sim ||
+        oso_landing.floor.sector!=stand->sector || oso_landing.hp!=st->ucHitPoints ||
+        oso_cp_distance(oso_landing.floor.pos,stand->pos)>.0025) {
+        oso_landing.floor=*stand;
+        oso_landing.hp=st->ucHitPoints;
+        oso_landing.stable=0;
+        oso_landing.held=0;
+    }
+    if (!(oso_active_roster()&1u)) oso_landing.held=oso_owner_id(0);
+    oso_landing.floor.tick=oso_sim;
+    return ++oso_landing.stable>=12 && oso_landing.phase==OSO_LAND_READY;
+}
+
+/* A last-frame return has no contiguous P1 support history yet. Only
+ * the original reserved owner may bridge that gap with the movie proof. */
+static int oso_cp_rhop_gap(HIE_tdstSuperObject *primary,OsoStand *stand)
+{
+    if (!oso_cp_rhop_floor(stand) || primary!=oso_player_actor(1)) return 0;
+    if (!primary) return !(oso_active_roster()&1u);
+    return (oso_active_roster()&1u) && primary==oso_landing.ray && oso_landing.held &&
+           oso_landing.held==oso_landing.party.owners[0] && oso_landing.held==oso_owner_id(0) &&
+           !oso_last_support(0,stand);
+}
+
 /* Non-checkpoint opening. Only bring along players left at the old
  * spawn. Keep existing health, input leases and independent movement. */
 static void oso_cp_gather_opening(HIE_tdstSuperObject **heroes,MTH3D_tdstVector *pos)
@@ -371,6 +450,23 @@ static void oso_cp_gather_opening(HIE_tdstSuperObject **heroes,MTH3D_tdstVector 
     if (oso_landing.until && oso_sim>oso_landing.until) oso_landing.phase=OSO_LAND_OFF;
     if (oso_landing.phase>=OSO_LEARN_START) {
         oso_cp_gather_learn(heroes,pos);
+        return;
+    }
+    if (oso_cp_rhop_gap(heroes[0],&stand)) {
+        unsigned guests=oso_active_roster()&14u;
+        oso_landing.phase=OSO_LAND_OFF;
+        placed=0;
+        for (i=1;i<4;i++) {
+            OsoStand old;
+            if (!(guests&(1u<<i)) || heroes[i]==oso_landing.ray ||
+                !oso_regroup_same(&oso_landing.party,i,heroes[i]) ||
+                !oso_cp_at_spawn(pos[i]) || !oso_cp_mobile(heroes[i]) ||
+                !oso_life_floor(heroes[i],&old) || !oso_return_to_support(heroes[i],&stand)) continue;
+            memset(oso_stands[i],0,sizeof oso_stands[i]);
+            pos[i]=stand.pos;
+            placed|=1u<<i;
+        }
+        if (placed) oso_cp_note_landing("OPENING",placed|(oso_active_roster()&1u),&stand);
         return;
     }
     if (!oso_cp_confirm_landing(heroes[0],&stand)) return;

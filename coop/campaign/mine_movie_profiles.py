@@ -106,6 +106,7 @@ def scripts(data, ray):
         check(speaker, 8, 1025, 2, 0)
         check(speaker, 9, 1024, 0, 0)
     check(41, 1, 88, 8, 0)
+    require(len({word(at) for at in values(38, 1, 88, 8)}) == 1, "Boarding WP binding")
     check(42, 0, 0, 9, wrappers[19])
     check(19, 11, 85, 2, 0)
     for i, target in enumerate((38, 39, 19)):
@@ -115,6 +116,9 @@ def scripts(data, ray):
         for wp in values(uid, slot, 88 if uid == 38 else 8, 8):
             require(tuple(round(f, 2) for f in struct.unpack_from("<fff", data, ptr(wp))) == xyz,
                     "Wrong movie waypoint")
+            if uid == 38:
+                require(struct.unpack_from("<4I", data, ptr(wp)) ==
+                        (0xc2f5c668, 0x422d54cf, 0x420b589e, 0x41200000), "Boarding WP bits")
         for at in values(uid, 6 if uid == 38 else 1, 108 if uid == 38 else 4, 7):
             require(struct.unpack_from("<f", data, at)[0] == radius, "Wrong waypoint radius")
 
@@ -133,8 +137,22 @@ def scripts(data, ray):
                  (38, 4, 3, 938, 2), (38, 8, 2, 913, 2), (44, 1, 1, 24, 2),
                  (44, 2, 1, 62, 3), (44, 3, 2, 66, 2), (42, 1, 1, 0, 2)):
         edge(*spec)
+    edge(49, 1, 1, 0, 2)
+    gate = rule(49, 2)
     board = rule(38, 3)
+    require(gate == 0x145613 and data[tables[49]+20] == 2 and
+            board == 0x134653 and data[tables[38]+32] == 1, "Boarding rules")
+    # #49 polls fixed Ray before checking whether #38 is already I4/I8.
+    # No argument to C27: its interpreter cursor is n20.
+    nodes(data, gate+4*8, (0, 1), (2, 24), (11, 2), (1, 75), (12, 17))
+    nodes(data, gate+14*8, (0, 0), (1, 1), (1, 1), (2, 24), (23, ray[1]), (1, 27),
+          (1, 68), (11, 0), (28, word(gate+22*8)), (1, 68), (11, 0), (28, word(gate+25*8)),
+          (0, 8), (2, 24), (11, 0), (4, 174), (12, 17), (12, 0),
+          (0, 9), (2, 24), (11, 0), (4, 174), (12, 17), (12, 1))
+    require(ptr(gate+22*8) == tables[38]+3*12 and ptr(gate+25*8) == tables[38]+7*12 and
+            data[gate+17*8+6:gate+20*8+6:8] == bytes((5, 6, 6)), "Ground gate branches")
     nodes(data, board, (0, 3), (1, 6), (2, 24), (11, 3), (3, 17), (11, 1), (11, 6))
+    nodes(data, board+9*8, (2, 24), (23, ray[1]), (1, 78), (37, 1))
     nodes(data, board+46*8, (0, 0), (1, 0), (1, 2), (11, 12), (2, 24), (11, 3), (1, 27))
     nodes(data, board+143*8, (0, 0), (11, 12), (0, 8))
     for root, node in ((board, 207), (rule(41, 6), 104)):

@@ -55,11 +55,13 @@ Use `python -B qa/sparse_live.py` for joins during the Water_10 opening sequence
 
 Add `--extra-leases` to disconnect P3 and P4 in turn while holding a direction. Each peer resumes its ticket, moves in another direction, then leaves for a fresh player to take the seat. The test checks the three other players' ownership, verifies neutral controls through both absences and matches held commands against the three input generations per seat. It uses four diagnostic connections and one native host.
 
-## Voting to skip a scene
+## Scene votes
 
-Press Enter during a recognized scene to vote. All connected, ready players must agree, including spectators. A change to this group clears the votes. The party must vote again in that case. The native host decides how the scene can finish.
+`CANNOT SKIP` means this scene plays through. `CONTINUE` lets the party advance dialogue. `PAGE` covers one guide page. `SCENE` is a general ballot when the exact action is unknown. A `SKIP` vote requests a shortcut when the script allows it. Even a full count only confirms the vote.
 
-Clients subscribing with `SCENES` receive host scene tokens. Send `SKIP tick token` for a complete scene snapshot on the current map. Each connection can contribute one vote to the current occurrence. A disconnect, resume, replacement, scene change or gap in the stream clears the decision. The relay writes `skip.txt` only when the decision changes. A positive marker includes the decision tick, scene token, bare level name, ready mask and four actor identities, which the host checks before acting.
+Press Enter, Start or the bottom face button (PlayStation Cross, Xbox A, Switch B or mapped South) during a recognized scene to vote. Release Jump before voting. All connected, ready players must agree, including spectators. If someone leaves during a pending vote, the relay counts the remaining players' votes immediately. A join or reconnect requires everyone to vote again when the new connection becomes ready. An audience change after approval or during the ending or credits always requires fresh votes. The native host decides how the scene can finish.
+
+Clients subscribing with `SCENES` receive host scene tokens. Send `SKIP tick token` for a complete scene snapshot on the current map. Each connection can contribute one vote to the current occurrence. A scene change, engine restart or gap in the stream clears the votes. Held seats and connections awaiting their first heartbeat have no vote. The relay writes `skip.txt` when the decision changes. A positive marker includes the decision tick, scene token, bare level name, ready mask and four actor identities. For scenes with a socket proof, `ski-vote.txt` binds that marker to the voting connections. Unanimous `VOTE` feedback follows publication; it does not confirm native playback has ended.
 
 The optional `GATES` subscription delivers `EGATE tick 0|1` before its matching snapshot. A value of 1 means the encounter is waiting for a reserved survivor. The native client suppresses the team-wipe indication while that hold is active.
 

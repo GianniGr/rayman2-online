@@ -160,6 +160,34 @@ class ChargeWipe(unittest.TestCase):
         s.sup.proof.write_bytes(vectors.evidence(s.run, latest, start=2, steps=(4, 0)))
         return latest
 
+    def test_cold_first_change_requires_new_listener_and_exact_state(self):
+        s = self.session
+        for epoch, writer, bits in ((2, 3, 0), (vectors.EPOCH, vectors.EPOCH, 0), (2, 2, 6)):
+            s.slot.cold_epoch = epoch
+            s.capture(vectors.snapshot(55, bits=bits, block=vectors.LIVE._replace(epoch=writer)))
+            self.assertEqual(s.slot.save(s.work, vectors.LEVEL), 55)
+            self.assertFalse(s.slot.earned.exists())
+            s.slot.path.unlink()
+
+    def test_cold_first_change_retry_uses_listener_not_entry_clock(self):
+        s = self.session
+        s.slot.cold_epoch = 2
+        block = vectors.LIVE._replace(epoch=2)
+        spent = vectors.snapshot(55, bits=0, block=block)
+        s.capture(spent)
+        replace = progress._replace
+        def busy(path, data):
+            if path == s.slot.earned:
+                raise PermissionError("busy reserve")
+            return replace(path, data)
+        with patch.object(progress, "_replace", busy), self.assertRaises(PermissionError):
+            s.slot.save(s.work, vectors.LEVEL)
+        s.capture(vectors.snapshot(82, bits=0, block=block))
+        self.assertEqual(s.slot.save(s.work, vectors.LEVEL), 82)
+        s.slot.path.unlink()
+        s.slot.backup.unlink()
+        self.assertEqual(Progress.for_campaign(s.profile, 2).candidate(vectors.LEVEL, 82)[1:3], spent)
+
     def test_verified_entry_to_first_spend(self):
         s = self.session
         latest = self.torn(first=True)

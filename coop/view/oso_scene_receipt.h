@@ -60,6 +60,58 @@ static unsigned long oso_receipt_controller(const OsoReceiptMovie *movie)
     return found ? oso_receipt_rule(found,0,movie->behaviors) : 0;
 }
 
+#ifdef RAYMAN2_ADVANCED_SETTINGS
+/* A brief guest reservation can preserve an already running shot. Query
+ * the live viewport and both controllers at loss and again at the menu
+ * decision. The old numeric identities are compared, never dereferenced.
+ * The receipt log is optional and is neither read nor written here. */
+int oso_ending_playback(int remember)
+{
+    static uintptr_t root,main,cam;
+    static unsigned long frame;
+    static OsoEntity rows[OSO_ENTITY_CAP];
+    unsigned long stamp,now=g_stEngineStructure.stEngineTimer.ulTrameNumber;
+    long hp[2],count,partial;
+    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO,*camera;
+    MS_tdxHandleToStandardGame ray,st;
+    tdxHandleToViewportManagement viewport=(tdxHandleToViewportManagement)
+        g_stEngineStructure.a_hViewportArray;
+    int staff=!_stricmp(oso_level(),"Staff_10");
+    const OsoReceiptMovie *movie=oso_receipt_movies+(staff ? 3 : 2);
+    if (g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.xDemoMode ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_new_camera_visit || now<3 ||
+        (remember && oso_watch.mode!=OSO_CAM_SCENE) || g_stEngineStructure.g_hNextMainActor ||
+        _stricmp(movie->level,g_stEngineStructure.szLevelName) || !gp_stDynamicWorld ||
+        !hero || hero!=g_stEngineStructure.g_hMainActor || hero!=oso_player_actor(oso_seat()) ||
+        !oso_actor_generation(oso_seat()) || !hero->hGlobalMatrix || !(ray=oso_std(hero)) ||
+        ray->otObjectPersonalType || ray->otObjectFamilyType || ray->otObjectModelType ||
+        (ray->ucMiscFlags&GAM_C_Always) || oso_receipt_rule(hero,1,0)!=14 ||
+        !viewport || !viewport->bValid || !(camera=viewport->hCamera) ||
+        !camera->hGlobalMatrix || !(st=oso_std(camera)) || st->otObjectPersonalType!=1 ||
+        st->otObjectFamilyType!=1 || st->otObjectModelType!=1 ||
+        (st->ucMiscFlags&GAM_C_Always) || oso_receipt_rule(camera,0,0)!=9 ||
+        oso_receipt_controller(movie)!=4 ||
+        !oso_decode_world(oso_world_line(),rows,hp,&stamp,&count,&partial) ||
+        partial || stamp!=oso_snapshot_tick()) return 0;
+    for (long i=0;i<count;++i) if (rows[i].id==movie->actor) {
+        if (strcmp(rows[i].family,"Gen_Cinematique") ||
+            strcmp(rows[i].model,staff ? "OLD_THX" : "THX_Spielberg") ||
+            (rows[i].flags&(GAM_C_Active|GAM_C_Always|GAM_C_DesactivateAtAll))!=GAM_C_Active)
+            return 0;
+        if (remember) {
+            root=(uintptr_t)gp_stDynamicWorld;
+            main=(uintptr_t)hero;
+            cam=(uintptr_t)camera;
+            frame=now;
+            return 1;
+        }
+        return root==(uintptr_t)gp_stDynamicWorld && main==(uintptr_t)hero &&
+               cam==(uintptr_t)camera && now>=frame && now-frame<=30;
+    }
+    return 0;
+}
+#endif
+
 static void oso_scene_receipt_begin(HIE_tdstSuperObject *camera, const MTH3D_tdstVector *sector_pos)
 {
     const OsoReceiptMovie *movie=NULL;
@@ -139,6 +191,16 @@ void oso_scene_receipt_draw(void *actor)
         clip=anim->uwNumOfA3dGENERAL;
         frame=fn_uw3dDataGetCurrentFrame(data);
     }
+#ifdef OSO_TEENSIE_ANIMATION_H
+    /* A mirrored pose updates the rendered hierarchy only. The guest's
+     * local state and next-frame cursor can still point at the cage idle. */
+    if (data && (oso_teensie_cast_site(so) ||
+        (st->otObjectPersonalType==49 && st->otObjectFamilyType==21 && st->otObjectModelType==30 &&
+         !_stricmp(g_stEngineStructure.szLevelName,"Learn_10"))) && (anim=data->stFrame3d.p_stAnim)) {
+        clip=anim->uwNumOfA3dGENERAL;
+        frame=data->stFrame3d.uwFrameNumber;
+    }
+#endif
     p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
     fprintf(oso_receipt.log,"CAST %lu %ld %ld %ld %d %d %d %.9g %.9g %.9g\n",
             oso_receipt.frame,(long)st->otObjectPersonalType+1,(long)st->otObjectFamilyType,

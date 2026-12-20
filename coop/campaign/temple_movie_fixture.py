@@ -101,12 +101,24 @@ def verify():
         nodes(s.rule(1,4),6,(3,248),(2,12),(23,global_ref),(11,42),(11,49),(11,115))
         nodes(s.rule(2),1,(2,12),(23,global_ref),(11,21),(12,1),(2,11),(2,12),(23,global_ref),(11,59))
         nodes(s.rule(2),15,(4,351),(2,12),(23,global_ref),(11,42),(11,49),(12,1))
-        if uid==37:
+        if uid in (37,111,66):
             nodes(s.rule(3),0,(0,3))
             nodes(s.rule(3),9,(2,24),(23,hero),(1,78),(37,1))
             for i in (17,23):
                 nodes(s.rule(3),i,(23,hero),(11,16))
             nodes(s.rule(3),28,(1,6),(3,43),(23,hero),(13,0x3f800000),(0,8),(4,85))
+        if uid==111:
+            nodes(s.rule(9),0,(0,0),(1,0))
+            nodes(s.rule(9),12,(2,24),(23,hero),(1,78),(37,1))
+            for i in (20,26):
+                nodes(s.rule(9),i,(23,hero),(11,16))
+            nodes(s.rule(9),31,(1,6),(3,43),(23,hero),(13,0x3f800000),(0,8),(4,85))
+            entry=ptr(0x6d23d1)+21*24
+            keys=ptr(entry+4)
+            require(struct.unpack_from("<I",fix,0x6d23d1)[0]+21*24==0x19921c and
+                    struct.unpack_from("<I",fix,keys+16)[0]==0xf006 and
+                    struct.unpack_from("<I",fix,keys+24)[0]==0x39, "wrong I9 Space binding")
+        if uid==37:
             boss=Script(data,by_id[23])
             require((len(boss.fields),boss.size)==(16,80),"unexpected Axel DSG")
             # PC CollSet.hZdeList -> GEO indexed sphere -> game material ->
@@ -149,6 +161,20 @@ def verify():
             nodes(n,start,(3,158),(11,97))
             nodes(n,start+6,(2,26),(11,field),(11,83),(11,95))
             nodes(n,810 if field==15 else 782,(4,6),(11,4),(11,96))
+        if uid==66:
+            # #68: follow the instance intelligence, not the model default.
+            # I2's only rule initializes the proxy, then unconditionally enters I1.
+            obj = p(p(body.std+12)+4)
+            ai = p(p(p(obj+12))+4)
+            table = w(p(r.model))
+            require(p(ai)==r.model and all(w(ai+i)==table+12 for i in (8,12,20))
+                    and receive==1, "wrong Helic proxy entry")
+            boot = r.rule(2)
+            nodes(boot,0,(4,312),(12,1),(12,1),(4,174),(12,14),(12,1),(4,69),(28,table))
+            require(data[boot+6:boot+70:8]==bytes((1,2,2,1,2,2,1,2))
+                    and not data[boot+70], "wrong Helic I2 handoff")
+            nodes(s.rule(3),143,(0,0),(11,12),(0,8))
+            nodes(s.rule(3),158,(23,hero),(11,16),(12,0))
         n = r.rule(receive)
         require(r.fields[slot]==(4*slot,5,0), "wrong proxy signal slot")
         nodes(n,0,(2,11),(11,slot),(3,46),(0,11))

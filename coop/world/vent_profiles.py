@@ -255,7 +255,7 @@ def fixture(work, src=None):
         ("oso_bast_barrel.h", "oso_bast_fields"), ("oso_director.h", "oso_campaign_live"),
         ("oso_morb_change.h", "oso_morb_hero"),
         ("oso_ly_rescue.h", "oso_ly_find"), ("GAM/Always.c", "oso_vent_clone oso_vent_sample"),
-        ("oso_direct_teleport.h", "oso_direct_connection"),
+        ("oso_direct_teleport.h", "oso_direct_drivers oso_direct_connection"),
     ))
     extract(pc, work / "vent_math.inc", (
         ("AI/AITools.c", "fn_ucAreThereFloatIfYesConvertThem fn_ucIsThereFloatIfYesConvertItToInteger"),

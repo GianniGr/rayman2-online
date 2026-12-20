@@ -45,10 +45,18 @@ class ViewStepTests(unittest.TestCase):
         # Party pause/retry must still receive updates, but a draw-only
         # pass must never retake a snapshot between allocation and camera.
         order = [step.index(call) for call in (
-            b"oso_poll();", b"!oso_party_paused()", b"!oso_reconnecting()",
+            b"oso_poll();", b"if (oso_party_paused() && oso_local_menu_open()", b"!oso_party_paused() && !oso_reconnecting()",
             b"oso_actor_tick(hMainChar);", b"oso_life_sync_roster();",
             b"oso_life_tick();\n        }\n        oso_view_apply();",
             b"oso_preview_begin(1);", b"CAM_fn_vCameraManagement();")]
+        menu = step.split(b"if (oso_party_paused() && oso_local_menu_open()", 1)[1].split(b"\n        }", 1)[0]
+        self.assertIn(b"!oso_reconnecting()", menu)
+        self.assertIn(b"!oso_life_wiped()", menu)
+        self.assertIn(b"HIE_fn_vInitMatrixStack();", menu)
+        self.assertIn(b"fn_vTreatDynamicHierarchy(gp_stDynamicWorld, hMainChar,", menu)
+        self.assertNotIn(b"fn_vTreatDynamicHierarchyOfPlatForms", menu)
+        self.assertNotIn(b"oso_actor_tick", menu)
+        self.assertIn(b"(!GAM_g_bEngineFrozen && !oso_party_paused())\n                || (fn_ulStandardGameGetCustomBits(hStdGame) & GAM_C_CustBitUnfreezable)", engine)
         self.assertEqual(order, sorted(order))
         self.assertNotIn(b"oso_poll();", (ROOT / "view/oso_view.h").read_bytes())
         draw = files[source / "SCT/Sectdraw.c"].split(b"void __cdecl SCT_fn_vSendSectorToViewportDynamic(", 1)[1]

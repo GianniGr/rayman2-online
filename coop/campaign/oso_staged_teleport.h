@@ -113,7 +113,7 @@ static const OsoStagedNode oso_staged_tail[]={
 };
 
 #ifdef RAYMAN2_REGRESS
-/* Ile #59 and the two Earth exits, only before the native I2 prefix. Never keep a second
+/* Ile #59, Earth and Rodeo_40, only before the native I2 prefix. Never keep a second
  * copy of the owner's actor, child, map request or saved-HP receipt. */
 typedef struct {
     AI_tdstIntelligence *ai;
@@ -474,10 +474,13 @@ static int oso_fr_snapshot(unsigned long generations[4]);
 static int oso_fr_idle(AI_tdstIntelligence *ai);
 static int oso_fr_permitted(void);
 
-static int oso_staged_earth(const OsoStagedProfile *p)
+/* Rodeo_40 #101 and #19 share the behavior table, not the pin. The
+ * controller, selector, submap and private action/link checks still apply. */
+static int oso_staged_retry_through_i2(const OsoStagedProfile *p)
 {
     return (p->uid==30 && !strcmp(p->level,"Earth_10")) ||
-           (p->uid==64 && !strcmp(p->level,"Earth_20"));
+           (p->uid==64 && !strcmp(p->level,"Earth_20")) ||
+           ((p->uid==101 || p->uid==19) && !strcmp(p->level,"Rodeo_40"));
 }
 
 /* I3[6] is reached only on an actual native range hit. Capture before it
@@ -486,7 +489,7 @@ static void oso_prison_entry(OsoStaged *s)
 {
     AI_tdstIntelligence *ai=s->mind->p_stIntelligence;
     AI_tdstDsgMem *mem=s->mind->p_stDsgMem;
-    if (s->seat<2 || s->seat>4 || (!oso_staged_earth(s->profile) &&
+    if (s->seat<2 || s->seat>4 || (!oso_staged_retry_through_i2(s->profile) &&
         (s->profile->uid!=59 || strcmp(s->profile->level,"Ile_10"))) ||
         (oso_std(s->controller)->ulCustomBits&GAM_C_CustBitAIUser1) ||
         (uintptr_t)ai->ulNoComportInit!=(uintptr_t)s->table || !oso_fr_idle(ai) ||
@@ -499,7 +502,7 @@ static void oso_prison_entry(OsoStaged *s)
 static int oso_prison_pending(OsoStaged *s)
 {
     return s->prison.ai && (s->phase==5 || s->phase==4 ||
-        (s->phase==2 && oso_staged_earth(s->profile))) && !s->prefix && !s->consumed &&
+        (s->phase==2 && oso_staged_retry_through_i2(s->profile))) && !s->prefix && !s->consumed &&
         !s->hp && !s->reused && s->connection && s->lease && s->owner &&
         s->world==gp_stDynamicWorld && s->submap==g_stEngineStructure.lSubMapNumber &&
         s->primary==g_stEngineStructure.g_hMainActor && !g_stEngineStructure.g_hNextMainActor &&

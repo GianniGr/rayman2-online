@@ -134,7 +134,216 @@ static int oso_video_return(AI_tdstNodeInterpret *slider, AI_tdstComport *video,
     return 0;
 }
 
-static void oso_patch_video(AI_tdstScriptAI *model, AI_tdstNodeInterpret *options)
+/* Start each model with the original route. Only remove it after a complete
+ * Video setup, both return paths and the slider have been identified. */
+static void oso_reset_home(void)
+{
+    oso_page.a_stEntries=oso_entries;
+    oso_page.lNbEntries=sizeof oso_entries/sizeof *oso_entries;
+}
+
+enum { oso_port_row=6, oso_slider_row=7, oso_title_slot=8 };
+
+/* Keep the same eight actor array cells as the fullscreen patch. The static
+ * VIDEO heading uses the native auxiliary text slot (also used by dialogs).
+ * A heading is not a cursor target. Use its original localized text handle. */
+static void oso_video_heading(AI_tdstNodeInterpret *t, unsigned char depth, int show)
+{
+    int i;
+    memset(t,0,(show?8:4)*sizeof *t);
+    for (i=0;i<(show?8:4);i++) {
+        t[i].ucDepth=(unsigned char)(depth+(i!=0)+(show && i>=3 && i<=5));
+        t[i].eType=E_ti_Constant;
+    }
+    t[0].eType=E_ti_Procedure;
+    M_eProcedureIdInterpret(t)=show?505:506;
+    t[1].uParam.lValue=oso_title_slot;
+    if (show) {
+        t[2].eType=E_ti_Vector;
+        t[3].uParam.lValue=500;
+        t[4].uParam.lValue=150;
+        t[5].uParam.lValue=20;
+        t[6].eType=E_ti_TextRef;
+        t[6].uParam.hText=0x173;
+        t[7].uParam.lValue=255;
+    }
+}
+
+/* The two native exits from Video and the two exits while adjusting
+ * brightness hide the slider. Reuse those same two sprite calls on entry
+ * to Port Options and retire the auxiliary heading on all four exits. */
+static AI_tdstNodeInterpret *oso_video_exits(AI_tdstComport *page,OsoRuleEdit *edits)
+{
+    AI_tdstNodeInterpret *hide=NULL;
+    unsigned r,found=0;
+    if (!page) return NULL;
+    for (r=0;r<page->ucNbRules;r++) {
+        AI_tdstTreeInterpret *rule=page->p_stRules+r;
+        AI_tdstNodeInterpret *t=rule->p_stNodeInterpret,*copy;
+        long pos=fn_lFindNode(t,0,E_ti_Procedure,503),size=fn_lTreeLength(t);
+        if (pos<0 || pos+24>=size || t[pos+12].eType!=E_ti_Procedure ||
+            M_eProcedureIdInterpret(t+pos+12)!=503 || t[pos+1].uParam.lValue!=50 ||
+            t[pos+13].uParam.lValue!=120 || t[pos+21].uParam.lValue!=0 ||
+            fn_lEndOfArgument(t,pos+13,t[pos].ucDepth)!=pos+24) continue;
+        if (found==2 || !(copy=fn_p_stNewTree(size+4))) return NULL;
+        hide=t+pos;
+        fn_vCopyNodes(copy,t,pos,0);
+        oso_video_heading(copy+pos,t[pos].ucDepth,0);
+        fn_vCopyNodes(copy+pos+4,t+pos,size-pos,0);
+        edits[found++]=(OsoRuleEdit){rule,t,copy};
+    }
+    return found==2?hide:NULL;
+}
+
+/* Insert the choice after the native confirm wait. Use the same control
+ * template as the other settings pages, including dynamic enabled states. */
+static AI_tdstNodeInterpret *oso_port_layout(AI_tdstNodeInterpret *t,AI_tdstScriptAI *model,
+    AI_tdstNodeInterpret *setup,long length,AI_tdstNodeInterpret *hide)
+{
+    static const long y[]={390,300,390,480,570,660,750,850};
+    long start=fn_lFindNode(t,0,E_ti_TextRef,0x17b)-4,size=fn_lTreeLength(t);
+    long action=-1,n=0,i,j;
+    AI_tdstNodeInterpret *copy,*cells;
+    if (start<0 || start+240>=size || t[start+39].uParam.hText!=0x173) return NULL;
+    if (hide) {
+        for (i=5;i+1<start;i++)
+            if (t[i].eType==E_ti_Procedure && M_eProcedureIdInterpret(t+i)==C_ulProcShellExecute &&
+                t[i+1].eType==E_ti_String && t[i+1].uParam.szString &&
+                !strcmp(t[i+1].uParam.szString,"R2:Display"))
+                action=i-5;
+        if (action<0 || fn_lFindFrozenWait(t)<4 || fn_lFindFrozenWait(t)>=action) return NULL;
+    }
+    copy=fn_p_stNewTree(size+8+(hide?5+4+24+length+M_lPageExtraNodes(&gs_stPortOptions):0));
+    if (!copy) return NULL;
+    if (hide) {
+        unsigned char depth=t[action+5].ucDepth;
+        fn_vCopyNodes(copy,t,action+5,0);
+        copy[action+3].uParam.lValue=oso_port_row;
+        n=action+5;
+        oso_video_heading(copy+n,depth,0);
+        n+=4;
+        fn_vCopyNodes(copy+n,hide,24,(int)depth-hide->ucDepth);
+        n+=24;
+        n+=fn_lCopyPageSetup(&gs_stPortOptions,copy+n,setup,length,depth,model,1);
+        n-=action;
+        fn_vCopyNodes(copy+action+n,t+action,start-action,0);
+    } else fn_vCopyNodes(copy,t,start,0);
+    oso_video_heading(copy+start+n,t[start].ucDepth,1);
+    n+=8;
+    cells=copy+start+n;
+    fn_vCopyNodes(cells,t+start,size-start,0);
+    for (i=0;i<6;i++) {
+        AI_tdstNodeInterpret *column=cells+40*i;
+        /* Shift Luminosity to 7, clone Toggle Fullscreen into row 6. */
+        fn_vCopyNodes(column+35,column+30,5,0);
+        fn_vCopyNodes(column+30,column+25,5,0);
+        column[33].uParam.lValue=oso_port_row;
+        column[38].uParam.lValue=oso_slider_row;
+        if (i==2 || i==4)
+            for (j=0;j<8;j++) column[5*j+4].uParam.lValue=y[j]+(i==4 && j?80:0);
+    }
+    cells[34].uParam.hText=GAM_C_hAdvancedSettingsTitle;
+    fn_vPatchAffectConstant(cells,size-start,gs_ulDsgLastLine,6,oso_slider_row);
+    fn_vPatchAffectConstant(cells,size-start,gs_ulDsgSelected,6,oso_slider_row);
+    return copy;
+}
+
+/* Copy Options' actual Video branch. Override its initial cursor after the
+ * native resolution checks but before it computes cursor coordinates. */
+static AI_tdstNodeInterpret *oso_port_back(AI_tdstNodeInterpret *back,AI_tdstNodeInterpret *options)
+{
+    long wait=fn_lFindFrozenWait(back),begin,end,k,at,front;
+    AI_tdstNodeInterpret *copy;
+    k=fn_lFindNode(options,0,E_ti_TextRef,0x181);
+    if (wait!=4 || k<0 || !fn_bFindThenBlock(options,k,&begin,&end)) return NULL;
+    for (at=k;at+2<end;at++)
+        if (options[at].eType==E_ti_Operator && M_eOperatorIdInterpret(options+at)==C_ulOperatorAffect &&
+            options[at+1].eType==E_ti_DsgVarRef &&
+            (unsigned long)M_lDsgVarIdInterpret(options+at+1)==gs_ulDsgNbLines &&
+            options[at+2].eType==E_ti_Constant && options[at+2].uParam.lValue==8) break;
+    if (at+2>=end) return NULL;
+    front=fn_lEndOfArgument(back,wait+1,back[wait].ucDepth);
+    copy=fn_p_stNewTree(front+end-begin+4);
+    if (!copy) return NULL;
+    fn_vCopyNodes(copy,back,front,0);
+    fn_vCopyNodes(copy+front,options+begin,at-begin,(int)back[wait].ucDepth-options[begin].ucDepth);
+    front+=at-begin;
+    fn_vCopyNodes(copy+front,options+at,3,(int)back[wait].ucDepth-options[at].ucDepth);
+    M_lDsgVarIdInterpret(copy+front+1)=gs_ulDsgSelected;
+    copy[front+2].uParam.lValue=oso_port_row;
+    fn_vCopyNodes(copy+front+3,options+at,end-at,(int)back[wait].ucDepth-options[begin].ucDepth);
+    copy[front+3+end-at]=back[fn_lTreeLength(back)-1];
+    return copy;
+}
+
+static void oso_move_port(AI_tdstScriptAI *model,AI_tdstComport *video,AI_tdstNodeInterpret *options,
+    AI_tdstNodeInterpret *setup,long length,OsoRuleEdit *fullscreen,unsigned count)
+{
+    static tdstPageEntry home[6];
+    OsoRuleEdit edits[C_lMaxPatchedTrees+6];
+    AI_tdstNodeInterpret *hide,*entry=NULL;
+    unsigned i,n=4,backs=0,slider=0,button=0;
+    if (oso_page.lNbEntries!=7 || oso_entries[3].p_stSubPage!=&gs_stPortOptions ||
+        !(hide=oso_video_exits(video,edits))) return;
+    for (i=0;i<count;i++) {
+        AI_tdstTreeInterpret *rule=fullscreen[i].rule;
+        AI_tdstNodeInterpret *t=fullscreen[i].replacement,*copy;
+        long size=fn_lTreeLength(t);
+        if (fn_lFindNode(t,0,E_ti_TextRef,0x181)>=0) {
+            int confirm=fn_lFindNode(t,0,E_ti_Procedure,C_ulProcShellExecute)>=0;
+            button+=confirm;
+            copy=oso_port_layout(t,model,setup,length,confirm?hide:NULL);
+            if (fullscreen[i].original==options) entry=copy;
+        } else {
+            /* The slider trigger and the reflex that returns from it. */
+            if (size<8) return;
+            copy=fn_p_stNewTree(size);
+            if (!copy) return;
+            fn_vCopyNodes(copy,t,size,0);
+            if (t[size-4].eType==E_ti_Procedure && M_eProcedureIdInterpret(t+size-4)==71 &&
+                t[size-3].eType==E_ti_ComportRef && t[3].uParam.lValue==6) {
+                if (slider++ || !oso_video_exits(t[size-3].uParam.pComport,edits+2)) return;
+                copy[3].uParam.lValue=oso_slider_row;
+            } else fn_vPatchAffectConstant(copy,size,gs_ulDsgSelected,5,oso_port_row);
+        }
+        if (!copy) return;
+        edits[n++]=(OsoRuleEdit){rule,t,copy};
+    }
+    if (!entry || slider!=1 || button!=1) return;
+    for (i=0;i<gs_stPortOptions.stComport.ucNbRules;i++) {
+        AI_tdstTreeInterpret *rule=gs_stPortOptions.a_stRules+i;
+        AI_tdstNodeInterpret *t=rule->p_stNodeInterpret,*copy;
+        if (fn_lFindNode(t,0,E_ti_TextRef,OSO_TITLE)<0) continue;
+        if (backs==2 || !(copy=oso_port_back(t,entry))) return;
+        edits[n++]=(OsoRuleEdit){rule,t,copy};
+        backs++;
+    }
+    if (backs!=2 || oso_edit_count+n>sizeof oso_edits/sizeof *oso_edits) return;
+    for (i=0;i<n;i++) {
+        oso_edits[oso_edit_count++]=edits[i];
+        edits[i].rule->p_stNodeInterpret=edits[i].replacement;
+    }
+    /* Both original Port Back rules registered a seven-row copy of
+     * Multiplayer. They were just replaced with Video rules. Drop their
+     * state writers before shrinking the page; Host and Join are built next. */
+    {
+        long from,to=0;
+        for (from=0;from<gs_lNbStateNodes;from++) {
+            if (gs_a_p_stStatePage[from]==&oso_page) continue;
+            gs_a_p_stStatePage[to]=gs_a_p_stStatePage[from];
+            gs_a_p_stStateNode[to]=gs_a_p_stStateNode[from];
+            gs_a_lStateEntry[to++]=gs_a_lStateEntry[from];
+        }
+        gs_lNbStateNodes=to;
+    }
+    memcpy(home,oso_entries,3*sizeof *home);
+    memcpy(home+3,oso_entries+4,3*sizeof *home);
+    oso_page.a_stEntries=home;
+    oso_page.lNbEntries=6;
+}
+
+static void oso_patch_video(AI_tdstScriptAI *model, AI_tdstNodeInterpret *options,
+                            AI_tdstNodeInterpret *setup,long lengthSetup)
 {
     AI_tdstComport *first=(AI_tdstComport *)model->p_stComport, *video=NULL;
     OsoRuleEdit pending[C_lMaxPatchedTrees];
@@ -177,4 +386,5 @@ static void oso_patch_video(AI_tdstScriptAI *model, AI_tdstNodeInterpret *option
         oso_edits[oso_edit_count++]=pending[r];
         pending[r].rule->p_stNodeInterpret=pending[r].replacement;
     }
+    oso_move_port(model,video,options,setup,lengthSetup,pending,n);
 }

@@ -13,6 +13,8 @@ SKIP = re.compile(rb"SKIP ([1-9][0-9]{0,9}) ([1-9][0-9]{0,9})\r?")
 NAME = re.compile(rb"[A-Za-z0-9_-]{1,15}")
 NUMBER = re.compile(rb"[-+]?[0-9.][0-9.eE+-]{0,30}")
 AXIS = re.compile(rb"-?[0-9]{1,5}")
+CAST_PAIR = re.compile(rb"([1-9][0-9]{0,4}),([1-9][0-9]{0,9})")
+MAX_CAST = 8
 
 
 def endpoint(address):
@@ -41,6 +43,29 @@ def byte_value(token):
     return len(token) <= 3 and token.isdigit() and int(token) <= 255
 
 
+# Extended WORLD detail, negotiated separately from script interactions.
+# Native playback also checks the map, local actor, clip and frame storage.
+TEENSIE_FIRST = {b"46": 367, b"35": 323, b"85": 404, b"56": 443, b"37": 346,
+                 b"99": 412, b"161": 400, b"30": 339, b"78": 349, b"36": 383}
+COUNCIL_FRAMES = (30,60,155,287,120,205,359,31,30,200,125,100,231,158,180,61,90,44,53,36)
+ESCORT_FRAMES = (1,17,16,34,94,34,100,1,7,9,11,10,98,13,4)
+
+
+def valid_cast_pose(uid, family, model, flags, detail):
+    if (len(detail) > 8 or not detail.isdigit() or detail.startswith(b"0") or
+            not byte_value(flags) or int(flags) & 23 != 6):
+        return False
+    if (uid, family, model) == (b"56", b"ptizetre_cine", b"SDZ_Pitizetre_C"):
+        first, frames = 407, COUNCIL_FRAMES
+    elif family == b"ptizetre" and model == b"ARG_Ptizetre" and uid in TEENSIE_FIRST:
+        first, frames = TEENSIE_FIRST[uid], ESCORT_FRAMES
+    else:
+        return False
+    clip, number = divmod(int(detail), 65536)
+    return ((clip, number) == (1, 0) or
+            (0 <= clip-first < len(frames) and 1 <= number <= frames[clip-first]))
+
+
 def valid_world(fields):
     hp1, hp2, count, truncated, *entities = fields
     if not all(v == b"-1" or byte_value(v) for v in (hp1, hp2)):
@@ -53,13 +78,14 @@ def valid_world(fields):
         uid, family, model, flags, hp, maximum, *xyz = entry.split(b",")
         if len(xyz) == 4:
             detail = xyz.pop()
-            if not byte_value(detail):
-                return False
-            value = int(detail)
-            # 1..4 = held, 6 = script activation state, 8 = released fixed object.
-            if (not value or value >> 4 not in (0, 1, 2, 3, 4, 6, 8) or
-                    (value >> 4 == 6 and (not byte_value(flags) or int(flags) & 7 not in (0, 6))) or
-                    (value & 2 and not value & 1) or (value & 8 and not value & 4)):
+            if byte_value(detail):
+                value = int(detail)
+                # 1..4 = held, 6 = script activation state, 8 = released fixed object.
+                if (not value or value >> 4 not in (0, 1, 2, 3, 4, 6, 8) or
+                        (value >> 4 == 6 and (not byte_value(flags) or int(flags) & 7 not in (0, 6))) or
+                        (value & 2 and not value & 1) or (value & 8 and not value & 4)):
+                    return False
+            elif not valid_cast_pose(uid, family, model, flags, detail):
                 return False
         if (not uid.isdigit() or len(uid) > 7 or not 1 <= int(uid) <= 1000000
                 or not all(map(byte_value, (flags, hp, maximum)))
@@ -185,6 +211,36 @@ def valid_air(fields):
     return bool(seen)
 
 
+def valid_movie(tick, fields):
+    """Optional CAST is a full snapshot. Jano retains its own choice grammar."""
+    if len(fields) < 3 or not all(v.isdigit() and len(v) <= 10 for v in fields[:3]):
+        return False
+    token, movie, start = map(int, fields[:3])
+    if not (1 <= token <= tick and 1 <= movie <= 65536 and 1 <= start <= tick):
+        return False
+    if len(fields) == 3:
+        return True  # Preserve the legacy frame grammar; the relay checks visit and start.
+    if token > start:
+        return False
+    if movie == 65:
+        return (len(fields) == 5 and fields[1] == b"65"
+                and fields[3] in (b"0", b"1", b"2", b"3", b"4") and fields[4] in (b"12", b"14"))
+    count = len(fields) - 5
+    if not (1 <= count <= MAX_CAST and fields[3] == b"CAST" and fields[4] == str(count).encode()):
+        return False
+    seen = set()
+    for pair in fields[5:]:
+        match = CAST_PAIR.fullmatch(pair)
+        if not match:
+            return False
+        actor, pose = map(int, match.groups())
+        # oso_pack_anim allows clip zero. The low word is a one-based frame.
+        if actor > 65536 or actor in seen or pose > 0xffffffff or not (pose & 0xffff):
+            return False
+        seen.add(actor)
+    return True
+
+
 def frame_key(raw):
     """Return (kind, tick) only for one complete, finite snapshot."""
     if len(raw) > MAX_LINE or not raw.endswith(b"\n"):
@@ -226,13 +282,7 @@ def frame_key(raw):
         elif kind == b"VEHICLE":
             valid = valid_vehicle(fields)
         elif kind == b"MOVIE":
-            # Absence clears playback. There is no inactive MOVIE record.
-            choice = (len(fields) == 5 and fields[1] == b"65"
-                      and fields[3] in (b"0", b"1", b"2", b"3", b"4") and fields[4] in (b"12", b"14"))
-            valid = ((len(fields) == 3 or choice) and all(v.isdigit() and len(v) <= 10 for v in fields)
-                     and 1 <= int(fields[0]) <= int(seq) and 1 <= int(fields[1]) <= 65536
-                     and 1 <= int(fields[2]) <= int(seq)
-                     and (not choice or int(fields[0]) <= int(fields[2])))
+            valid = valid_movie(int(seq), fields)
         elif kind == b"EGATE":
             valid = len(fields) == 1 and fields[0] in (b"0", b"1")
         elif kind == b"SCENE":

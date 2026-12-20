@@ -22,15 +22,16 @@ static void oso_driver_reset(void)
     memset(oso_socket_generation,0,sizeof oso_socket_generation);
 }
 
-/* Read only on maps with delegated input. A partial write or a simultaneous
-   party change is not a neutral rearm. Repeat on the next host step. */
+/* Delegated input and projectile handoffs need the actual socket.
+   A partial write or simultaneous party change proves no rotation. */
 static void oso_driver_connections(const char *level)
 {
     FILE *f;
     memset(oso_socket_generation,0,sizeof oso_socket_generation);
     if (_stricmp(level,"Mapmonde") && !oso_shell_active() && _stricmp(level,"Bonux") &&
         _stricmp(level,"Ski_10") && _stricmp(level,"Ski_60") && _stricmp(level,"Mine_10") &&
-        _stricmp(level,"Rhop_10")) return;
+        _stricmp(level,"Rhop_10") && _stricmp(level,"Plum_10") && _stricmp(level,"Bast_20") &&
+        _stricmp(level,"Morb_20") && _stricmp(level,"Water_10")) return;
     f=oso_actor_file("drivers.txt","rb");
     if (!f) return;
     if (oso_driver_binding(f,oso_connected,oso_owners,oso_socket_generation) &&

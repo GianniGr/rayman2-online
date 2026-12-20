@@ -80,7 +80,7 @@ static void oso_poloc_edge(void *actor,const OsoRule *r,unsigned long count)
 
 /* Resolve the fixed actors in the current world before reading their minds.
  * Both the observed edge and the live intelligence must agree. */
-static AI_tdstMind *oso_poloc_mind(HIE_tdstSuperObject *actor,long id,long model,
+static AI_tdstMind *oso_poloc_mind(HIE_tdstSuperObject *actor,long id,long family,long model,
                                   unsigned count,unsigned from,unsigned to)
 {
     HIE_tdstSuperObject *so;
@@ -92,7 +92,7 @@ static AI_tdstMind *oso_poloc_mind(HIE_tdstSuperObject *actor,long id,long model
     AI_tdstComport *c;
     for (so=gp_stDynamicWorld->hFirstElementDyn;so && so!=actor;so=so->hNextBrotherDyn) {}
     if (!so || !(st=oso_std(so)) || st->h_SuperObject!=so || st->otObjectPersonalType!=id-1 ||
-        st->otObjectFamilyType!=10 || st->otObjectModelType!=model ||
+        st->otObjectFamilyType!=family || st->otObjectModelType!=model ||
         !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) ||
         !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
         !(ai=mind->p_stIntelligence) || !ai->p_p_stScriptAI || !(script=*ai->p_p_stScriptAI) ||
@@ -112,6 +112,56 @@ static const char *oso_poloc_field(AI_tdstMind *mind,unsigned index,unsigned typ
     if (v->eDsgVarTypeId!=type || v->ulOffsetInDsgMem>vars->ulSize-size) return NULL;
     return mem->p_cDsgMemBuffer+v->ulOffsetInDsgMem;
 }
+
+#ifdef OSO_SURVIVORS_H
+/* The fourth partner, not OLD_THX, grants full HP immediately after 1115.
+ * Observe the accepted P0 on the host. A full health byte alone is not
+ * evidence: bind the signal, both fixed operands and the registered bit. */
+void oso_poloc_refill(void *actor,void *target,void *next,unsigned before,unsigned amount)
+{
+    AI_tdstMind *thx,*partner;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    HIE_tdstSuperObject *world;
+    tdstEngineObject *ray;
+    const char *link,*signal,*key;
+    int id;
+    unsigned cell;
+    uint64_t lease;
+    if (!actor || !target || target!=oso_poloc.hero || !oso_poloc_prompt() ||
+        !oso_reflex(target,14) || !oso_campaign_survivors() ||
+        g_ucNRule!=1 || g_ucIsInMacro || ucIsInSchedule ||
+        !(partner=oso_poloc_mind(actor,13,11,12,2,1,2)) ||
+        partner->p_stIntelligence!=g_p_stIntelligence ||
+        !(thx=oso_poloc_mind(oso_poloc.thx,12,10,11,9,6,4))) return;
+    link=oso_poloc_field(thx,4,eDsgVarType_Perso,sizeof actor);
+    key=oso_poloc_field(thx,49,eDsgVarType_Integer,sizeof id);
+    signal=oso_poloc_field(partner,0,eDsgVarType_0To255,1);
+    if (!link || memcmp(link,&actor,sizeof actor) || !key || !signal || *signal!=2) return;
+    memcpy(&id,key,sizeof id);
+    c=g_p_stIntelligence->p_stCurrentComport;
+    ray=HIE_fn_hGetSuperObjectObject(oso_poloc.hero);
+    if (id!=1115 || !ray || c->ucNbRules!=1 || !c->p_stRules ||
+        !(n=c->p_stRules->p_stNodeInterpret) || next!=n+59 ||
+        n[49].eType!=E_ti_Procedure || n[49].uId.eProcedureId!=351 ||
+        n[50].eType!=2 || n[50].uParam.lValue!=12 ||
+        !(world=oso_credit_world()) || n[51].eType!=E_ti_PersoRef ||
+        n[51].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(world) ||
+        n[52].eType!=11 || n[52].uParam.lValue!=42 ||
+        n[53].eType!=12 || n[53].uParam.lValue!=id ||
+        n[54].eType!=12 || n[54].uParam.lValue!=1 ||
+        n[55].eType!=E_ti_Procedure || n[55].uId.eProcedureId!=0 ||
+        n[56].eType!=E_ti_PersoRef || n[56].uParam.p_stEngObjValue!=ray ||
+        n[57].eType!=3 || n[57].uParam.lValue!=46 ||
+        n[58].eType!=E_ti_PersoRef || n[58].uParam.p_stEngObjValue!=ray ||
+        !oso_world_cell_value(34,&cell) || !(cell&(1u<<26))) return;
+    if (!(oso_active_roster()&1u)) {
+        lease=oso_reserved_main_generation(target);
+        if (!lease || (oso_returns[0].dead && lease!=oso_exit_party.poloc.lease)) return;
+    }
+    oso_poloc_full_health(target,before,amount);
+}
+#endif
 
 /* /e5: sets DSG9; I3r1 tests it before polling. Check the actual caption
  * in DSG0[DSG8], not just the number of times the actor changed behavior. */
@@ -145,8 +195,8 @@ long oso_poloc_button(void *actor,void *entry,void *next,long native)
         IPT_g_hInputStructure.ulNumberOfEntryElement<=21 ||
         entry!=IPT_g_hInputStructure.d_stEntryElementArray+21 ||
         g_ucNRule!=1 || g_ucIsInMacro || ucIsInSchedule) return native;
-    thx=oso_poloc_mind(oso_poloc.thx,12,11,9,6,4);
-    speaker=oso_poloc_mind(actor,14,13,3,2,3);
+    thx=oso_poloc_mind(oso_poloc.thx,12,10,11,9,6,4);
+    speaker=oso_poloc_mind(actor,14,10,13,3,2,3);
     if (!thx || !speaker || speaker->p_stIntelligence!=g_p_stIntelligence ||
         !oso_reflex(oso_poloc.hero,14) || !oso_poloc_wait(thx,speaker)) return native;
     c=g_p_stIntelligence->p_stCurrentComport;

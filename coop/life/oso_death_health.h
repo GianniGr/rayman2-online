@@ -19,6 +19,9 @@ typedef struct {
     unsigned long marked;
     OsoHealthRow row;
     int captured,zero;
+#ifdef OSO_DEATH_HEALTH
+    int from_i24;
+#endif
     HIE_tdstSuperObject *finale; /* export-only pin; never a wipe or respawn */
 } OsoDeathProof;
 static OsoDeathProof oso_deaths[4];
@@ -36,6 +39,9 @@ static MS_tdxHandleToStandardGame oso_death_target(unsigned i,void *actor)
     HIE_tdstSuperObject *so=oso_player_actor(i+1),*main=g_stEngineStructure.g_hMainActor;
     MS_tdxHandleToStandardGame st,base;
     unsigned long rank;
+#ifdef OSO_MANUAL_BOARD
+    if (!i && oso_manual_zero(actor)) return oso_deaths[0].st;
+#endif
     if (!so || actor!=so || !main || g_stEngineStructure.g_hNextMainActor ||
         !(oso_life.roster & (1u<<i)) || (oso_fresh_clones() & (1u<<i)) ||
         !oso_actor_generation(i+1) ||
@@ -159,6 +165,12 @@ static void oso_death_mark(unsigned i,void *actor,int placement)
 #endif
         p.st=oso_death_target(i,actor);
     if (!p.st || !oso_death_source(actor,placement)) return;
+#ifdef OSO_DEATH_HEALTH
+    /* The synchronous source check above proved rule 1 and M7 at node 41
+       for I24. Keep that fact on the existing per-lease proof. */
+    p.from_i24=g_p_stIntelligence->p_stCurrentComport==
+               (AI_tdstComport *)(*g_p_stIntelligence->p_p_stScriptAI)->p_stComport+23;
+#endif
     p.row.owner=(uint32_t)oso_owner_id(i);
     p.world=gp_stDynamicWorld;
     p.actor=actor;
@@ -182,6 +194,12 @@ static int oso_death_bound(unsigned i,const OsoDeathProof *p)
 #ifdef OSO_DEATH_HEALTH
     if (p->finale)
         return p->finale==oso_rf_adult(0,NULL) && p->st==oso_death_finale(i,p->actor,p->finale);
+#endif
+#ifdef OSO_ASTRO_SURVIVOR
+    if (!i && p==oso_deaths && oso_astro_zero(p->actor)) return 1;
+#endif
+#ifdef OSO_MANUAL_CRASH
+    if (!i && p==oso_deaths && oso_manual_crash_zero(p->actor)) return 1;
 #endif
     return p->st==oso_death_target(i,p->actor);
 }
@@ -263,6 +281,17 @@ static int oso_death_row(unsigned i,OsoHealthRow *out,int *zero_hp)
 {
     return oso_death_project(i,out,zero_hp,0);
 }
+
+#ifdef OSO_DEATH_HEALTH
+static int oso_cask_fall_proven(unsigned i,void *actor)
+{
+    OsoHealthRow row;
+    int zero;
+    return i>0 && i<4 && !_stricmp(g_stEngineStructure.szLevelName,"Cask_30") &&
+           oso_deaths[i].from_i24 && oso_deaths[i].actor==actor &&
+           oso_death_row(i,&row,&zero) && !zero;
+}
+#endif
 
 static int oso_death_wipe(OsoHealthRow out[4],unsigned *zero_mask)
 {

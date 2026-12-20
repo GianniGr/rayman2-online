@@ -11,14 +11,14 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = """net.test_net net.test_host net.test_campaign net.test_checkpoints net.test_host_slots
-net.test_lum_reserve net.test_charge_reserve net.test_ending_commit net.test_boss_commit net.test_credits_reader net.test_wipe_rejoin net.test_progress net.test_permanent_unlocks net.test_generated_lums net.test_party net.test_cinematics net.test_flow net.test_reconnect net.test_menu_server
+net.test_exit_awards net.test_lum_reserve net.test_charge_reserve net.test_ending_commit net.test_boss_commit net.test_credits_reader net.test_credits_drop net.test_wipe_rejoin net.test_progress net.test_permanent_unlocks net.test_generated_lums net.test_party net.test_cinematics net.test_flow net.test_reconnect net.test_menu_server
 net.test_special_lum net.test_fixed_lums net.test_health_transfer net.test_osc8 net.test_wipe net.test_wipe_session net.test_transfer_reservations combat.test_special_lum_hooks
 world.test_rewards world.test_interactions world.test_sparse_carry world.test_carmen abilities.test_grapple_party abilities.test_early_route
 campaign.test_spectator_evidence campaign.test_guardian_progress targeting.test_guardian_route
 coop3.test_combat coop3.test_objects coop3.test_story coop3.test_recovery
-coop3.test_session net.test_capacity net.test_live_sessions world.test_native_hooks
+coop3.test_session net.test_capacity net.test_live_sessions net.test_skip_departures net.test_host_exit world.test_native_hooks
 combat.test_kill_counter campaign.test_compile_events campaign.test_steering world.test_profiles
-net.test_world_ring net.test_input_timeline net.test_vehicle net.test_movie net.test_completion net.test_air_hud combat.test_hooks targeting.test_water_trial
+net.test_world_ring net.test_input_timeline net.test_vehicle net.test_movie net.test_cast net.test_pause_relay net.test_completion net.test_air_hud combat.test_hooks targeting.test_water_trial
 campaign.test_guide world.test_switch_consumers targeting.test_whale_live targeting.test_jano_probe net.test_recovery
 combat.test_facing combat.test_hit_sources combat.test_rhop_progress view.test_air_preview""".split()
 # Only qa/test_*.py contains importable offline checks. The menu harness and
@@ -34,7 +34,7 @@ campaign/test_ball_exit.c campaign/test_mounted_finish.c life/test_survivors.c
 campaign/test_morb_change.c campaign/test_morb_fade.c campaign/test_direct_teleport.c campaign/test_forest_direct.c campaign/test_temple_fight.c campaign/test_staged_teleport.c
 view/test_ski_view.c actors/test_ski_loss.c view/test_mine_view.c campaign/test_colossus.c
 actors/test_mine_passenger.c campaign/test_mine_boarding.c
-actors/test_mine_ride.c actors/test_mine_loss.c campaign/test_mine_movie.c world/test_plum_keys.c
+actors/test_mine_ride.c actors/test_mine_loss.c actors/test_mine_rail.c campaign/test_mine_movie.c world/test_plum_keys.c
 actors/test_seat_departure.c campaign/test_ly_rescue.c targeting/test_jano_contact.c campaign/test_eco_exit.c
 actors/test_inert_helpers.c campaign/test_poloc_dialogue.c
 campaign/test_plum_relocation.c
@@ -58,11 +58,13 @@ checkpoint_state/test_rescue_replay.c checkpoint_state/test_rescue_codec.c
 checkpoint_state/test_health_transfer.c checkpoint_state/test_wipe_rejoin.c checkpoint_state/test_health_actors.c
 world/test_credit.c world/test_platform.c world/test_pickups.c world/test_respawn.c""".split()
 if os.name == "nt":
+    NATIVE.append("net/test_movie_cast.c")
     NATIVE.append("net/test_air_hud.c")
+    NATIVE.extend(("campaign/test_shared_skip.c", "campaign/test_shared_return.c"))
 
 
 def sources():
-    files = set("""build.ps1 setup.ps1 install.py refresh.py metrics.py null_driver.py null_driver.h
+    files = set("""build.ps1 setup.ps1 install.py refresh.py walking_install.py oso_camera_channel.h metrics.py null_driver.py null_driver.h
 oso.h oso_net.h oso_net.c runtime.py play.py demo.py capture.py README.md Controllers.cmd
 work/integrate.py work/oso.h""".split())
     for name in """actors labels life menu net qa view world wgl campaign targeting
@@ -88,6 +90,8 @@ def native_checks(tmp):
     failed = []
     for name in NATIVE:
         paths = [str(ROOT / name)]
+        if name == "campaign/test_shared_return.c":
+            shutil.copyfile(ROOT / "campaign/reviewed.rules", tmp / "reviewed.rules")
         if name == "coop3/test_ui.c":
             paths.append(str(ROOT / "coop3/oso_ui.c"))
         exe = tmp / (Path(name).stem + (".exe" if os.name == "nt" else ""))
@@ -96,10 +100,14 @@ def native_checks(tmp):
                    "/Fe" + str(exe), *paths]
         else:
             cmd = [cc, "-std=c99", "-Wall", "-I", str(ROOT / "scaling"), "-o", str(exe), *paths, "-lm"]
-        if name in ("actors/test_ski_loss.c", "actors/test_mine_loss.c"):
+        if name in ("actors/test_ski_loss.c", "actors/test_mine_loss.c", "actors/test_mine_rail.c"):
             include = str(ROOT / "patched/Rayman2.exe/include")
             cmd[1:1] = ["/I"+include] if Path(cc).stem.lower()=="cl" else ["-isystem", include]
-        if name == "net/test_air_hud.c":
+        if name == "campaign/test_shared_skip.c":
+            subprocess.run([sys.executable, "-B", "-m", "campaign.shared_skip_fixture", str(tmp.resolve())],
+                           cwd=ROOT, check=True)
+            cmd[1:1] = [("/I" if Path(cc).stem.lower()=="cl" else "-I") + str(tmp.resolve())]
+        if name in ("net/test_air_hud.c", "net/test_movie_cast.c"):
             cmd[1:1] = ["/I"+str(ROOT/n) for n in (".","net","view","world","labels","checkpoint_state","actors")]
         if name in ("campaign/test_morb_fade.c", "campaign/test_eco_exit.c", "campaign/test_jano_choice.c",
                     "campaign/test_plum_relocation.c"):

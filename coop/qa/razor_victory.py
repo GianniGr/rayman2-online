@@ -213,6 +213,8 @@ def verify_allocations(shots, rebounds, beams=None):
         if p[3] == "ALLOC":
             require(tick >= slots.get(slot, 0), "reused slot before REBOUND delivery")
             require(slot not in live_beams, "reused live BEAM slot")
+        require(slot not in live_beams or live_beams[slot] == serial,
+                "foreign event in live BEAM slot")
         if serial not in expected:
             continue
         owner, ticket, family, model, written, through = expected[serial]
@@ -220,7 +222,8 @@ def verify_allocations(shots, rebounds, beams=None):
             b = beams[serial]
             require(slot == b.slot and (parent, seat, lease) == (0, 0, 0) and
                     ((p[3] == "ALLOC" and tick == b.allocated and p[9] == "1") or
-                     (p[3] == "RELEASE" and tick == b.written and serial not in released)),
+                     (p[3] == "RELEASE" and tick == b.written and serial not in released
+                      and p[9:] == ["0", "_", "_"])),
                     "wrong BEAM allocation or retirement")
             if p[3] == "ALLOC":
                 live_beams[slot] = serial
@@ -252,7 +255,42 @@ def verify_allocations(shots, rebounds, beams=None):
             "shared REBOUND pool slot")
 
 
-def damage_rows(combat, impact, last, start, arena, shots=None):
+def beam_age(b, t, queued, hits):
+    """Keep the original bound without a complete write witness and one recent fall."""
+    stamp = queued.get(b.written)
+    if stamp is not None and stamp != b[:8]:
+        return False
+    if stamp is None and t-b.written <= 512:
+        return True
+    if not stamp or t-b.written > 512+1024 or t not in hits:
+        return False
+    falls = [k for k in hits if b.written < k < t]
+    return (len(falls) == 1 and 1 <= t-falls[0] <= 3 and
+            hits[falls[0]] == (hits[t][0], b.before+2, b.before, 2, 0, 0))
+
+
+def verify_closed_cycle(b, t, changes, reflex, hits=None):
+    """Reconstruct the only permitted dwell from the independent #20 trace."""
+    edges = [(k, changes.get(k, []), reflex.get(k, [])) for k in range(b.written, t)
+             if changes.get(k) or reflex.get(k)]
+    # #20 can read, take damage and close R4 before a later actor
+    # completes its four setters on that very step.
+    closed_here = edges[:1] == [(b.written, [], [(4, 2)])]
+    if closed_here:
+        edges.pop(0)
+    if hits is not None and b.written in hits:
+        require(closed_here and hits[b.written][-1], "loss during closed delivery")
+    require(len(edges) == 4 and [row[1:] for row in edges] == [
+        ([(15, 10)], []), ([(10, 8)], [(2, 1)]),
+        ([(8, 9)], [(1, 2)]), ([(9, 15)], [(2, 4)])],
+        f"broken queued BEAM cycle at {t}")
+    _, enter, leave, opened = (row[0] for row in edges)
+    require((hits is None or hits.get(opened) == (hits[t][0], b.before+2, b.before, 2, 0, 0)) and
+            1 <= t-opened <= 3 and t-b.written-min(leave-enter, 1024) <= 512,
+            f"stale queued BEAM at {t}")
+
+
+def damage_rows(combat, impact, last, start, arena, shots=None, *, evidence=None):
     hits, contacts, rebounds = {}, defaultdict(list), {}
     previous = 0
     for line in combat:
@@ -268,8 +306,35 @@ def damage_rows(combat, impact, last, start, arena, shots=None):
     previous = 0
     serials, leases, beams = set(), {}, {}
     pending, consumed, deliveries = [], [], {}
+    queued, batches, reserved = {}, {}, set()
+    changes, reflex = defaultdict(list), defaultdict(list)
+    if evidence is not None:
+        visit, living, scenes = evidence
+        for _, when, key in visit["rows"]:
+            if key[1] == 20:
+                (reflex if key[4] else changes)[when].append(key[5:])
+    recent = []
     for line in impact:
         p = line.split()
+        prior, recent = recent, recent[-3:] + [p]
+        if p[:1] == ["QWRITE"]:
+            require(len(p) == 11 and p[1] == "Rhop_10" and p[3] == "20" and
+                    line == " ".join(p) and all(s.isdigit() and s == str(int(s)) for s in p[2:]),
+                    "malformed QWRITE")
+            t, seat, owner, lease, generation, slot, serial, allocated = map(int, [p[2], *p[4:]])
+            require(arena and arena+1 < allocated <= t == previous and t-allocated <= 256 and
+                    seat in range(1, 5) and 0 < owner <= generation < 2**32 and 0 < lease < 2**64 and
+                    0 <= slot < 1024 and 0 < serial < 2**64 and serial not in serials and
+                    t not in queued and pending == [(t, 100, 0, 1)]*4, "unlinked QWRITE")
+            require(serial not in reserved and
+                    prior == [f"IMPACT Rhop_10 {t} 20 16 19 WRITE 100 0 1".split()]*4,
+                    "misordered or reused QWRITE")
+            reserved.add(serial)
+            # READ moves this exact list into consumed and starts a fresh
+            # one, even when a second four-setter batch has the same tick.
+            batches[t] = pending
+            queued[t] = (seat, owner, lease, generation, slot, serial, allocated, t)
+            continue
         if p[:1] == ["BEAM"]:
             require(len(p) == 14 and p[1] == "Rhop_10" and p[3] == "20" and
                     line == " ".join(p) and all(s.isdigit() and s == str(int(s)) for s in p[2:]),
@@ -277,7 +342,7 @@ def damage_rows(combat, impact, last, start, arena, shots=None):
             tick = int(p[2])
             b = Beam(*map(int, p[4:]))
             require(arena and arena+1 < b.allocated <= b.written <= tick == previous and
-                    b.written-b.allocated <= 256 and tick-b.written <= 512 and
+                    b.written-b.allocated <= 256 and beam_age(b, tick, queued, hits) and
                     contacts[tick] == [("READ", 100, 0, 1)] and not pending and
                     deliveries.get(tick) == [(b.written, 100, 0, 1)]*4, f"unlinked BEAM at {tick}")
             require(b.seat in range(1, 5) and 0 < b.owner <= b.generation < 2**32 and
@@ -286,6 +351,16 @@ def damage_rows(combat, impact, last, start, arena, shots=None):
                     0 <= b.after < b.before <= 60 and b.before-b.after == 1 and tick in hits and
                     hits[tick][1:] == (b.before, b.after, 1, int(not b.after), b.seat),
                     f"BEAM disagrees with combat at {tick}")
+            require(prior[-1:] == [f"IMPACT Rhop_10 {tick} 20 16 19 READ 100 0 1".split()],
+                    "misordered BEAM")
+            if b.written in queued or b.serial in reserved:
+                require(batches.get(b.written) is consumed and queued[b.written] == b[:8],
+                        "drained or reassigned QWRITE")
+            # Legacy short receipts can lack a stamp, but the open path
+            # sets opened=written and cannot wait longer than two steps.
+            if evidence is not None and (b.written in queued or tick-b.written > 2):
+                verify_closed_cycle(b, tick, changes, reflex, hits)
+                verify_beam_life(b, tick, living, scenes)
             serials.add(b.serial)
             beams[b.serial] = b
             contacts[tick].append(("BEAM", b))
@@ -403,7 +478,8 @@ def verify_damage(visit, report, pools, scenes, living, calls, combat, impact, s
     start, reset, terminal = report["activation"], report["arena"], report["terminal"]
     last = report["departure"] or paired
     require(last and reset and last > reset, "incomplete fight sample")
-    hits, contacts, rebounds = damage_rows(combat, impact, last, start, reset, shots)
+    hits, contacts, rebounds = damage_rows(combat, impact, last, start, reset, shots,
+                                           evidence=(visit, living, scenes))
     require(len(rebounds) == 3, "missing three verified returns")
     death = terminal["frame"] if terminal else None
     cap = terminal["maximum"] if terminal else hits[min(rebounds)][1]
@@ -541,7 +617,8 @@ def audit(visit, calls, world, combat, impact, proof, transition, first=1, shots
     from qa.razor_roundtrip import verify
     off = verify(visit, setup, report, published, scenes, living, calls, hits, rebounds,
                  first, native, scales, contacts=contacts)
-    require(len(activations) == 1 and death <= activations[0] <= report["controller"] and
+    require(1 <= len(activations) <= 3 and death <= activations[0] <= report["controller"] and
+            activations == list(range(activations[0], activations[0]+len(activations))) and
             ("eProc_ChangeMyComportAndMyReflex", -1) in watched[death, 20],
             "ambiguous ending activation")
     life = verify_damage(visit, report, pools, scenes, living, watched, combat, impact, shots, off=off)

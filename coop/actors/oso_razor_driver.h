@@ -45,7 +45,7 @@ typedef struct {
     uint64_t session,revision,ticket,lease[4];
     unsigned long frame,owner[4],connection[4],seq[4];
     unsigned keys[4],vacant,pilot,passengers,committed,armed,authorized,reset_pad;
-    unsigned primary_timed;
+    unsigned primary_timed, repeat_allowed;
 } OsoRazorDriver;
 static OsoRazorDriver oso_rd;
 
@@ -176,6 +176,10 @@ void oso_razor_driver_prepare(OsoSeats *n,OsoSeatFrame *f,unsigned ready,
         }
 #endif
     }
+    /* Limit the exception to an existing disarmed measured P1. A lost
+     * transaction, new mount or pilot change still requires ordinary age 0. */
+    s->repeat_allowed=s->committed && s->frame+1==now && s->ticket==n->tick &&
+                      s->pilot==1 && !s->armed && s->primary_timed && s->seq[0];
     if (!s->committed || s->frame+1!=now || s->ticket!=n->tick) oso_rd_disarm();
     s->committed=s->authorized=0;
     s->pending=s->fire=NULL;
@@ -223,6 +227,11 @@ void oso_razor_driver_applied(const OsoSeatFrame *f,const OsoInputAge *primary,
     OsoRazorDriver *s=&oso_rd;
     const OsoInputAge *a;
     unsigned i=s->pilot-1;
+    int repeated=0;
+#ifdef RAYMAN2_REGRESS
+    extern int oso_take_razor_repeat(const OsoInputAge *);
+    repeated=oso_take_razor_repeat(primary) && s->repeat_allowed && !i && s->seq[0];
+#endif
     if (!s->ticket || s->committed || !f || f->tick!=s->ticket ||
         f->session!=s->session || f->revision!=s->revision || !oso_rd_current()) return;
     s->committed=1;
@@ -245,7 +254,13 @@ void oso_razor_driver_applied(const OsoSeatFrame *f,const OsoInputAge *primary,
     s->seq[i]=a->seq;
     s->keys[i]=a->raw;
     if (!s->armed) {
-        if (a->age || a->raw) return;
+        if (a->raw) return;
+        if (a->age) {
+            if (!repeated || i || a->age!=1 || !a->generation || !a->sampled) return;
+#if defined(OSO_DIRECTOR_H) && !defined(OSO_DIRECTOR_TEST)
+            oso_ai_observe(s->vehicle,0,"RAZOR_NEUTRAL_REPEAT",(int)a->seq);
+#endif
+        }
         s->armed=1;
         return; /* swallow the entire neutral/release step */
     }

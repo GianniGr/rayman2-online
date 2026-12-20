@@ -3,6 +3,36 @@ from pathlib import Path
 import sys
 
 
+def foutch_hooks(insert):
+    insert("GAM/GameEng.c", b'#include "../oso_jano_contact.h"',
+           b'#ifdef RAYMAN2_REGRESS\n#include "../oso_foutch_contact.h"\n#endif')
+    insert("AI/Function.c", b"                    oso_jano_contact_spawn(p_SuperObjPerso,p_SuperObjPersoGenerated,p_stTree);",
+           b"""#ifdef RAYMAN2_REGRESS
+                    { extern void oso_foutch_child(void *,void *,void *);
+                      oso_foutch_child(p_SuperObjPerso,p_SuperObjPersoGenerated,p_stTree); }
+#endif""")
+    insert("AI/Intell.c", b"ComputeActionReturn:", b"""#ifdef RAYMAN2_REGRESS
+    {
+        extern void *oso_foutch_running;
+        extern int oso_foutch_step(AI_tdstNodeInterpret *);
+        if (oso_foutch_running && oso_foutch_running==p_SuperObjPerso && !oso_foutch_step(p_stTree)) {
+            M_Full_GetSetParam_ActionReturn(p_stValue,C_TREE_FINISHED);
+            return p_stTree;
+        }
+    }
+#endif""")
+    insert("AI/Intell.c", b"            if (!oso_routed && cNRule==1)\n"
+           b"                oso_routed=oso_jano_contact_rule(p_SuperObjPerso,p_stIntelligence,p_stTree,&stValue,",
+           b"""#ifdef RAYMAN2_REGRESS
+            if (!oso_routed && cNRule==2) {
+                extern int oso_foutch_rule(HIE_tdstSuperObject *,AI_tdstIntelligence *,
+                                            AI_tdstNodeInterpret *,AI_tdstGetSetParam *,int);
+                oso_routed=oso_foutch_rule(p_SuperObjPerso,p_stIntelligence,p_stTree,&stValue,
+                                            ucIndTabAction>=ucTableNbEntries);
+            }
+#endif""", before=True)
+
+
 def patch(src):
     """Validate all five translation units before writing any file."""
     edits = {}
@@ -58,6 +88,7 @@ extern int oso_jano_contact_rule(HIE_tdstSuperObject *,AI_tdstIntelligence *,
     insert("AI/Intell.c", b"            if (oso_routed<0) {", b"""            if (!oso_routed && cNRule==1)
                 oso_routed=oso_jano_contact_rule(p_SuperObjPerso,p_stIntelligence,p_stTree,&stValue,
                                                 ucIndTabAction>=ucTableNbEntries);""", before=True)
+    foutch_hooks(insert)
     return edits
 
 
@@ -68,6 +99,10 @@ def install(checkout):
         raise ValueError("Existing Jano contact header")
     edits = patch(src)
     edits[header] = Path(__file__).with_name(header.name).read_bytes()
+    fire = src / "oso_foutch_contact.h"
+    if fire.exists():
+        raise ValueError("Existing Foutch contact header")
+    edits[fire] = Path(__file__).with_name(fire.name).read_bytes()
     for path, data in edits.items():
         path.write_bytes(data)
 

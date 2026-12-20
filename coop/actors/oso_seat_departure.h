@@ -81,6 +81,8 @@ typedef struct {
     unsigned long input_frame,seq,impact;
     uint64_t applied;
     unsigned keys,press,armed,delegated,reset_pad,party,crash;
+    unsigned piloted,vacant;
+    unsigned long resumed;
     unsigned hurt,ride_hp;
     unsigned long exit_tick;
     OsoChairArrival landing;
@@ -558,6 +560,7 @@ unsigned oso_departure_route(void *actor,unsigned *keys,unsigned *press,unsigned
     if (actor==s->ray) {
         *keys=s->keys&44u;
         *press=s->press;
+        if ((*keys&12u) || *press) s->piloted=1;
         s->press=0;
     }
     return i+1;
@@ -585,12 +588,13 @@ int oso_departure_step(void *actor,void *node)
             ((oso_fresh_clones()&(1u<<j)) || !oso_departure_guest(s,j,1) ||
              !(s->guests[j].connection=oso_direct_connection(j+1)))) s->mask&=~(1u<<j);
         s->party=oso_active_roster();
-        if (s->party&1u) {
-            s->guests[0].actor=s->ray;
-            s->guests[0].lease=oso_actor_generation(1);
-            s->guests[0].owner=oso_owner_id(0);
-            s->guests[0].connection=oso_direct_connection(1);
-        }
+        /* The fixed actor retains its local lease even with an empty
+         * seat. This identifies the template, never a player or driver. */
+        s->vacant=!(s->party&1u);
+        s->guests[0].actor=s->ray;
+        s->guests[0].lease=s->native->localLease;
+        s->guests[0].owner=oso_owner_id(0);
+        if (!s->vacant) s->guests[0].connection=oso_direct_connection(1);
         s->phase=OSO_DEP_RIDE;
         s->reset_pad=1;
         oso_departure_site=s->free_link+3;
@@ -651,24 +655,41 @@ static int oso_departure_damage(OsoDeparture *s)
         d[44].eType==8;
 }
 
-/* Terminal Ray is intentionally no longer campaign_live. Both a crash
- * and a mounted export require the WHOLE original roster. */
-static int oso_departure_identities(OsoDeparture *s)
+/* A crash always requires the original party. For the live guest-piloted
+ * trip only, P1 can leave while the original fixed actor keeps riding.
+ * The entire staged guest roster must still be present and unchanged. */
+static int oso_departure_identities(OsoDeparture *s,int riding)
 {
+    unsigned party=s->party;
+    unsigned long resumed=0;
+    if (riding && s->piloted && s->delegated) {
+        OsoDepartureGuest *p=s->guests;
+        if (!s->native || !p->lease || p->lease!=s->native->localLease ||
+            s->native->slot[0].actor!=s->ray || s->native->slot[0].lease!=p->lease) return 0;
+        if (s->vacant) {
+            if (oso_player_actor(1) || oso_actor_generation(1) ||
+                (oso_owner_id(0) && oso_owner_id(0)!=p->owner)) return 0;
+            party&=~1u;
+        } else if (s->resumed) {
+            party|=1u;
+            resumed=s->resumed;
+        }
+    }
     if (s->invalid || !s->world || s->world!=gp_stDynamicWorld ||
         s->ray!=g_stEngineStructure.g_hMainActor || !oso_departure_fixed(s->ray,1,0,0) ||
         !s->native || s->native->hero!=s->ray || s->native->local!=1 ||
         s->native->session!=s->session || s->native->revision!=s->revision ||
-        s->native->tick!=s->tick || s->party!=oso_active_roster() || (s->party&14u)!=s->mask ||
+        s->native->tick!=s->tick || party!=oso_active_roster() || (party&14u)!=s->mask ||
         (s->phase==OSO_DEP_CRASH &&
          g_stEngineStructure.stEngineTimer.ulTrameNumber-s->impact>OSO_DEP_CRASH_LIMIT) ||
-        !(s->mask&(1u<<s->initiator)) || (s->party&oso_campaign_deaths()) ||
-        (s->party&oso_fresh_clones()) || (s->party&oso_combat_roster())!=s->party) return 0;
-    for (unsigned i=0;i<4;i++) if (s->party&(1u<<i)) {
+        !(s->mask&(1u<<s->initiator)) || (party&oso_campaign_deaths()) ||
+        (party&oso_fresh_clones()) || (party&oso_combat_roster())!=party) return 0;
+    for (unsigned i=0;i<4;i++) if (party&(1u<<i)) {
         OsoDepartureGuest *g=s->guests+i;
+        unsigned long socket=!i && resumed ? resumed : g->connection;
         if (!g->actor || g->actor!=oso_player_actor(i+1) || !g->lease ||
             g->lease!=oso_actor_generation(i+1) || !g->owner || g->owner!=oso_owner_id(i) ||
-            !g->connection || g->connection!=oso_direct_connection(i+1) ||
+            !socket || socket!=oso_direct_connection(i+1) ||
             (i && !oso_departure_guest(s,i,0))) return 0;
     }
     return 1;
@@ -676,7 +697,7 @@ static int oso_departure_identities(OsoDeparture *s)
 
 static int oso_departure_party(OsoDeparture *s)
 {
-    return oso_departure_ready() && oso_departure_identities(s);
+    return oso_departure_ready() && oso_departure_identities(s,0);
 }
 
 /* R12r1 macro at node 7 changes BOTH behaviors, then I15r1's DSG9=21
@@ -703,7 +724,7 @@ static int oso_departure_hurt(OsoDeparture *s,AI_tdstMind *m,int reflex,unsigned
     if (s->hurt>=4 || reflex!=e->reflex || from!=e->from || to!=e->to ||
         !ri || !rr || g_ucNRule!=1 || ucIsInSchedule || s->chair_edge!=2 || s->support_edge!=1 ||
         s->input_frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
-        !s->linked || !oso_departure_link(s) || !oso_departure_party(s) ||
+        !s->linked || !oso_departure_link(s) || !oso_departure_ready() || !oso_departure_identities(s,1) ||
         (oso_std(s->support)->ulCustomBits&(1ul<<30))) return 0;
     refs[1]=ri+14; refs[2]=rr+13; refs[3]=ri+25; refs[4]=rr+11;
     if (s->hurt<2) {
@@ -726,36 +747,62 @@ static int oso_departure_hurt(OsoDeparture *s,AI_tdstMind *m,int reflex,unsigned
 }
 
 #ifdef OSO_DEATH_HEALTH
+/* Only while the tracked chair is running. An occupied P1 keeps native
+ * priority. Otherwise the boarding guest must have actually routed input;
+ * a held identity, a neutral approach or a mailbox claim is insufficient. */
+static unsigned oso_departure_seat(void)
+{
+    OsoDeparture *s=&oso_departure;
+    if (s->phase!=OSO_DEP_RIDE && s->phase!=OSO_DEP_EXIT) return 0;
+    return oso_active_roster()&1u ? 1u : s->initiator+1;
+}
+
+static int oso_departure_passenger(HIE_tdstSuperObject *primary)
+{
+    OsoDeparture *s=&oso_departure;
+    AI_tdstMind *m;
+    AI_tdstComport *ri;
+    HIE_tdstSuperObject *child;
+    if (primary!=s->ray || !s->linked || s->hurt ||
+        s->hero_edge!=8 || s->chair_edge!=2 || s->support_edge!=1 ||
+        (s->phase==OSO_DEP_RIDE && s->input_frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber) ||
+        (!(oso_active_roster()&1u) && (!s->vacant || !s->piloted || !s->delegated ||
+            !s->armed || s->applied!=s->tick)) ||
+        !oso_departure_identities(s,1) || !oso_departure_ray(s) || !oso_departure_link(s) ||
+        (oso_std(s->support)->ulCustomBits&(1ul<<30)) ||
+        GAM_PC_g_ulNbFixObject!=10 ||
+        GAM_PC_g_a_ulFixObject[0]!=(uintptr_t)HIE_fn_hGetSuperObjectObject(s->ray) ||
+        !(m=oso_departure_mind(s->ray)) || !(ri=oso_departure_table(m->p_stIntelligence,46)) ||
+        m->p_stIntelligence->p_stCurrentComport!=ri+25 || !oso_reflex(s->ray,12)) return 0;
+    for (child=s->chair->hFirstElementDyn;child;child=child->hNextBrotherDyn)
+        if (child==s->ray) return 1;
+    return 0;
+}
+
 /* #42 requests seat_11 while #1 is still #19's passenger. Only the
  * consumed, successful direct pin and the real ChangeMap return can arm
  * this read-only exception. Recheck the live hierarchy again at capture. */
 static int oso_departure_mounted(OsoDeparture *s)
 {
     OsoDirectPin *d=&oso_direct;
-    AI_tdstMind *m;
-    AI_tdstComport *ri;
-    HIE_tdstSuperObject *child;
+    unsigned seat=oso_departure_seat();
+    OsoDepartureGuest *driver;
+    if (!seat || seat>4) return 0;
+    driver=s->guests+seat-1;
     if (g_stEngineStructure.eEngineMode!=E_EM_ModeChangeLevel ||
         !oso_director_map_equal(g_stEngineStructure.szLevelName,"Seat_10") ||
         !oso_director_map_equal(g_stEngineStructure.szNextLevelName,"seat_11") ||
         g_stEngineStructure.ucPreviousLevel!=40 || g_stEngineStructure.ucExitIdToQuitPrevLevel!=1 ||
         g_stEngineStructure.g_hNextMainActor || oso_seat() || !oso_visit_started ||
         d->profile!=oso_direct_profiles || d->stage || oso_direct_controller || !d->resumed ||
-        !d->saved || d->refs!=3 || d->seat!=1 || d->frame!=s->input_frame ||
-        d->root!=s->world || d->primary!=s->ray || d->hero!=s->ray || !(s->party&1u) ||
-        d->owner!=s->guests[0].owner || d->lease!=s->guests[0].lease ||
-        d->connection!=s->guests[0].connection || !s->linked || s->hurt ||
-        s->hero_edge!=8 || s->chair_edge!=2 || s->support_edge!=1 ||
-        !oso_departure_identities(s) || !oso_departure_ray(s) || !oso_departure_link(s) ||
-        (oso_std(s->support)->ulCustomBits&(1ul<<30)) ||
+        !d->saved || d->refs!=3 || d->seat!=seat || d->frame!=s->input_frame ||
+        d->root!=s->world || d->primary!=s->ray || d->hero!=s->ray ||
+        d->owner!=driver->owner || d->lease!=driver->lease ||
+        d->connection!=(seat==1 && s->resumed ? s->resumed : driver->connection) ||
+        !oso_departure_passenger(d->hero) ||
         d->standard!=oso_std(s->ray) || d->standard->ucHitPoints!=d->hp ||
-        d->standard->ucSaveHitPoints!=d->hp || d->recipient!=HIE_fn_hGetSuperObjectObject(s->ray) ||
-        GAM_PC_g_ulNbFixObject!=10 || GAM_PC_g_a_ulFixObject[0]!=(uintptr_t)d->recipient ||
-        !(m=oso_departure_mind(s->ray)) || !(ri=oso_departure_table(m->p_stIntelligence,46)) ||
-        m->p_stIntelligence->p_stCurrentComport!=ri+25 || !oso_reflex(s->ray,12)) return 0;
-    for (child=s->chair->hFirstElementDyn;child;child=child->hNextBrotherDyn)
-        if (child==s->ray) return 1;
-    return 0;
+        d->standard->ucSaveHitPoints!=d->hp || d->recipient!=HIE_fn_hGetSuperObjectObject(s->ray)) return 0;
+    return 1;
 }
 
 static void oso_departure_requested(void *caller)
@@ -956,6 +1003,14 @@ unsigned oso_departure_prepare(OsoSeats *n,const OsoSeatFrame *f)
     }
     if (s->phase==OSO_DEP_RIDE) {
         if (s->hurt || s->support_edge==3 || !oso_departure_link(s)) goto cancel;
+        /* Only an observed vacancy followed by the same owner and native
+         * lease can authenticate a rotated P1 socket. Never rebind a guest. */
+        if (!(oso_active_roster()&1u)) {
+            s->vacant=1;
+            s->resumed=0;
+        } else if (s->vacant && s->guests[0].owner && s->guests[0].owner==oso_owner_id(0) &&
+                   s->guests[0].lease==oso_actor_generation(1) && oso_player_actor(1)==s->ray &&
+                   (s->resumed=oso_direct_connection(1))) s->vacant=0;
         s->ride_hp=oso_std(s->ray)->ucHitPoints;
         s->input_frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
         if (!s->linked) { s->linked=1; oso_departure_log("RIDER"); }

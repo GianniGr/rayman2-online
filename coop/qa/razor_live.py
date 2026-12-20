@@ -8,6 +8,7 @@ python -B -m qa.razor_live --record --pilot-weave --frames 46000 --require-depar
 python -B -m qa.razor_live --record --pilot-climb --frames 52000 --require-departure
 python -B -m qa.razor_live --record --pilot-slalom --frames 52000 --require-departure
 python -B -m qa.razor_live --record --pilot-guard --frames 52000 --require-departure
+python -B -m qa.razor_live --record --pilot-bank --frames 52000 --require-departure
 python -B -m qa.razor_live --capture FOLDER [--require-arena | --require-departure]
 
 The default check is pursuit and an actual boss response. Arena entry needs
@@ -55,7 +56,9 @@ WEAVE = 10
 CLIMB = 11
 SLALOM = 12
 GUARD = 13
-SLALOM_PILOTS = (SLALOM, GUARD)
+BANK = 14
+GUARD_PILOTS = (GUARD, BANK)
+SLALOM_PILOTS = (SLALOM, *GUARD_PILOTS)
 CLIMB_PILOTS = (CLIMB, *SLALOM_PILOTS)
 WEAVE_PILOTS = (WEAVE, *CLIMB_PILOTS)
 REARM_PILOTS = (REARM, FLANK, SALVO, *WEAVE_PILOTS)
@@ -177,7 +180,7 @@ class FlightPilot:
         self.ack = 0
         self.disarmed = False
         self.pair_open = False
-        self.south_rise = None
+        self.rise_lane = None
 
     def mounted(self, frame):
         header = frame.get(b"VEHICLE", [])[:7]
@@ -218,7 +221,7 @@ class FlightPilot:
         if self.previous != tick-3:
             self.start, self.pulse, self.hand, self.retreat = tick, None, None, False
             self.pair_open = False
-            self.south_rise = None
+            self.rise_lane = None
         self.previous = tick
         # Fresh neutral after installation or loss of flight publication.
         # #25 I1 also waits 200 ms before choosing its actual I2 waypoint.
@@ -251,7 +254,7 @@ class FlightPilot:
         if not carrying:
             self.hand = None
             self.pair_open = False
-            self.south_rise = None
+            self.rise_lane = None
         elif hands and self.hand not in hands:
             self.hand = min(hands, key=lambda i: math.dist(pos, hands[i]))
 
@@ -343,12 +346,22 @@ class FlightPilot:
 
         if rising and carrying:
             if self.revision in SLALOM_PILOTS and py < 5 and px > -108:
-                self.south_rise = "tube"
-            if self.south_rise:
-                # Latch the exit: the subsequent dive crosses -390 again.
+                self.rise_lane = "south"
+            elif self.revision == BANK and pursuit and px < -108 and not self.rise_lane:
+                # _enh91mg: a pursuer reached the straight west climb at
+                # 9 HP. Bank on every pursued rise, not just the last one.
+                self.rise_lane = "west"
+            if self.rise_lane:
+                # Share the shaft orbit and settled-shell dive. Latch the
+                # exit: a later descent can cross the tube thresholds again.
                 if pz >= -390:
-                    self.south_rise = "shaft"
-                via = slalom_lane(pos, lava[2]) if self.south_rise == "tube" else None
+                    self.rise_lane = "shaft"
+                if self.rise_lane == "south":
+                    via = slalom_lane(pos, lava[2])
+                elif self.rise_lane == "west" and px < -99:
+                    via = west_rise(pos, lava[2])
+                else:
+                    via = None
             elif late and px < -99:
                 via = west_rise(pos, lava[2])
             else:
@@ -396,7 +409,7 @@ class FlightPilot:
         else:
             target = hands[self.hand] if attacking else energy
 
-        if self.south_rise == "shaft" and rising and self.pulse is not None and not self.pair_open:
+        if self.rise_lane == "shaft" and rising and self.pulse is not None and not self.pair_open:
             # Orbit south of the falling hull after the hand pair. Line up
             # for the dive early, saving fire until #20 settles on #30.
             if center[2] < -380 and distance > 42:
@@ -480,7 +493,7 @@ def command(tick, seat, frame, pilot=PILOT, flight=None):
     move = outside or gap > 36 + 3*(seat-1)
     angle = math.atan2(y-120, x-2) if outside else math.atan2(y-by, x-bx)
     pulse = (tick-5082-8*(seat-1)) % 31 < 10
-    if pilot == GUARD and seat == 4 and 5046 <= tick < 5058:
+    if pilot in GUARD_PILOTS and seat == 4 and 5046 <= tick < 5058:
         # mkzqtvmn: the 5046 press reached clip 59 at 5047, one tick
         # before running. Start the second pulse on run (2); only hold
         # through the firing clip (192). Still release well before drain.
@@ -504,7 +517,7 @@ def command(tick, seat, frame, pilot=PILOT, flight=None):
         aim = bearing((x, y), (bx, by))
         if outside:
             mask = UP
-        elif pilot == GUARD and seat == 3 and boss[4] == b"56" and int(extra[4]) <= 3 and gap < 18:
+        elif pilot in GUARD_PILOTS and seat == 3 and boss[4] == b"56" and int(extra[4]) <= 3 and gap < 18:
             # The only remaining shooter waited at gap 15, then cut into
             # the charge (mkzqtvmn 15930..16115). Of the two split angles
             # take the one farther from the grate axis. UP negates heading.
@@ -1100,6 +1113,8 @@ def main(argv=None):
                        help="record pilot 12 (evasive rising lava return)")
     pilot.add_argument("--pilot-guard", dest="pilot", action="store_const", const=GUARD,
                        help="record pilot 13 (P4 run pulse, last-hit P3 dodge, slalom flight)")
+    pilot.add_argument("--pilot-bank", dest="pilot", action="store_const", const=BANK,
+                       help="record pilot 14 (guard opening, bank on pursued west climbs)")
     goal = cli.add_mutually_exclusive_group()
     goal.add_argument("--require-arena", action="store_true")
     goal.add_argument("--require-departure", action="store_true")

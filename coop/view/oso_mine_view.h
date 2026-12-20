@@ -28,7 +28,9 @@ static void oso_mine_view_reset(void)
 static unsigned oso_mine_view_map(void)
 {
     int seat=oso_seat();
-    return seat>=1 && seat<=4 && g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
+    /* Poll can clear the seat before NextMain is consumed on the old map. */
+    return ((seat>=1 && seat<=4) || (!seat && oso_reconnecting())) &&
+           g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
            !_stricmp(g_stEngineStructure.szLevelName,"Mine_10") ? 19u : 0u;
 }
 

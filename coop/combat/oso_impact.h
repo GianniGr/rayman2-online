@@ -16,6 +16,9 @@ typedef struct {
     uint64_t lease;
     unsigned long frame,epoch,rhop_frame;
     char level[sizeof g_stEngineStructure.szLevelName];
+    /* Morb_20 player-only overlap: owner stays zero until all writers
+     * expire and a fresh report replaces the ambiguous native fields. */
+    struct { void *shooter; uint64_t lease; } writers[4];
 } OsoImpact;
 static OsoImpact oso_impacts[256],oso_switch_hit;
 
@@ -46,6 +49,21 @@ static int oso_morb_input(MS_tdxHandleToStandardGame s,unsigned priority)
            (s->otObjectPersonalType>=24 && s->otObjectPersonalType<=26 &&
             s->otObjectFamilyType==20 && s->otObjectModelType==22) ||
            (s->otObjectPersonalType==36 && s->otObjectFamilyType==25 && s->otObjectModelType==27);
+}
+
+/* Called only for a mixed generator report. The host expiry sweep also
+ * supplies same-lease socket changes; never revive a departed writer. */
+static int oso_morb_any(OsoImpact *p,unsigned expired_mask)
+{
+    int live=0;
+    for (unsigned i=0;i<4;i++) {
+        if (!p->writers[i].lease) continue;
+        if ((expired_mask&(1u<<i)) || p->writers[i].lease!=oso_damage_lease(i+1) ||
+            p->writers[i].shooter!=oso_player_actor((int)i+1) || !oso_generator_eligible(i+1))
+            p->writers[i].lease=0;
+        else live=1;
+    }
+    return live;
 }
 
 static struct { void *actor; OsoImpact report; unsigned depth,reads; int field; double amount; } oso_operand;
@@ -181,7 +199,10 @@ static void oso_impact_defeated(void *actor)
 {
     unsigned i;
     OsoImpact *p=oso_impact_find(actor);
-    if (p && p->actor==actor) p->lease=0;
+    if (p && p->actor==actor) {
+        p->lease=0;
+        if (!p->owner) memset(p->writers,0,sizeof p->writers);
+    }
     if (oso_operand.depth && oso_operand.report.actor==actor) oso_operand.report.lease=0;
     oso_cancel_damage(actor);
     if (oso_switch_hit.actor==actor) oso_switch_hit=(OsoImpact){0};
@@ -360,6 +381,13 @@ unsigned oso_refresh_combat_owners(void)
 #ifdef RAYMAN2_REGRESS
     unsigned i;
     if (!oso_impact_online()) return 0;
+    /* Before this step's AI, retire both the queued proof and still
+     * flying effects of a replaced socket. The hero remains eligible
+     * for new shots, and native C66 still drains the old priority. */
+    if (!oso_seat() && !strcmp(g_stEngineStructure.szLevelName,"Morb_20")) {
+        extern unsigned oso_morb_rotated(void);
+        unavailable=oso_morb_rotated();
+    }
     for (i=0;i<4;++i)
         if (!oso_generator_eligible(i+1)) unavailable|=1u<<i;
     for (i=0;i<OSO_DAMAGE_SLOTS;++i) {
@@ -383,6 +411,8 @@ unsigned oso_refresh_combat_owners(void)
         if (!p->actor) continue;
         if (p->consumed && p->frame!=GAM_g_ulEngineTrameNumber) {
             *p=(OsoImpact){0};
+        } else if (!p->owner && p->cause==OSO_CAUSE_GENERATOR) {
+            oso_morb_any(p,unavailable);
         } else if (p->owner && ((unavailable & (1u<<(p->owner-1))) ||
                    p->shooter!=oso_player_actor((int)p->owner) ||
                    p->lease!=oso_damage_lease(p->owner))) {
@@ -517,11 +547,30 @@ int oso_impact_write(void *source,void *target,void *collider,unsigned previous,
     if (previous!=priority) p->pending=0;
     ship=previous==priority && oso_ship_input(oso_std(actor),priority);
     if ((drop>=0 || morb || ship) && lease && cause==OSO_CAUSE_GENERATOR && previous==priority &&
-        p->cause==OSO_CAUSE_GENERATOR && oso_impact_matches(p,actor,collider,priority) &&
-        (!oso_report_current(p) || (ship && p->pending))) {
-        previous=0;
-        if (ship) p->pending=OSO_MORB_REAL;
-        if (morb && !button) p->pending=cage ? OSO_MORB_REAL : OSO_MORB_REAL|OSO_MORB_TYPE;
+        p->cause==OSO_CAUSE_GENERATOR && oso_impact_matches(p,actor,collider,priority)) {
+        int current=p->owner ? oso_report_current(p) : oso_morb_any(p,0);
+        if (!current || (ship && p->pending)) {
+            previous=0;
+            if (ship) p->pending=OSO_MORB_REAL;
+            if (morb && !button) p->pending=cage ? OSO_MORB_REAL : OSO_MORB_REAL|OSO_MORB_TYPE;
+        } else if (morb && !cage && p->owner!=(unsigned)owner) {
+            /* Two live shots can overlap before a timed button's poll or
+             * during Clark's I5 (no C66 until I9). A beam or unknown
+             * writer still breaks this player-only chain. */
+            if (p->owner) {
+                memset(p->writers,0,sizeof p->writers);
+                p->writers[p->owner-1].shooter=p->shooter;
+                p->writers[p->owner-1].lease=p->lease;
+                p->owner=0;
+                p->shooter=NULL;
+                p->lease=0;
+            }
+            p->writers[owner-1].shooter=oso_player_actor(owner);
+            p->writers[owner-1].lease=lease;
+            p->frame=GAM_g_ulEngineTrameNumber;
+            if (button) oso_impact_trace("SWRITE",actor,priority,owner,0);
+            return 1;
+        }
     }
     if (!lease || (previous==priority && (!oso_impact_matches(p,actor,collider,previous) ||
         p->owner!=(unsigned)owner || p->lease!=lease || p->cause!=cause ||
@@ -628,10 +677,14 @@ int oso_impact_consume(void *target,void *collider,unsigned priority)
     if (oso_morb_input(oso_std(actor),priority)) {
         p=oso_impact_find(actor);
         if (oso_impact_matches(p,actor,collider,priority) && !p->consumed &&
-            p->cause==OSO_CAUSE_GENERATOR && (p->pending || !oso_report_current(p))) {
-            oso_impact_trace("REJECT",actor,priority,(int)p->owner,0);
-            *p=(OsoImpact){0};
-            return 0;
+            p->cause==OSO_CAUSE_GENERATOR) {
+            allowed=!p->pending && (p->owner ? oso_report_current(p) : oso_morb_any(p,0));
+            if (!allowed || !p->owner) {
+                /* Still ambiguous: no sight override or damage credit. */
+                if (!allowed) oso_impact_trace("REJECT",actor,priority,(int)p->owner,0);
+                *p=(OsoImpact){0};
+                return allowed;
+            }
         }
     }
     if (oso_cage_impact_target(actor)) {

@@ -213,6 +213,31 @@ class WipeFlow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len({e["OSO_WIPE_RUN"] for e in self.launches}), 4)
         self.assertFalse(self.save.exists())
 
+    async def test_first_spend_after_cold_entry_survives_torn_primary(self):
+        campaign = host.Campaign(self.save, ("Jail_20", LEVEL), "Jail_20")
+        entry = snapshot(6969, entry=True)[1]
+        campaign.advance(LEVEL, entry=(1, 2, 3), prepare=Progress.prepare_transfer(entry))
+
+        def resume(env):
+            self.assertNotIn("OSO_TICK_BASE", env)
+            self.assertNotIn("OSO_WIPE_DELTA", env)
+            self.assertEqual(env["OSO_HEALTH_ENTRY"], "6969:" + entry[-4:][::-1].hex())
+            self.assertNotEqual(self.epoch, LIVE.epoch)
+            self.frame(1)
+            self.pair = snapshot(55, bits=2, block=self.block)
+            (self.box / "checkpoint.txt").write_bytes(self.pair[0])
+            (self.box / "checkpoint-state.bin").write_bytes(self.pair[1])
+            self.frame(55)
+
+        await self.play(resume)
+        slot = Progress.for_campaign(self.save, campaign.revision)
+        self.assertEqual(slot.path.read_bytes()[32:], b"".join(self.pair))
+        slot.path.write_bytes(b"torn")
+        report = host.recovery_report(self.save)
+        self.assertEqual((report["selected"], report["tick"]), ("earned", 55))
+        self.assertEqual(slot.candidate(LEVEL, 55)[1:3], self.pair)
+        self.assertEqual(slot.entry_data(LEVEL), entry)
+
     async def test_cold_osc8_ordinary_rejection_no_delta(self):
         game = host.Campaign(self.save, (LEVEL,), LEVEL)
         slot = Progress.for_campaign(self.save, game.revision)

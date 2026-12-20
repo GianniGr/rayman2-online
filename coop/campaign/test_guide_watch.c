@@ -210,6 +210,149 @@ static void setup(void)
 }
 
 #define REJECT(change,undo) do { change; assert(!oso_gw_bind()); undo; } while (0)
+/* Numeric operands and depths from the reviewed Learn_10 trees. */
+static AI_tdstNodeInterpret park[39],release[61],init_lum[88],next_lum[5];
+static tdstEngineObject world_obj;
+static tdstState yellow_action;
+
+static void cold_node(AI_tdstNodeInterpret *n,int depth,int type,long operand)
+{
+    node(n,type,operand);
+    n->ucDepth=(unsigned char)depth;
+}
+
+static void cold_setup(void)
+{
+    static const unsigned offsets[11]={50,0,4,8,49,12,24,48,36,40,44};
+    static const unsigned types[11]={2,7,9,5,0,11,11,2,7,7,7};
+    unsigned i;
+    float radius=5.0f;
+    lum.ai.p_stCurrentComport=lum.ai.p_stPrevComport=lum.states;
+    lum.ai.ulNoComportInit=lum.script.ulNoComportInitDefault=(uintptr_t)lum.states;
+    lum.st.eInitFlagWhenOutOfZone=5;
+    lum.st.eInitFlagWhenDeadOrTaken=3;
+    lum.st.ulCustomBits=0x10000;
+    for (i=0;i<11;i++) {
+        lum.info[i].ulOffsetInDsgMem=offsets[i];
+        lum.info[i].eDsgVarTypeId=types[i];
+        lum.info[i].eInitType=4;
+    }
+    /* field() writes four bytes; d0, d4 and d7 are adjacent single bytes. */
+    lum.live[50]=1;
+    lum.live[48]=lum.live[49]=0;
+    memcpy(lum.live,&radius,sizeof radius);
+    memcpy(lum.initial,lum.live,51);
+    c.states[0].ucNbRules=2; c.rules[0][1].p_stNodeInterpret=park;
+    c.states[2].ucNbRules=1; c.rules[2][0].p_stNodeInterpret=release;
+    lum.states[0].ucNbRules=2;
+    lum.rules[0][0].p_stNodeInterpret=init_lum;
+    lum.rules[0][1].p_stNodeInterpret=next_lum;
+    cold_node(park+5,1,2,24); cold_node(park+6,2,23,(long)&lum.obj);
+    cold_node(park+7,2,4,72); cold_node(park+8,3,24,(long)&yellow_action);
+    cold_node(park+9,1,2,24); cold_node(park+10,2,23,(long)&lum.obj);
+    cold_node(park+11,2,4,312); cold_node(park+12,3,12,1); cold_node(park+13,3,12,1);
+    cold_node(park+14,1,2,24); cold_node(park+15,2,23,(long)&lum.obj);
+    cold_node(park+16,2,4,174); cold_node(park+17,3,12,17); cold_node(park+18,3,12,1);
+    cold_node(park+19,1,5,0); cold_node(park+20,2,12,10);
+    cold_node(park+21,1,2,24); cold_node(park+22,2,23,(long)&w.obj);
+    cold_node(park+23,2,4,174); cold_node(park+24,3,12,17); cold_node(park+25,3,12,1);
+    cold_node(park+36,1,4,69); cold_node(park+37,2,28,(long)&c.states[3]);
+    node(park+38,8,0);
+    cold_node(start+3,4,23,(long)&world_obj); cold_node(start+4,4,11,42);
+    cold_node(start+37,2,2,24); cold_node(start+38,3,23,(long)&w.obj);
+    cold_node(start+39,3,4,174); cold_node(start+40,4,12,17); cold_node(start+41,4,12,0);
+    cold_node(start+47,2,2,24); cold_node(start+48,3,23,(long)&lum.obj);
+    cold_node(start+49,3,4,312); cold_node(start+50,4,12,1); cold_node(start+51,4,12,0);
+    cold_node(start+52,2,4,69); cold_node(start+53,3,28,(long)&c.states[5]);
+    cold_node(handoff+46,4,11,3); cold_node(handoff+47,3,12,20);
+    cold_node(handoff+52,3,2,17); cold_node(handoff+53,4,2,12);
+    cold_node(handoff+54,5,23,(long)&lum.obj); cold_node(handoff+55,5,9,0);
+    cold_node(handoff+67,2,4,69); cold_node(handoff+68,3,28,(long)&c.states[2]);
+    cold_node(release,1,0,0); cold_node(release+1,2,2,12);
+    cold_node(release+2,3,23,(long)&world_obj); cold_node(release+3,3,11,21);
+    cold_node(release+4,1,0,8); cold_node(release+36,2,0,0);
+    cold_node(release+37,3,1,6); cold_node(release+38,4,11,2);
+    cold_node(release+39,4,13,0x40a00000); cold_node(release+40,2,0,8);
+    cold_node(release+46,3,2,24); cold_node(release+47,4,23,(long)&lum.obj);
+    cold_node(release+48,4,4,174); cold_node(release+49,5,12,17); cold_node(release+50,5,12,0);
+    cold_node(release+51,3,2,11); cold_node(release+52,4,2,12);
+    cold_node(release+53,5,23,(long)&lum.obj); cold_node(release+54,5,11,1);
+    cold_node(release+55,4,12,2); cold_node(release+56,3,4,88);
+    cold_node(release+57,4,12,1); cold_node(release+58,3,4,69);
+    cold_node(release+59,4,28,(long)&c.states[1]); node(release+60,8,0);
+    cold_node(init_lum+41,3,1,4); cold_node(init_lum+42,4,11,0); cold_node(init_lum+43,4,12,1);
+    cold_node(init_lum+46,4,3,248); cold_node(init_lum+47,5,2,12);
+    cold_node(init_lum+48,6,23,(long)&world_obj); cold_node(init_lum+49,6,11,42);
+    cold_node(init_lum+50,5,11,3); cold_node(init_lum+55,4,11,4);
+    cold_node(init_lum+62,4,4,72); cold_node(init_lum+63,5,24,(long)&yellow_action);
+    node(init_lum+87,8,0);
+    cold_node(next_lum,1,4,88); cold_node(next_lum+1,2,12,1);
+    cold_node(next_lum+2,1,4,69); cold_node(next_lum+3,2,28,(long)&lum.states[2]);
+    node(next_lum+4,8,0);
+}
+
+static void cold_guards(void)
+{
+    AI_tdstNodeInterpret *refs[]={park+6,park+10,park+15,start+48,handoff+54,release+47,release+53};
+    float armed=2.0f;
+    unsigned i;
+    cold_setup();
+    assert(oso_gw_bind());
+    c.ai.p_stCurrentComport=c.states+5;
+    lum.st.ulCustomBits=0x10800;
+    assert(oso_gw_bind());
+    REJECT(lum.st.ulCustomBits=0,lum.st.ulCustomBits=0x10800);
+    REJECT(lum.st.ulCustomBits=0x800,lum.st.ulCustomBits=0x10800);
+    REJECT(lum.st.ulCustomBits=0x18000,lum.st.ulCustomBits=0x10800);
+    REJECT(lum.st.eInitFlagWhenOutOfZone=0,lum.st.eInitFlagWhenOutOfZone=5);
+    REJECT(lum.st.eInitFlagWhenDeadOrTaken=0,lum.st.eInitFlagWhenDeadOrTaken=3);
+    REJECT(lum.ai.ulNoComportInit=0,lum.ai.ulNoComportInit=(uintptr_t)lum.states);
+    REJECT(lum.script.ulNoComportInitDefault=0,lum.script.ulNoComportInitDefault=(uintptr_t)lum.states);
+    REJECT(lum.ai.p_stPrevComport=lum.states+1,lum.ai.p_stPrevComport=lum.states);
+    REJECT(lum.ai.p_stCurrentSchedule=park,lum.ai.p_stCurrentSchedule=NULL);
+    REJECT(lum.states[0].p_stSchedule=lum.rules[0],lum.states[0].p_stSchedule=NULL);
+    REJECT(lum.mind.p_stReflex=&w.ai,lum.mind.p_stReflex=NULL);
+    REJECT(lum.mem.p_cDsgMemBufferInit=NULL,lum.mem.p_cDsgMemBufferInit=lum.initial);
+    REJECT(lum.live[50]=2,lum.live[50]=1);
+    REJECT(lum.live[49]=1,lum.live[49]=0);
+    REJECT(lum.live[48]=1,lum.live[48]=0);
+    REJECT(lum.live[8]--,lum.live[8]++);
+    REJECT(lum.initial[50]=0,lum.initial[50]=1);
+    REJECT(memcpy(lum.live,&armed,4),memcpy(lum.live,lum.initial,4));
+    REJECT(memcpy(lum.initial,&armed,4),memcpy(lum.initial,lum.live,4));
+    REJECT(lum.info[1].eDsgVarTypeId=5,lum.info[1].eDsgVarTypeId=7);
+    REJECT(lum.info[1].ulOffsetInDsgMem++,lum.info[1].ulOffsetInDsgMem--);
+    REJECT(lum.info[4].eSaveType=1,lum.info[4].eSaveType=0);
+    REJECT(lum.info[7].eInitType=0,lum.info[7].eInitType=4);
+    REJECT(key=4194304,key=0);
+    REJECT(cage=0,cage=128);
+    REJECT(guide.live[96]=20,guide.live[96]=0);
+    REJECT(w.ai.p_stCurrentComport=w.states+1,w.ai.p_stCurrentComport=w.states+3);
+    REJECT(arcs[2].m_hNode=nodes,arcs[2].m_hNode=nodes+1);
+    for (i=0;i<sizeof refs/sizeof refs[0];i++)
+        REJECT(refs[i]->uParam.p_stEngObjValue=&w.obj,refs[i]->uParam.p_stEngObjValue=&lum.obj);
+    REJECT(c.states[0].ucNbRules=1,c.states[0].ucNbRules=2);
+    REJECT(c.rules[2][0].p_stNodeInterpret=NULL,c.rules[2][0].p_stNodeInterpret=release);
+    REJECT(park[17].uParam.lValue=16,park[17].uParam.lValue=17);
+    REJECT(park[18].uParam.lValue=0,park[18].uParam.lValue=1);
+    REJECT(park[8].uParam.lValue=(long)actions,park[8].uParam.lValue=(long)&yellow_action);
+    REJECT(start[49].uParam.lValue=174,start[49].uParam.lValue=312);
+    REJECT(handoff[55].eType=12,handoff[55].eType=9);
+    REJECT(release[36].ucDepth=3,release[36].ucDepth=2);
+    REJECT(release[50].uParam.lValue=1,release[50].uParam.lValue=0);
+    REJECT(release[54].uParam.lValue=3,release[54].uParam.lValue=1);
+    REJECT(release[55].uParam.lValue=5,release[55].uParam.lValue=2);
+    REJECT(release[59].uParam.pComport=c.states,release[59].uParam.pComport=c.states+1);
+    REJECT(init_lum[48].uParam.p_stEngObjValue=&w.obj,init_lum[48].uParam.p_stEngObjValue=&world_obj);
+    REJECT(next_lum[1].eType=8,next_lum[1].eType=12);
+    REJECT(next_lum[3].uParam.pComport=lum.states+1,next_lum[3].uParam.pComport=lum.states+2);
+    assert(oso_gw_bind());
+    oso_guide_watch_end();
+    c.ai.p_stCurrentComport=c.states+3;
+    lum.ai.p_stCurrentComport=lum.states+2;
+    lum.st.ulCustomBits=0;
+}
+
 static void guards(void)
 {
     assert(oso_gw_bind());
@@ -249,6 +392,7 @@ int main(void)
     size_t before;
     setup();
     guards();
+    cold_guards();
     oso_gw_output=stdout;
     _putenv_s("OSO_GUIDE_WATCH","");
     oso_guide_watch_begin();

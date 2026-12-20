@@ -61,13 +61,13 @@ static inline int oso_cask_id(const char *level,long id)
 {
     return (id>=40 && id<=42 && !strcmp(level,"Cask_10")) ||
            (id>=23 && id<=25 && !strcmp(level,"Cask_30")) ||
-           (id==71 && !strcmp(level,"Morb_10"));
+           ((id==71 || id==83) && !strcmp(level,"Morb_10"));
 }
 
 /* Numeric half of the same fixed profiles, after the map/ID gate. */
 static inline int oso_cask_type(long id,long family,long model)
 {
-    if (id==71) return family==11 && model==35;
+    if (id==71 || id==83) return family==11 && model==35;
     if (id>=40 && id<=42) return family==19 && model==28;
     return id>=23 && id<=25 && family==15 && model==20;
 }
@@ -88,6 +88,12 @@ static inline int oso_water_piece(long id,long family,long model)
 static inline int oso_puzzle_kind(const char *level, long id, const char *family, const char *model)
 {
     if (!level || !family || !model) return OSO_PUZZLE_NONE;
+    if (!strcmp(level,"Morb_10")) {
+        if (id==81 && !strcmp(family,"porte_bois") && !strcmp(model,"CEB_porte_bois"))
+            return OSO_PUZZLE_PANEL;
+        if (id==82 && !strcmp(family,"sparadrap_metal") && !strcmp(model,"STN_sparadrap_m"))
+            return OSO_PUZZLE_PANEL;
+    }
     /* Cask_10's wood polls the metal's bit 28, then waits a second.
      * Each KillPerso is authoritative only for that piece. */
     if (!strcmp(level,"Cask_10")) {

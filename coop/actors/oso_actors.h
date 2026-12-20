@@ -997,6 +997,7 @@ void oso_actor_tick(void *main)
     int applied=oso_razor_recovery_apply(&oso_native,&frame);
 #ifdef RAYMAN2_REGRESS
     unsigned restored=0;
+    oso_plum_recovery_batch(applied,frame.session,frame.tick,frame.lease);
     if (applied!=1)
         oso_ski_journal_apply(&oso_native,oso_steps,oso_socket_generation,frame.ready,
                               applied,oso_allocated,0);

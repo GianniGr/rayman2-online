@@ -523,7 +523,7 @@ class LiveSessions(unittest.IsolatedAsyncioTestCase):
         self.route.first = 5
         await self.expect("skip.txt", server.NO_SKIP.encode())
 
-    async def test_skip_resets_on_quorum_change_even_if_actor_id_survives(self):
+    async def test_pending_skip_shrinks_but_resume_requires_fresh_votes(self):
         one = await self.join()
         two = await Client.connect(self.address, claim=True)
         self.clients.append(two)
@@ -532,19 +532,21 @@ class LiveSessions(unittest.IsolatedAsyncioTestCase):
             await peer.send(0)
         await self.expect("roster.txt", b"3")
         await self.scene((one, two), 1, 8, enter=True)
-        one.writer.write(b"SKIP 1 8\n")
+        one.writer.write(b"VOTES\nSKIP 1 8\n")
+        await self.rows(one, b"VOTE 1 8 3 1\n")
         await two.close()
         await self.expect("roster.txt", b"1")
+        await self.rows(one, b"VOTE 1 8 1 1\n")
+        await self.expect("skip.txt", b"1 8 Morb_00 1 1 2 0 0")
         await self.scene((one,), 2, 8)
-        await self.expect("skip.txt", server.NO_SKIP.encode())
-        one.writer.write(b"SKIP 2 8\n")
-        await self.expect("skip.txt", b"2 8 Morb_00 1 1 2 0 0")
+        await self.expect("skip.txt", b"1 8 Morb_00 1 1 2 0 0")
         new = await Client.connect(self.address, resume=two.token)
         self.clients.append(new)
         new.writer.write(b"SCENES\n")
         await new.send(0)
         await self.expect("roster.txt", b"3")
         await self.expect("skip.txt", server.NO_SKIP.encode())
+        await self.rows(one, b"VOTE 2 8 3 0\n")
         await self.scene((one,), 3, 8)
         await self.rows(new, self.route.record, b"SCENE 3 8\n", STATE % 3, WORLD % 3)
         new.writer.write(b"SKIP 3 8\n")
@@ -1071,6 +1073,36 @@ class OfflinePeers(unittest.TestCase):
                 with self.assertRaisesRegex(self.check.CheckError, "stale"):
                     self.check.fingerprint("guest", guest)
                 source.write_bytes(original)
+
+    def test_offline_every_packaged_relay_module_affects_the_code(self):
+        from qa.private_build import NET
+        modules = [name + ".py" for name in NET]
+        self.assertCountEqual(self.check.PROTOCOL, modules)
+        guest = self.create("guest")
+        code = self.check.fingerprint("guest", guest)
+        for name in modules:
+            with self.subTest(module=name):
+                (guest / "net" / name).write_bytes(b"changed")
+                changed = self.check.fingerprint("guest", guest)
+                self.assertEqual(self.check.differences(code, changed), ["relay protocol"])
+                code = changed
+
+    def test_offline_jano_and_earth_copies_in_both_roles(self):
+        for role, folder in self.check.ROLES.items():
+            root = self.create(role)
+            tree = root / folder
+            code = self.check.fingerprint(role, root)
+            for name in ("campaign/oso_jano_travel.h", "world/oso_earth_animation.h"):
+                with self.subTest(role=role, header=name):
+                    self.assertIn(name, self.check.COPIES)
+                    (root / name).write_bytes(b"changed")
+                    with self.assertRaisesRegex(self.check.CheckError, "stale"):
+                        self.check.fingerprint(role, root)
+                    (tree / "Rayman2.exe/src" / Path(name).name).write_bytes(b"changed")
+                    (tree / "build/Release/Rayman2.exe").write_bytes(b"rebuilt")
+                    changed = self.check.fingerprint(role, root)
+                    self.assertEqual(self.check.differences(code, changed), ["native co-op code"])
+                    code = changed
 
     def test_offline_stale_build_and_missing_assets_are_inconclusive(self):
         root = self.create("host")

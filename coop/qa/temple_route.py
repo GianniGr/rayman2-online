@@ -9,10 +9,12 @@ establish earned access, a guardian defeat, or a campaign transfer.
 """
 import argparse
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import math
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import re
 import shutil
 import struct
@@ -130,11 +132,51 @@ class Pilot:
         return steer(point, aim) | (JUMP if jump else 0)
 
 
+@asynccontextmanager
+async def _transcript(path):
+    """Keep synchronous capture I/O off the shared host/relay/pilot loop."""
+    blocks = SimpleQueue()
+
+    def drain():
+        with path.open("xb") as out:
+            for block in iter(blocks.get, None):
+                if out.write(block) != len(block):
+                    raise OSError(f"Short transcript write: {path}")
+
+    worker = asyncio.get_running_loop().run_in_executor(None, drain)
+    batch = bytearray()
+
+    def append(line):
+        batch.extend(line)
+        if len(batch) >= 65536:
+            if worker.done():
+                worker.result()  # Surface open/write failures during capture.
+            # Only this producer can grow the queue. Leave room for the
+            # final partial block and sentinel even on failure/cancellation.
+            if blocks.qsize() >= 32:
+                raise BufferError(f"Transcript writer fell behind: {path}")
+            blocks.put(bytes(batch))
+            batch.clear()
+
+    try:
+        yield append
+    finally:
+        if batch:
+            blocks.put(bytes(batch))
+        blocks.put(None)
+        try:
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            # No archive or audit may race the last write/close.
+            await worker
+            raise
+
+
 async def stream(peer, folder, ticks, pilot_type=Pilot):
     """A seat reads only its own socket. Keep bot sends in stream order."""
     pilot = pilot_type(peer.slot)
-    with (folder/f"p{peer.slot}.log").open("xb") as out:
-        out.write(f"ID {peer.slot}\n".encode())
+    async with _transcript(folder/f"p{peer.slot}.log") as append:
+        append(f"ID {peer.slot}\n".encode())
         peer.writer.write(SUBSCRIBE+b"HEADING\nCELLS\nFLAGS\nCREDITS\nPLATFORMS\nRIDERS\n")
 
         async def send(t, key=0):
@@ -143,7 +185,7 @@ async def stream(peer, folder, ticks, pilot_type=Pilot):
             line = f"INPUTT {peer.seq} {key} {t}{axis}\n".encode()
             peer.writer.write(line)
             await peer.writer.drain()
-            out.write(line)
+            append(line)
 
         frame, tick = {}, 0
         await send(0)
@@ -156,7 +198,7 @@ async def stream(peer, folder, ticks, pilot_type=Pilot):
             if not raw:
                 return
             require(not raw.startswith(b"TOKEN "), "Unexpected new claim")
-            out.write(raw)
+            append(raw)
             kind, number, *values = raw.decode("ascii").split()
             frame[kind] = values
             if kind == "WORLD":

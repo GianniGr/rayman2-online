@@ -20,10 +20,11 @@ typedef struct {
 } AI_tdstNodeInterpret;
 typedef struct { AI_tdstNodeInterpret *p_stNodeInterpret; } Rule;
 typedef struct { Rule *p_stRules; unsigned ucNbRules; } AI_tdstComport;
-typedef struct { void *p_stComport; unsigned ulNbComport; } AI_tdstScriptAI;
+typedef struct { void *p_stComport; unsigned ulNbComport; unsigned char ucActionTableNbEntry; } AI_tdstScriptAI;
 typedef struct {
     AI_tdstScriptAI **p_p_stScriptAI;
     AI_tdstComport *p_stPrevComport,*p_stCurrentComport;
+    uintptr_t ulNoComportInit;
 } AI_tdstIntelligence;
 typedef struct { AI_tdstIntelligence *p_stIntelligence; AI_tdstDsgMem *p_stDsgMem; } AI_tdstMind;
 typedef struct { AI_tdstMind *p_stMind; } Brain;
@@ -49,6 +50,13 @@ struct Super {
 #define HIE_fn_hGetSuperObjectObject(so) (&(so)->obj)
 static Std *oso_std(HIE_tdstSuperObject *so) { return so ? &so->st : NULL; }
 static HIE_tdstSuperObject root,global,camera,gate,heroes[4],*bound[4],*gp_stDynamicWorld;
+/* The retail prelude fixture includes these same records before its World
+ * and action-table helpers. Only the authenticated pad can be rearmed. */
+static inline void fn_vStandardGameSetCustomBits(Std *st,unsigned long bits)
+{
+    assert(st==&gate.st);
+    st->ulCustomBits=bits;
+}
 static MTH3D_tdstVector positions[4];
 static struct {
     struct { unsigned long ulTrameNumber; } stEngineTimer;
@@ -109,7 +117,12 @@ static const char *env(const char *key)
 static FILE *binding(const char *path,const char *mode)
 {
     unsigned i;
+#ifdef _WIN32
+    /* UCRT tmpfile may use the drive root. Stay in the fixture's scratch cwd. */
+    FILE *f=fopen("direct-binding.tmp","w+bxD");
+#else
     FILE *f=tmpfile();
+#endif
     assert(f && !strcmp(path,"fixture/drivers.txt") && !strcmp(mode,"rb"));
     fprintf(f,"%u",active);
     for (i=0;i<4;i++) fprintf(f," %lu",identities[i]);
@@ -134,7 +147,7 @@ static int oso_prelude_contact(OsoDirectPin *d,float *distance)
 static MTH3D_tdstVector origin;
 static AI_tdstIntelligence ai;
 static AI_tdstComport behaviors[6];
-static AI_tdstScriptAI script={behaviors,6},*table=&script;
+static AI_tdstScriptAI script={behaviors,6,3},*table=&script;
 static AI_tdstNodeInterpret init[5],entry[55],branch[79],save[26],choice[40],*request;
 static Rule one={init},three={entry},five={branch},two[34];
 static char initial[166],live[166],vars[4][524];
@@ -216,6 +229,7 @@ static void setup(unsigned profile)
     dead=terminal=fresh=0;
     world_word=0x80000001u;
     ai.p_p_stScriptAI=&table;
+    ai.ulNoComportInit=(uintptr_t)behaviors;
     g_p_stIntelligence=&ai;
     g_ucNRule=1;
     radius=(float)p->radius;

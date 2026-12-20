@@ -14,27 +14,32 @@ from net.campaign import installed_levels
 
 
 ROLES = {"host": "patched", "guest": "client"}
-PROTOCOL = ("protocol.py", "server.py", "host.py", "party.py", "reconnect.py")
+# Keep the offline check aligned with the relay shipped by qa/private_build.py.
+PROTOCOL = ("__init__.py", "campaign.py", "checkpoints.py", "cinematics.py",
+            "fixed_lums.py", "flow.py", "generated_lums.py", "health_transfer.py",
+            "host.py", "host_slots.py", "menu_host.py", "menu_server.py", "party.py",
+            "permanent_unlocks.py", "progress.py", "protocol.py", "reconnect.py",
+            "server.py", "wipe.py")
 # These shared files are copied verbatim to both builds. Renderer code and
 # compiled executable hashes legitimately differ between the two roles.
 COPIES = """oso_net.c oso_net.h net/oso_extra.h net/oso_level.h net/oso_motion.h
 net/oso_retry.h net/oso_world_ref.h checkpoint_state/oso_flags.h checkpoint_state/oso_checkpoint_state.h checkpoint/oso_landing.h
 checkpoint/oso_placement.h
-world/oso_entities.h world/oso_platform.h world/oso_credit.h world/oso_pickups.h
+world/oso_entities.h world/oso_teensie_animation.h world/oso_platform.h world/oso_credit.h world/oso_pickups.h
 world/oso_sector_set.h world/oso_sector_union.h world/oso_mushroom.h targeting/oso_water_school.h targeting/oso_eligible.h
 world/oso_air.h
 actors/oso_actor_io.h actors/oso_seats.h actors/oso_controls.h actors/oso_actors.h actors/oso_join_placement.h
 actors/oso_cinematic_hold.h actors/oso_chair_arrival.h
 actors/oso_shell_ride.h actors/oso_ski_ride.h actors/oso_vehicle_publish.h actors/oso_driver_pad.h actors/oso_driver_binding.h actors/oso_bonus_race.h
-net/oso_vehicle.h campaign/oso_shell_exit.h campaign/oso_shell_interrupt.h campaign/oso_guardian_fight.h campaign/oso_guardian_outro.h campaign/oso_hub_delegate.h view/oso_shell_proxy.h view/oso_bonus_view.h
+net/oso_vehicle.h campaign/oso_shell_exit.h campaign/oso_shell_interrupt.h campaign/oso_astro_board.h campaign/oso_astro_survivor.h campaign/oso_manual_board.h campaign/oso_manual_crash.h campaign/oso_guardian_fight.h campaign/oso_guardian_outro.h campaign/oso_hub_delegate.h view/oso_shell_proxy.h view/oso_bonus_view.h
 abilities/oso_grapple_progress.h campaign/oso_razor_victory.h campaign/oso_razor_intermission.h
 actors/oso_razor_driver.h campaign/oso_razor_party.h campaign/oso_razor_recovery.h
 combat/oso_razor_charge.h view/oso_razor_view.h
-view/oso_scene_receipt.h view/oso_scene_audio.h world/oso_megashoot.h
+view/oso_scene_receipt.h view/oso_learn_children.h view/oso_scene_audio.h world/oso_megashoot.h
 world/oso_rolling.h
-world/oso_vent.h world/oso_plum_expiry.h
+world/oso_vent.h world/oso_plum_expiry.h world/oso_plum_steer.h
 view/oso_scene.c view/oso_scene.h view/oso_view.h view/oso_remote.h campaign/oso_ai_watch.h
-campaign/oso_campaign.h campaign/oso_director.h campaign/oso_ski_movie.h campaign/oso_morb_change.h campaign/oso_direct_teleport.h campaign/oso_temple_fight.h
+campaign/oso_campaign.h campaign/oso_director.h campaign/oso_shared_skip.h campaign/oso_ski_movie.h campaign/oso_morb_change.h campaign/oso_direct_teleport.h campaign/oso_temple_fight.h
 campaign/oso_ski_dock.h
 campaign/oso_movie_audience.h campaign/oso_ski_rescue.h campaign/oso_jail_movie.h campaign/oso_razor_movie.h
 campaign/oso_temple_movie.h campaign/oso_razor_ending.h
@@ -47,13 +52,13 @@ view/oso_ski_view.h view/oso_mine_view.h
 actors/oso_ski_loss.h
 actors/oso_mine_ride.h actors/oso_mine_loss.h campaign/oso_mine_movie.h world/oso_plum_keys.h
 world/oso_key_maps.h world/oso_cask.h
-world/oso_earth.h world/oso_earth_sites.h
-actors/oso_seat_departure.h campaign/oso_ly_rescue.h targeting/oso_jano_contact.h campaign/oso_eco_exit.h
+world/oso_earth.h world/oso_earth_sites.h world/oso_earth_animation.h
+actors/oso_seat_departure.h campaign/oso_ly_rescue.h targeting/oso_jano_contact.h targeting/oso_foutch_contact.h campaign/oso_eco_exit.h
 actors/oso_inert_helpers.h campaign/oso_poloc_dialogue.h
 campaign/oso_teensie_escort.h campaign/oso_teensie_portal.h
 world/oso_whale.h
 world/oso_carmen.h
-campaign/oso_clark_movie.h campaign/oso_jano_choice.h
+campaign/oso_clark_movie.h campaign/oso_jano_choice.h campaign/oso_jano_travel.h
 campaign/oso_vulca_movie.h
 campaign/oso_glob20_movie.h
 campaign/oso_learn_movie.h
@@ -73,7 +78,7 @@ world/oso_chase.h
 checkpoint_state/oso_health_transfer.h checkpoint_state/oso_health_actors.h checkpoint_state/oso_survivors.h
 life/oso_death_health.h checkpoint_state/oso_wipe.h checkpoint_state/oso_wipe_source.h checkpoint_state/oso_wipe_runtime.h
 checkpoint_state/oso_wipe_charge.h
-campaign/oso_mine_docks.h targeting/oso_bast_barrel.h view/oso_bast_playback.h campaign/oso_guide_watch.h
+campaign/oso_mine_docks.h targeting/oso_bast_barrel.h targeting/oso_bast_gunner.h view/oso_bast_playback.h campaign/oso_guide_watch.h
 world/oso_pool_trace.h world/oso_respawn.h labels/oso_join_notice.h labels/oso_labels.h
 scaling/oso_scale_policy.h scaling/oso_scale_types.h scaling/oso_scaling.h""".split()
 # Compare installed versions across roles. The installers patch these files
@@ -85,7 +90,7 @@ HOOKS = ("include/GAM/GAM_advset.h", "oso.h", "oso_life.h", "GAM/pc_winmain.c", 
          "GAM/Objinit.c", "GAM/Actions/SectInfo.c", "GAM/ia_dnm.c", "HIE/HieDraw.c",
          "MEC/MECBase.c", "MEC/MECBhv.c", "SCT/Sectdraw.c",
          "AI/CAM_Fnct.c",
-         "AI/CAM_Proc.c",
+         "AI/CAM_Proc.c", "AI/CAM_Base.c", "AI/CAM_Tool.c", "AI/oso_camera_channel.h",
          "GAM/PlayAnim/playevts.c", "SND/sndplay.c")
 SHARED = ("Fix.sna", "Fix.gpt", "Fix.ptx", "Fix.rtb", "Fix.rtp", "Fix.rts", "Fix.rtt", "LEVELS0.DAT")
 MAP_TYPES = (".sna", ".gpt", ".ptx", ".dsb")

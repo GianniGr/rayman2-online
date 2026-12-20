@@ -32,6 +32,12 @@ static OsoEntity packet[2];
 #define oso_team_wipe() 0
 #define oso_reconnecting() 0
 #define oso_scene_active() 0
+static int hidden,entry;
+static unsigned long lastFrame;
+#define oso_scripted_entry() entry
+#define HIE_fn_SO_bIsHidden(so) hidden
+#define fn_bStandardGameIsTooFar(st) ((st)->ucMiscFlags&128)
+#define fn_ulStandardGameGetLastTrame(st) lastFrame
 #define oso_party_paused() 0
 #define oso_mine_staged(x) 0
 #define oso_shell_staged(x) 0
@@ -278,6 +284,28 @@ int main(void)
         assert(oso_chase_detail(&pad,0)==CH_ON);
     }
     puts("Four fixed barrels, loss, alternate bit, ponton retail/rumble support OK");
+    for (int i=1;i<4;i++) {
+        init(10,33,0);
+        pad.ai.p_stCurrentComport=table+2;
+        table[2].ucNbRules=2; /* fixture imports I3r1 only */
+        lastFrame=GAM_g_ulEngineTrameNumber;
+        pad.d[28]=1; support(0,&pad);
+        assert(!oso_chase_ridden_motion(&pad));
+        support(i,&pad);
+        assert(oso_chase_ridden_motion(&pad));
+        h[i].dyn.link=&other; assert(!oso_chase_ridden_motion(&pad));
+        support(i,&pad); h[i].hFatherDyn=&other; assert(!oso_chase_ridden_motion(&pad));
+        support(i,&pad); dead=1u<<i; assert(!oso_chase_ridden_motion(&pad));
+        dead=0; fresh=1u<<i; assert(!oso_chase_ridden_motion(&pad));
+        fresh=0; client=i+1; assert(!oso_chase_ridden_motion(&pad));
+        client=0; hidden=1; assert(!oso_chase_ridden_motion(&pad));
+        hidden=0; entry=1; assert(!oso_chase_ridden_motion(&pad));
+        entry=0; lastFrame++; assert(!oso_chase_ridden_motion(&pad));
+        lastFrame--; pad.st.ucMiscFlags|=128; assert(!oso_chase_ridden_motion(&pad));
+        pad.st.ucMiscFlags=6; pad.ai.p_stCurrentComport=table+4;
+        assert(!oso_chase_ridden_motion(&pad));
+    }
+    puts("Chase_10 #33 I3 guest support, stale/partial links, host and visibility guards OK");
     init(22,98,22);
     assert(!turn(5,1));
     Value v={0};

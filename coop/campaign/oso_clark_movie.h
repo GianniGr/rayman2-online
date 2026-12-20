@@ -891,14 +891,84 @@ void *oso_clark_movie_target(void *actor,void *origin,void *target,void *next)
     return target;
 }
 
-/* Mine #38 shares OLD_THX's I3r1 F17 site. Only replace the distance
- * when there is no live P1. Native C6, the fixed cast and M4 stay native. */
+/* Use the engine's C27 report reader, including its missing-report case.
+ * #49 only wakes #38. At F17 require both predicates on one current body;
+ * a parked Ray's ground and an airborne guest's range cannot combine. */
+extern int oso_g20_supported(void *);
+
+static unsigned oso_mine_board_guest(void *board,AI_tdstMind *m,AI_tdstMind *gate,void *wp,
+                                     float *distance,unsigned long gen[4])
+{
+    static const uint32_t point[]={0xc2f5c668,0x422d54cf,0x420b589e,0x41200000};
+    OsoMineMovie *s=&oso_mine_movie;
+    const char *initial;
+    unsigned live,seat=0;
+    float best=15.f;
+    if (!m || !gate || !oso_mine_movie_playing() || s->token || oso_cut || oso_movie_actor ||
+        oso_scene_id() || oso_scene_destination || oso_cut_group ||
+        !oso_ly_link(gate,0,0,board) || !oso_ly_link(gate,1,4,oso_mine_movie_find(39,21,29,0)) ||
+        !oso_ly_link(gate,2,8,s->ship) || !oso_mine_movie_cast_ready(m,0,0) ||
+        !oso_clark_wp(m,1,88,wp) || !(initial=m->p_stDsgMem->p_cDsgMemBufferInit) ||
+        memcmp(initial+88,&wp,sizeof wp) || memcmp(wp,point,sizeof point) ||
+        !oso_clark_radius(m,6,108,15.f)) return 0;
+    live=oso_campaign_live(1)&~oso_fresh_clones();
+    for (unsigned i=2;i<=4;i++) {
+        HIE_tdstSuperObject *hero=oso_morb_hero(i,live);
+        float d;
+        if (!hero || (oso_std(hero)->ulCustomBits&0x12000ul)) continue;
+        d=fn_xDistanceBetweenPersoAndWP(hero,wp);
+        if (d>=0 && d<best && oso_g20_supported(hero)) {
+            seat=i;
+            best=d; /* Strict improvement keeps the lower seat on ties. */
+        }
+    }
+    if (!seat || !oso_mine_movie_bindings(gen) || !gen[seat-1]) return 0;
+    *distance=best;
+    return seat;
+}
+
+/* #49 I2r1 n19, before Cond.c's null-report return. Leave a true native
+ * C27 alone. #38 may have NoAI set precisely because this gate was false. */
+int oso_mine_board_ground(void *actor,void *origin,void *next,long *out)
+{
+    OsoMineMovie *s=&oso_mine_movie;
+    HIE_tdstSuperObject *board;
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *gate,*m;
+    AI_tdstNodeInterpret *n;
+    const char *field;
+    void *wp;
+    float d;
+    unsigned long gen[4];
+    if (!origin || origin!=s->ray || s->token || !actor || !out ||
+        !(st=oso_std(actor)) || st->otObjectPersonalType!=48 ||
+        !oso_mine_movie_visit() || actor!=oso_mine_movie_find(49,23,34,1) ||
+        !(gate=oso_ly_mind(actor,3,3,12,1,2)) || !(n=oso_clark_nodes(gate,1,2)) ||
+        next!=n+20 || n[17].eType!=2 || n[17].ucDepth!=5 || n[17].uParam.lValue!=24 ||
+        n[18].eType!=E_ti_PersoRef || n[18].ucDepth!=6 ||
+        n[19].eType!=1 || n[19].ucDepth!=6 || n[19].uParam.lValue!=27 ||
+        origin!=oso_mine_movie_find(1,0,0,0) ||
+        n[18].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(s->ray) ||
+        oso_g20_supported(origin) || !(board=oso_mine_movie_find(38,20,28,0))) return 0;
+    /* #49 can disable #38 before its first I1->3. Wake only; registration
+     * still requires the director to witness the real I1r4 transition. */
+    if (s->board && board!=s->board) return 0;
+    m=oso_mine_movie_mind(board,9,s->board ? 1 : 0,s->board ? 3 : 1,120,4147);
+    if (!m || !(field=oso_poloc_field(m,1,eDsgVarType_WayPoint,sizeof wp))) return 0;
+    memcpy(&wp,field,sizeof wp);
+    if (!oso_mine_board_guest(board,m,gate,wp,&d,gen)) return 0;
+    *out=1;
+    return 1;
+}
+
+/* #38 I3r1 F17. Keep P1's own valid approach (including a tie) native.
+ * Only this sample can bind a guest for the director's I3->4 recheck. */
 static int oso_mine_board_waypoint(void *actor,void *origin,void *wp,void *next,float *out)
 {
     OsoMineMovie *s=&oso_mine_movie;
-    AI_tdstMind *m;
+    AI_tdstMind *m,*gate;
     AI_tdstNodeInterpret *n;
-    unsigned seat=0;
+    unsigned seat,live;
     unsigned long gen[4];
     if (actor!=s->board || origin!=s->ray || !oso_mine_movie_visit() || s->token ||
         !(m=oso_ly_mind(actor,9,120,4147,1,3)) || !(n=oso_clark_nodes(m,1,1)) ||
@@ -908,21 +978,20 @@ static int oso_mine_board_waypoint(void *actor,void *origin,void *wp,void *next,
         n[5].eType!=11 || n[5].uParam.lValue!=1 || n[6].eType!=11 || n[6].uParam.lValue!=6)
         return 0;
     s->seat=0;
-    if (oso_campaign_live(0)&1u) return 0;
+    live=oso_campaign_live(1);
+    if ((live&1u) && (!(live&14u) || (oso_g20_supported(origin) &&
+        fn_xDistanceBetweenPersoAndWP(origin,wp)<15.f))) return 0;
     *out=MTH_C_InfinitPlus;
-    if (!oso_mine_movie_playing() || oso_cut || oso_movie_actor || oso_scene_id() ||
-        oso_scene_destination || oso_cut_group || actor!=oso_mine_movie_find(38,20,28,1) ||
-        !oso_clark_wp(m,1,88,wp) || !oso_clark_radius(m,6,108,15.f) ||
-        !oso_mine_movie_cast_ready(m,0,0)) return 1;
-    float d=oso_clark_nearest_wp(wp,&seat);
-    if (seat>=2 && seat<=4 && d<15.f && oso_mine_movie_bindings(gen)) {
+    if (actor!=oso_mine_movie_find(38,20,28,1)) return 1;
+    gate=oso_ly_mind(oso_mine_movie_find(49,23,34,1),3,3,12,1,2);
+    seat=oso_mine_board_guest(actor,m,gate,wp,out,gen);
+    if (seat) {
         s->seat=seat;
         s->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
         s->owner=oso_owner_id(seat-1);
         s->lease=oso_actor_generation(seat);
         s->connection=gen[seat-1];
         s->contact=oso_player_actor(seat);
-        *out=d;
     }
     return 1;
 }

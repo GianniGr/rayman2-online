@@ -113,6 +113,13 @@ static int oso_life_wiped(void) { return wiped; }
 static unsigned oso_campaign_survivors(void) { return live; }
 static unsigned oso_campaign_live(unsigned active) { (void)active; return live; }
 static unsigned oso_fresh_clones(void) { return fresh; }
+static unsigned mine_ground;
+int oso_g20_supported(void *so)
+{
+    for (unsigned i=1;i<=4;i++) if (so==a+i) return !!(mine_ground&(1u<<(i-1)));
+    assert(0);
+    return 0;
+}
 static void *oso_player_actor(unsigned seat) { return a+seat; }
 static unsigned oso_owner_id(unsigned i) { return owner+i; }
 static unsigned oso_actor_generation(unsigned seat) { return seat+lease_delta; }

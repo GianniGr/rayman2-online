@@ -27,7 +27,9 @@ def install(root):
              '    int borrowed;\n    if (oso_life_stopped(hCharacter)) return;\n    borrowed = oso_actor_enter(hCharacter);'),
             ('        oso_actor_tick(hMainChar);',
              '        oso_actor_tick(hMainChar);\n        oso_life_sync_roster();'),
-            ('        fn_vUpdateDynamicHierarchy();', '        hMainChar = GAM_g_hMainCharacterSO;\n        if (!oso_life_wiped() && !oso_party_paused() && !oso_reconnecting()) {\n        fn_vUpdateDynamicHierarchy();'),
+            ('            if (!GAM_g_bEngineFrozen\n                || (fn_ulStandardGameGetCustomBits(hStdGame)',
+             '            if ((!GAM_g_bEngineFrozen && !oso_party_paused())\n                || (fn_ulStandardGameGetCustomBits(hStdGame)'),
+            ('        fn_vUpdateDynamicHierarchy();', '        hMainChar = GAM_g_hMainCharacterSO;\n        /* While the server is paused, only the local menu needs a step.\n           Never advance players, platform motion, life or checkpoints. */\n        if (oso_party_paused() && oso_local_menu_open() && !oso_reconnecting() &&\n            !oso_life_wiped() && hMainChar && gp_stDynamicWorld) {\n            HIE_fn_vInitMatrixStack();\n            fn_vTreatDynamicHierarchy(gp_stDynamicWorld, hMainChar,\n                POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hMainChar)));\n        }\n        if (!oso_life_wiped() && !oso_party_paused() && !oso_reconnecting()) {\n        fn_vUpdateDynamicHierarchy();'),
             ('        oso_view_apply();', '        oso_life_tick();\n        }\n        oso_view_apply();')],
         "AI/Procedur.c": [
             ('    case eProc_PlayerIsDead:\n        fn_vSnifThePlayerIsDead();',

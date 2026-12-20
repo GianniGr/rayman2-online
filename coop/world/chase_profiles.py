@@ -148,6 +148,13 @@ def verify():
             elif level == 10:
                 field(s, 2, 8, 5, 2)
                 matches(data, tree(s, 3)+17*8, (2, 11), (2, 12), (23, 0x1a22d8), (11, 15), (11, 8))
+                if uid == 33:
+                    field(s, 0, 0, 5, 4)
+                    field(s, 14, 92, 5, 20)
+                    field(s, 15, 170, 0, 0)
+                    kill = tree(s, 5)
+                    matches(data, kill+13*8, (4, 139), (0, 11))
+                    require(rule(data, kill)[1] == (16, 0x32bb5093), "I5 reset")
                 note = "I3r1 MAIN support OR bit 28; Ray.d15"
             elif uid == 31:
                 field(s, 4, 60, 9, RAY)
@@ -164,6 +171,15 @@ def verify():
                 a = load(uid+1)
                 field(a, 1, 4, 9, link(33) if uid == 143 else 0)
                 if uid == 143:
+                    signatures.add(rule(data, s.rule(1))[1])
+                    macro = p(s.model+12)
+                    require(w(macro+4) == 1, "CodeActif macro count")
+                    grant = p(p(p(macro)))
+                    require(p(grant+3*8) == a.model and p(s.rule(2)+8*8) == a.model, "Action cast")
+                    signatures.add(rule(data, grant)[1])
+                    for script, phase in ((s, 2), (a, 1)):
+                        for index in (1, 2):
+                            signatures.add(rule(data, script.rule(phase, index))[1])
                     field(a, 2, 8, 5, 16)
                     field(a, 3, 39, 0, 0)
                 else:

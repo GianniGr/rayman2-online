@@ -42,7 +42,9 @@ static void oso_shell_proxy_reset(void)
 static const OsoShellProfile *oso_shell_proxy_map(void)
 {
     int local=oso_seat();
-    if (local<1 || local>4 || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return NULL;
+    /* Poll can clear the seat before NextMain is consumed on the old map. */
+    if (local<0 || local>4 || (!local && !oso_reconnecting()) ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return NULL;
     return oso_shell_profile(g_stEngineStructure.szLevelName);
 }
 

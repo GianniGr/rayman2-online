@@ -65,40 +65,63 @@ def signatures():
     return bytes(out)
 
 
-def fixture_helpers(src):
+def fixture_helpers(src, movie=None):
     """Use the installed kit's readers, rather than a second mock decoder."""
     impact = (src/"combat/oso_impact.h").read_text(encoding="latin1")
     pieces = [impact[impact.index("typedef struct {"):impact.index("static OsoImpact *oso_impact_find")],
               "static OsoImpact oso_drop; static unsigned oso_drop_read; static unsigned long oso_drop_read_frame;"]
+    cast = (src/"world/oso_teensie_animation.h").read_text(encoding="ascii")
+    pieces.append(cast[cast.index("typedef struct {"):cast.index("static const OsoTeensieCast *oso_teensie_cast_site")])
+    pieces.append(cast[cast.index("static unsigned oso_teensie_frames"):cast.index("/* PC state list order")])
+    pieces.append(cast[cast.index("#define OSO_TEENSIE_HIDDEN"):cast.index("static unsigned oso_teensie_sample")])
     for name, functions in (
         ("interaction_policy", "oso_interaction_valid oso_guest_poll_frame"),
         ("credit_ledger", "oso_lum_mask oso_lum_next_mask oso_owned_key"),
         ("platform", "oso_read_int"),
         ("entities", "oso_name_char oso_coord oso_read_label oso_read_pos oso_parse_entity oso_decode_world"),
         ("poloc_dialogue", "oso_poloc_field"),
-        ("ly_rescue", "oso_ly_find oso_ly_link oso_ly_value"),
+        ("ly_rescue", "oso_ly_find oso_ly_link oso_ly_value oso_ly_mind"),
+        ("temple_movie", "oso_tm_rule oso_tm_ref oso_tm_arg"),
+        ("morb_change", "oso_morb_hero"),
+        ("clark_movie", "oso_clark_ray"),
+        ("director", "oso_campaign_live"),
         ("pickups", "oso_barrel_rule"),
         ("impact", "oso_impact_find oso_report_current oso_impact_matches oso_switch_host oso_live_shooter "
                    "oso_switch_visible oso_impact_consume oso_native_operand"),
     ):
         folder = ("combat" if name == "impact" else
-                  "campaign" if name in ("poloc_dialogue", "ly_rescue") else "world")
+                  "world" if name in ("interaction_policy", "credit_ledger", "platform",
+                                      "entities", "pickups") else "campaign")
         text = (src/folder/f"oso_{name}.h").read_text(encoding="latin1")
         for fn in functions.split():
             match, = re.findall(r"^(?:static |int )[^\n;]*\b" + fn + r"\([^;]+?\n\{.*?^\}", text, re.S | re.M)
             pieces.append(match)
+    if movie is None:
+        movie = read_level(levels(), clark.check_clark.NAME, clark.check_clark.KNOWN)
+    # Only normalized selector fields, without relocations or executable trees.
+    for phase, root, count in ((2, 0xa55f7, 69), (24, 0xad11f, 34)):
+        pieces.append(f"static AI_tdstNodeInterpret site{phase}[]={{")
+        for i in range(count):
+            depth, tag, v = node(movie, root+8*i)
+            if tag == 23 and v == 0x1a22d8:
+                field = ".p_stEngObjValue=&ray.obj"
+            else:
+                field = f".lValue={v if tag in (0,1,2,3,4,11,12,13,37) else 0}"
+            pieces.append(f"{{{tag},{depth},{{{field}}}}},")
+        pieces.append("{8,0,{0}}};")
     return "\n".join(pieces)
 
 
 def main():
     verify(levels())
-    clark.verify(read_level(levels(), clark.check_clark.NAME, clark.check_clark.KNOWN))
+    movie = read_level(levels(), clark.check_clark.NAME, clark.check_clark.KNOWN)
+    clark.verify(movie)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         harness, eligibility = fixture()
         (work/"fixture.h").write_text(harness, encoding="utf-8")
         (work/"eligible.h").write_text(eligibility, encoding="utf-8")
-        (work/"helpers.h").write_text(fixture_helpers(ROOT), encoding="latin1")
+        (work/"helpers.h").write_text(fixture_helpers(ROOT, movie), encoding="latin1")
         for name in ("test_glob", "test_clark_switch"):
             exe = work / (name + ".exe")
             options = ["/wd4505"] if name=="test_glob" else []

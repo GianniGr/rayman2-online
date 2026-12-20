@@ -56,6 +56,7 @@ typedef struct {
     unsigned ucMiscFlags,ulCustomBits,ucPlatFormType,ulSaveCustomBits;
     unsigned eInitFlagWhenOutOfZone,eInitFlagWhenDeadOrTaken;
     HIE_tdstSuperObject *self;
+    unsigned ucHitPoints;
 } Standard,*MS_tdxHandleToStandardGame;
 typedef struct { void *h_Family,*h_InitialState,*p_stGLIObjectAbsoluteMatrix; int stGLIObjectMatrix; } Anim;
 typedef struct { void *p_stDynamics,*p_stParsingDatas; } Dyn;

@@ -11,6 +11,7 @@ names += ["Rayman2.exe/src/GAM/PlayAnim/playevts.c", "Rayman2.exe/src/SND/sndpla
 names.append("Rayman2.exe/src/AI/DsgMem.c")
 names.append("Rayman2.exe/src/AI/CAM_Fnct.c")
 names.append("Rayman2.exe/src/AI/CAM_Proc.c")
+names += ["Rayman2.exe/src/AI/CAM_Base.c", "Rayman2.exe/src/AI/CAM_Tool.c"]
 names.append("Rayman2.exe/src/INO/INO.c")
 names.append("Rayman2.exe/src/AI/FuncRay2.c")
 names.append("Rayman2.exe/src/GAM/Collisio.c")

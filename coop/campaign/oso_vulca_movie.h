@@ -19,16 +19,16 @@ static const OsoVulcaSite oso_vulca_sites[]={
 };
 
 enum { VM_WAIT, VM_NEAR, VM_ACTIVE, VM_PLAY, VM_SIGNAL, VM_SENT,
-       VM_CLEAN, VM_I10, VM_R14, VM_CONTROL };
+       VM_CLEAN, VM_I10, VM_R14, VM_RETURN, VM_CONTROL };
 typedef struct {
     const OsoVulcaSite *site;
-    HIE_tdstSuperObject *root,*inactive,*actor,*ray,*proxy,*partner,*speaker,*global;
+    HIE_tdstSuperObject *root,*inactive,*actor,*ray,*proxy,*partner,*speaker,*global,*visitor;
     AI_tdstMind *movie,*hero;
     AI_tdstNodeInterpret *gate;
     void *wp;
     uint64_t lease;
-    unsigned long owner,frame,token,approved;
-    unsigned phase,playing;
+    unsigned long owner,connection,frame,token,approved;
+    unsigned phase,playing,seat,checked,control;
 } OsoVulcaMovie;
 static OsoVulcaMovie oso_vulca[2],*oso_vulca_live;
 
@@ -123,38 +123,108 @@ static int oso_vulca_cast(OsoVulcaMovie *s)
            !memcmp(cast->d_ArrayElement,expected,sizeof expected);
 }
 
-/* F17's actual origin and result. Leave the comparison, cadence, state
- * checks, proxy placement and possible one-frame FrozenWait to I3r1. */
-void oso_vulca_range(void *actor,void *origin,void *wp,void *next,float distance)
+static unsigned long oso_jano_connection(unsigned seat);
+
+/* I3 takes the same C78/F43 detour as Temple, then d12=1 selects the
+ * waypoint placement, not the grounded walk. Keep d16 and every write
+ * on the fixed cast. A stopped template cannot execute Fix I10. */
+static int oso_vulca_gate(AI_tdstNodeInterpret *n,HIE_tdstSuperObject *ray)
+{
+    return oso_tm_arg(n,0,3) && oso_tm_arg(n+9,2,24) && oso_tm_ref(n+10,ray) &&
+           oso_tm_arg(n+11,1,78) && oso_tm_arg(n+12,37,1) &&
+           oso_tm_ref(n+17,ray) && oso_tm_arg(n+18,11,16) &&
+           oso_tm_ref(n+23,ray) && oso_tm_arg(n+24,11,16) &&
+           oso_tm_arg(n+28,1,6) && oso_tm_arg(n+29,3,43) && oso_tm_ref(n+30,ray) &&
+           oso_tm_arg(n+31,13,0x3f800000) && oso_tm_arg(n+33,4,85) &&
+           oso_tm_arg(n+144,11,12) && oso_tm_arg(n+167,4,200) &&
+           oso_tm_arg(n+168,11,4) && oso_tm_arg(n+169,3,18) && oso_tm_arg(n+170,11,1);
+}
+
+static int oso_vulca_visitor(OsoVulcaMovie *s)
+{
+    unsigned seat=s->seat;
+    if (!seat || seat>4 || !s->visitor || s->owner!=oso_owner_id(seat-1) ||
+        s->lease!=oso_actor_generation(seat) || s->visitor!=oso_player_actor(seat)) return 0;
+    if (seat==1) return s->visitor==s->ray && (oso_campaign_survivors()&1u);
+    return s->visitor==oso_morb_hero(seat,oso_campaign_live(1)&~oso_fresh_clones()) &&
+           s->visitor->hFatherDyn==s->root && !(oso_std(s->visitor)->ulCustomBits&0x12000ul) &&
+           s->connection && s->connection==oso_jano_connection(seat);
+}
+
+/* Only the verified F17 operand can borrow a position. Outside the strict
+ * radius even a parked Ray standing on the waypoint must fail C6. */
+float oso_vulca_range(void *actor,void *origin,void *wp,void *next,float distance)
 {
     OsoVulcaMovie *s;
     AI_tdstNodeInterpret *n;
     const OsoVulcaSite *p;
-    if (!actor || oso_vulca_live) return;
+    unsigned live;
+    if (!actor) return distance;
     s=actor==oso_vulca[0].actor ? oso_vulca : oso_vulca+1;
-    if (actor!=s->actor || !(p=s->site)) return;
+    if (actor!=s->actor || !(p=s->site) || s->token || !oso_director_host() ||
+        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Vulca_20")) return distance;
     s->phase=VM_WAIT;
-    if (!(distance>=0 && distance<p->radius) || !oso_vulca_free() ||
-        !origin || origin!=oso_player_actor(1) || !(oso_campaign_live(1)&1u) ||
-        !(s->owner=oso_owner_id(0)) || !(s->lease=oso_actor_generation(1)) ||
-        oso_clark_bit(p->key)<0) return;
+    if (s->movie!=oso_ly_mind(s->actor,9,120,4147,1,3) ||
+        !(n=oso_clark_nodes(s->movie,1,1)) || next!=n+6) return distance;
+    if (!oso_vulca_free() || !origin || origin!=g_stEngineStructure.g_hMainActor ||
+        oso_clark_bit(p->key)<0) return MTH_C_InfinitPlus;
     s->wp=wp; s->ray=origin;
     s->hero=oso_mine_movie_mind(s->ray,46,0,0,115,523);
     s->proxy=oso_ly_find(p->proxy,20,25,p->dummy);
     s->partner=p->id==61 ? oso_ly_find(63,21,26,"MOM_JanoC_Vulca12") :
                             oso_ly_find(72,22,29,"OLD_CamAnim_THX_Glisse");
     s->speaker=p->id==61 ? oso_ly_find(66,19,27,"MOM_THX_BlaBla") : NULL;
-    if (!oso_vulca_cast(s) || s->movie!=oso_ly_mind(s->actor,9,120,4147,1,3) ||
-        !(n=oso_clark_nodes(s->movie,1,1)) || next!=n+6 ||
+    if (!oso_vulca_cast(s) || !oso_vulca_gate(n,s->ray) || oso_life_stopped(s->ray) ||
+        oso_hero_terminal(s->ray) || (oso_std(s->ray)->ulCustomBits&0x12000ul) ||
         !oso_tm_arg(n+1,1,6) || !oso_tm_arg(n+2,2,24) || !oso_tm_arg(n+3,11,3) ||
         !oso_tm_arg(n+4,3,17) || !oso_tm_arg(n+5,11,1) || !oso_tm_arg(n+6,11,6) ||
         !oso_tm_arg(n+165,4,84) || !oso_tm_arg(n+166,11,4) || !oso_tm_ref(n+180,s->ray) ||
         !oso_tm_world_arg(n+265,s->global,21) || !oso_tm_arg(n+283,4,69) ||
         n[284].eType!=28 || n[284].uParam.pComport!=
-            (AI_tdstComport *)(*s->movie->p_stIntelligence->p_p_stScriptAI)->p_stComport+3) return;
+            (AI_tdstComport *)(*s->movie->p_stIntelligence->p_p_stScriptAI)->p_stComport+3)
+        return MTH_C_InfinitPlus;
+    live=oso_campaign_live(1)&~oso_fresh_clones();
+    s->seat=1;
+    s->connection=s->checked=0;
+    if (!(distance>=0 && distance<p->radius && oso_morb_hero(1,live)==origin)) {
+        distance=MTH_C_InfinitPlus;
+        for (unsigned seat=2;seat<=4;seat++) {
+            HIE_tdstSuperObject *h=oso_morb_hero(seat,live);
+            float d;
+            if (!h || h->hFatherDyn!=s->root || (oso_std(h)->ulCustomBits&0x12000ul) ||
+                !oso_mine_movie_mind(h,46,0,0,115,523)) continue;
+            d=fn_xDistanceBetweenPersoAndWP(h,wp);
+            if (d>=0 && d<p->radius && d<distance) { distance=d; s->seat=seat; }
+        }
+        if (s->seat==1 || !(s->connection=oso_jano_connection(s->seat))) return MTH_C_InfinitPlus;
+    }
+    s->visitor=oso_player_actor(s->seat);
+    s->owner=oso_owner_id(s->seat-1);
+    s->lease=oso_actor_generation(s->seat);
     s->gate=n;
     s->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
     s->phase=VM_NEAR;
+    return distance;
+}
+
+/* The interpreter consumes engine objects here, not DSG SuperObjects.
+ * Never redirect the handshake, placement, lock, E104 or either return. */
+void *oso_vulca_ref(void *actor,void *node,void *original)
+{
+    OsoVulcaMovie *s=actor==oso_vulca[0].actor ? oso_vulca : oso_vulca+1;
+    if (!actor || actor!=s->actor || s->phase!=VM_NEAR || s->seat<=1 ||
+        (node!=s->gate+10 && node!=s->gate+30) ||
+        s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber) return original;
+    if (!oso_vulca_free() || !oso_vulca_cast(s) || oso_clark_nodes(s->movie,1,1)!=s->gate ||
+        !oso_vulca_gate(s->gate,s->ray) || original!=HIE_fn_hGetSuperObjectObject(s->ray) ||
+        !oso_vulca_visitor(s)) {
+        s->phase=VM_WAIT;
+        return original;
+    }
+    /* F43 is under C78's true arm. P84 is in the opposite arm. */
+    if (node==s->gate+10) s->checked=1;
+    else s->phase=VM_WAIT;
+    return HIE_fn_hGetSuperObjectObject(s->visitor);
 }
 
 void oso_vulca_active(void *actor,void *next,void *object)
@@ -162,7 +232,8 @@ void oso_vulca_active(void *actor,void *next,void *object)
     OsoVulcaMovie *s=actor==oso_vulca[0].actor ? oso_vulca : oso_vulca+1;
     if (s->phase==VM_NEAR && actor==s->actor && next==s->gate+167 &&
         s->frame==g_stEngineStructure.stEngineTimer.ulTrameNumber && oso_vulca_cast(s) &&
-        oso_clark_nodes(s->movie,1,1)==s->gate && object==HIE_fn_hGetSuperObjectObject(s->proxy) &&
+        oso_clark_nodes(s->movie,1,1)==s->gate && (s->seat==1 || s->checked) &&
+        oso_vulca_visitor(s) && object==HIE_fn_hGetSuperObjectObject(s->proxy) &&
         s->proxy->hFatherDyn==s->root && (oso_std(s->proxy)->ucMiscFlags&GAM_C_Active))
         s->phase=VM_ACTIVE;
 }
@@ -283,15 +354,22 @@ static int oso_vulca_edge(void *actor,OsoRule *r,unsigned long count)
         else if (s->phase==VM_I10 && r->reflex && count==16 && r->to==14 &&
                  oso_reflex(s->ray,14)) s->phase=VM_R14;
     }
+    if (s && s->phase==VM_RETURN && actor==s->ray && r->actor==1 && !r->family && !r->model &&
+        !r->reflex && count==46 && r->from==10 && (r->to==2 || r->to==39) &&
+        oso_vulca_prompt() && oso_vulca_bound(s) &&
+        s->hero==oso_mine_movie_mind(s->ray,46,10,r->to,115,523)) {
+        s->control=r->to;
+        s->frame=now;
+        s->phase=VM_CONTROL;
+    }
     if (s && r->reflex && r->from==14 && actor==g_stEngineStructure.g_hMainActor) {
         /* Fix I10 d8=0 calls the native material selector. Consume even
          * rejected returns so generic R14 cannot release this movie. */
-        if (s->phase==VM_CONTROL && actor==s->ray && r->actor==1 && !r->family && !r->model &&
+        if (s->phase==VM_CONTROL && s->frame==now && actor==s->ray && r->actor==1 && !r->family && !r->model &&
             count==16 && !r->group && !r->event[0] && !r->destination[0] &&
             oso_vulca_prompt() && oso_vulca_bound(s) &&
             s->movie==oso_mine_movie_mind(s->actor,9,s->playing,2,120,4147) &&
-            ((r->to==4 && oso_vulca_released(s,10,2,4)) ||
-             (r->to==15 && oso_vulca_released(s,10,39,15)))) {
+            r->to==(s->control==2 ? 4u : 15u) && oso_vulca_released(s,10,s->control,r->to)) {
             strcpy(r->event,"END_SCENE");
             oso_dispatch(r);
             if (!oso_cut) { oso_movie_actor=0; *s=(OsoVulcaMovie){0}; oso_vulca_live=NULL; }
@@ -318,8 +396,7 @@ static int oso_vulca_edge(void *actor,OsoRule *r,unsigned long count)
         if (s->phase!=VM_ACTIVE || r->from!=3 || r->to!=4 || !oso_ly_rule(m,1) ||
             !s->frame || now-s->frame>1 || !oso_vulca_free() || !oso_vulca_cast(s) ||
             oso_tm_rule((AI_tdstComport *)m->p_stIntelligence->p_stPrevComport,1,1)!=s->gate ||
-            !oso_vulca_locked(s) || s->ray!=oso_player_actor(1) || !(oso_campaign_survivors()&1u) ||
-            s->owner!=oso_owner_id(0) || s->lease!=oso_actor_generation(1) ||
+            !oso_vulca_locked(s) || !oso_vulca_visitor(s) ||
             !(oso_std(s->proxy)->ucMiscFlags&GAM_C_Active)) return 1;
         s->phase=VM_WAIT;
         oso_movie_actor=r->actor;
@@ -335,7 +412,7 @@ static int oso_vulca_edge(void *actor,OsoRule *r,unsigned long count)
         else if (s->phase==VM_R14 && r->to==2 && now==s->frame && oso_ly_rule(m,s->playing==8 ? 2 : 3) &&
                  oso_ly_value(m,96,2520,eDsgVarType_Integer,104) &&
                  oso_ly_value(m,110,2608,eDsgVarType_Integer,1) && oso_vulca_released(s,0,10,14))
-            s->phase=VM_CONTROL;
+            s->phase=VM_RETURN;
     }
     return 1;
 }

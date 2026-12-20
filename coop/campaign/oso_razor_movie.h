@@ -13,7 +13,7 @@ typedef struct {
     HIE_tdstSuperObject *boss,*actor,*ray,*vehicle,*energy,*proxy,*speaker;
     AI_tdstMind *movie,*body;
     unsigned long start,token,approved;
-    unsigned phase,playing,steps,hero_mode;
+    unsigned phase,playing,steps,hero_mode,stopped_wait;
 } OsoRazorMovie;
 static OsoRazorMovie oso_rc;
 
@@ -88,7 +88,8 @@ static int oso_rc_cast(unsigned from,unsigned to)
 static int oso_rc_locked(void)
 {
     HIE_tdstSuperObject *ray=oso_rc.ray;
-    return !g_stEngineStructure.g_hNextMainActor && oso_reflex(ray,4) &&
+    return !g_stEngineStructure.g_hNextMainActor &&
+           (oso_reflex(ray,4) || (oso_launch_c2() && oso_launch_terminal())) &&
            (oso_std(ray)->ulCustomBits&0x12000ul)==0x12000ul;
 }
 
@@ -163,10 +164,27 @@ static void oso_rc_native(const char *op,void *caller,void *target,void *next,in
     if (caller!=s->actor || !s->movie || !oso_rc_bound()) return;
     if (s->phase==RC_ARMED && target==s->speaker && !strcmp(op,"ACTIVATE") &&
         oso_rc_cast(1,6) && oso_rc_call(s->movie,1,next,54,84,5)) s->phase=RC_SPEAKER;
+    /* Stopped #1 never reaches oso_native_step's ulLastTrame write.
+     * C56 then takes the one-ms wait between speaker activation and
+     * the lock. Only that exact wait can split this I6 dispatch. */
+    if (s->phase==RC_SPEAKER && caller==target && !strcmp(op,"WAIT") && arg==1 &&
+        g_stEngineStructure.stEngineTimer.ulTrameNumber==s->start+1 &&
+        oso_launch_c2() && oso_launch_terminal() && oso_rc_cast(1,6) &&
+        oso_mine_movie_rule(s->movie,1) && oso_ri_next(g_p_stIntelligence,1,next)==85) {
+        n=(AI_tdstNodeInterpret *)next-2;
+        if (n->eType==E_ti_MetaAction && n->uParam.lValue==eMetaAction_FrozenWait &&
+            n[1].eType==E_ti_Constant && n[1].uParam.lValue==1) s->stopped_wait=1;
+    }
     if (s->phase==RC_PLAY && target==s->boss && !strcmp(op,"DEACTIVATE") &&
         (before&7)==6 && !(oso_std(s->boss)->ucMiscFlags&7) && oso_rc_cast(6,4) &&
         oso_ri_signal(s->movie)==1501 && oso_rc_call(s->movie,3,next,891,85,44))
         s->phase=RC_OFF;
+    /* A stopped I45 cannot execute I10's own R14->4. Require the
+     * controller's real E104 pair and actual r3 activation instead. */
+    if (s->phase==RC_CLEAN && s->hero_mode==45 && target==s->boss &&
+        !strcmp(op,"ACTIVATE") && arg==1 && oso_launch_c2() && oso_reflex(s->ray,14) &&
+        oso_mine_movie_mind(s->ray,46,45,10,115,523) && !(oso_std(s->ray)->ulCustomBits&0x12000ul) &&
+        oso_rc_call(s->movie,3,next,6,84,44)) s->phase=RC_RAY;
     if (s->phase>=RC_RAY && s->phase<=RC_BOARD && !strcmp(op,"ACTIVATE") && arg==1) {
         unsigned i=s->phase-RC_RAY;
         if (target==(i==0 ? s->boss : i==1 ? s->vehicle : s->energy) &&
@@ -233,7 +251,8 @@ static int oso_rc_edge(void *actor,OsoRule *r,unsigned long count)
             return 1;
         }
         if (!oso_rc_bound() || !oso_rc_live() || g_stEngineStructure.g_hNextMainActor) goto bad;
-        if (s->phase==RC_SPEAKER && r->from==6 && r->to==4 && now==s->start+1 &&
+        if (s->phase==RC_SPEAKER && r->from==6 && r->to==4 && now==s->start+1+s->stopped_wait &&
+            (!s->stopped_wait || (oso_launch_c2() && oso_launch_terminal())) &&
             p->phase==OSO_RP_MOVIE && oso_rr.phase==OSO_RR_HOLD && !oso_movie_actor &&
             !oso_cut && !oso_cut_group && !oso_scene_destination && !oso_scene_id() &&
             oso_rc_cast(6,4) && oso_rc_locked() && oso_mine_movie_rule(s->movie,1) &&
@@ -242,6 +261,7 @@ static int oso_rc_edge(void *actor,OsoRule *r,unsigned long count)
             if (oso_mine_movie_mind(s->ray,46,0,2,115,523)) s->hero_mode=2;
             else if (oso_rc_survivor() && oso_mine_movie_mind(s->ray,46,41,37,115,523))
                 s->hero_mode=37;
+            else if (oso_launch_c2() && oso_launch_terminal()) s->hero_mode=45;
             else goto bad;
             for (int i=0;i<24;i++) if (!oso_ly_text(s->movie,15,120,i,20069+i)) goto bad;
             oso_movie_actor=51;
@@ -266,7 +286,8 @@ static int oso_rc_edge(void *actor,OsoRule *r,unsigned long count)
                           oso_mine_movie_rule(s->movie,2))) &&
             oso_ri_signal(s->movie)==104 && oso_ly_value(s->movie,110,2608,eDsgVarType_Integer,1) &&
             !(oso_std(s->ray)->ulCustomBits&0x12000ul) && oso_reflex(s->ray,14) &&
-            (s->hero_mode==2 || (s->hero_mode==37 && oso_rc_survivor())) &&
+            (s->hero_mode==2 || (s->hero_mode==37 && oso_rc_survivor()) ||
+             (s->hero_mode==45 && oso_launch_c2())) &&
             oso_mine_movie_mind(s->ray,46,s->hero_mode,10,115,523)) {
             s->phase=RC_CLEAN;
             return 1;
@@ -275,6 +296,11 @@ static int oso_rc_edge(void *actor,OsoRule *r,unsigned long count)
     }
     if (!oso_rc_token()) return 0;
     if (r->reflex && r->from==14 && actor==g_stEngineStructure.g_hMainActor) {
+        /* #24's mount itself changes stopped Ray from R14 to R2. */
+        if (s->hero_mode==45 && s->phase==RC_ENERGY && p->phase==OSO_RP_BOARD &&
+            actor==s->ray && r->actor==1 && !r->family && !r->model && r->to==2 &&
+            oso_rc_bound() && oso_launch_c2() && oso_reflex(actor,2) &&
+            oso_mine_movie_mind(actor,46,45,10,115,523)) return 1;
         if (actor!=s->ray || r->actor!=1 || r->family || r->model || r->to!=4 ||
             s->phase!=RC_CLEAN || !oso_rc_bound() || !oso_reflex(s->ray,4) ||
             (oso_std(s->ray)->ulCustomBits&0x12000ul) ||
@@ -317,6 +343,9 @@ void oso_razor_movie_check(void)
     if (s->token && (!oso_rc_token() || !oso_rc_bound())) goto abort;
     if (!oso_rr_running()) return;
     if (!s->token) {
+        if (s->phase==RC_SPEAKER && s->stopped_wait && oso_rc_bound() &&
+            g_stEngineStructure.stEngineTimer.ulTrameNumber==s->start+1 &&
+            oso_launch_c2() && oso_launch_terminal() && oso_rc_live() && oso_rc_cast(1,6)) return;
         if (s->phase!=RC_ARMED || s->start!=g_stEngineStructure.stEngineTimer.ulTrameNumber) goto abort;
         return;
     }

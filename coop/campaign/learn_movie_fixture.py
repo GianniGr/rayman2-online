@@ -198,10 +198,12 @@ def relay():
         require(bool(votes.movie)==(actor in (57,67)),"other movie admission")
         for peer in peers.values():
             votes.vote(peer,99,99)
-        require(votes.marker(peers,seats,route)=="99 99 Learn_10 3 1 2 0 0" and
-                not votes.bound_vote(),"ordinary marker only")
+        marker = "99 99 Learn_10 3 1 2 0 0"
+        proof = marker + " 1 4 0 0" if actor in (57,67) else None
+        require(votes.marker(peers,seats,route)==marker and votes.bound_vote()==proof,
+                "only paired rescue dialogue may bind the current audience")
         votes.movie = None
-    print("PASS relay: paired #51 only, duplicate, stale, missing, same-owner rotation, fresh unanimous proof")
+    print("PASS relay: paired #51/#57/#67, duplicate, stale, missing, same-owner rotation, fresh unanimous proof")
 
 
 def hooks():
@@ -236,11 +238,14 @@ def fixture():
     director = (HERE/"oso_director.h").read_text(encoding="utf-8")
     net = (HERE.parent/"oso_net.c").read_text(encoding="utf-8")
     vehicle = (SOURCE.parent/"net/oso_vehicle.h").read_text(encoding="utf-8")
-    wire = director[director.index("void oso_publish_movie("):director.index("static unsigned long oso_token(void)\n{")]
+    header = (HERE.parent/"oso_net.h").read_text(encoding="utf-8")
+    wire = header[header.index("typedef struct { uint32_t actor,pose;"):header.index("unsigned oso_movie_pose(")]
+    wire += director[director.index("void oso_publish_movie("):director.index("static unsigned long oso_token(void)\n{")]
     wire += vehicle[vehicle.index("static inline int oso_vehicle_uint("):vehicle.index("/* One-based personal ID")]
     wire += net[net.index("typedef struct { uint32_t tick,token,actor,start,driver,row;"):
                 net.index("static void clear_movies(")]
     wire += net[net.index("static int read_movie("):net.index("static int movie_source(")]
+    wire += net[net.index("int oso_write_movie("):net.index("unsigned oso_movie_pose(")]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         hooks()

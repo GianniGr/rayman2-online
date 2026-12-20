@@ -15,6 +15,7 @@ enum { eDsgVarType_WayPoint=8,eDsgVarType_Float=7,eDsgVarType_PersoArray=18,
 static struct { int active; } oso_world_preview;
 static unsigned long owners[4]={1,2,3,4},GAM_g_ulAccumulatedTime;
 static uint64_t leases[4]={21,22,23,24};
+static uint64_t reserved;
 static unsigned starts,ends,reflex,seen,alternate;
 static struct Actor *controller=a+51,*hero=a+1,*proxy=a+53;
 static struct Actor *oso_credit_world(void) { return a+3; }
@@ -22,8 +23,16 @@ static unsigned oso_campaign_live(unsigned active) { assert(active); return live
 static unsigned oso_active_roster(void) { return live; }
 static unsigned oso_campaign_deaths(void) { return 0; }
 static unsigned long oso_owner_id(unsigned i) { return owners[i]; }
-static uint64_t oso_actor_generation(unsigned seat) { return leases[seat-1]; }
-static void *oso_player_actor(unsigned seat) { return seat==1 ? hero : a+70+seat; }
+static uint64_t oso_actor_generation(unsigned seat) { return live&(1u<<(seat-1)) ? leases[seat-1] : 0; }
+static void *oso_player_actor(unsigned seat)
+{
+    if (!(live&(1u<<(seat-1)))) return NULL;
+    return seat==1 ? hero : a+70+seat;
+}
+static uint64_t oso_reserved_main_generation(void *actor)
+{
+    return actor==hero && !(live&1u) && owners[0] && !guest ? reserved : 0;
+}
 static int oso_reflex(void *o,unsigned ordinal) { return o==hero && reflex==ordinal; }
 static int oso_clark_bit(unsigned key)
 {
@@ -55,6 +64,8 @@ static const char *level="Learn_10";
 static unsigned long oso_g20_prompt(void) { return 0; }
 static int oso_jano_publish(unsigned long t,unsigned long *s,unsigned *d,unsigned *r)
 { (void)t; (void)s; (void)d; (void)r; return 0; }
+static unsigned sample;
+static unsigned oso_learn_children_pose(void) { return sample; }
 #include <lm_wire.h>
 
 static void movie_pair(void)
@@ -65,10 +76,12 @@ static void movie_pair(void)
     oso_publish_movie(f,99,96);
     assert(ftell(f)==0);
     oso_publish_movie(f,99,97);
+    sample=21495809;
     oso_publish_movie(f,100,97);
+    sample=0;
     rewind(f);
     assert(fgets(row,sizeof row,f) && !strcmp(row,"MOVIE 99 97 51 99\n"));
-    assert(fgets(row,sizeof row,f) && !strcmp(row,"MOVIE 100 97 51 99\n"));
+    assert(fgets(row,sizeof row,f) && !strcmp(row,"MOVIE 100 97 51 99 CAST 1 50,21495809\n"));
     fclose(f);
     row[strlen(row)-1]=0;
     level_start=1; scene_tick=100; next_scene=96;
@@ -78,6 +91,8 @@ static void movie_pair(void)
     level="Learn_10";
     assert(read_movie(row+5) && pending_movie.tick==100 && pending_movie.actor==51 &&
            pending_movie.token==97 && pending_movie.start==99);
+    assert(pending_movie.count==1 && pending_movie.cast[0].actor==50 &&
+           pending_movie.cast[0].pose==21495809);
     assert(!read_movie(row+5));
 }
 
@@ -124,7 +139,7 @@ static void setup(void)
     assert(sizeof(void *)==4);
     oso_learn_movie_reset();
     starts=ends=guest=denied=seen=alternate=oso_movie_actor=oso_cut=published=0;
-    live=3; reflex=4; owners[0]=1; leases[0]=21;
+    live=3; reflex=4; owners[0]=1; leases[0]=21; reserved=0;
     memset(a,0,sizeof a);
     world.hFirstElementDyn=inactive.hFirstElementDyn=NULL;
     g_stEngineStructure.szLevelName="Learn_10";
@@ -244,11 +259,67 @@ static void cleanup(unsigned via)
     assert(edge(51,via,2,via==4 ? 3 : 2,0));
     assert(!ends && oso_cut && oso_cut==published && oso_movie_actor==51);
 }
+static void release_now(unsigned i,unsigned r)
+{
+    assert(!edge(1,10,i,1,0) && !ends);
+    assert(edge(1,14,r,1,1));
+}
 static void release(unsigned i,unsigned r)
 {
     ++FRAME;
-    assert(!edge(1,10,i,1,0) && !ends);
-    assert(edge(1,14,r,1,1));
+    release_now(i,r);
+}
+static void reserve_primary(void)
+{
+    reserved=leases[0]; live=2;
+    write_row("drivers.txt","2 1 2 3 4 0 2 0 0\n");
+    oso_learn_movie_flush();
+    assert(!oso_player_actor(1) && !oso_actor_generation(1) && oso_learn_movie_prompt()==97);
+}
+static void resumed_return(void)
+{
+    /* A reservation spans a native frame, with the original fixed actor
+     * and lease. A resumed connection gets a fresh socket generation. */
+    start(); reserve_primary(); ++FRAME; live=3; reserved=0;
+    write_row("drivers.txt","3 1 2 3 4 5 2 0 0\n");
+    oso_learn_movie_flush();
+    sent(4,99); cleanup(4); release_now(2,4);
+    assert(ends==1 && !oso_cut && !published && !oso_learn_movie_prompt());
+
+    start(); reserve_primary();
+    seen=1; oso_track_audience(0); oso_last_campaign_tick=110;
+    write_row("skip.txt","110 97 Learn_10 2 1 2 3 4\n");
+    write_row("ski-vote.txt","110 97 Learn_10 2 1 2 3 4 0 2 0 0\n");
+    assert(!button(10) && !oso_skip_pressed && !ends);
+    sent(4,99); cleanup(4); release(2,4); assert(ends==1 && !oso_cut);
+
+    start(); sent(4,99); reserve_primary(); ++reserved;
+    cleanup(4); release(2,4); assert(!ends && published==97);
+    start(); sent(4,99); reserve_primary(); ++owners[0];
+    cleanup(4); release(2,4); assert(!ends && published==97);
+    start(); sent(4,99); reserve_primary(); live=3; ++leases[0];
+    cleanup(4); release(2,4); assert(!ends && published==97);
+}
+static void rotated_return(void)
+{
+    /* Drivers can rotate after the script consumed a bound press. The
+     * controller has already entered I8 when the hook sees this edge. */
+    start(); approve(0); write_row("drivers.txt","3 1 2 3 4 1 6 0 0\n");
+    assert(edge(51,4,8,2,0) && !ends && !button(10));
+    sent(8,97); cleanup(8); release(2,4);
+    assert(ends==1 && !published && !oso_movie_actor && !oso_learn_movie_prompt());
+
+    start(); approve(1); write_row("drivers.txt","2 1 2 3 4 0 5 0 0\n");
+    assert(edge(51,4,8,2,0) && !ends);
+    reserve_primary(); sent(8,97); cleanup(8); release(39,15);
+    assert(ends==1 && !published && !oso_movie_actor);
+
+    start(); approve(0); write_row("drivers.txt","3 1 2 3 4 1 6 0 0\n");
+    edge(51,4,8,2,0); sent(8,99); cleanup(8); release(2,4); assert(!ends);
+    start(); approve(0); ++leases[1]; edge(51,4,8,2,0); --leases[1];
+    assert(oso_lm.via==4 && !ends);
+    start(); approve(0); ++owners[1]; edge(51,4,8,2,0); --owners[1];
+    assert(oso_lm.via==4 && !ends);
 }
 int main(void)
 {
@@ -278,6 +349,10 @@ int main(void)
     }
     start(); movie_pair(); assert(oso_lm_button(controller,actions+21,poll+10,1)==1);
     assert(edge(1,14,4,1,1) && !ends);
+    /* diagnostic-reunion-509295f6c4: all five handback edges in 8088;
+     * 1092 is still clear until #51 I2r1 runs in 8089. */
+    start(); FRAME=8087; sent(4,99); cleanup(4); release_now(2,4);
+    assert(FRAME==8088 && !seen && ends==1 && !oso_learn_movie_prompt());
     start(); sent(4,97); cleanup(4); release(2,4); assert(!ends);
     start(); sent(4,99); cleanup(4); release(2,15); assert(!ends);
     start(); sent(4,99); cleanup(4); published=98; release(2,4); assert(!ends && published==98);
@@ -288,8 +363,8 @@ int main(void)
     start(); sent(4,99); cleanup(4); hero->st.ulCustomBits=0x2000; release(2,4); assert(!ends);
     start(); edge(51,4,8,2,0); sent(8,97); cleanup(8); release(2,4); assert(!ends);
     start(); approve(0); ++FRAME; edge(51,4,8,2,0); assert(oso_lm.via==4);
-    start(); approve(0); write_row("drivers.txt","3 1 2 3 4 1 6 0 0\n");
-    edge(51,4,8,2,0); assert(oso_lm.via==4 && !ends);
+    rotated_return();
+    resumed_return();
     start(); approve(1); edge(51,4,8,2,0); sent(8,99); cleanup(8); release(2,4); assert(!ends);
     for (int second=0;second<2;second++) {
         start(); approve(second);
@@ -302,6 +377,6 @@ int main(void)
     start(); sent(4,99); cleanup(4); release(39,15); assert(ends==1 && !oso_cut);
     start(); oso_learn_movie_reset(); assert(!oso_learn_movie_prompt());
     puts("PASS x86 synthetic Learn #51: native approach, cast, lease, guest Enter, generation-bound polls,");
-    puts("     paired MOVIE, I4/I8 tracks, P6 + E104 + fixed hero return, other controllers, teardown");
+    puts("     paired MOVIE, I4/I8 tracks, P6 + E104 + fixed hero return, reserved P1, socket rotation, teardown");
     return 0;
 }

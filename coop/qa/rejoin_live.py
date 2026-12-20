@@ -399,6 +399,27 @@ def replay_commands(points, steps, first, step, projected):
     return x*scale, y*scale
 
 
+def check_walk_recovery(points, previous, step, projected, elapsed, continuous, anim,
+                        mask, held, source, tick, ack, count):
+    """Only a newly returned command from the preceding placement can qualify."""
+    before, target = points[step]
+    base = points[step-1][1]
+    dx, dy = before[0]-base[0], before[1]-base[1]
+    hx, hy = target[0]-base[0], target[1]-base[1]
+
+    def aligned(x, y):
+        return x*hx+y*hy >= math.sqrt(.75)*math.hypot(x,y)*math.hypot(hx,hy)-1e-7
+
+    check(previous and 5 <= elapsed <= 7 and not continuous and
+          anim >> 16 == 2 and anim & 65535 and mask == held and
+          source == tick-elapsed and 0 < step-ack == count < elapsed and
+          (previous[2]+dx-hx)*projected[0]+(previous[3]+dy-hy)*projected[1] <= 1e-6 and
+          before[2] == base[2] == target[2] and math.hypot(hx,hy) >= .39999 and
+          .09999 <= math.hypot(dx,dy) <= .18001 and
+          aligned(*previous[2:4]) and aligned(dx,dy) and aligned(*projected),
+          "Invalid walk recovery")
+
+
 def replay_pace(points, previous, epoch, step, projected, continuous, repeated):
     """Debit forward host motion from the previous displayed point."""
     check(previous and previous[:2] == (epoch,step-1), "Missing pace origin")
@@ -437,6 +458,28 @@ def replay_pace(points, previous, epoch, step, projected, continuous, repeated):
     return x, y
 
 
+def replay_taper(points, previous, step, projected, last):
+    """Rebuild the crossing or expiry radius from host and guest travel."""
+    before, target = points[step]
+    base = points[step-1][1]
+    dx, dy = before[0]-base[0], before[1]-base[1]
+    hx, hy = target[0]-base[0], target[1]-base[1]
+    u, v = projected
+    size = math.hypot(u,v)
+    px, py = previous[2:4]
+    crossing = (math.hypot(hx,hy) > .00399 and
+                hx*dx+hy*dy <= .5*math.hypot(dx,dy)*math.hypot(hx,hy)+1e-6)
+    along = u*dx+v*dy
+    check(math.hypot(dx,dy) > .00399 and along > 0 and (last or crossing), "Invalid walk taper")
+    if last:
+        cap = max(.125,.5*math.hypot(px,py))
+    else:
+        needed = (px-hx)*dx+(py-hy)*dy
+        cap = max(.25,.75*math.hypot(px,py),size*needed/along)
+    check(size > cap+.00099, "Unnecessary walk taper")
+    return u*cap/size,v*cap/size
+
+
 def replay_brake(points, corrected, previous, epoch, step):
     """Split only the distance left between the last visible pose and the new host."""
     check(previous and previous[:2] == (epoch, step-1) and step-1 in corrected and
@@ -454,6 +497,53 @@ def replay_brake(points, corrected, previous, epoch, step):
           along > 0 and along*along >= .75*left*initial-1e-7 and dx*x+dy*y > -1e-7,
           "Release moved away, overshot or crossed a discontinuity")
     return x*.5, y*.5
+
+
+def replay_burst(row, keys, targets, history, corrected, points, writes, epoch, tick, step, seq, ack):
+    from struct import pack, unpack
+    old, now = corrected.get(step-1), corrected.get(step)
+    seat = row.seat
+    check(old and now and old[0] == epoch and old[2] == seat and
+          now[:4] == (epoch, tick, seat, seq) and not old[5] and not now[5] and
+          3 <= tick-old[1] <= 6 and old[3] == row.readbacks.get(old[1]) and
+          seq == row.readbacks.get(tick) and
+          history.get((epoch,seq)) == ack and ack < step <= ack+12, "Invalid burst anchor")
+    mask = old[4]
+    first = prior = None
+    for t in range(old[1],tick+1):
+        anim = keys[t][seat+7]
+        held = keys[t][seat-1]
+        receipt = row.readbacks.get(t)
+        check(anim >> 16 == 2 and anim & 65535 and held in (0,mask) and
+              held < 16 and held & 3 != 3 and held & 12 != 12 and
+              (epoch,receipt) in history and row.sent[epoch,receipt][0] == held and
+              (t,seat) in targets, "Invalid burst frame")
+        mask = held
+        point = unpack("=fff",targets[t,seat])
+        if prior:
+            dx, dy = point[0]-prior[0], point[1]-prior[1]
+            length = math.hypot(dx,dy)
+            first = first or (dx,dy)
+            check(point[2] == prior[2] and .099999 <= length <= .180001 and
+                  dx*first[0]+dy*first[1] >= math.sqrt(.94)*length*math.hypot(*first)-1e-7,
+                  "Invalid burst path")
+        prior = point
+    newest, pending = writes[step]
+    check(newest-seq == pending <= 32, "Invalid burst history")
+    for n in range(seq+1,newest+1):
+        held = row.sent.get((epoch,n),(None,))[0]
+        check(held in (0,mask), "Invalid burst command")
+        mask = held
+    before = unpack("=fff",pack("=fff",*points[step][0]))
+    base = unpack("=fff",targets[old[1],seat])
+    u,v = before[0]-base[0], before[1]-base[1]
+    speed = math.hypot(u,v)
+    check(before[2] == base[2] and speed <= .062501 and
+          u*dx+v*dy >= math.sqrt(.75)*length*speed-1e-7, "Invalid burst coast")
+    debit = min(.5*length,.75*(.18-length))
+    check(debit >= .003999, "Invalid burst budget")
+    scale = -debit/length
+    return dx*scale, dy*scale
 
 
 def audit_preview(logs, row, pulses, *, world=None, keys=None):
@@ -490,6 +580,8 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
     previous = None
     replayed = rebased = receipts = 0
     brakes, brake_pairs = 0, set()
+    targets = None
+    bursts = set()
     braking = False
     max_error = 0.
     for line in lines:
@@ -497,6 +589,9 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
         if air and kind in ("AIR_PREVIEW", "AIR_PRESENT"):
             previous = None
             continue
+        tapered = kind == "PREVIEW" and len(fields) in (13,14,15,16) and fields[-1] == "TAPER"
+        if tapered:
+            fields.pop()
         paced = kind == "PREVIEW" and len(fields) in (13,14,15) and fields[-1] == "PACE"
         if paced:
             fields.pop()
@@ -520,11 +615,12 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
             if len(fields) == 12:
                 continuous = int(fields[-1])
                 expected = replay_preview(points, corrected, previous, epoch, first, step, continuous)
-                if limited or commands:
+                if limited or commands or tapered:
                     newest, pending = writes[step]
                     held, source, queued = row.sent[epoch, seq]
                     spans = []
-                    check(continuous and step-ack > 6 and mask and held in (0, mask) and
+                    check(continuous and (step-ack > 6 or not (limited or commands)) and
+                          mask and held in (0, mask) and
                           0 < pending == newest-seq <= 32 and
                           all(corrected[n][5] == mask for n in range(first, step+1)),
                           "Invalid delayed walk")
@@ -548,7 +644,15 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
                 if paced:
                     combined = actual[4] | mask
                     elapsed = tick-corrected[step-1][1]
-                    check(0 <= elapsed <= 4, "Invalid pace interval")
+                    if elapsed > 4:
+                        check(keys is not None and tick in keys and
+                              all(corrected[n][5] == mask for n in range(first,step+1)),
+                              "Missing recovery clip or interrupted run")
+                        check_walk_recovery(points, previous, step, expected, elapsed, continuous,
+                                            keys[tick][seat+7], mask, actual[4], row.sent[epoch,seq][1],
+                                            tick, ack, count)
+                    else:
+                        check(elapsed >= 0, "Invalid pace interval")
                     repeated = not elapsed
                     check(count >= 2 and actual[4] and mask and combined < 16 and
                           combined & 3 != 3 and combined & 12 != 12, "Invalid pace history")
@@ -557,6 +661,14 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
                         check(anim & 65535 and anim >> 16 in ((2,) if repeated else (0,1,2,3,12,159)),
                               "Invalid pace clip")
                     expected = replay_pace(points, previous, epoch, step, expected, continuous, repeated)
+                if tapered:
+                    check(count >= 2 and mask < 16 and mask & 3 != 3 and mask & 12 != 12,
+                          "Invalid taper history")
+                    if keys is not None:
+                        anim = keys[tick][seat+7]
+                        check(anim & 65535 and anim >> 16 in (0,1,2,3,12,159), "Invalid taper clip")
+                    last = step-ack == 12 and pending >= 2 and tick-row.sent[epoch,seq][1] >= 9
+                    expected = replay_taper(points, previous, step, expected, last)
                 error = math.dist(expected,(x,y))
                 check(error <= .0002, f"Bad reconciliation on P{seat} at step {step}")
                 replayed += 1
@@ -569,6 +681,25 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
             last_step, early = step, tick < pulse["first"]
             camera_seen = False
             peak = max(peak, math.hypot(x, y))
+        elif kind == "BURST" and len(fields) == 8:
+            epoch, tick, step, seat, seq, ack = map(int, fields[:6])
+            x, y = map(float, fields[6:])
+            check(world and keys and seat == row.seat and step > last_step+1 and
+                  0 < math.hypot(x,y) <= .054001, "Unverified burst")
+            if targets is None:
+                if __package__:
+                    from .input_samples import _targets
+                else:
+                    from input_samples import _targets
+                targets = _targets(world)
+            expected = replay_burst(row, keys, targets, history, corrected, points, writes,
+                                    epoch, tick, step, seq, ack)
+            error = math.dist(expected,(x,y))
+            check(error <= .0002, f"Bad burst correction on P{seat} at step {step}")
+            max_error = max(max_error,error)
+            bursts.add(step)
+            previous = None
+            last_step, early, camera_seen, braking = step, False, False, False
         elif kind == "BRAKE" and len(fields) == 8:
             epoch, tick, step, seat, seq, ack = map(int, fields[:6])
             x, y = map(float, fields[6:])
@@ -610,11 +741,11 @@ def audit_preview(logs, row, pulses, *, world=None, keys=None):
     releases = []
     for i, p in enumerate(pulses):
         end = pulses[i+1]["first"] if i+1 < len(pulses) else math.inf
-        if any(p["release"] <= tick < end and not host and not local
-               for _, tick, _, _, host, local in corrected.values()):
+        if any(p["release"] <= tick < end and not host and not local and step not in bursts
+               for step, (_, tick, _, _, host, local) in corrected.items()):
             releases.append(p["mask"])
     return dict(camera=camera, viewport=viewport, peak_units=peak,
-                brakes=brakes, brake_pairs=len(brake_pairs),
+                brakes=brakes, brake_pairs=len(brake_pairs), bursts=len(bursts),
                 air=air,
                 replayed=replayed, rebased=rebased, changed_receipts=receipts,
                 max_replay_error=max_error,

@@ -1,6 +1,6 @@
 #ifndef OSO_RAZOR_CHARGE_H
 #define OSO_RAZOR_CHARGE_H
-/* Rhop_10 PC. Host pilot provenance and passive hand diagnostics. Always.c includes after
+/* Rhop_10 PC. Host pilot provenance and contact eligibility. Always.c includes after
  * oso_razor_rebound.h; director after oso_mine_movie.h and P72. AI callers
  * need only the declarations. All actors are superobjects. */
 #include <stdint.h>
@@ -12,6 +12,8 @@ enum { OSO_CH_TYPE=1, OSO_CH_REAL0, OSO_CH_VECTOR0, OSO_CH_VECTOR1,
 
 #ifdef RAYMAN2_REGRESS
 void oso_charge_spawn(void *,void *,void *);
+int oso_charge_stale_write(void *,void *,void *,void *);
+int oso_charge_stale_read(void *,void *,void *);
 void oso_charge_field(void *,void *,void *,unsigned,unsigned,unsigned,int,void *);
 void oso_charge_consume(void *,void *,unsigned,int,void *);
 void oso_charge_type(void *,void *,int,void *);
@@ -71,15 +73,16 @@ extern int oso_rhop_second_arena(void);
 typedef struct {
     uint64_t serial;
     unsigned long allocated;
+    unsigned expired;
 } OsoChargeShot;
 typedef struct {
     OsoChargeShot shot;
-    unsigned long index,written,read;
+    unsigned long index,written,read,held;
     void *collider;
     unsigned stage;
 } OsoChargeBox;
-/* One continuous pilot per flight segment. Any loss clears *all* in-flight
- * serials, completed mailboxes and hand observations, including on P1. */
+/* One continuous pilot per flight segment. On a confirmed handoff, keep
+ * only negative evidence for outstanding shots and unread deliveries. */
 typedef struct {
     OsoChargePilot pilot;
     HIE_tdstSuperObject *world,*inactive,*vehicle,*energy,*boss,*hand[2];
@@ -124,14 +127,19 @@ static int oso_charge_current(OsoChargePilot *p)
         oso_charge_binding(oso_razor_pilot(),p) && (oso_campaign_live(0)&(1u<<(p->seat-1)));
 }
 
+static int oso_charge_mount(const OsoChargePilot *p)
+{
+    const OsoChargePilot *a=&oso_ch.pilot;
+    return p->session==a->session && p->revision==a->revision &&
+        oso_ch.world==gp_stDynamicWorld && oso_ch.inactive==gp_stInactiveDynamicWorld &&
+        oso_ch.vehicle==g_stEngineStructure.g_hMainActor;
+}
+
 static int oso_charge_same(const OsoChargePilot *p)
 {
     const OsoChargePilot *a=&oso_ch.pilot;
-    return p->seat==a->seat && p->hero==a->hero && p->lease==a->lease &&
-        p->session==a->session && p->revision==a->revision &&
-        p->owner==a->owner && p->generation==a->generation &&
-        oso_ch.world==gp_stDynamicWorld && oso_ch.inactive==gp_stInactiveDynamicWorld &&
-        oso_ch.vehicle==g_stEngineStructure.g_hMainActor;
+    return oso_charge_mount(p) && p->seat==a->seat && p->hero==a->hero &&
+        p->lease==a->lease && p->owner==a->owner && p->generation==a->generation;
 }
 
 static int oso_charge_ready(void)
@@ -144,7 +152,7 @@ static int oso_charge_ready(void)
     return 0;
 }
 
-static int oso_charge_queued(void);
+static int oso_charge_queued(int tick);
 
 static void oso_charge_tick(void)
 {
@@ -156,11 +164,22 @@ static void oso_charge_tick(void)
         return;
     }
     if (oso_ch.frame && (now!=oso_ch.frame+1 || p.tick!=oso_ch.pilot.tick+1 ||
-                         !oso_charge_same(&p))) oso_charge_reset();
+                         !oso_charge_mount(&p))) oso_charge_reset();
     if (oso_ch.frame && (oso_ch.energy!=oso_mine_movie_find(25,18,23,0) ||
         oso_ch.boss!=oso_mine_movie_find(20,16,19,0) ||
         oso_ch.hand[0]!=oso_mine_movie_find(21,14,20,0) ||
         oso_ch.hand[1]!=oso_mine_movie_find(22,14,20,0))) oso_charge_reset();
+    if (oso_ch.frame && !oso_charge_same(&p)) {
+        /* #25 and its remaining ammunition are shared. Its F66 children
+         * have no generic player owner, even after the pilot disappears. */
+        for (i=0;i<sizeof oso_ch.shots/sizeof *oso_ch.shots;i++)
+            if (oso_ch.shots[i].serial) oso_ch.shots[i].expired=1;
+        for (i=0;i<3;i++) {
+            OsoChargeBox *h=i==2 ? &oso_ch.shell : &oso_ch.box[i];
+            if (h->stage==OSO_CH_VECTOR1) h->shot.expired=1;
+            else *h=(OsoChargeBox){0};
+        }
+    }
     if (!oso_ch.frame) {
         oso_ch.world=gp_stDynamicWorld;
         oso_ch.inactive=gp_stInactiveDynamicWorld;
@@ -176,7 +195,7 @@ static void oso_charge_tick(void)
     }
     oso_ch.frame=now;
     oso_ch.pilot=p;
-    if (oso_ch.shell.stage && !oso_charge_queued()) oso_ch.shell=(OsoChargeBox){0};
+    if (oso_ch.shell.stage && !oso_charge_queued(1)) oso_ch.shell=(OsoChargeBox){0};
     for (i=0;i<2;i++) {
         OsoChargeBox *h=&oso_ch.box[i];
         if (h->stage && h->stage!=OSO_CH_HAND &&
@@ -256,7 +275,7 @@ void oso_charge_spawn(void *generator,void *shot,void *next)
         oso_ch.shots[i].serial==serial ||
         oso_razor_projectile_source(generator,&lease,&owner,&generation)!=p->seat ||
         lease!=p->lease || owner!=p->owner || generation!=p->generation) return;
-    oso_ch.shots[i]=(OsoChargeShot){serial,oso_ch.frame};
+    oso_ch.shots[i]=(OsoChargeShot){serial,oso_ch.frame,0};
     oso_charge_trace("ALLOC",25,i,&oso_ch.shots[i]);
 }
 
@@ -307,15 +326,20 @@ static unsigned oso_charge_window(AI_tdstMind *m)
     return ai->p_stCurrentComport==base+14 && oso_reflex(oso_ch.boss,4) ? 5 : 0;
 }
 
-static int oso_charge_queued(void)
+static int oso_charge_queued(int tick)
 {
     OsoChargeBox *h=&oso_ch.shell;
     AI_tdstMind *m;
     unsigned window;
-    if (h->stage!=OSO_CH_VECTOR1 || oso_ch.frame-h->written>512 ||
+    if (h->stage!=OSO_CH_VECTOR1 || oso_ch.frame<h->written ||
         !(m=oso_charge_body(h->collider)) || !oso_charge_mailbox(h->collider,h->stage)) return 0;
     window=oso_charge_window(m);
     if (!window || (window!=oso_ch.queued && window!=oso_ch.queued+1)) return 0;
+    /* A closed I15/R2 delivery can spend a full hand cycle in I8/R1.
+     * Only that continuously witnessed interval can pause the 512-step
+     * budget. The monotone windows above rule out a second visit. */
+    if (tick && window==3 && !h->shot.expired && h->held<1024) ++h->held;
+    if (oso_ch.frame-h->written>512+(h->shot.expired ? 0 : h->held)) return 0;
     if (window==5) {
         if (oso_ch.queued!=5) oso_ch.opened=oso_ch.frame;
         if (oso_ch.frame-oso_ch.opened>2) return 0;
@@ -336,20 +360,71 @@ static int oso_charge_reflex(void *collider,void *next,unsigned offset)
         c->p_stRules[0].p_stNodeInterpret && next==c->p_stRules[0].p_stNodeInterpret+offset;
 }
 
+/* Only the verified I4r1 mode-6 delivery. A mode-7 pursuit has the same
+ * model, and a new F66 can already be using the same pool address. */
+static int oso_charge_writer(void *source,void *target,void *next,unsigned step)
+{
+    static const unsigned offsets[]={0,24,30,39,45};
+    AI_tdstMind *m;
+    const char *field;
+    int mode;
+    if (oso_ch.energy!=oso_mine_movie_find(25,18,23,1) ||
+        !(m=oso_mine_movie_mind(source,6,0,4,18,130)) ||
+        !oso_mine_movie_link(m,1,target) ||
+        !(field=oso_poloc_field(m,0,eDsgVarType_Integer,sizeof mode)) ||
+        field!=m->p_stDsgMem->p_cDsgMemBuffer) return 0;
+    memcpy(&mode,field,sizeof mode);
+    if (mode!=6) return 0;
+    if (step) return oso_charge_cursor(m,2,next,offsets[step]);
+    for (step=OSO_CH_TYPE;step<=OSO_CH_VECTOR1;step++)
+        if (oso_charge_cursor(m,2,next,offsets[step])) return 1;
+    return 0;
+}
+
+/* Before native priority or payload changes. Never erase a newer hit. */
+int oso_charge_stale_write(void *source,void *target,void *collider,void *next)
+{
+    int i;
+    OsoChargeShot shot;
+    tdstEngineObject *obj;
+    if (!target || (target!=oso_ch.boss && target!=oso_ch.hand[0] && target!=oso_ch.hand[1]) ||
+        (i=oso_charge_slot(source))<0 || !oso_ch.shots[i].expired || !oso_charge_ready()) return 0;
+    shot=oso_ch.shots[i];
+    obj=HIE_fn_hGetSuperObjectObject((HIE_tdstSuperObject *)target);
+    return obj && collider && obj->h_CollSet==collider && shot.allocated &&
+        oso_ch.frame-shot.allocated<=256 &&
+        shot.serial==oso_charge_serial(i,source,oso_ch.energy,shot.allocated) &&
+        oso_charge_writer(source,target,next,0);
+}
+
+/* C66 still drains priority on rejection. Require the exact unread copy,
+ * not a live projectile: I4 has normally already killed its own actor. */
+int oso_charge_stale_read(void *target,void *collider,void *next)
+{
+    unsigned i=target==oso_ch.hand[0] ? 0u : 1u;
+    OsoChargeBox *h=target==oso_ch.boss ? &oso_ch.shell : &oso_ch.box[i];
+    if (!target || (target!=oso_ch.boss && target!=oso_ch.hand[i]) ||
+        h->stage!=OSO_CH_VECTOR1 || !h->shot.expired || !collider ||
+        h->collider!=collider || !oso_charge_ready()) return 0;
+    if (target==oso_ch.boss)
+        return oso_charge_queued(0) && oso_charge_reflex(collider,next,13);
+    return oso_ch.frame-h->written<=1 && oso_charge_boss(0) &&
+        oso_charge_cursor(oso_charge_hand(i,collider,OSO_CH_READY),1,next,6) &&
+        oso_charge_mailbox(collider,OSO_CH_READ);
+}
+
 /* Every accepted setter, even an unrelated or malformed write, replaces
  * the evidence for that mailbox. A complete copy alone survives KillPerso. */
 void oso_charge_field(void *source,void *target,void *collider,unsigned previous,
                       unsigned priority,unsigned kind,int value,void *next)
 {
-    static const unsigned offsets[]={0,24,30,39,45};
     unsigned i=target==oso_ch.hand[0] ? 0u : 1u;
     unsigned step;
     int shell=target==oso_ch.boss;
     OsoChargeBox *h=shell ? &oso_ch.shell : &oso_ch.box[i],old;
     AI_tdstMind *m;
     OsoChargeShot shot;
-    const char *field;
-    int index,mode;
+    int index;
     if (!shell && collider && collider==oso_ch.shell.collider)
         oso_ch.shell=(OsoChargeBox){0};
     if (!target || (!shell && target!=oso_ch.hand[i]) || !oso_charge_ready()) return;
@@ -372,21 +447,17 @@ void oso_charge_field(void *source,void *target,void *collider,unsigned previous
         else if (oso_ch.queued!=window) return;
     } else if (!oso_charge_hand(i,collider,OSO_CH_READY) || !oso_charge_boss(0)) return;
     if (priority!=100 || (index=oso_charge_slot(source))<0 ||
-        !oso_charge_mailbox(collider,step) ||
-        oso_ch.energy!=oso_mine_movie_find(25,18,23,1) ||
-        !(m=oso_mine_movie_mind(source,6,0,4,18,130)) ||
-        !oso_charge_cursor(m,2,next,offsets[step]) || !oso_mine_movie_link(m,1,target) ||
-        !(field=oso_poloc_field(m,0,eDsgVarType_Integer,sizeof mode)) ||
-        field!=m->p_stDsgMem->p_cDsgMemBuffer) return;
-    memcpy(&mode,field,sizeof mode);
+        !oso_charge_mailbox(collider,step) || !oso_charge_writer(source,target,next,step)) return;
     shot=step==OSO_CH_TYPE ? oso_ch.shots[index] : old.shot;
-    if (mode!=6 || !shot.serial || !shot.allocated || oso_ch.frame-shot.allocated>256 ||
+    if (shot.expired || !shot.serial || !shot.allocated || oso_ch.frame-shot.allocated>256 ||
         shot.serial!=oso_charge_serial(index,source,oso_ch.energy,shot.allocated)) return;
     if (step==OSO_CH_TYPE) {
         /* One attempt per serial. A broken sequence cannot start over,
          * even on the other hand or on a second same-frame F66 callback. */
         oso_ch.shots[index].allocated=0;
-        if (previous || old.stage) return;
+        /* A fresh full report may replace a known stale one at 100. */
+        if ((previous || old.stage) && !(previous==100 && old.stage==OSO_CH_VECTOR1 &&
+            old.shot.expired && old.collider==collider)) return;
         h->index=index;
         h->shot=shot;
         h->written=oso_ch.frame;
@@ -397,6 +468,20 @@ void oso_charge_field(void *source,void *target,void *collider,unsigned previous
         *h=old;
     }
     h->stage=step;
+    /* Bind the complete closed-window copy before the projectile retires.
+     * This optional trace never feeds back into the native decision. */
+    if (shell && step==OSO_CH_VECTOR1 && oso_ch.queued==1) {
+        const char *path=getenv("OSO_IMPACT_LOG");
+        const OsoChargePilot *p=&oso_ch.pilot;
+        FILE *f;
+        if (path && *path && (f=fopen(path,"ab"))!=NULL) {
+            fprintf(f,"QWRITE Rhop_10 %lu 20 %u %lu %llu %lu %lu %llu %lu\n",
+                    h->written,p->seat,p->owner,(unsigned long long)p->lease,p->generation,
+                    h->index,(unsigned long long)h->shot.serial,h->shot.allocated);
+            fclose(f);
+        }
+    }
+
     if (!shell && step==OSO_CH_VECTOR1)
         oso_charge_trace("WRITE",21+i,h->index,&h->shot);
 }
@@ -409,15 +494,15 @@ void oso_charge_consume(void *target,void *collider,unsigned priority,int accept
         oso_ch.shell=(OsoChargeBox){0};
     if (target && target==oso_ch.boss) {
         h=&oso_ch.shell;
-        if (oso_charge_ready() && accepted && priority==100 && collider==h->collider &&
-            oso_charge_queued() && oso_charge_reflex(collider,next,13)) {
+        if (oso_charge_ready() && accepted && !h->shot.expired && priority==100 && collider==h->collider &&
+            oso_charge_queued(0) && oso_charge_reflex(collider,next,13)) {
             h->read=oso_ch.frame;
             h->stage=OSO_CH_READ;
         } else *h=(OsoChargeBox){0};
         return;
     }
     if (!target || target!=oso_ch.hand[i] || !oso_charge_ready()) return;
-    if (!accepted || priority!=100 || h->stage!=OSO_CH_VECTOR1 || h->collider!=collider ||
+    if (!accepted || h->shot.expired || priority!=100 || h->stage!=OSO_CH_VECTOR1 || h->collider!=collider ||
         oso_ch.frame-h->written>1 || !oso_charge_boss(0) ||
         !oso_charge_cursor(oso_charge_hand(i,collider,OSO_CH_READY),1,next,6) ||
         !oso_charge_mailbox(collider,OSO_CH_READ)) {
@@ -532,6 +617,8 @@ clear:
 #endif
 #else
 #define oso_charge_spawn(a,b,c) ((void)0)
+#define oso_charge_stale_write(a,b,c,d) 0
+#define oso_charge_stale_read(a,b,c) 0
 #define oso_charge_field(a,b,c,d,e,f,g,h) ((void)0)
 #define oso_charge_consume(a,b,c,d,e) ((void)0)
 #define oso_charge_type(a,b,c,d) ((void)0)

@@ -175,6 +175,58 @@ static int oso_glob_choose(HIE_tdstSuperObject *so,OsoGlobHero *pin,int require_
     return pin->seat!=0;
 }
 
+#ifdef RAYMAN2_REGRESS
+/* #32 restores bit 1 after the beam. AI still runs, but its ExecuteAction
+ * cannot finish without PLA. Inspect the actor's suspended rule, not the
+ * interpreter globals (the ordinary animation pass precedes reaction). */
+static int oso_glob_guard_animation(void *actor,const struct tdstAnim3d_ *anim)
+{
+    HIE_tdstSuperObject *so=actor;
+    MS_tdxHandleToStandardGame st;
+    MS_tdxHandleTo3dData data;
+    AI_tdstMind *m;
+    AI_tdstIntelligence *ai;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    tdxHandleToState state;
+    OsoGlobHero body;
+    unsigned phase,node,step=0,frames,index;
+    if (!anim) return 0;
+    switch (anim->uwNumOfA3dGENERAL) {
+    case 352: phase=4; node=4;  frames=23; break;
+    case 385: phase=5; node=9;  frames=28; break;
+    case 382: phase=6; node=14; frames=10; break;
+    case 383: phase=6; node=14; frames=4;  step=1; break;
+    case 384: phase=6; node=14; frames=11; step=2; break;
+    default: return 0;
+    }
+    if (anim->uwNumberOfFrames!=frames || !(st=oso_std(so)) || st->otObjectPersonalType!=31 ||
+        (st->ucMiscFlags&(GAM_C_Active|GAM_C_TooFar|GAM_C_Always|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+        (st->ulCustomBits&(GAM_C_CustBitOutOfVisibility|GAM_C_CustBitUnseenFrozenAnimPlayer|
+         GAM_C_CustBitUnseenFrozen|GAM_C_CustBitNoAnimPlayer|GAM_C_CustBitNoAI|GAM_C_CustBitSoundWhenInvisible))!=
+        (GAM_C_CustBitOutOfVisibility|GAM_C_CustBitUnseenFrozenAnimPlayer) ||
+        !st->ucHitPointsMax || st->ucHitPoints>st->ucHitPointsMax || (!st->ucHitPoints)!=(phase==5) ||
+        !oso_glob_ready() || oso_cut || oso_scene_id() || so->hFatherDyn!=gp_stDynamicWorld ||
+        !so->hGlobalMatrix || HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so) ||
+        so!=oso_glob_find(32) || !(m=oso_mine_movie_mind(so,6,0,phase,6,29))) return 0;
+    ai=m->p_stIntelligence;
+    c=ai->p_stCurrentComport;
+    if (ai->p_stCurrentSchedule || c->ucNbRules!=(phase==4 ? 1 : 3) || !c->p_stRules ||
+        !(n=c->p_stRules[0].p_stNodeInterpret) || !ai->p_stActionTable ||
+        !ai->p_stActionTable->p_stEntry || AI_M_ActionTableNbEntries(ai)!=3 ||
+        (index=fn_ucIsRuleInActionTable(ai,1))>=3 || AI_M_ActionTableNumNode(ai,index)!=n+node ||
+        n[node].eType!=5 || n[node].uParam.lValue!=1 || n[node+1].eType!=24 ||
+        !(state=n[node+1].uParam.tdxstHandleToState) || !(data=M_GetMSHandle(so,3dData)) ||
+        fn_h3dDataGetFirstStateOfAction(data)!=state) return 0;
+    /* I6 keeps its first-state pointer as PLA advances 382 -> 383 -> 384.
+     * I5 has already cleared Fightable and Sightable and has zero HP. */
+    for (index=0;index<step;index++) if (!(state=fn_hGetNextStateInState(state))) return 0;
+    return state==fn_h3dDataGetCurrentState(data) && state==fn_h3dDataGetWantedState(data) &&
+        state->p_stAnim==anim && oso_glob_choose(so,&body,0,0) && body.seat!=1 &&
+        oso_glob_square(so,body.so,0)<225.0f; /* #32 d0 wake radius, bounded in XYZ */
+}
+#endif
+
 static int oso_glob_link(AI_tdstMind *m,unsigned i,unsigned offset,int id)
 {
     return oso_ly_link(m,i,offset,oso_glob_find(id));

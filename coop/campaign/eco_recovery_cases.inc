@@ -5,9 +5,11 @@ static const char vacancy[]="13 1 0 3 4 1 0 3 4\n";
 
 static void eco_reinit(AI_tdstIntelligence *ai)
 {
-    assert(!oso_eco_run && !oso_eco_running && !oso_eco_pins->who.seat &&
-           !oso_eco_pins->retired && !oso_eco_pins->init && !hp_calls && !attempts);
-    assert(p==oso_eco_profiles && ai==&gates->ai && ai->p_stCurrentComport==behaviors+1 &&
+    OsoEco *pin=oso_eco_pins+(p-oso_eco_profiles);
+    assert(!oso_eco_run && !oso_eco_running && !pin->who.seat &&
+           !pin->retired && !pin->init && !hp_calls && !attempts);
+    assert((p==oso_eco_profiles || p==oso_eco_profiles+1) &&
+           ai==&gates->ai && ai->p_stCurrentComport==behaviors+1 &&
            ai->p_stPrevComport==behaviors+2 && ai->ulNoComportInit==(uintptr_t)behaviors);
     assert(ai->p_stActionTable==actions && actions->p_stEntry==entries[0] && oso_fr_idle(ai));
     assert(active==13 && !identities[1] && !leases[1] && !connections[1]);
@@ -42,27 +44,29 @@ static void guest_pin(int index)
     gates->ai.p_stActionTable=actions;
     gates->ai.ulNoComportInit=(uintptr_t)behaviors;
     starts->uwNodeToSkip=2; /* cached during the original wait */
-    heroes[0].pos.x=70.8113f;
+    if (index==1) gates->st.ulCustomBits=0x8a000;
+    heroes[0].pos.x=index==1 ? 20 : 70.8113f;
     heroes[1].pos.x=index ? (p->outer+p->inner)/2 : 47.5816f;
     assert(evaluate(1)==1 && observed==2 && oso_eco_pins[index].who.seat==2);
     assert(evaluate(1)==1 && evaluate(2)==1 && !hp_calls && !retreats);
-    if (!index) assert(oso_eco_pins->init==starts);
+    if (index<=1) assert(oso_eco_pins[index].init==starts);
 }
 
-static void recovered(int skew)
+static void recovered(int index,int skew)
 {
     static const float d[]={46.8982f,46.2228f,45.5545f};
+    OsoEco *pin=oso_eco_pins+index;
     HIE_tdstSuperObject before[4],replacement;
     char vars[sizeof initial];
     AI_tdstGetSetParam value={0};
     int i;
-    guest_pin(0);
+    guest_pin(index);
     /* 7bfab194: pin, then three more radial writes through the pair.
      * The old body is still polled on the step following the close. */
     for (i=0;i<3;i++) {
         poll_gate();
         oso_eco_sync();
-        heroes[1].pos.x=d[i];
+        heroes[1].pos.x=index ? 16.25f-i*.5f : d[i];
         assert(evaluate(1)==1 && evaluate(2)==1);
     }
     memcpy(before,heroes,sizeof before);
@@ -74,8 +78,8 @@ static void recovered(int skew)
         oso_eco_sync();
         row=vacancy; /* skew==2: closes immediately before I2 r1 */
         connections[1]=0; /* direct_connection stub: driver/presence mismatch */
-        assert(evaluate(1)<0 && evaluate(2)<0 && !eco_resets && !oso_eco_pins->who.seat &&
-               !oso_eco_pins->who.hero && oso_eco_pins->retired==2);
+        assert(evaluate(1)<0 && evaluate(2)<0 && !eco_resets && !pin->who.seat &&
+               !pin->who.hero && pin->retired==2);
         poll_gate();
     }
     depart();
@@ -83,7 +87,7 @@ static void recovered(int skew)
     assert(eco_resets==1 && !restores && !requests && !hp_calls && !retreats &&
            !memcmp(before,heroes,sizeof before) && !memcmp(vars,gates->vars,sizeof vars));
     assert(gates->ai.p_stCurrentComport==behaviors && gates->ai.p_stPrevComport==behaviors);
-    assert(starts[1].uParam.lValue==300 && starts[3].uParam.lValue==4 && key()==1);
+    assert(starts[1].uParam.lValue==300 && starts[3].uParam.lValue==4 && key()==p->first);
     /* Engine wait stub: 16 ms steps. The new socket arrives mid-wait,
      * reusing the pointer, but starts with its own draw and actor lease. */
     for (i=0;i*16<300+16;i++) {
@@ -101,22 +105,22 @@ static void recovered(int skew)
         oso_eco_sync();
         g_ucNRule=1;
         g_p_stIntelligence=&gates->ai;
-        assert(oso_eco_rule(gates,&gates->ai,starts,&value,!i)==0 && !oso_eco_pins->who.seat);
+        assert(oso_eco_rule(gates,&gates->ai,starts,&value,!i)==0 && !pin->who.seat);
         assert(!restores && !hp_calls && !attempts && eco_resets==1);
     }
     assert(i==20);
     edge(starts+10,&value);
-    heroes[0].pos.x=50;
-    assert(evaluate(1)==1 && !oso_eco_pins->who.seat); /* no inherited pin */
-    heroes[0].pos.x=46;
-    assert(evaluate(1)==1 && observed==1 && oso_eco_pins->who.seat==1);
-    heroes[1].pos.x=29;
+    heroes[0].pos.x=p->outer+2;
+    assert(evaluate(1)==1 && !pin->who.seat); /* no inherited pin */
+    heroes[0].pos.x=p->outer-1;
+    assert(evaluate(1)==1 && observed==1 && pin->who.seat==1);
+    heroes[1].pos.x=p->inner+.5f;
     replacement=heroes[1];
     assert(evaluate(1)==1 && evaluate(2)==1 && !hp_calls && !attempts);
     poll_gate();
     oso_eco_sync();
-    heroes[0].pos.x=24;
-    assert(evaluate(1)==1 && finish()==1 && route==1 && observed==1 &&
+    heroes[0].pos.x=p->inner-1;
+    assert(evaluate(1)==1 && finish()==1 && route==p->first && observed==1 &&
            attempts==1 && hp_calls==1 && heroes->st.ucSaveHitPoints==10);
     assert(!memcmp(&replacement,heroes+1,sizeof replacement) && !restores && eco_resets==1);
 }
@@ -136,7 +140,7 @@ static void eco_recovery_cases(void)
 {
     int i;
     AI_tdstActionTable alias;
-    for (i=0;i<3;i++) recovered(i);
+    for (i=0;i<3;i++) { recovered(0,i); recovered(1,i); }
     /* Ordinary owner: closest peer changes but original stays pinned. */
     guest_pin(0);
     heroes[0].pos.x=10;
@@ -162,7 +166,21 @@ static void eco_recovery_cases(void)
     guest_pin(0); poll_gate(); depart(); connections[0]=2; blocked();
     guest_pin(0); poll_gate(); depart(); leases[0]=UINT64_C(0x100000009); blocked();
     guest_pin(0); poll_gate(); depart(); oso_eco_reset(); blocked();
-    guest_pin(1); poll_gate(); depart(); blocked();
+    guest_pin(1); poll_gate(); depart(); far=1; blocked();
+    guest_pin(1); poll_gate(); depart(); identities[1]=2; blocked();
+    guest_pin(1); poll_gate(); depart(); gates->ai.p_stPrevComport=behaviors; blocked();
+    guest_pin(1); poll_gate(); depart(); gates->vars[0]=1; blocked();
+    guest_pin(1); poll_gate(); depart(); dispatch[1][6].uParam.szString="boat02"; blocked();
+    guest_pin(1); poll_gate(); depart(); heroes[2].ai.p_stActionTable=actions; blocked();
+    guest_pin(1); poll_gate(); depart(); entries[0][1].bUsed=1; blocked();
+    guest_pin(1); poll_gate(); depart(); dead=13; blocked();
+    guest_pin(1); poll_gate(); depart(); row="13 1 0 3 4 1 0 3 4 extra"; blocked();
+    guest_pin(1); assert(evaluate(1)==1); depart(); poll_gate(); blocked();
+    guest_pin(1); heroes[1].pos.x=13; assert(evaluate(1)==1); depart(); poll_gate(); blocked();
+    guest_pin(1); heroes[1].pos.x=14; assert(evaluate(1)==1 && evaluate(2)==1);
+    poll_gate(); depart(); blocked();
+    guest_pin(1); heroes[1].pos.x=17; assert(evaluate(1)==1 && evaluate(2)==1);
+    poll_gate(); depart(); blocked();
     guest_pin(2); poll_gate(); depart(); blocked();
     guest_pin(0); heroes[1].pos.x=24; assert(evaluate(1)==1);
     depart(); poll_gate(); blocked(); /* I4 cannot be recycled */
@@ -219,5 +237,5 @@ static void eco_recovery_cases(void)
     assert(eco_resets==1 && evaluate(1)<0);
     poll_gate(); oso_eco_sync();
     assert(eco_resets==1 && !hp_calls && !attempts && !requests); /* never retry */
-    puts("P145: 3 vacancy timings, natural re-entry, ordinary retreat and denial cases passed");
+    puts("P145/P248: both Boat exits x 3 vacancy timings, re-entry, retreat and denials passed");
 }

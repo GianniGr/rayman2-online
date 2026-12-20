@@ -66,6 +66,13 @@ static void oso_dispatch(const OsoRule *r)
     assert(r->actor==oso_movie_actor && r->to==4 && (r->from==3 || r->from==9));
     if (!denied) oso_cut=published=97;
 }
+static int space_state;
+static unsigned oso_bound_key(void *entry) { return entry==actions+21 ? 32u : 0; }
+static int oso_actor_key_state(int seat,unsigned key)
+{
+    assert(seat==4 && key==32);
+    return space_state;
+}
 #include "oso_temple_movie.h"
 
 static AI_tdstNodeInterpret init[26],gate[291],close_rule[54],poll[266],send[1094],skip[1032],receive[194],
@@ -133,8 +140,11 @@ static void setup(unsigned site,unsigned from)
     ctrl->c[7]=(AI_tdstComport){alternate,5};
     body->c[p->receive-1]=(AI_tdstComport){signal,p->receive==1 ? 2 : 1};
 #include <tm_nodes.inc>
+    if (p->id==37 || p->id==111 || p->id==66) {
+        AI_tdstNodeInterpret *g=gate+(via==9 ? 3 : 0);
+        ref(g+10,1); ref(g+17,1); ref(g+23,1); ref(g+30,1);
+    }
     if (p->id==37) {
-        ref(gate+10,1); ref(gate+17,1); ref(gate+23,1); ref(gate+30,1);
         ref(rail+16,1); ref(landing+3,1); ref(landing+6,1);
         landing[4].eType=28; landing[4].uParam.pComport=hero->c+7;
     }
@@ -230,7 +240,7 @@ static void cleanup(unsigned alt)
 }
 static void read_signal(void)
 {
-    state(p->proxy,1,p->receive,1);
+    state(p->proxy,p->id==66 ? 2 : 1,p->receive,1);
     oso_tm_max(body,receive+4,&body->obj,99,1);
     number(body,p->slot,4*p->slot,99);
     body->st.ucHitPointsMax=0;
@@ -253,9 +263,8 @@ static void accept(void)
     oso_trace=stdout; oso_tm_trace(128);
 }
 
-static void guest4(void)
+static void add_guest4(void)
 {
-    setup(0,3);
     actor(5,0,0,"guest",46,115,523);
     party[3]=a+5; party[3]->st.otObjectPersonalType=C_AlwaysObjectType+11;
     party[3]->st.ucMiscFlags|=GAM_C_Always;
@@ -264,6 +273,9 @@ static void guest4(void)
     other_owner[3]=77; other_lease[3]=UINT64_C(0x100000077);
     range[3]=9.5f; live=8;
 }
+static void guest4(void) { setup(0,3); add_guest4(); }
+
+#include "test_umber.inc"
 
 static void test_axel(void)
 {
@@ -338,8 +350,99 @@ static void test_axel(void)
     assert(oso_axel_ref(a+23,landing+3,literal)==literal);
 }
 
+/* Helic_20 #66: the visitor can differ from the cinematic cast. */
+static void helic_runner(unsigned seat,float distance)
+{
+    unsigned i=seat-1;
+    int id=5+(int)i;
+    actor(id,0,0,"runner",46,115,523);
+    party[i]=a+id;
+    party[i]->st.otObjectPersonalType=C_AlwaysObjectType+id;
+    party[i]->st.ucMiscFlags|=GAM_C_Always;
+    party[i]->st.ucHitPoints=party[i]->st.ucHitPointsMax=12;
+    party[i]->script.p_stComport=hero->c;
+    other_owner[i]=70+i;
+    other_lease[i]=UINT64_C(0x100000070)+i;
+    range[i]=distance;
+    live|=1u<<i;
+}
+
+static void helic_room(unsigned seat,int vacant)
+{
+    setup(2,3);
+    live=0;
+    hero->st.ucHitPointsMax=12;
+    hero->st.ucHitPoints=0;
+    if (vacant) { party[0]=NULL; owner=lease=0; }
+    helic_runner(seat,8.75f);
+}
+
+static void test_helic(void)
+{
+    unsigned i,seat;
+    for (seat=2;seat<=4;seat++) for (int vacant=0;vacant<=1;vacant++) {
+        helic_room(seat,vacant);
+        void *literal=&hero->obj,*runner=&party[seat-1]->obj;
+        assert(oso_tm_range(ctrl,hero,waypoint,gate+6,vacant ? 1.f : 40.f)==8.75f);
+        assert(oso_tm.phase==TM_NEAR && oso_tm.seat==seat && oso_tm.ray==hero);
+        assert(oso_axel_ref(ctrl,gate+10,literal)==runner && oso_axel_ref(ctrl,gate+30,literal)==runner);
+        for (i=0;i<285;i++) if (i!=10 && i!=30)
+            assert(oso_axel_ref(ctrl,gate+i,literal)==literal);
+        activate(); ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+        edge(3,4,1);
+        assert(oso_tm_prompt()==97 && oso_tm.visitor==party[seat-1]);
+        if (vacant) voted(1);
+        sent(vacant); cleanup(vacant); received();
+        assert(oso_axel_ref(body,receive+143,literal)==literal);
+        assert(!strcmp(dest,"helic_30"));
+        accept();
+    }
+
+    helic_room(4,0); live|=1; hero->st.ucHitPoints=12;
+    helic_runner(2,4); helic_runner(3,4);
+    approach(8); assert(oso_tm.visitor==hero);
+    approach(9); assert(oso_tm.visitor==party[1]);
+    range[2]=3; approach(40); assert(oso_tm.visitor==party[2]);
+    activate(); edge(3,4,1);
+    live=2; party[2]=NULL; /* cast continues after visitor leaves */
+    sent(0); received(); accept();
+
+    for (i=0;i<15;i++) {
+        helic_room(4,1);
+        if (i==0) range[3]=9;
+        if (i==1) fresh=8;
+        if (i==2) other_owner[3]=0;
+        if (i==3) other_lease[3]=0;
+        if (i==4) party[3]->st.ulCustomBits=0x10000;
+        if (i==5) party[3]->st.ucHitPointsMax=0;
+        if (i==6) gate[11].uParam.lValue++;
+        if (i==7) bit(1114);
+        if (i==8) waypoint[0]^=1;
+        if (i==9) g_ucIsInMacro=1;
+        if (i==10) ref(gate+30,3);
+        if (i<6) assert(oso_tm_range(ctrl,hero,waypoint,gate+6,1)>=9);
+        else approach(40);
+        if (i<=10) assert(oso_tm.phase==TM_WAIT);
+        else assert(oso_tm.phase==TM_NEAR);
+        if (i==11) other_lease[3]+=UINT64_C(0x100000000);
+        if (i==12) other_owner[3]++;
+        if (i==13) ++g_stEngineStructure.stEngineTimer.ulTrameNumber;
+        if (i==14) { live=0; helic_runner(2,1); }
+        assert(oso_axel_ref(ctrl,gate+10,&hero->obj)==&hero->obj);
+        activate(); edge(3,4,1);
+        assert(!oso_cut && !request());
+    }
+    start(2,3); sent(0);
+    state(68,1,1,1); /* old fixture supplied this impossible predecessor */
+    oso_tm_max(body,receive+4,&body->obj,99,1);
+    assert(oso_tm.phase==TM_INVALID && !request());
+    puts("PASS Helic_20 guest entry, fixed cast, normal/skip, proxy history and vetoes");
+}
+
 int main(void)
 {
+    test_helic();
+    if (test_umber()) return 1;
     test_axel();
     for (unsigned i=0;i<3;i++) {
         setup(i,3); assert(!request());
@@ -375,10 +478,10 @@ int main(void)
         number(ctrl,96,2520,99); body->st.ucHitPointsMax=99;
         oso_tm_max(ctrl,send+813,&body->obj,99,0); received(); assert(!request());
         start(i,3); sent(0); oso_tm_max(global,NULL,&body->obj,99,0); received(); assert(!request());
-        start(i,3); sent(0); state(p->proxy,1,p->receive,1);
+        start(i,3); sent(0); state(p->proxy,p->id==66 ? 2 : 1,p->receive,1);
         oso_tm_max(body,receive+3,&body->obj,99,1); assert(oso_tm.phase==TM_INVALID);
         start(i,3); sent(0); assert(oso_tm.phase==TM_SENT);
-        state(p->proxy,1,p->receive,1); assert(!request());
+        state(p->proxy,p->id==66 ? 2 : 1,p->receive,1); assert(!request());
         start(i,3); sent(0); g_stEngineStructure.stEngineTimer.ulTrameNumber+=2; received(); assert(!request());
         start(i,3); sent(0); received(); gp_stInactiveDynamicWorld=&world; assert(!request());
         start(i,3); sent(0); received(); published++; assert(!request());

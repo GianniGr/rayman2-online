@@ -340,7 +340,9 @@ enum Fault {
     OFF_DSG,OFF_DUP,OFF_COLD,BAD_PLAN,BAD_FINISH,NO_CLEAN,NO_ON,NO_KILL,BAD_SCALE,
     NO_R3,BAD_MAILBOX,NO_WAIT30,BAD_WAIT10,READY_TRACKER,
     UNOWNED_C2,REPLACED_C2,EARLY_RELEASE_C2,OUTRO_REUSES_C2,
-    NO_OUTRO_OFF,OUTRO_SIGNAL,OUTRO_LINK,OUTRO_SITE,OUTRO_GAP,OUTRO_SKIP,OUTRO_SWAP,LAST_FAULT
+    NO_OUTRO_OFF,OUTRO_SIGNAL,OUTRO_LINK,OUTRO_SITE,OUTRO_GAP,OUTRO_SKIP,OUTRO_SWAP,
+    REPEAT_SITE,REPEAT_TARGET,REPEAT_FLAGS,REPEAT_DUP,REPEAT_LATE,REPEAT_GAP,
+    REPEAT_NO_HOOK,REPEAT_NO_ACTION,LAST_FAULT,RETAIL_OUTRO
 };
 
 static void toggle(HIE_tdstSuperObject *src,HIE_tdstSuperObject *dst,int on,
@@ -351,6 +353,17 @@ static void toggle(HIE_tdstSuperObject *src,HIE_tdstSuperObject *dst,int on,
     oso_ri_event(on ? "FORCED_ON" : "FORCED_OFF",NULL,dst,NULL,before,0);
     dispatch(on ? "ACTIVATE" : "DEACTIVATE",src,dst,src!=&thx,src==&thx && dst==&body ? 3 : 1,
              cursor,4,forged ? 84 : on ? 84 : 85,on,before,link);
+}
+static void activate_movie(int fault,int repeat)
+{
+    HIE_tdstSuperObject *target=&movie;
+    int before=repeat && fault!=REPEAT_FLAGS ? 14 : 8;
+    if (repeat && fault==REPEAT_TARGET) { other=movie; target=&other; }
+    target->data.ucMiscFlags=14;
+    if (!repeat || fault!=REPEAT_NO_HOOK)
+        dispatch("ACTIVATE",&body,target,0,1,repeat && fault==REPEAT_SITE ? 23 : 21,
+                 4,84,1,before,-1);
+    if (!repeat || fault!=REPEAT_NO_ACTION) oso_razor_activate(&body,target);
 }
 static void intermission(int fault)
 {
@@ -509,7 +522,17 @@ static unsigned long run(int fault,int contact,unsigned cap)
         edge(&body,10,8); pair();
     }
     pair();
-    if (fault!=NO_ACTIVATION) oso_razor_activate(&body,&movie);
+    if (fault!=NO_ACTIVATION) activate_movie(fault,0);
+    if (fault>=REPEAT_SITE) {
+        edge(&movie,1,6); pair();
+        if (fault==REPEAT_GAP) pair();
+        activate_movie(fault,1);
+        if (fault==REPEAT_DUP) activate_movie(fault,1);
+        edge(&movie,6,4);
+        oso_movie_actor=55; published=oso_cut=8;
+        pair();
+        activate_movie(fault,1);
+    } else {
     pair();
     if (fault==SUBSTITUTE) movie.data.otObjectPersonalType=49;
     edge(&movie,1,6); pair();
@@ -517,6 +540,7 @@ static unsigned long run(int fault,int contact,unsigned cap)
     oso_movie_actor=55;
     oso_cut=fault==REUSED_TOKEN ? 7 : fault==OUTRO_REUSES_C2 ? 9 : 8;
     published=fault==NO_SCENE ? 0 : oso_cut;
+    }
     if (fault!=NO_OUTRO_OFF) {
         int before=(int)body.data.ucMiscFlags;
         movie.ai[0].p_stCurrentComport=movie.intel+3;
@@ -527,6 +551,7 @@ static unsigned long run(int fault,int contact,unsigned cap)
         dispatch("DEACTIVATE",&movie,&body,0,3,fault==OUTRO_SITE ? 903 : 891,4,85,0,before,44);
     }
     pair();
+    if (fault==REPEAT_LATE) activate_movie(fault,1);
     if (fault==OUTRO_SKIP) edge(&movie,4,8);
     if (fault==OUTRO_GAP) published=oso_cut=0;
     edge(&flash,1,2); pair();
@@ -577,6 +602,10 @@ int main(void)
     tick=run(GOOD,0,60);
     assert(oso_razor_exit(tick,"end_10",0,0,0));
     assert(strstr(receipt," 60 1 23 0 9 1 "));
+    tick=run(RETAIL_OUTRO,0,60);
+    assert(oso_razor_exit(tick,"end_10",0,0,0));
+    assert(oso_razor.control==oso_razor.activate && oso_razor.play==oso_razor.activate+1 &&
+           oso_razor.outro_off==oso_razor.activate+2 && oso_razor.outro_seen==oso_razor.outro_off);
     puts("Rhop_10 receipt fixture passed (in-memory observations only)");
     return 0;
 }

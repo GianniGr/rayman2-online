@@ -137,7 +137,8 @@ static AI_tdstMind *oso_mine_movie_mind(struct Actor *so,unsigned count,unsigned
 {
     AI_tdstMind *m=&so->mind;
     assert((so==a+20 && fields==71 && size==359) || (so==a+51 && fields==120 && size==4147) ||
-           (so==a+24 && fields==46 && size==190) || (so==a+1 && fields==115 && size==523) ||
+           (so==a+24 && fields==46 && size==190) ||
+           ((so==a+1 || oso_extra_seat(&seats,so)) && fields==115 && size==523) ||
            (so==a+3 && fields==68 && size==770));
     return m->count==count && (!from || m->from==from) && (!to || m->to==to) ? m : NULL;
 }
@@ -487,12 +488,12 @@ static void survivor(enum ReturnCase fault)
         if (fault==VACANT && i==3) presence(0,100,150);
         tick();
         d=oso_life_step(&life,frame,(OsoCheckpoint){0});
-        assert(oso_rr_death_held() && !ray->st.ucHitPoints);
+        assert(oso_rr_death_held(ray) && !ray->st.ucHitPoints);
     }
     if (fault==RETRY) {
         assert(oso_life_commit(&life,d,0,OSO_FREE_PLAY,0) && life.dead==1);
         tick();
-        assert(oso_rr_death_held() && !oso_razor_recovery_physical());
+        assert(oso_rr_death_held(ray) && !oso_razor_recovery_physical());
         d=oso_life_step(&life,frame,(OsoCheckpoint){0});
     }
     assert(d.action==OSO_RESPAWN_NEXT_TO_SURVIVOR && d.dead==1 && d.follow==4);
@@ -513,7 +514,7 @@ static void survivor(enum ReturnCase fault)
     if (fault==MISSING_FLAG) ray->ulFlags&=~2ul;
     assert(oso_life_commit(&life,d,1,OSO_FREE_PLAY,0));
     dead=life.dead;
-    oso_razor_death_return(fault==GUEST ? guest+1 : ray);
+    oso_razor_death_return(0,fault==GUEST ? guest+1 : ray);
     assert(oso_rr.returned==(ok ? STEP : 0));
     assert(ray->st.ulCustomBits==(0x80000410ul|(ok ? 0 : 0xa000)));
     assert(ray->ulFlags==(0x48ul|((ok && fault!=HIDDEN_BEFORE) || fault==MISSING_FLAG ? 0 : 2)));
@@ -521,11 +522,156 @@ static void survivor(enum ReturnCase fault)
     assert(guest[1].st.ucHitPoints==30 && !guest[1].st.ulCustomBits);
     assert(oso_razor_recovery_physical()==ok && !oso_razor_recovery_vehicle());
     observe(ok ? 0 : -1,0,0);
-    assert(!oso_rr.death.st && !oso_rr.phase && !oso_razor_party.phase);
+    assert(!oso_rr.death[0].st && !oso_rr.phase && !oso_razor_party.phase);
     ray->st.ulCustomBits|=0xa000;
     ray->ulFlags|=2;
-    oso_razor_death_return(ray);
-    assert(oso_rr_death_held()); /* No replay. */
+    oso_razor_death_return(0,ray);
+    assert(oso_rr_death_held(ray)); /* No replay. */
+    nodes[32]=(AI_tdstNodeInterpret){0};
+}
+
+/* The director never emits edges for clones. Exercise three overlapping
+ * losses; corrupt only P3's proof and require P2/P4 to remain independent. */
+enum GuestCase { GOOD, PREHIDDEN, BAD_M7, PREHELD, BAD_PAIR, OTHER_ME, BAD_M58,
+                 LOST_HOLD, CHANGED_OWNER, CHANGED_LEASE, NEW_MIND, C2, MOUNTED,
+                 WRONG_RETURN, NO_HEALTH, SUBSTITUTED, GUEST_CASES };
+static void guest_survivors(enum GuestCase fault)
+{
+    AI_tdstNodeInterpret body[47]={0};
+    Rule entry={body};
+    AI_tdstMacro m7={&entry,&entry};
+    OsoLife life={0};
+    OsoLifeFrame frame={15,14,1,1,1};
+    OsoDecision d;
+    setup(15);
+    a[51].mind.to=1;
+    life.roster=mask;
+    g_ucIsInMacro=1;
+    g_p_stTreeMacro=nodes+32;
+    nodes[32]=(AI_tdstNodeInterpret){39,{0},{&m7},3};
+    body[38]=(AI_tdstNodeInterpret){4,{174}};
+    body[41]=(AI_tdstNodeInterpret){4,{312}};
+    for (int j=39;j<=43;j++) if (j!=41)
+        body[j]=(AI_tdstNodeInterpret){12,{0},{.lValue=j==39 ? 14 : 1}};
+    for (unsigned i=1;i<4;i++) {
+        struct Actor *p=guest+i;
+        unsigned long before=0x80000802ul | (i==2 && fault==PREHELD ? 0x2000 : 0);
+        p->mind.count=46;
+        p->mind.p_stIntelligence=&intel;
+        p->mind.to=22;
+        p->reflex=1;
+        p->st.ucHitPoints=0;
+        p->st.ulCustomBits=before|0x8000;
+        p->ulFlags=8|(i==2 && fault==PREHIDDEN ? 2 : 0);
+        oso_razor_death_bit(p,body+(i==2 && fault==BAD_M7 ? 37 : 38),before);
+        p->st.ulCustomBits|=0x2000;
+        p->ulFlags|=2;
+        p->mind.from=i==2 && fault==BAD_PAIR ? 24 : 22;
+        p->mind.to=44;
+    }
+    tick();
+    for (unsigned i=1;i<4;i++) {
+        guest[i].mind.from=44;
+        guest[i].mind.to=45;
+    }
+    tick();
+    g_p_stTreeMacro=nodes+27;
+    nodes[27]=(AI_tdstNodeInterpret){39,{0},{&death_macro}};
+    death[6]=(AI_tdstNodeInterpret){4,{92}};
+    for (unsigned i=1;i<4;i++) {
+        assert(!oso_razor_recovery_native_loss(guest+i,death+(i==2 && fault==BAD_M58 ? 8 : 9),
+               i==2 && fault==OTHER_ME ? &a[1].obj : &guest[i].obj,NULL,1));
+    }
+    g_ucIsInMacro=0;
+    d=oso_life_step(&life,frame,(OsoCheckpoint){0});
+    assert(d.action==OSO_SPECTATE && life.dead==14 && !oso_rr.loss);
+    dead=life.dead;
+    frame.deaths=0;
+    for (unsigned t=0;t<OSO_RESPAWN_TICKS;t++) {
+        if (fault==LOST_HOLD && t==5) guest[2].ulFlags&=~2ul;
+        tick();
+        guest[2].ulFlags|=2;
+        d=oso_life_step(&life,frame,(OsoCheckpoint){0});
+    }
+    for (unsigned i=1;i<4;i++) {
+        struct Actor *p=guest+i;
+        int ok=i!=2 || fault<=PREHIDDEN;
+        assert(d.action==OSO_RESPAWN_NEXT_TO_SURVIVOR && d.dead==(1u<<i) && d.follow==1);
+        assert(oso_rr_death_held(p));
+        if (i==2 && fault==GOOD) {
+            assert(oso_life_commit(&life,d,0,OSO_FREE_PLAY,0) && life.dead==12);
+            tick();
+            d=oso_life_step(&life,frame,(OsoCheckpoint){0});
+            assert(d.dead==8 && oso_rr_death_held(p)); /* Round-robin retries. */
+            assert(oso_life_commit(&life,d,0,OSO_FREE_PLAY,0));
+            tick();
+            d=oso_life_step(&life,frame,(OsoCheckpoint){0});
+            assert(d.dead==4);
+        }
+        p->mind.from=45;
+        p->mind.to=2;
+        p->reflex=4;
+        p->st.ucHitPoints=30;
+        p->st.ulCustomBits|=0x400;
+        if (i==2) {
+            if (fault==CHANGED_OWNER) owner[i]++;
+            if (fault==CHANGED_LEASE) seats.slot[i].lease+=100;
+            if (fault==NEW_MIND) oso_rr.death[i].mind=&a[1].mind;
+            if (fault==C2) a[51].mind.to=6;
+            if (fault==MOUNTED) a[24].mind.mounted=1;
+            if (fault==WRONG_RETURN) p->mind.from=22;
+            if (fault==NO_HEALTH) p->st.ucHitPoints=0;
+        }
+        assert(oso_life_commit(&life,d,1,OSO_FREE_PLAY,0));
+        dead=life.dead;
+        oso_razor_death_return(i,i==2 && fault==SUBSTITUTED ? guest+3 : p);
+        assert(!oso_rr.death[i].st && !oso_rr.returned && !oso_rr.return_owner && !oso_rr.return_lease);
+        assert(p->st.ulCustomBits==(0x80000c02ul|(ok ? 0 : 0xa000)));
+        assert(p->ulFlags==(ok && (i!=2 || fault!=PREHIDDEN) ? 8u : 10u));
+        assert(p->st.ucHitPoints==(i==2 && fault==NO_HEALTH ? 0 : 30));
+        assert(!a[1].st.ulCustomBits && !a[1].ulFlags);
+        a[51].mind.to=1;
+        a[24].mind.mounted=0;
+        tick();
+        d=oso_life_step(&life,frame,(OsoCheckpoint){0});
+    }
+    assert(d.action==OSO_CONTINUE && !life.dead);
+    if (fault==GOOD) {
+        /* A second P3 loss must be able to run the same M7 again. Life
+         * requires its actual notification even when every hero has 0 HP. */
+        struct Actor *p=guest+2;
+        unsigned long before=p->st.ulCustomBits;
+        OsoCheckpoint cp={1,OSO_CP_ALL};
+        frame=(OsoLifeFrame){15,11,0,0,1};
+        d=oso_life_step(&life,frame,cp);
+        assert(life.dead==11 && d.action==OSO_SPECTATE);
+        dead=life.dead;
+        frame.deaths=0;
+        for (unsigned t=0;t<=OSO_RESPAWN_TICKS;t++)
+            assert(oso_life_step(&life,frame,cp).action==OSO_SPECTATE);
+        p->mind.to=22;
+        p->reflex=1;
+        p->st.ucHitPoints=0;
+        p->st.ulCustomBits|=0x8000;
+        g_ucIsInMacro=1;
+        g_p_stTreeMacro=nodes+32;
+        oso_razor_death_bit(p,body+38,before);
+        p->st.ulCustomBits|=0x2000;
+        p->ulFlags|=2;
+        p->mind.from=22;
+        p->mind.to=44;
+        tick();
+        p->mind.from=44;
+        p->mind.to=45;
+        tick();
+        g_p_stTreeMacro=nodes+27;
+        assert(!oso_razor_recovery_native_loss(p,death+9,&p->obj,NULL,1));
+        assert(oso_rr.death[2].marked && !oso_rr.loss && life.dead==11);
+        g_ucIsInMacro=0;
+        frame.deaths=4; /* Model the normal P92 -> oso_life_mark after the observer. */
+        d=oso_life_step(&life,frame,cp);
+        assert(d.action==OSO_RESTORE_CHECKPOINT && d.dead==15 && d.checkpoint==1);
+    }
     nodes[32]=(AI_tdstNodeInterpret){0};
 }
 
@@ -535,6 +681,7 @@ int main(void)
     uint64_t lease;
     void *checkpoint;
     for (int fault=0;fault<RETURN_CASES;fault++) survivor(fault);
+    for (int fault=0;fault<GUEST_CASES;fault++) guest_survivors(fault);
     movie_cases();
     flight_roundtrip();
     for (int fault=0;fault<CRASH_CASES;fault++) default_crash(fault);

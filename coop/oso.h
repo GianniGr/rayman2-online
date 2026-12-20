@@ -64,7 +64,8 @@ static unsigned long long oso_input_ns(void)
 #endif
 }
 
-void oso_audit_input(unsigned seat, const OsoInputAge *a, const char *status, int error)
+/* A new map can publish its first tick before any seat polls. */
+static void oso_init_input_audit(void)
 {
     if (!oso_input_checked) {
         const char *dir=getenv("OSO_INPUT_AUDIT");
@@ -75,10 +76,65 @@ void oso_audit_input(unsigned seat, const OsoInputAge *a, const char *status, in
             oso_input_trace=fopen(path,"ab");
         }
     }
+}
+
+void oso_audit_input(unsigned seat, const OsoInputAge *a, const char *status, int error)
+{
+    oso_init_input_audit();
     if (oso_input_trace)
         fprintf(oso_input_trace,"POLL %llu %u %lu %lu %u %u %s %d\n",
                 oso_input_ns(),seat,a->valid ? a->seq : 0ul,a->valid ? a->generation : 0ul,
                 a->raw,a->age,status,error);
+}
+
+/* Private to the keyboard TU. Do not republish, refresh age, or lend the
+ * evidence to another seat. Preserve the observed high water even on a
+ * timeout, release, suppression, or a failed seat transaction. */
+static struct {
+    unsigned long generation, seq, frame;
+    uint64_t receipt;
+    unsigned heading, reads;
+} oso_razor_key;
+
+static void oso_razor_polled(unsigned previous_sampled, uint64_t receipt)
+{
+    const OsoInputAge *a=&oso_primary_input;
+    unsigned chain=oso_razor_key.reads;
+    oso_razor_key.reads=0;
+    if (!a->valid || !a->seen || !a->generation || !a->seq) return;
+    if (a->generation>oso_razor_key.generation ||
+        (a->generation==oso_razor_key.generation && a->seq>oso_razor_key.seq)) {
+        oso_razor_key.generation=a->generation;
+        oso_razor_key.seq=a->seq;
+        if (a->age || a->raw || !a->sampled || !receipt) return;
+        oso_razor_key.frame=gs_ulFrame;
+        oso_razor_key.receipt=receipt;
+        oso_razor_key.heading=a->heading;
+        oso_razor_key.reads=1;
+    } else if (chain && previous_sampled && a->sampled && !a->raw && a->age==1 &&
+               oso_razor_key.frame==gs_ulFrame && oso_razor_key.seq==a->seq &&
+               oso_razor_key.generation==a->generation && oso_razor_key.heading==a->heading &&
+               oso_razor_key.receipt==receipt) {
+        oso_razor_key.reads=2;
+    }
+}
+
+/* Consume even on a rejected apply. The last mailbox read and the end
+ * of the seat batch can straddle the relay's silence deadline. */
+int oso_take_razor_repeat(const OsoInputAge *a)
+{
+    unsigned reads=oso_razor_key.reads;
+    oso_razor_key.reads=0;
+    if (reads!=2 || a!=&oso_primary_input || gs_ulFrame-oso_razor_key.frame!=1ul ||
+        !a->sampled || !a->valid || !a->seen || a->raw || a->age!=1 ||
+        a->generation!=oso_razor_key.generation || a->seq!=oso_razor_key.seq ||
+        a->heading!=oso_razor_key.heading) return 0;
+#if defined(_WIN32) && defined(_MSC_VER)
+    uint64_t now=oso_mailbox_ns();
+    return now>=oso_razor_key.receipt && now-oso_razor_key.receipt<350000000ull;
+#else
+    return 0; /* no native receipt clock */
+#endif
 }
 
 static void oso_keyboard(unsigned char *keys)
@@ -91,7 +147,10 @@ static void oso_keyboard(unsigned char *keys)
        Preserve P1's original timeout in engine frames. */
     unsigned long elapsed=gs_ulFrame-changed;
     oso_primary_input.age=elapsed ? (elapsed>15 ? 15u : (unsigned)elapsed-1) : 0;
-    mask = oso_poll_input(1,&oso_primary_input,oso_open,"/input1.txt");
+    unsigned previous_sampled=oso_primary_input.sampled;
+    uint64_t receipt=0;
+    mask = oso_poll_receipted(&receipt,1,&oso_primary_input,oso_open,"/input1.txt");
+    oso_razor_polled(previous_sampled,receipt);
     if (!oso_primary_input.age) changed=gs_ulFrame;
     if (!oso_primary_input.seq || (oso_dead_mask() & 1) || oso_scene_active()) {
         oso_primary_input.sampled = 0;
@@ -198,6 +257,7 @@ void oso_world(double x, double y, double z)
             present=1;
         }
         ++tick;
+        oso_init_input_audit();
         if (oso_input_trace) {
             fprintf(oso_input_trace,"FRAME %llu %lu\n",oso_input_ns(),tick);
             if (!(tick & 63ul)) fflush(oso_input_trace);

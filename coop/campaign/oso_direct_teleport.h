@@ -81,6 +81,12 @@ typedef struct {
     uint64_t lease;
     unsigned seat,stage,refs,hp,word;
     int resumed,saved,writing,written;
+    /* A cancellation receipt is never an authorization to continue. */
+    unsigned retry,old_bit,pair,old_previous,old_exit;
+    char old_d16;
+    HIE_tdstSuperObject *pilot;
+    void *actions,*slots;
+    AI_tdstNodeInterpret *init;
 } OsoDirectPin;
 static OsoDirectPin oso_direct;
 #include "oso_forest_direct.h"
@@ -160,7 +166,9 @@ static int oso_direct_nodes(const OsoDirectPin *s,const AI_tdstNodeInterpret *n,
 static int oso_prelude_gate(OsoDirectPin *);
 static int oso_prelude_contact(OsoDirectPin *,float *);
 
-static int oso_direct_script(OsoDirectPin *s,int bind)
+/* World #21 can also recheck the *inactive execution context* of its
+ * released Learn_40 pad before cancelling both. This grants no entry. */
+static int oso_direct_layout(OsoDirectPin *s,int bind)
 {
     const OsoDirectProfile *p=s->profile;
     HIE_tdstSuperObject *so,*actor=s->controller,*main=g_stEngineStructure.g_hMainActor;
@@ -200,7 +208,7 @@ static int oso_direct_script(OsoDirectPin *s,int bind)
     obj=HIE_fn_hGetSuperObjectObject(actor);
     if (!found || !obj || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
         !oso_direct_fields(mind->p_stDsgMem,p) || !(ai=mind->p_stIntelligence) ||
-        ai!=g_p_stIntelligence || g_ucIsInMacro || ucIsInSchedule ||
+        g_ucIsInMacro || ucIsInSchedule ||
         !ai->p_p_stScriptAI || !(script=*ai->p_p_stScriptAI) || script->ulNbComport!=6 ||
         !(c=script->p_stComport) || c[0].ucNbRules!=1 || c[1].ucNbRules!=34 ||
         c[2].ucNbRules!=1 || c[4].ucNbRules!=1 || !c[0].p_stRules || !c[1].p_stRules ||
@@ -210,7 +218,8 @@ static int oso_direct_script(OsoDirectPin *s,int bind)
         !(branch=c[4].p_stRules[0].p_stNodeInterpret) ||
         !(save=c[1].p_stRules[0].p_stNodeInterpret) ||
         !(select=c[1].p_stRules[p->rule-1].p_stNodeInterpret)) return 0;
-    if (bind) { s->table=c; s->ai=ai; s->entry=entry; s->branch=branch; s->save=save; }
+    if (bind) { s->table=c; s->ai=ai; s->init=init; s->entry=entry; s->branch=branch; s->save=save; }
+    if (s->init!=init) return 0;
     if (s->table!=c || s->ai!=ai || s->entry!=entry || s->branch!=branch || s->save!=save) return 0;
     for (i=0;i<3;i++) {
         if (!i) so=main;
@@ -240,7 +249,12 @@ static int oso_direct_script(OsoDirectPin *s,int bind)
     if (!OSO_DIRECT_MATCH(request,oso_direct_exit)) return 0;
 #undef OSO_DIRECT_MATCH
     if (bind) s->request=request;
-    return s->request==request && oso_prelude_gate(s);
+    return s->request==request;
+}
+
+static int oso_direct_script(OsoDirectPin *s,int bind)
+{
+    return oso_direct_layout(s,bind) && s->ai==g_p_stIntelligence && oso_prelude_gate(s);
 }
 
 static int oso_direct_playing(OsoDirectPin *s)
@@ -262,11 +276,11 @@ static int oso_direct_ready(OsoDirectPin *s)
 /* A disconnect can preserve both the owner and the native actor lease.
  * Bind the relay's socket generation too, but read only on real contact
  * and at commit points, never in the map's ordinary distance loop. */
-static unsigned long oso_direct_connection(unsigned seat)
+static int oso_direct_drivers(unsigned long generations[4])
 {
     const char *dir=getenv("OSO_DIR");
     char path[4096];
-    unsigned long owners[4],generations[4];
+    unsigned long owners[4];
     unsigned i;
     FILE *f;
     int ok;
@@ -275,9 +289,19 @@ static unsigned long oso_direct_connection(unsigned seat)
     if (!(f=fopen(path,"rb"))) return 0;
     for (i=0;i<4;i++) owners[i]=oso_owner_id(i);
     ok=oso_driver_binding(f,oso_active_roster(),owners,generations);
-    fclose(f);
-    return ok ? generations[seat-1] : 0;
+    return fclose(f)==0 && ok;
 }
+
+static unsigned long oso_direct_connection(unsigned seat)
+{
+    unsigned long generations[4];
+    return oso_direct_drivers(generations) ? generations[seat-1] : 0;
+}
+
+#ifdef OSO_DEATH_HEALTH
+static unsigned oso_departure_seat(void);
+static int oso_departure_passenger(HIE_tdstSuperObject *primary);
+#endif
 
 /* Presence, not the retained slot or a reserved identity, authorizes a
  * contact. Guest copies must have private hero memory for the DSG16 write. */
@@ -294,6 +318,16 @@ static int oso_direct_measure(OsoDirectPin *s,unsigned seat,float *distance,
     AI_tdstDsgVar *model;
     MTH3D_tdstVector delta;
     float square,d;
+    unsigned passenger=0;
+    HIE_tdstSuperObject *pilot=hero;
+#ifdef OSO_DEATH_HEALTH
+    /* Only the running #19 trip can split the authenticated seat from
+     * the body tested by #42. Never measure a staged clone on that trip.
+     * Defer the full link and socket checks until the real radius hits. */
+    if (s==&oso_direct && s->profile==oso_direct_profiles)
+        passenger=oso_departure_seat();
+    if (passenger && (seat!=passenger || !s->primary || !s->primary->hGlobalMatrix)) return 0;
+#endif
     if (!owner || !lease || !hero || !(oso_campaign_live(1)&bit) || (oso_fresh_clones()&bit) ||
         !(st=oso_std(hero)) || st->h_SuperObject!=hero || !st->ucHitPointsMax ||
         st->ucHitPoints>st->ucHitPointsMax || !(obj=HIE_fn_hGetSuperObjectObject(hero)) ||
@@ -310,19 +344,31 @@ static int oso_direct_measure(OsoDirectPin *s,unsigned seat,float *distance,
             mem->p_cDsgMemBuffer==primary->p_cDsgMemBuffer)) return 0;
     for (i=1;i<=4;i++) if (i!=seat && (hero==oso_player_actor(i) ||
         owner==oso_owner_id(i-1))) return 0;
+    /* Keep all original pilot checks, including private DSG memory.
+     * Distance, DSG16 and both HP operands belong to the passenger.
+     * The owner, lease and connection still belong to the pilot. */
+    if (passenger && seat!=1) {
+        hero=s->primary;
+        obj=main;
+        mem=primary;
+        if (!(st=oso_std(hero)) || !mem->p_cDsgMemBuffer) return 0;
+    }
     MTH3D_M_vSubVector(&delta,POS_fn_vGetTranslationVectorReadOnly(hero->hGlobalMatrix),
         POS_fn_vGetTranslationVectorReadOnly(s->controller->hGlobalMatrix));
     square=MTH3D_M_xSqrVector(&delta);
     if (!(square>=0 && square<radius*radius)) return 0;
     d=MTH_fn_fSquareRootOpt(square);
     if (!(d>=0 && d<radius)) return 0;
-    if (!distance) return s->hero==hero && s->recipient==obj && s->standard==st &&
+#ifdef OSO_DEATH_HEALTH
+    if (passenger && !oso_departure_passenger(hero)) return 0;
+#endif
+    if (!distance) return s->pilot==pilot && s->hero==hero && s->recipient==obj && s->standard==st &&
                           s->hero_vars==mem->p_cDsgMemBuffer && s->lease==lease &&
                           s->owner==owner && (!s->saved || s->hp==st->ucHitPoints);
     /* A failed atomic read cannot give a competing guest P1's priority. */
     if (connect && !(s->connection=oso_direct_connection(seat))) return -1;
     *distance=d;
-    s->hero=hero; s->recipient=obj; s->seat=seat; s->owner=owner; s->lease=lease;
+    s->pilot=pilot; s->hero=hero; s->recipient=obj; s->seat=seat; s->owner=owner; s->lease=lease;
     s->standard=st; s->hero_vars=mem->p_cDsgMemBuffer;
     s->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
     return 1;
@@ -383,8 +429,10 @@ int oso_direct_distance(void *actor,void *origin,void *target,void *next,float *
     if (origin!=actor || target!=s->primary || s->stage!=3 || s->seat || g_ucNRule!=1 ||
         !oso_direct_ready(s) || s->ai->p_stCurrentComport!=s->table+2 ||
         s->ai->p_stPrevComport!=s->table) return 1;
+    s->old_bit=oso_std(s->controller)->ulCustomBits&(1ul<<27);
     if (oso_prelude_contact(s,distance)) return 1;
     for (seat=1;seat<=4;seat++) if (oso_direct_contact(s,seat,distance)) break;
+    if (s->seat) s->old_d16=s->hero_vars[515];
     return 1;
 }
 
@@ -397,6 +445,11 @@ int oso_direct_step(void *actor,void *node)
     if (s->stage==3 && !s->seat && g_ucNRule==1 && node==s->entry &&
         s->ai->p_stCurrentComport==s->table+2) return 1;
     if (s->stage && oso_direct_current(s,s->stage)) {
+        if (s->stage==2 && g_ucNRule==1 && node==s->save && s->refs==1) {
+            s->pair=1;
+            s->old_previous=g_stEngineStructure.ucPreviousLevel;
+            s->old_exit=g_stEngineStructure.ucExitIdToQuitPrevLevel;
+        }
         if (s->stage==2 && oso_forest_active(s) &&
             g_ucNRule==s->profile->rule && !oso_forest_step(s,node)) {
             s->stage=0;
@@ -408,6 +461,10 @@ int oso_direct_step(void *actor,void *node)
             return 1;
         }
     }
+    /* Only the untouched I5 entry can lose a frame or an entrant between
+     * I3 and dispatch. The rule hook will authenticate a subsequent poll. */
+    if (s->stage==5 && !s->resumed && g_ucNRule==1 && node==s->branch &&
+        !g_ucIsInMacro && !ucIsInSchedule && !oso_forest_active(s)) s->retry=5;
     s->stage=0;
     return 0;
 }
@@ -428,14 +485,35 @@ void *oso_direct_ref(void *actor,void *node,void *value)
     return value;
 }
 
+/* I2 is synchronous, but the relay may publish a different generation
+ * between checks. Never rewind inside its 34-rule interpreter loop. */
+static int oso_direct_commit(OsoDirectPin *s)
+{
+    if (oso_direct_current(s,2)) {
+        if (s->connection==oso_direct_connection(s->seat)) return 1;
+    } else {
+        /* Never turn a malformed rule or changed HP into a retry. */
+        if (!s->seat || s->seat>4 || !oso_direct_playing(s) || !oso_direct_layout(s,0) ||
+            s->ai!=g_p_stIntelligence || s->ai->p_stCurrentComport!=s->table+1 ||
+            s->ai->p_stPrevComport!=s->table+4 ||
+            /* On #42 the pilot may be a guest while the body is fixed Ray.
+             * Losing contact or HP alone must never mimic a lost pilot. */
+            (oso_player_actor(s->seat)==s->pilot && oso_actor_generation(s->seat)==s->lease &&
+             (s->pilot==s->hero || s->connection==oso_direct_connection(s->seat)) &&
+             oso_owner_id(s->seat-1)==s->owner &&
+             (oso_campaign_live(1)&~oso_fresh_clones()&(1u<<(s->seat-1))))) return 0;
+    }
+    if (s->pair && !oso_forest_active(s)) s->retry=2;
+    return 0;
+}
+
 int oso_direct_hp(void *actor,void *next,void *recipient,long hp)
 {
     OsoDirectPin *s=&oso_direct;
     if (!actor || actor!=oso_direct_controller) return 1;
     if (s->stage==2 && !s->saved && s->refs==3 && g_ucNRule==1 && next==s->save+7 &&
-        recipient==s->recipient && oso_direct_current(s,2) &&
-        hp==(long)oso_std(s->hero)->ucHitPoints &&
-        s->connection==oso_direct_connection(s->seat)) {
+        recipient==s->recipient && oso_direct_commit(s) &&
+        hp==(long)oso_std(s->hero)->ucHitPoints) {
         s->hp=(unsigned)hp;
         s->saved=1;
         return 1;
@@ -447,7 +525,7 @@ int oso_direct_hp(void *actor,void *next,void *recipient,long hp)
 static int oso_direct_dispatch(OsoDirectPin *s)
 {
     return s->stage==2 && s->saved && g_ucNRule==s->profile->rule &&
-        oso_direct_current(s,2) && s->connection==oso_direct_connection(s->seat) &&
+        oso_direct_commit(s) &&
         oso_std(s->hero)->ucSaveHitPoints==s->hp &&
         g_stEngineStructure.ucPreviousLevel==s->profile->previous &&
         g_stEngineStructure.ucExitIdToQuitPrevLevel==1;
@@ -459,9 +537,10 @@ int oso_direct_unlock(void *actor,void *next,void *target,unsigned array,unsigne
     if (!actor || actor!=oso_direct_controller) return 0;
     if (oso_forest_active(s))
         return oso_forest_unlock(s,next,target,array,index,state);
-    if (oso_direct_dispatch(s) && s->profile->selector==70 && next==s->request &&
-        s->fixed[2]->h_Brain && target==s->fixed[2]->h_Brain->p_stMind &&
+    if (s->stage==2 && s->profile->selector==70 && next==s->request &&
         array==42 && index==982 && state==1 && !s->writing && !s->written &&
+        oso_direct_dispatch(s) &&
+        s->fixed[2]->h_Brain && target==s->fixed[2]->h_Brain->p_stMind &&
         oso_world_cell_value(982/32,&s->word)) {
         s->writing=1;
         return 1;
@@ -489,8 +568,8 @@ static int oso_direct_request(void *actor,void *next,int autosave,const char *li
     int ok;
     if ((!actor || actor!=s->controller) && (!s->request || next!=s->request+2) &&
         !oso_direct_scope(actor)) return 1;
-    ok=actor && actor==oso_direct_controller && autosave==1 && oso_direct_dispatch(s) &&
-       next==s->request+2 && literal==s->request[1].uParam.szString &&
+    ok=actor && actor==oso_direct_controller && autosave==1 && s->stage==2 &&
+       next==s->request+2 && oso_direct_dispatch(s) && literal==s->request[1].uParam.szString &&
        (oso_forest_active(s) ? oso_forest_complete(s) : s->profile->selector!=70 ||
         (s->written && oso_world_cell_value(982/32,&word) &&
         word==(s->word|(1u<<(982%32)))));

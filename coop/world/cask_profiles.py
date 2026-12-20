@@ -106,6 +106,19 @@ def verify(level, data, fix):
             b.field(9, 41, i, off, kind, value)
         it = b.table(0, 9, 0xbe94f+offset)
         rt = b.table(4, 6, 0xbf5c3+offset)
+        if uid == 23:
+            # The first drop already reaches I6/R5. Only the dispenser
+            # takes the I7 detour; both paths land through the same I5.
+            b.table(0, 9, it, 1)
+            b.table(4, 6, rt, 1)
+            drop = b.macro(7, 2, 0xeab37)
+            matches(data, b.rule(it, 1, 0xe9363), (39, drop))
+            matches(data, 0xeab37, (0, 0), (11, 0), (0, 8))
+            matches(data, 0xeab37+15*8, (0, 9), (4, 174), (12, 7), (12, 1),
+                    (4, 70), (28, w(p(b.brain+4))+4*12))
+            for root, index in ((b.rule(it, 1, 0xe93e7, 2), 3), (b.rule(it, 7, 0xe9c9b, 2), 15)):
+                matches(data, root+index*8, (4, 69), (28, w(p(b.brain))+4*12))
+            matches(data, b.rule(it, 5, 0xe9b43)+11*8, (4, 69), (28, w(p(b.brain))+5*12))
         g = Script(data, (gs, gid, *generator[:2], gen))
         g.field(2, 16, 0, 0, 9, w(std+12))
         reset = g.rule(g.table(0, 2, generator[2]), 2, generator[3])

@@ -19,6 +19,16 @@ def patch(src):
         code=code.replace(b"\n",nl)
         edits[path]=data.replace(anchor,code+nl+anchor if before else anchor+nl+code)
 
+    # Only the unseen term. Earth subsequently extends this same expression.
+    add("GAM/GameEng.c",b"extern int oso_morb_deck_near(void *);",
+        b"""#ifdef RAYMAN2_REGRESS
+struct tdstAnim3d_;
+static int oso_glob_guard_animation(void *,const struct tdstAnim3d_ *);
+#endif""")
+    add("GAM/GameEng.c",b"                    && !oso_morb_deck_near(hCharacter))",
+        b"""#ifdef RAYMAN2_REGRESS
+                    && !oso_glob_guard_animation(hCharacter,p_stCurrentAnim)
+#endif""",True)
     add("GAM/GameEng.c",b'#include "../oso_staged_teleport.h"',
         b'#include "../oso_glob_rescue.h"',True)
     add("GAM/GameEng.c",b'        oso_staged_tick();',b'        oso_glob_flower_tick();')

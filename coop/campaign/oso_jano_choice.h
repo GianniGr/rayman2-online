@@ -164,6 +164,8 @@ static int oso_jano_open(void)
            !(oso_std(s->menu)->ulCustomBits&(1ul<<28)) && oso_jano_row();
 }
 
+static void oso_jano_elect(OsoJanoDriver *d);
+
 /* Publish only during this particular I4 wait, including a new start tick
  * after 20205 loops. No SCENE approval is ever read as a control sample. */
 static int oso_jano_publish(unsigned long tick,unsigned long *start,unsigned *seat,unsigned *row)
@@ -179,6 +181,9 @@ static int oso_jano_publish(unsigned long tick,unsigned long *start,unsigned *se
         oso_jano_log("ROW",s->row);
     }
     s->published=tick;
+    /* The hierarchy and life update run after the input poll. Retire a
+     * lost driver before advertising this frame; never pass on its input. */
+    if (s->driver.seat) oso_jano_elect(&s->driver);
     *start=s->start;
     *seat=s->driver.seat;
     *row=s->row;
@@ -210,6 +215,19 @@ static int oso_jano_current(OsoJanoDriver *d)
 {
     return d->seat && oso_jano_eligible(d->seat) && d->hero==oso_player_actor(d->seat) &&
            d->owner==oso_owner_id(d->seat-1) && d->lease==oso_actor_generation(d->seat);
+}
+
+static void oso_jano_elect(OsoJanoDriver *d)
+{
+    if (oso_jano_current(d)) return;
+    *d=(OsoJanoDriver){0};
+    for (unsigned seat=1;seat<=4;++seat) if (oso_jano_eligible(seat)) {
+        d->seat=seat;
+        d->hero=oso_player_actor(seat);
+        d->lease=oso_actor_generation(seat);
+        d->owner=oso_owner_id(seat-1);
+        break;
+    }
 }
 
 /* Host poll, not the gameplay mailbox: neutral must itself be an acquired
@@ -272,16 +290,7 @@ static void oso_jano_tick(void)
     s->frame=frame;
     d->axis=d->confirm=0;
     if (!oso_jano_playing() || !oso_jano_open()) goto invalid;
-    if (!oso_jano_current(d)) {
-        *d=(OsoJanoDriver){0};
-        for (unsigned seat=1;seat<=4;++seat) if (oso_jano_eligible(seat)) {
-            d->seat=seat;
-            d->hero=oso_player_actor(seat);
-            d->lease=oso_actor_generation(seat);
-            d->owner=oso_owner_id(seat-1);
-            break;
-        }
-    }
+    oso_jano_elect(d);
     if (!d->seat || !(connection=oso_jano_connection(d->seat))) goto invalid;
     if (d->connection!=connection) {
         d->connection=connection;

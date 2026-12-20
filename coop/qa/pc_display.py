@@ -34,28 +34,38 @@ VIDEO = """120 125 ENTER
 780 785 DOWN
 990 995 ENTER
 1150 1155 DOWN
-1250 1255 LEFT
-1380 1385 UP
-1560 1565 ENTER
-1700 1705 UP
-1790 1795 UP
-1860 1865 ENTER
+1230 1235 DOWN
+1320 1325 LEFT
+1450 1455 UP
+1560 1565 UP
+1710 1715 ENTER
+1850 1855 UP
+1940 1945 UP
+2010 2015 ENTER
 """
+# Video > Port Options > Graphics > Toggle Fullscreen. Both Back actions
+# should return to Video on Port Options, one Up from Toggle Fullscreen.
 GRAPHICS = """120 125 ENTER
 300 305 DOWN
-340 345 DOWN
-460 465 ENTER
-500 505 DOWN
-535 540 DOWN
-580 585 DOWN
-625 630 ENTER
-690 695 DOWN
-730 735 DOWN
-770 775 DOWN
-810 815 DOWN
-850 855 ENTER
-940 945 DOWN
-990 995 ENTER
+370 375 ENTER
+500 505 ENTER
+640 645 DOWN
+710 715 DOWN
+780 785 DOWN
+850 855 DOWN
+940 945 ENTER
+1080 1085 DOWN
+1150 1155 DOWN
+1220 1225 DOWN
+1290 1295 DOWN
+1380 1385 ENTER
+1520 1525 DOWN
+1640 1645 ENTER
+1780 1785 ESC
+1920 1925 ESC
+2060 2065 UP
+2180 2185 ENTER
+2360 2365 ENTER
 """
 
 
@@ -137,13 +147,14 @@ def run(folder, script, captures, toggle=False):
 def main():
     folder = Path(tempfile.mkdtemp(prefix="pc-display-",dir=ROOT/"buildlogs"))
     print(folder,flush=True)
-    (native,framed),_,mode = run(folder/"graphics",GRAPHICS,[900,1050])
+    (native,framed,back,full,again),_,mode = run(folder/"graphics",GRAPHICS,[1590,1730,2020,2300,2480])
     assert mode and framed[0]<native[0] and abs(framed[0]*native[1]/native[0]-framed[1])<=1
+    assert back==framed and full==native and again==framed
     (first,last),audio,mode = run(folder/"toggle",SOUND+CHANGE,[300,850],True)
     assert first==framed and last==native and not mode and 0<=audio[0]<127
     (again,),restored,mode = run(folder/"restart",SOUND,[850])
     assert again==native and not mode and restored==audio
-    sizes,restored,mode = run(folder/"video",VIDEO,[950,1100,1320,1510,1660,1960])
+    sizes,restored,mode = run(folder/"video",VIDEO,[950,1100,1390,1510,1810,2110])
     assert sizes==[native,framed,framed,framed,native,native] and not mode and restored==audio
     settings=configparser.ConfigParser()
     settings.read(folder/"profile.ini")
