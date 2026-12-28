@@ -3,7 +3,7 @@
 Milestones of this fork. The detailed plan, its rules and measurements are in [PLAN.md](PLAN.md);
 this page is the overview. Milestone numbers are not release numbers: the last column names the
 release that shipped a milestone or a large part of it ([CHANGELOG.md](../CHANGELOG.md)). Order can
-change when measurements say so. Latest release: v0.8.0 (2026-12-25).
+change when measurements say so. Latest release: v0.8.1 (2026-12-28).
 
 | Milestone | Content | Status | Released in |
 |---|---|---|---|
@@ -18,7 +18,7 @@ change when measurements say so. Latest release: v0.8.0 (2026-12-25).
 | later | macOS | in scope, postponed | |
 | later | Advanced settings menu (now "Port Options"; replaces the website entry) | **done** (2026-11-29; its Dreamcast switch waits for the reading below) | v0.3.0 |
 | later | Port Options in pages: display, graphics, lighting, effects; with the renderer, Moving lights and Bloom | **done** (2026-12-25) | v0.8.0 |
-| later | Loading without stutter | music, saving, level changes and the start done (2026-12-26); a test on a slow machine open | |
+| later | Loading without stutter | music, saving, level changes and the start done (2026-12-26); a test on a slow machine open | v0.8.1 |
 | later | Language screen only at the first start | **done** (2026-11-29) | v0.3.0 |
 | later | Gamepad hotplug | **done** (2026-12-09) | v0.6.0 |
 | later | Gamepad rumble | **done** (2026-12-09) | v0.6.0 |

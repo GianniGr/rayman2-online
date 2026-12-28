@@ -9,9 +9,19 @@ not listed here.
 - **The original's look only, for now**: HDR, bloom, dynamic lighting, moving lights, per-pixel lighting, shadows,
   ambient occlusion and global illumination are gone from the game, its menu and the launcher, with their pages Lighting
   and Effects. They were built onto the original renderer one by one; a separate modern renderer beside it will replace
-  them. Until then v0.8.0 has them. Renderer, anisotropy, render scale, anti-aliasing, widescreen and High FPS stay.
+  them. Until then v0.8.1 has them. Renderer, anisotropy, render scale, anti-aliasing, widescreen and High FPS stay.
+
+## v0.8.1 (2026-12-28)
+
+Bugfixes: flickering and shaking things in the 64-bit versions, and shorter pauses while the game loads or saves.
+Settings and saves carry over.
+
 - **Fix: flickering shapes on the OpenGL renderer** (issue #12): in the 64-bit versions, things that change their
   shape, such as the butterfly in the menu, were drawn wrongly in every second picture.
+- **Fix: moving objects shook with High FPS**: in the 64-bit versions with interpolation on, objects stood still between
+  two of the game's 60 steps a second while the camera moved on smoothly. Now they move with it.
+- **Fix: wrong colours on the back of a branch** in the four scenes at Polokus' stone (after each mask): the game's data
+  lacks half of the colours, and random memory was shown instead.
 - **Music no longer stops the picture on slow disks**: many tunes are chains of short files, a new one every second or
   two, and the game waited while each was opened and read. The next one is now read in advance, in the background.
 - **Saving no longer stops the picture as long**: every save copied all files of the slot, about 70; now only those that
@@ -20,10 +30,19 @@ not listed here.
   old hard disk's access times it now waits for the disk 2.6 s instead of 6.5 s on average. The start of the game gains too.
 - **Unknown resolution**: if `ubi.ini` names a resolution the screen does not have, the game now starts in the screen's
   own resolution instead of 640 x 480.
-- **Fix: moving objects shook with High FPS**: in the 64-bit versions with interpolation on, objects stood still between
-  two of the game's 60 steps a second while the camera moved on smoothly. Now they move with it.
-- **Fix: wrong colours on the back of a branch** in the four scenes at Polokus' stone (after each mask): the game's data
-  lacks half of the colours, and random memory was shown instead.
+
+### Downloads
+
+| System | 64-bit | 32-bit |
+|---|---|---|
+| Windows | `rayman2-pc-sdl-v0.8.1-win64.zip` | `rayman2-pc-sdl-v0.8.1-win32.zip` |
+| Linux, any distribution | `rayman2-pc-sdl-0.8.1-x86_64.AppImage` | `rayman2-pc-sdl-0.8.1-i686.AppImage` |
+| Debian 13 / Ubuntu 26.04+ | `rayman2-pc-sdl_0.8.1_amd64.deb` | `rayman2-pc-sdl_0.8.1_i386.deb` |
+| Linux, plain folder (start `AppRun`) | `rayman2-pc-sdl-0.8.1-linux-x86_64.tar.xz` | `rayman2-pc-sdl-0.8.1-linux-i686.tar.xz` |
+
+On a 64-bit system take the 64-bit file (Windows: the Visual C++ 2015-2022 x64
+redistributable; Linux AppImage and folder: glibc 2.35 or newer, OpenGL 3.3). RecompLauncher
+picks the right file by itself.
 
 ## v0.8.0 (2026-12-25)
 

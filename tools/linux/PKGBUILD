@@ -3,7 +3,7 @@
 # repository, set sha256sums for the tag tarball, run makepkg --printsrcinfo > .SRCINFO.
 # Maintainer: Torisutan <Torisutan@users.noreply.github.com>
 pkgname=rayman2-pc-sdl
-pkgver=0.8.0
+pkgver=0.8.1
 pkgrel=1
 pkgdesc='Engine for Rayman 2: The Great Escape, from a decompilation of the PC version (no game data)'
 arch=('x86_64')
