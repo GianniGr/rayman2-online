@@ -84,6 +84,20 @@ void GLI_fn_vHwSetObjectLighting(struct GLI_tdstInternalGlobalValuesFor3dEngine_
 GLI_tdxHandleToHwElement GLI_fn_hHwElement(void *p_vElement);
 
 /**********************************************************************************************/
+/* Name: GLI_fn_hHwElementOfObject */
+/* Goal: The GPU twin an object's element is drawn from. A morphed object's: its start twin, */
+/*       with the end twin and the ratio (else NULL and 0) */
+/**********************************************************************************************/
+GLI_tdxHandleToHwElement GLI_fn_hHwElementOfObject(GEO_tdstGeometricObject *p_stObject, short sIndex,
+                                                   GLI_tdxHandleToHwElement *p_hEnd, MTH_tdxReal *p_xRatio);
+
+/**********************************************************************************************/
+/* Name: GLI_fn_vHwMatrixOfPosition */
+/* Goal: A position as the drivers' 4x4 matrix */
+/**********************************************************************************************/
+void GLI_fn_vHwMatrixOfPosition(GLI_tdstHwMatrix *p_stMatrix, struct POS_stCompletePosition *p_stPosition);
+
+/**********************************************************************************************/
 /* Name: GLI_fn_vHwClearMorphs, GLI_fn_vHwSetMorph */
 /* Goal: The frame's morphed objects (MOR, GEO_fn_vMorphAddInMainLoop): the copy p_stMorph */
 /*       is p_stStart's points moved towards p_stEnd's by xRatio; the hardware branch draws */

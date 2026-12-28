@@ -31,6 +31,7 @@ extern ACP_tdxBool	bViewingInMirror;
 
 #include "GEO/GeoObj.h"
 #include "GEO/Culling.h"
+#include "SCT/SctScene.h"
 
 /* 0x0044B410 */
 void __cdecl SCT_fn_vGetSymMatrixOfCameraInMirror(POS_tdstCompletePosition *_p_stSourceMatrix,
@@ -151,6 +152,10 @@ void SCT_fn_vSendSectorWhereIAmToViewportWithMirror(MTH3D_tdstVector *_p_stAbsol
     MTH3D_tdstVector             stLocalPoint;
     SECT_tdxHandleOfSectorObject hSectorObject;
 
+#ifdef RAYMAN2_MODERN
+    SCT_fn_vBuildScene(_p_stVpt, _hSprObjSector, _lDrawMask);
+    SCT_fn_vSetSceneView(SCT_C_lSceneViewMirror);
+#endif /* RAYMAN2_MODERN */
     GEO_fn_vComputeCameraParametersForCulling(_p_stVpt, fn_xGetSectorZFar(_hSprObjSector));
     SCT_fn_vFindAllMirrorsInVisibleSector(_p_stVpt, _hSprObjSector, a_hMirror, a_hGeometricMirror, a_hSector, &wNbOfMirrors);
 
@@ -252,7 +257,13 @@ void SCT_fn_vSendSectorWhereIAmToViewportWithMirror(MTH3D_tdstVector *_p_stAbsol
     }
 
     GEO_fn_vComputeCameraParametersForCulling(_p_stVpt, fn_xGetSectorZFar(_hSprObjSector));
+#ifdef RAYMAN2_MODERN
+    SCT_fn_vSetSceneView(SCT_C_lSceneViewMain);
+#endif /* RAYMAN2_MODERN */
     SCT_fn_vSendSectorWhereIAmToViewport(_p_stAbsolutePositionOfCamera, _p_stVpt, _hSprObjSector, _lDrawMask);
+#ifdef RAYMAN2_MODERN
+    SCT_fn_vSetSceneView(SCT_C_lSceneViewNone);
+#endif /* RAYMAN2_MODERN */
     PRF_fn_vStartChrono(PRF_C_ulFctAGO, PRF_C_pvMisc);
     AGO_vProcessAllParts(_p_stVpt);
     PRF_fn_vStopChrono(PRF_C_ulFctAGO, PRF_C_pvMisc);

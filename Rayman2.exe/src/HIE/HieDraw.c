@@ -29,6 +29,7 @@
 #include "SPO/HieDraw.h"
 #include "GLI/GLI_Defn.h"
 #include "PRF.h"
+#include "SCT/SctScene.h"
 
 POS_tdstCompletePosition *g_p_stCurrentInCamCoordsMatrix;   /* 0x00514D64 */
 
@@ -744,6 +745,12 @@ void fn_vSendOneModuleToViewPort(GLD_tdxHandleToViewportAttributes _hVpt,
     MTH_tdxReal xRadius;
     void *hVS;
     ACP_tdxHandleToRadiosity hRLI;
+#ifdef RAYMAN2_MODERN
+    GEO_tdstGeometricObject *p_stLastObject = GLI_BIG_GLOBALS->p_stObj;
+
+    if (SCT_g_lSceneView != SCT_C_lSceneViewNone)
+        GLI_BIG_GLOBALS->p_stObj = NULL;    /* set by the send, when it sends the object */
+#endif /* RAYMAN2_MODERN */
 
     GLI_vSetLensFlareRef(_hSprObj);
     fGlobalAlphaTemp = GLI_vGetGlobalAlpha();
@@ -821,4 +828,12 @@ void fn_vSendOneModuleToViewPort(GLD_tdxHandleToViewportAttributes _hVpt,
     }
 
     GLI_vSetGlobalAlpha( fGlobalAlphaTemp );
+#ifdef RAYMAN2_MODERN
+    if (SCT_g_lSceneView != SCT_C_lSceneViewNone)
+    {
+        SCT_fn_vSceneObjectSent(_hVpt, _hSprObj, GLI_BIG_GLOBALS->p_stObj);
+        if (GLI_BIG_GLOBALS->p_stObj == NULL)
+            GLI_BIG_GLOBALS->p_stObj = p_stLastObject;
+    }
+#endif /* RAYMAN2_MODERN */
 }

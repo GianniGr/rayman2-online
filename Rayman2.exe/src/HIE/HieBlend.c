@@ -334,6 +334,20 @@ static POS_tdstCompletePosition *HIE_fn_p_stBlendLocalMatrix(HIE_tdstSuperObject
 
 /*
  ----------------------------------------------------------------------------------------
+  Description   : The local matrix the main view's draw shows a superobject with: blended
+                  (into _p_stBuffer) between HIE_fn_bBeginBlend and HIE_fn_vEndBlend, else
+                  the step's
+ ----------------------------------------------------------------------------------------
+ */
+POS_tdstCompletePosition *HIE_fn_p_stGetDrawnLocalMatrix(HIE_tdstSuperObject *_hSprObj, POS_tdstCompletePosition *_p_stBuffer)
+{
+    POS_tdstCompletePosition *p_stDrawnMatrix = HIE_gs_bBlendActive ? HIE_fn_p_stBlendLocalMatrix(_hSprObj, _p_stBuffer) : NULL;
+
+    return p_stDrawnMatrix != NULL ? p_stDrawnMatrix : (POS_tdstCompletePosition *)_hSprObj->hLocalMatrix;
+}
+
+/*
+ ----------------------------------------------------------------------------------------
   Description   : HIE_fn_vPushOnCameraMatrixStack while the stack is blended: the step's
                   stack gets the local matrix as the original computes it, the drawn one
                   the local matrix blended from the previous step. FALSE: not blended,

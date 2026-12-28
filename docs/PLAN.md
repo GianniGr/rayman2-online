@@ -38,6 +38,7 @@ its own, not by conditions in the engine.
 | `RAYMAN2_WIDE_LEVELS` | 64-bit always; 32-bit option | "64-bit data", below |
 | `RAYMAN2_DREAMCAST_LEVELS` | option | "Dreamcast loading", below |
 | `USE_GLI_VK` | option | the Vulkan driver beside the OpenGL one |
+| `RAYMAN2_MODERN` | 64-bit with Vulkan | "Modern renderer", below |
 | `USE_PROFILER` | option | "Performance", below |
 | `RAYMAN2_REGRESS` | option, on | the regression harness; does nothing while no scenario is set |
 
@@ -107,6 +108,17 @@ lights, shadows, materials and image. The extras once built onto the original pa
 moving lights, shadows, ambient occlusion, global illumination, HDR, bloom) were removed from it on 28.12.2026; the
 tag `pre-original` has them, with the measured lum colours and the test for fill lights, which the new path can use.
 A path traced renderer comes after it.
+
+**Where it lives.** Two parts. What reads the engine is in the engine, beside the draw it follows: the scene feed
+`SCT/SctScene.c`. The renderer is a module of its own, `GliModern/`, linked into 64-bit builds with Vulkan
+(`RAYMAN2_MODERN`). It is no third driver: it uses the Vulkan driver's device, uploads, elements and textures, because
+the driver draws the HUD and the menus on top in the same frame.
+
+**The scene feed.** Before the sectors are sent, a list of every object the draw could send, seen or not: the
+superobject as its stable id, the level of detail, the matrix it is drawn with (between two steps with High FPS) and the
+driver's elements. It walks as the original's draw does, without the culling, and never writes to the engine. Off by
+default. `R2_SCENE_REPORT=FILE` in the environment turns it on and checks it: whatever the draw sends is looked up in the
+feed, one line per level and 50 draws.
 
 ## Dreamcast render effects
 

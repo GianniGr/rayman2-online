@@ -268,6 +268,18 @@ GLI_tdxHandleToHwElement GLI_fn_hHwElement(void *p_vElement)
     return p_stSlot->p_vElement == p_vElement ? p_stSlot->hHwElement : NULL;
 }
 
+GLI_tdxHandleToHwElement GLI_fn_hHwElementOfObject(GEO_tdstGeometricObject *p_stObject, short sIndex,
+                                                   GLI_tdxHandleToHwElement *p_hEnd, MTH_tdxReal *p_xRatio)
+{
+    GLI_tdxHandleToHwElement hHwElement = GLI_fn_hHwElement(p_stObject->d_stListOfElements[sIndex]);
+
+    *p_hEnd = NULL;
+    *p_xRatio = 0.0f;
+    if ( hHwElement == NULL )
+        hHwElement = GLI_fn_hHwMorphElement(p_stObject, sIndex, p_hEnd, p_xRatio);
+    return hHwElement;
+}
+
 /* an element's vertices whole (one per point and UV pair its faces use) and its triangles,
    made resident by the driver; NULL when it cannot be */
 static GLI_tdxHandleToHwElement GLI_fn_hLoadHwElement(GEO_tdstGeometricObject *p_stObject,
@@ -487,7 +499,7 @@ void GLI_fn_vHwReloadTwins(void)
 static const unsigned long GLI_gs_ulHwMinusEpsBits = 0xB8D1B717UL;
 
 /* a position as a column-major 4x4: columns I, J, K (the axes' images) and the translation */
-static void GLI_fn_vHwMatrixOfPosition(GLI_tdstHwMatrix *p_stMatrix, POS_tdstCompletePosition *p_stPosition)
+void GLI_fn_vHwMatrixOfPosition(GLI_tdstHwMatrix *p_stMatrix, POS_tdstCompletePosition *p_stPosition)
 {
     MTH3D_tdstVector stI, stJ, stK, stT;
     MTH_tdxReal *a16_xValue = p_stMatrix->a16_xValue;
@@ -642,7 +654,6 @@ static long GLI_fn_bHwBranchWanted(void)
 long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_stGlobals, short sIndex)
 {
     GEO_tdstGeometricObject *p_stObject = p_stGlobals->p_stObj;
-    void *p_vElement = p_stObject->d_stListOfElements[sIndex];
     GLI_tdxHandleToHwElement hHwElement;
     GLI_tdxHandleToHwElement hHwEnd = NULL;     /* a morph copy's: its end twin */
     MTH_tdxReal xMorphRatio = 0.0f;
@@ -658,9 +669,7 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
 
     if ( !GLI_gs_lHardwareDriver || !GLI_fn_bHwBranchWanted() )
         return 0;
-    hHwElement = GLI_fn_hHwElement(p_vElement);
-    if ( hHwElement == NULL )
-        hHwElement = GLI_fn_hHwMorphElement(p_stObject, sIndex, &hHwEnd, &xMorphRatio);
+    hHwElement = GLI_fn_hHwElementOfObject(p_stObject, sIndex, &hHwEnd, &xMorphRatio);
     if ( hHwElement == NULL
          || (lDrawMask & GLI_C_lHwUVOfElement) == 0
          || (lDrawMask & GLI_C_lHwNoWaterCull) == 0

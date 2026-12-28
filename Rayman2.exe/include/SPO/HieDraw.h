@@ -57,6 +57,7 @@ void HIE_fn_vSetBlendOn(ACP_tdxBool _bOn);
 ACP_tdxBool HIE_fn_bIsBlendOn(void);
 POS_tdstCompletePosition *HIE_fn_p_stGetStepViewCameraMatrix(void);
 POS_tdstCompletePosition *HIE_fn_p_stGetBlendedCharacterMatrix(struct HIE_tdstSuperObject_ *_hSprObj, POS_tdstCompletePosition *_p_stBuffer);
+POS_tdstCompletePosition *HIE_fn_p_stGetDrawnLocalMatrix(struct HIE_tdstSuperObject_ *_hSprObj, POS_tdstCompletePosition *_p_stBuffer);
 ACP_tdxBool HIE_fn_bSetDrawnLocalMatrix(struct HIE_tdstSuperObject_ *_hSprObj, POS_tdstCompletePosition *_p_stMatrix);
 
 #endif
