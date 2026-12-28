@@ -6,6 +6,8 @@ not listed here.
 
 ## Unreleased
 
+- **Fix: flickering shapes on the OpenGL renderer** (issue #12): in the 64-bit versions, things that change their
+  shape, such as the butterfly in the menu, were drawn wrongly in every second picture.
 - **Music no longer stops the picture on slow disks**: many tunes are chains of short files, a new one every second or
   two, and the game waited while each was opened and read. The next one is now read in advance, in the background.
 - **Saving no longer stops the picture as long**: every save copied all files of the slot, about 70; now only those that
