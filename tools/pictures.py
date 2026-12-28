@@ -44,7 +44,11 @@ def take(a):
         argv += ["--levels", a.levels]
     for kv in ORIGINAL + a.ini:
         argv += ["--ini", kv]
-    rc = subprocess.call(argv, stdout=subprocess.DEVNULL)
+    log = folder + "_state.log"
+    with open(log, "w") as f:
+        rc = subprocess.call(argv, stdout=f, stderr=subprocess.STDOUT)
+    if rc:                                      # the sweep's own words: why levels are missing
+        sys.stdout.write("".join(open(log, errors="replace").readlines()[-40:]))
     with ProcessPoolExecutor(4) as pool:
         list(pool.map(to_png, [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".bmp")]))
     print("%s: %d pictures, sweep exit %d" % (a.dir, sum(n.endswith(".png") for n in os.listdir(folder)), rc))
