@@ -16,6 +16,8 @@ not listed here.
   code as well.
 - **Fixed (Linux)**: sprites on objects, such as the glow of a lamp, took their fog from the wrong place.
 - **Fixed**: a particle or sprite just below full opacity vanished for a moment. Found in the code.
+- **Fixed (Vulkan)**: a missing wait between two parts of a frame, which could show wrong pixels on some graphics cards.
+  None were reported.
 
 ## v0.8.1 (2026-12-28)
 

@@ -1131,6 +1131,26 @@ static void fn_vBeginRendering(long bClear)
     stInfo.colorAttachmentCount = 1;
     stInfo.pColorAttachments = &stColor;
     stInfo.pDepthAttachment = &stDepth;
+    if ( !bClear )
+    {
+        /* FIX(BUGS.md#58) goes on with what the rendering before it wrote */
+        VkMemoryBarrier2 stMemory;
+        VkDependencyInfo stDependency;
+
+        memset(&stMemory, 0, sizeof(stMemory));
+        stMemory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        stMemory.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        stMemory.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        stMemory.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                                | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        stMemory.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                                 | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        memset(&stDependency, 0, sizeof(stDependency));
+        stDependency.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        stDependency.memoryBarrierCount = 1;
+        stDependency.pMemoryBarriers = &stMemory;
+        M_VK(CmdPipelineBarrier2)(hCommands, &stDependency);
+    }
     M_VK(CmdBeginRendering)(hCommands, &stInfo);
     gs_bRendering = 1;
 
