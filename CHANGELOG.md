@@ -15,6 +15,7 @@ not listed here.
 - **Fixed**: a moving light could go missing on the scenery, depending on which character was drawn last. Found in the
   code as well.
 - **Fixed (Linux)**: sprites on objects, such as the glow of a lamp, took their fog from the wrong place.
+- **Fixed**: a particle or sprite just below full opacity vanished for a moment. Found in the code.
 
 ## v0.8.1 (2026-12-28)
 

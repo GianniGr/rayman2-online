@@ -132,6 +132,9 @@ void __cdecl GLI_vDoMaterialSelection(
     {
         xTmp = p_stGlobals->xGlobalAlpha - (-49152.0f);
         ulBits = MTH_M_ulInterpretFloatAsLong(xTmp);
+        /* FIX(BUGS.md#57): from 0.998 on it is rounded to 256, no longer a byte */
+        if (ulBits & 0x100)
+            ulBits = 0xff;
         lR = (long)(p_stGlobals->hCurrentMaterial->stAmbient.xR * 255.0f);
         lG = (long)(p_stGlobals->hCurrentMaterial->stAmbient.xG * 255.0f);
         lB = (long)(p_stGlobals->hCurrentMaterial->stAmbient.xB * 255.0f);
