@@ -231,7 +231,8 @@ void __cdecl GLI_vDrawLensFlare(struct GLD_tdstViewportAttributes_ *p_stVpt,
     p_stGlobaleMT->hCurrentMaterial = GMT_fn_hGetVisualMaterial(*p_stISpr->hSprite->d_hMaterial);
     lSavedDrawMode = p_stGlobaleMT->lHierachDrawMask;
     p_stGlobaleMT->lHierachDrawMask = lSavedDrawMode & ~GLI_C_lIsTestingBackface;
-    p_stGlobaleMT->ulSpecularColorForSprite = ((unsigned long *)p_stGlobaleMT->GLI_aDEF_stColorsRLIS)[p_stISpr->xCenterPoint];
+    /* FIX(BUGS.md#56): GLI_DRV_vComputeFogEffect writes 32 bits a point */
+    p_stGlobaleMT->ulSpecularColorForSprite = ((unsigned int *)p_stGlobaleMT->GLI_aDEF_stColorsRLIS)[p_stISpr->xCenterPoint];
     GLI_vDoMaterialSelection(p_stGlobaleMT);
     GLI_DRV_g_vSendSpriteToClip(a4_st2DVertex, 1.0f, p_stGlobaleMT);
     gp_vLensFlareRef = NULL;
@@ -303,7 +304,8 @@ void GLI_vDrawIndexedSprite(struct GLD_tdstViewportAttributes_ *p_stVpt,
         p_stGlobaleMT->hCurrentMaterial = GMT_fn_hGetVisualMaterial(*p_stISpr->hSprite->d_hMaterial);
         lSavedDrawMode = p_stGlobaleMT->lHierachDrawMask;
         p_stGlobaleMT->lHierachDrawMask = lSavedDrawMode & ~GLI_C_lIsTestingBackface;
-        p_stGlobaleMT->ulSpecularColorForSprite = ((unsigned long *)p_stGlobaleMT->GLI_aDEF_stColorsRLIS)[p_stISpr->xCenterPoint];
+        /* FIX(BUGS.md#56): GLI_DRV_vComputeFogEffect writes 32 bits a point */
+        p_stGlobaleMT->ulSpecularColorForSprite = ((unsigned int *)p_stGlobaleMT->GLI_aDEF_stColorsRLIS)[p_stISpr->xCenterPoint];
         GLI_vDoMaterialSelection(p_stGlobaleMT);
         GLI_DRV_g_vSendSpriteToClip(a4_st2DVertex, p_stGlobaleMT->GLI_ScreenPoint[p_stISpr->xCenterPoint].xOoZ, p_stGlobaleMT);
         p_stGlobaleMT->lHierachDrawMask = lSavedDrawMode;
