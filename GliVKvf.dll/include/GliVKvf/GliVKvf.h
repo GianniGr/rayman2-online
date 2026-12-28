@@ -113,6 +113,7 @@
     GLI_M_VKF(CmdPushConstants)                         \
     GLI_M_VKF(CmdSetViewport)                           \
     GLI_M_VKF(CmdSetScissor)                            \
+    GLI_M_VKF(CmdSetCullMode)                           \
     GLI_M_VKF(CmdSetDepthTestEnable)                    \
     GLI_M_VKF(CmdSetDepthWriteEnable)                   \
     GLI_M_VKF(CmdSetDepthCompareOp)                     \
@@ -164,6 +165,8 @@ typedef struct GLI_tdstVKTexture_
     long            bAlphaFormat;       /* the pixel format the engine chose has alpha bits */
     long            bColorKey;          /* key pixels carry alpha 0 (colour key, format without alpha) */
     long            bMipMaps;           /* mip levels uploaded */
+    long            lSlot;              /* its place among the textures (GliModern/'s array), -1: none */
+    unsigned long   ulSerial;           /* another one for each image made, 0: none (a handle may come back) */
 } GLI_tdstVKTexture;
 
 /* ---- Device (vk_dev.c) ------------------------------------------------------------- */
@@ -219,6 +222,11 @@ typedef struct GLI_tdstVKHandOver_
     VkCommandBuffer       hCommands;
     VkExtent2D            stExtent;       /* of the target, at the render scale */
     VkRect2D              stClipWindow;   /* the world's part of it */
+    VkViewport            stViewport;     /* the driver's (half a pixel, the render scale) */
+    float                 xScreenWidth, xScreenHeight;    /* the pixels the engine projects to */
+    VkImageView           hColorView;     /* the target, multisampled where eSamples says so; a colour attachment */
+    long                  lFrame;         /* the frame in flight, below C_lVKNbFrames */
+    long                  lFirstSampler;  /* this frame's samplers: C_lVKNbAddressModes from here (GLI_fn_hGetVKSampler) */
     VkFormat              eColorFormat, eDepthFormat;
     VkSampleCountFlagBits eSamples;
 } GLI_tdstVKHandOver;
@@ -227,9 +235,27 @@ extern void (*GLI_g_p_fn_vVKModernClose)(void);     /* called before the device 
 extern long GLI_g_bVKWithheld;
 /* the engine's draws taken and left out, until 0 or the next present */
 void __cdecl GLI_VK_fn_vWithholdDraws(long bWithhold);
-/* p_fn_vPicture draws the world into the frame's target, in the driver's rendering, inside the clip
-   window (left, right, top, bottom in the screen's pixels); then the driver's own states again */
-void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, void (*p_fn_vPicture)(const GLI_tdstVKHandOver *p_stFrame));
+/* p_fn_vDraw draws the world into the frame's target inside the clip window (left, right, top, bottom
+   in the screen's pixels), outside the driver's rendering, which goes on after it */
+void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, void (*p_fn_vDraw)(const GLI_tdstVKHandOver *p_stFrame));
+
+#define C_lVKNbTextureSlots     1026    /* the engine's 0x400, the white and the bitmap textures */
+VkSampler __cdecl GLI_fn_hGetVKSampler(long lSampler);
+long __cdecl GLI_fn_bCreateVKImage(VkFormat eFormat, VkImageUsageFlags ulUsage, VkImageAspectFlags ulAspect,
+                                   long lWidth, long lHeight, long lNbLevels, long lNbSamples,
+                                   VkImage *p_hImage, VkDeviceMemory *p_hMemory, VkImageView *p_hView);
+void __cdecl GLI_fn_vVKImageBarrier(VkCommandBuffer hCommands, VkImage hImage, VkImageAspectFlags ulAspect,
+                                    VkImageLayout eOld, VkImageLayout eNew,
+                                    VkPipelineStageFlags2 ulSrcStage, VkAccessFlags2 ulSrcAccess,
+                                    VkPipelineStageFlags2 ulDstStage, VkAccessFlags2 ulDstAccess);
+/* where a resident element's vertices and indices (16 bits) are; 0: it is none */
+typedef struct GLI_tdstVKElement_
+{
+    VkBuffer        hBuffer;
+    VkDeviceSize    ulVertexOffset, ulIndexOffset;
+    uint32_t        ulNbVertices, ulNbIndices;
+} GLI_tdstVKElement;
+long __cdecl GLI_VK_fn_bGetElement(GLI_tdxHandleToHwElement hElement, GLI_tdstVKElement *p_stPlace);
 
 /* ---- Textures (vk_tex.c) ----------------------------------------------------------- */
 /* Uploads: a texture's levels go through a staging buffer, copied by one command buffer that

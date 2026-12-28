@@ -1,16 +1,17 @@
 # The modern renderer (docs/PLAN.md "Modern renderer"): draws the world of the engine's scene feed on
 # the Vulkan driver's device, in the driver's frame. 64-bit builds with the Vulkan driver only.
 set(R2_GLM_SOURCES
-  src/GLM_frame.c)
+  src/GLM_frame.c
+  src/GLM_scene.c)
 
 set(R2_GLM_GEN ${CMAKE_CURRENT_BINARY_DIR}/gen/GliModern)
 set(R2_GLM_SPV)
-foreach(szShader GLM_Picture.vert GLM_Picture.frag)
+foreach(szShader GLM_Scene.vert GLM_Scene.frag)
   set(szSpv ${R2_GLM_GEN}/${szShader}.spv)
   add_custom_command(OUTPUT ${szSpv}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${R2_GLM_GEN}
-    COMMAND ${R2_GLSLC} --target-env=vulkan1.3 -O -o ${szSpv} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader}
+    COMMAND ${R2_GLSLC} --target-env=vulkan1.2 -O -o ${szSpv} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLM_Scene.glsl
     COMMENT "GliModern: ${szShader}"
     VERBATIM)
   list(APPEND R2_GLM_SPV ${szSpv})
@@ -19,7 +20,7 @@ set(R2_GLM_EMBED ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/embed_spv.cmake)
 set(R2_GLM_SHADER_H ${R2_GLM_GEN}/GLM_Shaders.h)
 add_custom_command(OUTPUT ${R2_GLM_SHADER_H}
   COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_SHADER_H}"
-          "-DNAMES=GLM_gs_a_ulPictureVertex$<SEMICOLON>GLM_gs_a_ulPictureFragment"
+          "-DNAMES=GLM_gs_a_ulSceneVertex$<SEMICOLON>GLM_gs_a_ulSceneFragment"
           "-DFILES=$<JOIN:${R2_GLM_SPV},$<SEMICOLON>>"
           -P ${R2_GLM_EMBED}
   DEPENDS ${R2_GLM_SPV} ${R2_GLM_EMBED}
@@ -33,3 +34,4 @@ target_include_directories(GliModern PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include 
   ${CMAKE_CURRENT_BINARY_DIR}/gen
   ${R2_VULKAN_INCLUDE_DIR})
 target_link_libraries(GliModern PUBLIC GliVKvf)
+target_compile_definitions(GliModern PRIVATE RAYMAN2_MODERN RAYMAN2_WIDE_LEVELS USE_GLI_VK)

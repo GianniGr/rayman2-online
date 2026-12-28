@@ -126,8 +126,10 @@ then. Lens flares are left out (no level shows one). The feed walks as the origi
 and never writes to the engine. On with the renderer. `R2_SCENE_REPORT=FILE` in the environment
 turns it on without it and checks it: whatever the draw sends is looked up in the feed, one line per level and 50 draws.
 
-**The frame.** Built so far: the hand-over, on with `R2_MODERN=1` in the environment, the world one colour; the list below
-is planned. The game still walks and sends the main view as always, so its state and
+**The frame.** Built so far, on with `R2_MODERN=1` in the environment: the hand-over and the solid triangles
+(`GLM_scene.c`) with their textures, start colours, fog, morphs and the wave effect, drawn straight into the driver's
+target; no lights of the objects' lists, nothing see-through, no sprites, no sky. The passes, the linear colour and the
+pipelines at load are planned. The game still walks and sends the main view as always, so its state and
 the animations' clocks stay the same; the Vulkan driver only withholds those draws. When the world is complete (sectors,
 particles, sky, the pause menu's background, which lies behind the world; `fn_vDisplayAll`, before the counters) the driver
 ends its rendering, the module draws the scene and then its finished picture into the view's clip window (the cinema bars
@@ -137,7 +139,8 @@ are what lies outside it), and the driver goes on in the same command buffer wit
 - Colour linear, in 16-bit float or a packed 32-bit float format, whichever measures better: full screen memory traffic
   is what a slow graphics chip pays for (an almost empty 1080p frame costs an MX130 0.73 ms). Depth 32-bit float (the original's are 8 and 16 bits, and stay the driver's own).
 - Textures in one array indexed by the material. Objects, materials and lights in buffers written once a frame, so a
-  draw changes no binding.
+  draw binds only its element's vertices. Objects outside the clip window are left out by their bounding sphere, the
+  rest drawn front to back, those with holes in their texture after the others.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.
 

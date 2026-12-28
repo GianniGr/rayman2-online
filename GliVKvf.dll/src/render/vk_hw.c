@@ -252,6 +252,21 @@ void __cdecl GLI_VK_DRV_vFreeElement(GLI_tdxHandleToHwElement hElement)
     free(hElement);
 }
 
+long __cdecl GLI_VK_fn_bGetElement(GLI_tdxHandleToHwElement hElement, GLI_tdstVKElement *p_stPlace)
+{
+    if ( hElement == NULL || hElement->lChunk < 0 || hElement->lChunk >= gs_lNbChunks
+         || gs_a_stChunk[hElement->lChunk].hBuffer == VK_NULL_HANDLE )
+    {
+        return 0;
+    }
+    p_stPlace->hBuffer = gs_a_stChunk[hElement->lChunk].hBuffer;
+    p_stPlace->ulVertexOffset = hElement->ulOffset;
+    p_stPlace->ulIndexOffset = hElement->ulIndexOffset;
+    p_stPlace->ulNbVertices = (uint32_t)hElement->lNbVertices;
+    p_stPlace->ulNbIndices = (uint32_t)hElement->lNbIndices;
+    return 1;
+}
+
 void __cdecl GLI_VK_fn_vReportHwElements(void)
 {
     VkDeviceSize ulBytes = 0;
