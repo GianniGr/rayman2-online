@@ -43,6 +43,7 @@
 
 #include <SDL3/SDL.h>
 #include "PRF.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -104,7 +105,9 @@ typedef struct GLI_tdstVKFrame_
     unsigned char  *p_ucHwData;
     VkDeviceSize    ulHwUsed;
     VkDescriptorSet hHwSet;
-    VkQueryPool     hTimes;             /* its commands' start and end (R2_VK_GPUTIME) */
+    VkQueryPool     hTimes;             /* its commands' start and end (R2_VK_FRAMETIMES) */
+    double          dCpuTime, dWaitTime; /* its time on the CPU and waited for the GPU and the display, ms */
+    long            lNbNewPipelines;    /* pipelines made while it was recorded */
 } GLI_tdstVKFrame;
 
 typedef struct GLI_tdstVKPipeline_
@@ -139,11 +142,14 @@ static long                  gs_bHwCheck = 0;        /* the lighting check (R2_V
 static unsigned long long    gs_a_ulHwCheck[7];      /* compared, differing, largest difference, skipped;
                                                        fog: compared, differing, largest difference */
 static long                  gs_bScissorClipped = 0;    /* an element draw set the clip window */
-/* the GPU time of the frames' commands (R2_VK_GPUTIME): logged every C_lGpuTimeFrames frames */
-#define C_lGpuTimeFrames    600
-static long                  gs_bGpuTime = -1;      /* -1: not read yet */
-static double                gs_dGpuTimeSum = 0.0, gs_dGpuTimeMax = 0.0;
-static long                  gs_lGpuTimeFrames = 0;
+/* the frames' times (R2_VK_FRAMETIMES=FILE, a measurement aid): a line per frame, its CPU time
+   (from the end of the present before to its own submission, the waits taken out), the waits, its
+   GPU time (ms; 0: no timestamps) and the pipelines made in it. Never waits for the vertical blank. */
+static long                  gs_bFrameTimes = -1;       /* -1: not read yet */
+static FILE                 *gs_p_stFrameTimes = NULL;
+static Uint64                gs_ulFrameStart = 0;       /* the present before returned */
+static Uint64                gs_ulFrameWaited = 0;
+static long                  gs_lFramePipelines = 0;    /* gs_lNbPipelines at the frame's start */
 static VkSampler             gs_a_hSampler[C_lVKNbSamplers];  /* address mode, then anisotropy */
 static long                  gs_lAnisotropy;     /* this frame's samplers: C_lVKNbAddressModes x 0 to 4 */
 static GLI_tdstVKPipeline    gs_a_stPipeline[C_lNbPipelines];
@@ -1004,6 +1010,10 @@ void __cdecl GLI_VK_fn_vCloseRenderer(void)
     gs_bFrameOpen = 0;
     gs_bRendering = 0;
     gs_stDraw.bOpen = 0;
+    if ( gs_p_stFrameTimes != NULL )
+    {
+        fflush(gs_p_stFrameTimes);      /* stays open: the device may be made again */
+    }
     fn_vDestroySwapchainImages();
     if ( gs_hSwapchain != VK_NULL_HANDLE )
     {
@@ -1221,15 +1231,23 @@ static void fn_vSubmit(long bPresent)
     gs_bAcquireWaited = 1;
 }
 
-/* The GPU time of a frame's commands (R2_VK_GPUTIME, a measurement aid): the time between a
-   timestamp at their start and one after their last */
+/* The frames' times (R2_VK_FRAMETIMES): the GPU's is the time between a timestamp at the start
+   of the frame's commands and one after their last */
+static long fn_bFrameTimes(void)
+{
+    if ( gs_bFrameTimes < 0 )
+    {
+        const char *szFile = SDL_getenv("R2_VK_FRAMETIMES");
+
+        gs_p_stFrameTimes = szFile != NULL ? fopen(szFile, "w") : NULL;
+        gs_bFrameTimes = gs_p_stFrameTimes != NULL;
+    }
+    return gs_bFrameTimes;
+}
+
 static void fn_vStartGpuTime(GLI_tdstVKFrame *p_stFrame)
 {
-    if ( gs_bGpuTime < 0 )
-    {
-        gs_bGpuTime = SDL_getenv("R2_VK_GPUTIME") != NULL && GLI_g_stVKDeviceProperties.limits.timestampPeriod > 0.0f;
-    }
-    if ( !gs_bGpuTime )
+    if ( !fn_bFrameTimes() || !(GLI_g_stVKDeviceProperties.limits.timestampPeriod > 0.0f) )
     {
         return;
     }
@@ -1251,31 +1269,50 @@ static void fn_vStartGpuTime(GLI_tdstVKFrame *p_stFrame)
     M_VK(CmdWriteTimestamp2)(p_stFrame->hCommands, VK_PIPELINE_STAGE_2_NONE, p_stFrame->hTimes, 0);
 }
 
-/* a frame's GPU time, done (its fence): added up, logged every C_lGpuTimeFrames frames */
-static void fn_vReadGpuTime(GLI_tdstVKFrame *p_stFrame)
+/* the line of the frame drawn last with these commands, done (its fence) */
+static void fn_vWriteFrameTimes(GLI_tdstVKFrame *p_stFrame)
 {
     uint64_t a_ulTime[4];
-    double dTime;
+    double dGpuTime = 0.0;
 
-    if ( p_stFrame->hTimes == VK_NULL_HANDLE
-         || M_VK(GetQueryPoolResults)(GLI_g_hVKDevice, p_stFrame->hTimes, 0, 2, sizeof(a_ulTime), a_ulTime,
-                                      2 * sizeof(uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) != VK_SUCCESS
-         || a_ulTime[1] == 0 || a_ulTime[3] == 0 )
+    if ( !fn_bFrameTimes() || p_stFrame->dCpuTime <= 0.0 )
     {
         return;
     }
-    dTime = (double)(a_ulTime[2] - a_ulTime[0]) * GLI_g_stVKDeviceProperties.limits.timestampPeriod * 1e-6;
-    gs_dGpuTimeSum += dTime;
-    if ( dTime > gs_dGpuTimeMax )
+    if ( p_stFrame->hTimes != VK_NULL_HANDLE
+         && M_VK(GetQueryPoolResults)(GLI_g_hVKDevice, p_stFrame->hTimes, 0, 2, sizeof(a_ulTime), a_ulTime,
+                                      2 * sizeof(uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) == VK_SUCCESS
+         && a_ulTime[1] != 0 && a_ulTime[3] != 0 )
     {
-        gs_dGpuTimeMax = dTime;
+        dGpuTime = (double)(a_ulTime[2] - a_ulTime[0]) * GLI_g_stVKDeviceProperties.limits.timestampPeriod * 1e-6;
     }
-    if ( ++gs_lGpuTimeFrames == C_lGpuTimeFrames )
+    fprintf(gs_p_stFrameTimes, "%.4f %.4f %.4f %ld\n", p_stFrame->dCpuTime, p_stFrame->dWaitTime, dGpuTime,
+            p_stFrame->lNbNewPipelines);
+    p_stFrame->dCpuTime = 0.0;
+}
+
+/* the frame recorded and sent: its CPU time */
+static void fn_vEndCpuTime(GLI_tdstVKFrame *p_stFrame)
+{
+    double dTick = 1000.0 / (double)SDL_GetPerformanceFrequency();
+
+    if ( fn_bFrameTimes() )
     {
-        SDL_Log("GliVK: GPU time of %ld frames: %.3f ms average, %.3f ms at most",
-                gs_lGpuTimeFrames, gs_dGpuTimeSum / gs_lGpuTimeFrames, gs_dGpuTimeMax);
-        gs_dGpuTimeSum = gs_dGpuTimeMax = 0.0;
-        gs_lGpuTimeFrames = 0;
+        p_stFrame->dCpuTime = gs_ulFrameStart != 0
+                              ? (double)(SDL_GetPerformanceCounter() - gs_ulFrameStart - gs_ulFrameWaited) * dTick : 0.0;
+        p_stFrame->dWaitTime = (double)gs_ulFrameWaited * dTick;
+        p_stFrame->lNbNewPipelines = gs_lNbPipelines - gs_lFramePipelines;
+    }
+}
+
+/* the present returned: the next frame starts */
+static void fn_vStartCpuTime(void)
+{
+    if ( fn_bFrameTimes() )
+    {
+        gs_ulFrameStart = SDL_GetPerformanceCounter();
+        gs_ulFrameWaited = 0;
+        gs_lFramePipelines = gs_lNbPipelines;
     }
 }
 
@@ -1559,6 +1596,7 @@ static long fn_bBeginFrame(void)
     GLI_tdstVKFrame *p_stFrame;
     VkResult eResult;
     long lTry;
+    Uint64 ulWait;
 
     if ( gs_bFrameOpen )
     {
@@ -1587,9 +1625,11 @@ static long fn_bBeginFrame(void)
                 return 0;
             }
         }
+        ulWait = SDL_GetPerformanceCounter();
         M_VK(WaitForFences)(GLI_g_hVKDevice, 1, &p_stFrame->hFence, VK_TRUE, UINT64_MAX);
         eResult = M_VK(AcquireNextImageKHR)(GLI_g_hVKDevice, gs_hSwapchain, UINT64_MAX, p_stFrame->hAcquired,
                                             VK_NULL_HANDLE, &gs_ulImage);
+        gs_ulFrameWaited += SDL_GetPerformanceCounter() - ulWait;
         if ( eResult == VK_SUCCESS || eResult == VK_SUBOPTIMAL_KHR )
         {
             if ( eResult == VK_SUBOPTIMAL_KHR )
@@ -1611,7 +1651,7 @@ static long fn_bBeginFrame(void)
     M_VK(ResetFences)(GLI_g_hVKDevice, 1, &p_stFrame->hFence);
     p_stFrame->lChunk = 0;
     p_stFrame->ulUsed = 0;
-    fn_vReadGpuTime(p_stFrame);
+    fn_vWriteFrameTimes(p_stFrame);
     if ( gs_bHwCheck && p_stFrame->p_ucHwData != NULL )
     {
         /* the frame's counts, done (its fence) and made visible (fn_vSubmit) */
@@ -1805,6 +1845,10 @@ void __cdecl GLI_fn_vPresentFrame(int iInterval, long bLowLatency)
     VkResult eResult;
     long bPresentWait;
 
+    if ( fn_bFrameTimes() )
+    {
+        iInterval = 0;
+    }
     if ( iInterval != s_iInterval )
     {
         s_iInterval = iInterval;
@@ -1829,6 +1873,7 @@ void __cdecl GLI_fn_vPresentFrame(int iInterval, long bLowLatency)
                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                      VK_PIPELINE_STAGE_2_NONE, 0);
     fn_vSubmit(1);
+    fn_vEndCpuTime(p_stFrame);
     fn_vGivePicture(p_stFrame, &stPicture);
 
     memset(&stPresent, 0, sizeof(stPresent));
@@ -1872,6 +1917,7 @@ void __cdecl GLI_fn_vPresentFrame(int iInterval, long bLowLatency)
     }
     gs_bFrameOpen = 0;
     gs_lFrame = (gs_lFrame + 1) % C_lNbFrames;
+    fn_vStartCpuTime();
 
 #if defined(USE_PROFILER)
     PRF_fn_vSetIndependantVariableName(0, "VK draws");
