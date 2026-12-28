@@ -162,6 +162,9 @@ long SCT_fn_lSendSectorToViewportStatic(
 
 	hSectorObject =(SECT_tdxHandleOfSectorObject)HIE_fn_hGetSuperObjectObject(_hSprObjSector);
 
+	/* FIX(BUGS.md#55): every moving light may reach the scenery, not those that reached the last actor drawn */
+	GLI_vResetTableOfActiveLightsForChar(1);
+
 	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
 	PRF_fn_vStopChrono( PRF_C_ulFctDisplay , PRF_C_pvMisc);
 	PRF_fn_vStartChrono( PRF_C_ulFctDisplaySpecific , PRF_C_pvMisc);
