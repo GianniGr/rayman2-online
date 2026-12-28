@@ -23,6 +23,9 @@ static const GLI_tdstDriver *const GLI_gs_a_p_stDriver[] =
 #endif /* USE_GLI_VK */
 };
 
+long (__cdecl *GLI_g_p_fn_bPictureWanted)(void) = NULL;
+void (__cdecl *GLI_g_p_fn_vTakePicture)(const unsigned char *p_ucTopRow, long lPitch, long lWidth, long lHeight) = NULL;
+
 #define GLI_C_lNbDrivers    ((long)(sizeof(GLI_gs_a_p_stDriver) / sizeof(GLI_gs_a_p_stDriver[0])))
 
 const GLI_tdstDriver *GLI_fn_p_stFindDriver(const char *szDllFile, const char *szName)

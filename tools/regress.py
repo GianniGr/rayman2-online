@@ -97,6 +97,12 @@ def launch(a, out, env_add, timeout):
     # each other's half-written file (fn_bLoadGameOptions sizes a stack buffer by a field of it)
     temp = os.path.join(run.BOX, "Temp")
     os.makedirs(temp, exist_ok=True)
+    if a.shots:
+        folder, frames = a.shots
+        os.makedirs(folder, exist_ok=True)
+        env_add = dict(env_add, R2_REGRESS_SHOT=os.path.abspath(folder), R2_REGRESS_SHOT_FRAMES=frames)
+        a.present = 1
+        run.set_ini(os.path.join(run.BOX, "ubi.ini"), "VSync", "0")
     env = dict(os.environ, R2_REGRESS_OUT=out, R2_REGRESS_PRESENT=str(a.present), TMP=temp, TEMP=temp, **env_add)
     if run.WINDOWS and not a.window:
         return launch_on_desktop(exe, run.BOX, env, timeout)
@@ -286,7 +292,7 @@ def do_suite(a):
         r = argparse.Namespace(exe=a.exe, out=os.path.join(a.outdir, name + ".txt"), level=level,
                                frames=frames, input=script, record=None, timeout=a.timeout, mode=a.mode,
                                gl3=a.gl3, vk=a.vk, window=a.window, present=a.present, sound=a.sound,
-                               ini=a.ini)
+                               ini=a.ini, shots=a.shots)
         rc |= do_run(r)
     return rc
 
@@ -396,6 +402,8 @@ def launch_argv(a):
     out += ["--" + f for f in ("gl3", "vk", "window", "sound") if getattr(a, f)]
     for kv in a.ini:
         out += ["--ini", kv]
+    if a.shots:
+        out += ["--shots", os.path.abspath(a.shots[0]), a.shots[1]]
     return out
 
 
@@ -584,6 +592,9 @@ def main():
                        help="keep sound on (off by default: it plays in real time, see sound_off)")
         p.add_argument("--ini", action="append", default=[], metavar="KEY=VALUE",
                        help="set a key in the sandbox's ubi.ini (repeatable), e.g. a Port Options setting")
+        p.add_argument("--shots", nargs=2, metavar=("DIR", "FRAMES"),
+                       help="the pictures of these frames of every level (60,300-310) as DIR/LEVEL_FRAME.bmp; "
+                            "compare two folders with tools/shotdiff.py")
         p.add_argument("--jobs", type=int, default=1, metavar="N",
                        help="suite/sweep/all: N game instances at once, each in a sandbox of its own (default 1)")
         p.add_argument("--present", type=int, default=0, metavar="N",

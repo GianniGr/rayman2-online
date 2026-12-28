@@ -106,6 +106,13 @@ long GLI_fn_lRequestNewDriver(const GLI_tdstDriver *p_stDriver);
 /* 1 while the change asked for still waits */
 long GLI_fn_lIsNewDriverRequested(void);
 
+/* The regression harness's pictures (app/regress.c; NULL: no pictures). At each flip the driver
+   asks for the frame's picture; wanted, it hands it over as shown on the screen: 4 bytes a pixel
+   (blue, green, red, unused), the top row first, lPitch bytes from one row to the next (negative:
+   the picture lies bottom up in memory). */
+extern long (__cdecl *GLI_g_p_fn_bPictureWanted)(void);
+extern void (__cdecl *GLI_g_p_fn_vTakePicture)(const unsigned char *p_ucTopRow, long lPitch, long lWidth, long lHeight);
+
 /* the device layer the shared driver files use */
 void __cdecl GLI_DRV_vSetDevice(const struct GLI_tdstDriverDevice_ *p_stDevice);
 

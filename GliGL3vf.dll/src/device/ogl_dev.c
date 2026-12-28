@@ -17,8 +17,10 @@
 #include "GAM/GAM_system.h"
 #include "GliGL3vf/GliGL3vf.h"
 #include "PRF.h"
+#include "GLI/Specif/GLI_Drivers.h"
 
 #include <SDL3/SDL.h>
+#include <stdlib.h>
 
 #define C_hrFail    ((int)0x80004005)
 
@@ -141,6 +143,29 @@ static void fn_vHashFrame(void)
 }
 #endif /* USE_PROFILER */
 
+/* The frame's picture for the regression harness (GLI/Specif/GLI_Drivers.h), before the swap */
+static void fn_vGivePicture(void)
+{
+    typedef void (GLI_GL_CALL *tdfn_vReadPicture)(GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, void *data);
+    tdfn_vReadPicture p_fn_vReadPicture;
+    unsigned char *d_ucPixels;
+    long lPitch = GLI_g_lDrawableWidth * 4;
+
+    if ( GLI_g_p_fn_bPictureWanted == NULL || !GLI_g_p_fn_bPictureWanted() || lPitch <= 0 || GLI_g_lDrawableHeight <= 0 )
+    {
+        return;
+    }
+    *(SDL_FunctionPointer *)&p_fn_vReadPicture = SDL_GL_GetProcAddress("glReadPixels");
+    d_ucPixels = (unsigned char *)malloc((size_t)lPitch * (size_t)GLI_g_lDrawableHeight);
+    if ( d_ucPixels != NULL && p_fn_vReadPicture != NULL )
+    {
+        p_fn_vReadPicture(0, 0, GLI_g_lDrawableWidth, GLI_g_lDrawableHeight, 0x80E1 /* GL_BGRA */, GL_UNSIGNED_BYTE, d_ucPixels);
+        GLI_g_p_fn_vTakePicture(d_ucPixels + (size_t)lPitch * (size_t)(GLI_g_lDrawableHeight - 1), -lPitch,
+                                GLI_g_lDrawableWidth, GLI_g_lDrawableHeight);
+    }
+    free(d_ucPixels);
+}
+
 static long gs_bNoAdaptiveSync = 0;     /* the GL driver refused a late swap without waiting */
 
 void __cdecl GLI_GL3_fn_vSwapBuffers(long bSynchro)
@@ -198,6 +223,7 @@ void __cdecl GLI_GL3_fn_vSwapBuffers(long bSynchro)
     }
     GLI_fn_vFlushDraws(0);
     GLI_fn_vToneMap();
+    fn_vGivePicture();
 #if defined(USE_PROFILER)
     fn_vHashFrame();
 #endif /* USE_PROFILER */

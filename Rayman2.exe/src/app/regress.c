@@ -29,6 +29,9 @@
  *     (GLI_fn_lRequestNewDisplayMode): the driver is closed and opened again;
  *   - R2_REGRESS_DRIVER="FRAME:NAME[,FRAME:NAME...]" changes to the renderer driver NAME (ubi.ini's
  *     GLI_DllFile: GliGL3, GliVK) at that frame of every level (GLI_fn_lRequestNewDriver);
+ *   - R2_REGRESS_SHOT=DIR writes the picture of the frames R2_REGRESS_SHOT_FRAMES="A,B,C-D,..." of
+ *     every level (the menu's without a level) as DIR/LEVEL_FRAME.bmp, with several draws per step
+ *     DIR/LEVEL_FRAME_DRAW.bmp (fn_vTakePicture). It needs R2_REGRESS_PRESENT=1.
  *
  * Output (R2_REGRESS_OUT): one line per frame, "frame hash field=value ...", the state the previous
  * frame left: engine structure fields (no pointers, handles or real-time counts), main actor
@@ -84,6 +87,7 @@ extern long __cdecl GAM_PC_fn_lGetSaveSlotId(long lSlotId);           /* GAM/Gam
 #define REGRESS_C_lMaxLevels       128   /* names in a sweep's R2_REGRESS_LEVEL */
 #define REGRESS_C_lMaxLevelList    (REGRESS_C_lMaxLevels * _MAX_NAME_LEVEL)
 #define REGRESS_C_lMaxModes        16    /* display modes in R2_REGRESS_MODE */
+#define REGRESS_C_lMaxShots        32    /* frames or ranges in R2_REGRESS_SHOT_FRAMES */
 #define REGRESS_C_lStartTimeout    3600  /* frames from a request to the level's first frame */
 
 typedef struct REGRESS_tdstScriptLine_
@@ -119,6 +123,9 @@ static struct { long lFrame; long lSlot; } gs_a_stMode[REGRESS_C_lMaxModes];   /
 static int            gs_iNbMode;
 static struct { long lFrame; char szName[16]; } gs_a_stDriver[REGRESS_C_lMaxModes];  /* R2_REGRESS_DRIVER */
 static int            gs_iNbDriver;
+static char           gs_szShotFolder[REGRESS_C_lMaxPath];   /* R2_REGRESS_SHOT */
+static struct { long lFirst; long lLast; } gs_a_stShot[REGRESS_C_lMaxShots];   /* R2_REGRESS_SHOT_FRAMES */
+static int            gs_iNbShot;
 static INO_fn_wMethod gs_a_pfnRealRead[INO_C_wNbMaxDevice];
 
 static const struct { const char *szName; unsigned char ucCode; } s_a_stKeyName[] = {
@@ -245,6 +252,96 @@ static void fn_vReadDrivers(void)
     }
 }
 
+/* ---- pictures ----------------------------------------------------------------------------- */
+
+/* The draw the next flip shows: the flip comes at the start of a display frame and shows what the
+ * one before it drew (fn_vEngine). Kept as that frame ends (REGRESS_fn_lStepsToDo), used once: the
+ * loading screens flip too. */
+static struct { long lFrame; unsigned long ulDraw; char szLevel[_MAX_NAME_LEVEL]; } gs_stShown = { -1, 0, "" };
+
+static void fn_vKeepShown(void)
+{
+    gs_stShown.lFrame = gs_lLevelStart >= 0 ? (long)gs_ulFrame - 1 - gs_lLevelStart : -1;
+    gs_stShown.ulDraw = (gs_ulDraw - 1) % gs_ulDrawsPerStep;
+    strcpy(gs_stShown.szLevel, gs_iNbLevel > 0 ? gs_szLevel : "Menu");
+}
+
+static long __cdecl fn_bPictureWanted(void)
+{
+    long lFrame = gs_stShown.lFrame;
+    int  i;
+    gs_stShown.lFrame = -1;
+    for (i = 0; lFrame >= 0 && i < gs_iNbShot; i++) {
+        if (lFrame >= gs_a_stShot[i].lFirst && lFrame <= gs_a_stShot[i].lLast) {
+            gs_stShown.lFrame = lFrame;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void fn_vPut32(unsigned char *p_ucOut, unsigned long ulValue)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        p_ucOut[i] = (unsigned char)(ulValue >> (8 * i));
+    }
+}
+
+/* A 32-bit BMP, its rows bottom up */
+static void __cdecl fn_vTakePicture(const unsigned char *p_ucTopRow, long lPitch, long lWidth, long lHeight)
+{
+    char          szPath[REGRESS_C_lMaxPath + _MAX_NAME_LEVEL + 32];
+    char          szDraw[16] = "";
+    unsigned char a_ucHeader[54] = { 'B', 'M' };
+    unsigned long ulSize = (unsigned long)(lWidth * lHeight * 4);
+    FILE         *p_stFile;
+    long          l;
+    if (gs_ulDrawsPerStep > 1) {
+        sprintf(szDraw, "_%lu", gs_stShown.ulDraw);
+    }
+    sprintf(szPath, "%s/%s_%05ld%s.bmp", gs_szShotFolder, gs_stShown.szLevel, gs_stShown.lFrame, szDraw);
+    gs_stShown.lFrame = -1;
+    p_stFile = fopen(szPath, "wb");
+    if (p_stFile == NULL) {
+        return;
+    }
+    fn_vPut32(a_ucHeader + 2, 54 + ulSize);
+    fn_vPut32(a_ucHeader + 10, 54);
+    fn_vPut32(a_ucHeader + 14, 40);
+    fn_vPut32(a_ucHeader + 18, (unsigned long)lWidth);
+    fn_vPut32(a_ucHeader + 22, (unsigned long)lHeight);
+    fn_vPut32(a_ucHeader + 26, 1ul | (32ul << 16));
+    fn_vPut32(a_ucHeader + 34, ulSize);
+    fwrite(a_ucHeader, 1, sizeof(a_ucHeader), p_stFile);
+    for (l = lHeight - 1; l >= 0; l--) {
+        fwrite(p_ucTopRow + l * lPitch, 1, (size_t)lWidth * 4, p_stFile);
+    }
+    fclose(p_stFile);
+}
+
+/* R2_REGRESS_SHOT, R2_REGRESS_SHOT_FRAMES: frames or FIRST-LAST ranges separated by commas. */
+static void fn_vReadShots(void)
+{
+    char  szList[REGRESS_C_lMaxPath];
+    char *szTok;
+    if (!fn_bEnv("R2_REGRESS_SHOT", gs_szShotFolder, sizeof(gs_szShotFolder))
+        || !fn_bEnv("R2_REGRESS_SHOT_FRAMES", szList, sizeof(szList))) {
+        return;
+    }
+    for (szTok = strtok(szList, ","); szTok != NULL && gs_iNbShot < REGRESS_C_lMaxShots; szTok = strtok(NULL, ",")) {
+        int iRead = sscanf(szTok, "%ld-%ld", &gs_a_stShot[gs_iNbShot].lFirst, &gs_a_stShot[gs_iNbShot].lLast);
+        if (iRead == 1) {
+            gs_a_stShot[gs_iNbShot].lLast = gs_a_stShot[gs_iNbShot].lFirst;
+        }
+        if (iRead >= 1) {
+            gs_iNbShot++;
+        }
+    }
+    GLI_g_p_fn_vTakePicture = fn_vTakePicture;
+    GLI_g_p_fn_bPictureWanted = fn_bPictureWanted;
+}
+
 int __cdecl REGRESS_fn_bActive(void)
 {
     char szBuf[REGRESS_C_lMaxPath];
@@ -262,6 +359,7 @@ int __cdecl REGRESS_fn_bActive(void)
     fn_vReadLevels();
     fn_vReadModes();
     fn_vReadDrivers();
+    fn_vReadShots();
     if (fn_bEnv("R2_REGRESS_SLOT", szBuf, sizeof(szBuf))) {
         gs_ulSlot = (unsigned long)atol(szBuf);
     }
@@ -946,6 +1044,7 @@ long __cdecl REGRESS_fn_lStepsToDo(void)
     if (!REGRESS_fn_bActive()) {
         return -1;
     }
+    fn_vKeepShown();
     if (gs_ulStepsPerDraw > 1) {
         return (long)gs_ulStepsPerDraw;
     }

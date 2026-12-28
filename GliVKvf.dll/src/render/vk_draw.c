@@ -42,6 +42,7 @@
 #include "GliDX6vf/GLI_HwShared.h"
 #include "GliDX6vf/GLI_DX6Constants.h"
 #include "GLI/hwdrv_st.h"
+#include "GLI/Specif/GLI_Drivers.h"
 
 #include <SDL3/SDL.h>
 #include "PRF.h"
@@ -3231,8 +3232,71 @@ static void fn_vCopyTarget(VkCommandBuffer hCommands)
                        gs_a_hImage[gs_ulImage], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &stCopy);
 }
 
+/* The frame's picture for the regression harness (GLI/Specif/GLI_Drivers.h): recorded behind the
+   copy into the swapchain image, handed over once the frame is drawn */
+typedef struct tdstPicture_
+{
+    VkBuffer        hBuffer;        /* VK_NULL_HANDLE: no picture of this frame */
+    VkDeviceMemory  hMemory;
+    void            *p_vPixels;
+} tdstPicture;
+
+static void fn_vRecordPicture(VkCommandBuffer hCommands, tdstPicture *p_stPicture)
+{
+    VkBufferImageCopy stRegion;
+
+    memset(p_stPicture, 0, sizeof(*p_stPicture));
+    if ( GLI_g_p_fn_bPictureWanted == NULL || !GLI_g_p_fn_bPictureWanted()
+         || !GLI_fn_bCreateVKBuffer((VkDeviceSize)gs_stExtent.width * gs_stExtent.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    &p_stPicture->hBuffer, &p_stPicture->hMemory, &p_stPicture->p_vPixels) )
+    {
+        return;
+    }
+    fn_vImageBarrier(hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_ASPECT_COLOR_BIT,
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    memset(&stRegion, 0, sizeof(stRegion));
+    stRegion.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    stRegion.imageSubresource.layerCount = 1;
+    stRegion.imageExtent.width = gs_stExtent.width;
+    stRegion.imageExtent.height = gs_stExtent.height;
+    stRegion.imageExtent.depth = 1;
+    M_VK(CmdCopyImageToBuffer)(hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               p_stPicture->hBuffer, 1, &stRegion);
+    fn_vImageBarrier(hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_ASPECT_COLOR_BIT,
+                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+}
+
+static void fn_vGivePicture(const GLI_tdstVKFrame *p_stFrame, const tdstPicture *p_stPicture)
+{
+    unsigned char *p_ucPixels = (unsigned char *)p_stPicture->p_vPixels;
+    size_t i, ulSize = (size_t)gs_stExtent.width * gs_stExtent.height * 4;
+
+    if ( p_stPicture->hBuffer == VK_NULL_HANDLE )
+    {
+        return;
+    }
+    if ( M_VK(WaitForFences)(GLI_g_hVKDevice, 1, &p_stFrame->hFence, VK_TRUE, UINT64_MAX) == VK_SUCCESS )
+    {
+        for ( i = 0 ; (gs_eColorFormat == VK_FORMAT_R8G8B8A8_UNORM || gs_eColorFormat == VK_FORMAT_R8G8B8A8_SRGB) && i < ulSize ; i += 4 )
+        {
+            unsigned char ucRed = p_ucPixels[i];
+
+            p_ucPixels[i] = p_ucPixels[i + 2];
+            p_ucPixels[i + 2] = ucRed;
+        }
+        GLI_g_p_fn_vTakePicture(p_ucPixels, (long)gs_stExtent.width * 4, (long)gs_stExtent.width, (long)gs_stExtent.height);
+    }
+    M_VK(DestroyBuffer)(GLI_g_hVKDevice, p_stPicture->hBuffer, NULL);
+    M_VK(FreeMemory)(GLI_g_hVKDevice, p_stPicture->hMemory, NULL);
+}
+
 void __cdecl GLI_fn_vPresentFrame(int iInterval, long bLowLatency)
 {
+    tdstPicture stPicture;
     static int s_iInterval = 2;                 /* the interval last asked (2: none yet) */
     GLI_tdstVKFrame *p_stFrame;
     VkPresentInfoKHR stPresent;
@@ -3258,11 +3322,13 @@ void __cdecl GLI_fn_vPresentFrame(int iInterval, long bLowLatency)
     p_stFrame = &gs_a_stFrame[gs_lFrame];
     fn_vEndRendering();
     fn_vCopyTarget(p_stFrame->hCommands);
+    fn_vRecordPicture(p_stFrame->hCommands, &stPicture);
     fn_vImageBarrier(p_stFrame->hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_ASPECT_COLOR_BIT,
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                      VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                      VK_PIPELINE_STAGE_2_NONE, 0);
     fn_vSubmit(1);
+    fn_vGivePicture(p_stFrame, &stPicture);
 
     memset(&stPresent, 0, sizeof(stPresent));
     stPresent.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;

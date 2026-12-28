@@ -123,6 +123,7 @@
     GLI_M_VKF(CmdClearAttachments)                      \
     GLI_M_VKF(CmdCopyBufferToImage)                     \
     GLI_M_VKF(CmdCopyImage)                             \
+    GLI_M_VKF(CmdCopyImageToBuffer)                     \
     GLI_M_VKF(CmdBlitImage)                             \
     GLI_M_VKF(CmdCopyBuffer)                            \
     GLI_M_VKF(GetBufferDeviceAddress)                   \
