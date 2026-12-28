@@ -105,7 +105,10 @@ void GLI_fn_vGetSceneMaterial(GLI_tdstSceneMaterial *_p_stScene, ACP_tdxHandleOf
         if (_p_stScene->p_stTexture->ucCyclingMode & 4)
             _p_stScene->a2_xScaleUV[0] = 0.5f;
         if (_p_stScene->p_stTexture->ucCyclingMode & 8)
+        {
+            _p_stScene->a2_xAddUV[1] += 1.0f;   /* GLI_PL_ScaleV */
             _p_stScene->a2_xScaleUV[1] = 0.5f;
+        }
     }
 
     /* GLI_DRV_vDoOpaqueTextureSelection */

@@ -18,6 +18,7 @@ not listed here.
 - **Fixed**: a particle or sprite just below full opacity vanished for a moment. Found in the code.
 - **Fixed (Vulkan)**: a missing wait between two parts of a frame, which could show wrong pixels on some graphics cards.
   None were reported.
+- **Fixed (64-bit)**: some objects showed the wrong half of their texture, such as some wooden planks.
 
 ## v0.8.1 (2026-12-28)
 

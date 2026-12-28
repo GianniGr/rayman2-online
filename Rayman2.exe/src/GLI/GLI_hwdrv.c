@@ -820,7 +820,11 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
         if ( p_stTexture->ucCyclingMode & 4 )
             stDraw.a2_xScaleUV[0] = GLI_C_xHwUVScale;
         if ( p_stTexture->ucCyclingMode & 8 )
+        {
+            /* FIX(BUGS.md#59): 1 is added before the scale, as the PC branch does (GLI_PL_ScaleV) */
+            stDraw.a2_xAddUV[1] += 1.0f;
             stDraw.a2_xScaleUV[1] = GLI_C_xHwUVScale;
+        }
     }
     if ( lDrawMask & GLI_C_lHwBackfaceTest )
     {
