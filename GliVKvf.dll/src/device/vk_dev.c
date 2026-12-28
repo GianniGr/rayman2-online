@@ -43,6 +43,7 @@ VkPhysicalDeviceProperties GLI_g_stVKDeviceProperties;
 long GLI_g_lVKNbAnisotropies = 1;
 long GLI_g_bVKVertexStores = 0;   /* the device's vertex shaders may write storage (the lighting check) */
 long GLI_g_bVKClipDistance = 0;    /* the device has clip distances (vk_hw.c) */
+long GLI_g_bVKModern = 0;          /* the device has what the modern renderer needs */
 char             GLI_g_szVKDeviceName[256];
 
 static long gs_bInstanceTried = 0;      /* the instance is made once, or never */
@@ -311,6 +312,7 @@ long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
     const char *a_szExtension[3];
     uint32_t ulNbExtensions = 0;
     VkPhysicalDeviceVulkan13Features stFeatures13;
+    VkPhysicalDeviceVulkan12Features stSupported12, stFeatures12;
     VkPhysicalDeviceFeatures2 stFeatures;
     VkPhysicalDeviceFeatures2 stSupported;
     VkPhysicalDevicePresentIdFeaturesKHR stPresentId;
@@ -382,6 +384,9 @@ long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
        draws every element) */
     memset(&stSupported, 0, sizeof(stSupported));
     stSupported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    memset(&stSupported12, 0, sizeof(stSupported12));
+    stSupported12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    stSupported.pNext = &stSupported12;
     M_VK(GetPhysicalDeviceFeatures2)(GLI_g_hVKPhysicalDevice, &stSupported);
     memset(&stFeatures, 0, sizeof(stFeatures));
     stFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -390,6 +395,20 @@ long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
     /* anisotropic filtering, the engine's quality setting (vk_draw.c) */
     stFeatures.features.samplerAnisotropy = stSupported.features.samplerAnisotropy;
     stFeatures.pNext = &stFeatures13;
+    /* the modern renderer: every texture in one array, indexed per material, filled while others draw */
+    GLI_g_bVKModern = stSupported12.runtimeDescriptorArray && stSupported12.shaderSampledImageArrayNonUniformIndexing
+                      && stSupported12.descriptorBindingPartiallyBound && stSupported12.descriptorBindingSampledImageUpdateAfterBind;
+    if ( GLI_g_bVKModern )
+    {
+        memset(&stFeatures12, 0, sizeof(stFeatures12));
+        stFeatures12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        stFeatures12.runtimeDescriptorArray = VK_TRUE;
+        stFeatures12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+        stFeatures12.descriptorBindingPartiallyBound = VK_TRUE;
+        stFeatures12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+        stFeatures12.pNext = &stFeatures13;
+        stFeatures.pNext = &stFeatures12;
+    }
     memset(&stInfo, 0, sizeof(stInfo));
     stInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     stInfo.pNext = &stFeatures;

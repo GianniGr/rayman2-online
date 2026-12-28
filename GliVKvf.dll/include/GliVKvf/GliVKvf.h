@@ -212,6 +212,25 @@ void __cdecl GLI_fn_vFreeTextureSets(GLI_tdstVKTexture *p_stTexture);
 long __cdecl GLI_fn_bCreateTextureImage(GLI_tdstVKTexture *p_stTexture, long lWidth, long lHeight, long lLevels);
 void __cdecl GLI_fn_vDestroyTextureImage(GLI_tdstVKTexture *p_stTexture);
 
+/* ---- The modern renderer's hand-over (GliModern/, vk_draw.c) ------------------------ */
+/* the driver's frame as the picture drawn into it needs it */
+typedef struct GLI_tdstVKHandOver_
+{
+    VkCommandBuffer       hCommands;
+    VkExtent2D            stExtent;       /* of the target, at the render scale */
+    VkRect2D              stClipWindow;   /* the world's part of it */
+    VkFormat              eColorFormat, eDepthFormat;
+    VkSampleCountFlagBits eSamples;
+} GLI_tdstVKHandOver;
+extern long GLI_g_bVKModern;                        /* the device has what the modern renderer needs (vk_dev.c) */
+extern void (*GLI_g_p_fn_vVKModernClose)(void);     /* called before the device closes, idle; NULL: nothing to drop */
+extern long GLI_g_bVKWithheld;
+/* the engine's draws taken and left out, until 0 or the next present */
+void __cdecl GLI_VK_fn_vWithholdDraws(long bWithhold);
+/* p_fn_vPicture draws the world into the frame's target, in the driver's rendering, inside the clip
+   window (left, right, top, bottom in the screen's pixels); then the driver's own states again */
+void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, void (*p_fn_vPicture)(const GLI_tdstVKHandOver *p_stFrame));
+
 /* ---- Textures (vk_tex.c) ----------------------------------------------------------- */
 /* Uploads: a texture's levels go through a staging buffer, copied by one command buffer that
    is sent (and waited for) when the staging buffer is full and at GLI_fn_vFlushTextureUploads.

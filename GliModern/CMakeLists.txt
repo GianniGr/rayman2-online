@@ -1,0 +1,35 @@
+# The modern renderer (docs/PLAN.md "Modern renderer"): draws the world of the engine's scene feed on
+# the Vulkan driver's device, in the driver's frame. 64-bit builds with the Vulkan driver only.
+set(R2_GLM_SOURCES
+  src/GLM_frame.c)
+
+set(R2_GLM_GEN ${CMAKE_CURRENT_BINARY_DIR}/gen/GliModern)
+set(R2_GLM_SPV)
+foreach(szShader GLM_Picture.vert GLM_Picture.frag)
+  set(szSpv ${R2_GLM_GEN}/${szShader}.spv)
+  add_custom_command(OUTPUT ${szSpv}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${R2_GLM_GEN}
+    COMMAND ${R2_GLSLC} --target-env=vulkan1.3 -O -o ${szSpv} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader}
+    COMMENT "GliModern: ${szShader}"
+    VERBATIM)
+  list(APPEND R2_GLM_SPV ${szSpv})
+endforeach()
+set(R2_GLM_EMBED ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/embed_spv.cmake)
+set(R2_GLM_SHADER_H ${R2_GLM_GEN}/GLM_Shaders.h)
+add_custom_command(OUTPUT ${R2_GLM_SHADER_H}
+  COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_SHADER_H}"
+          "-DNAMES=GLM_gs_a_ulPictureVertex$<SEMICOLON>GLM_gs_a_ulPictureFragment"
+          "-DFILES=$<JOIN:${R2_GLM_SPV},$<SEMICOLON>>"
+          -P ${R2_GLM_EMBED}
+  DEPENDS ${R2_GLM_SPV} ${R2_GLM_EMBED}
+  COMMENT "GliModern: shaders"
+  VERBATIM)
+
+add_library(GliModern STATIC ${R2_GLM_SOURCES} ${R2_GLM_SHADER_H})
+target_include_directories(GliModern PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE
+  ${CMAKE_SOURCE_DIR}/GliVKvf.dll/include
+  ${CMAKE_SOURCE_DIR}/Rayman2.exe/include
+  ${CMAKE_CURRENT_BINARY_DIR}/gen
+  ${R2_VULKAN_INCLUDE_DIR})
+target_link_libraries(GliModern PUBLIC GliVKvf)

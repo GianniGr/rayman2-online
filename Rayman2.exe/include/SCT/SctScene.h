@@ -148,7 +148,7 @@ const SCT_tdstScene *SCT_fn_p_stGetScene(void);
 long SCT_fn_bGetSceneStartColors(const SCT_tdstSceneObject *_p_stObject, ISI_tdstColor *_d_stColor);
 
 /* Makes the scene for a draw seen from _hSprObjSector; nothing while the feed is off. The feed is
-   on when the environment names a report file, R2_SCENE_REPORT */
+   on with the modern renderer (GliModern/GliModern.h), and when the environment names a report file, R2_SCENE_REPORT */
 void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObjSector, long _lDrawMask);
 
 /* The particles and the sky are only known when they are drawn, after the sectors: the draw adds them,

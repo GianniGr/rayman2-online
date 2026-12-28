@@ -364,6 +364,10 @@ static long fn_bSendElement(GLI_tdxHandleToHwElement hElement, GLI_tdxHandleToHw
         hEndBuffer = gs_a_stChunk[hEnd->lChunk].hBuffer;
         ulEndVertexOffset = hEnd->ulOffset;
     }
+    if ( GLI_g_bVKWithheld )
+    {
+        return 1;       /* the modern renderer draws it */
+    }
     ulBytes = (VkDeviceSize)GLI_fn_ulHwDrawDataBytes(p_stDraw, gs_lNbObjectLights);
     p_stData = (GLI_tdstHwDrawData *)GLI_fn_p_ucAllocHwData(ulBytes, &ulOffset);
     if ( p_stData == NULL )

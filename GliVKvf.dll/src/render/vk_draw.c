@@ -120,6 +120,8 @@ typedef struct GLI_tdstVKPipeline_
 static DWORD gs_a_ulRenderState[C_lNbRenderStates];
 static DWORD gs_a_ulStageState[C_lNbStageStates];
 static GLI_tdstVKTexture *gs_p_stTexture = NULL;
+long GLI_g_bVKWithheld = 0;             /* the engine's draws are left out (GLI_VK_fn_vWithholdDraws) */
+void (*GLI_g_p_fn_vVKModernClose)(void) = NULL;
 static long gs_bStatesChanged = 1;      /* a device state changed since the last draw started */
 
 /* the screen the engine draws in (the client rect), the coordinate space of the vertices */
@@ -1010,6 +1012,11 @@ void __cdecl GLI_VK_fn_vCloseRenderer(void)
     gs_bFrameOpen = 0;
     gs_bRendering = 0;
     gs_stDraw.bOpen = 0;
+    GLI_g_bVKWithheld = 0;
+    if ( GLI_g_p_fn_vVKModernClose != NULL )
+    {
+        GLI_g_p_fn_vVKModernClose();
+    }
     if ( gs_p_stFrameTimes != NULL )
     {
         fflush(gs_p_stFrameTimes);      /* stays open: the device may be made again */
@@ -1094,13 +1101,35 @@ static void fn_vCloseDraw(void)
     }
 }
 
+/* the driver's viewport, and the whole target as the clip window */
+static void fn_vSetTargetViewport(VkCommandBuffer hCommands)
+{
+    VkViewport stViewport;
+    VkRect2D stScissor;
+
+    /* the shaders move the vertices by the Direct3D 6 driver's half pixel in
+       the window's pixels (pixel centres on whole coordinates); at another render scale the
+       target's pixels take half a target pixel instead, so its first column and row are
+       covered as at the window's size (nothing moves at 1x) */
+    stViewport.x = 0.5f - 0.5f * (float)gs_stRenderExtent.width / (float)gs_stExtent.width;
+    stViewport.y = 0.5f - 0.5f * (float)gs_stRenderExtent.height / (float)gs_stExtent.height;
+    stViewport.width = (float)gs_stRenderExtent.width;
+    stViewport.height = (float)gs_stRenderExtent.height;
+    stViewport.minDepth = 0.0f;
+    stViewport.maxDepth = 1.0f;
+    stScissor.offset.x = 0;
+    stScissor.offset.y = 0;
+    stScissor.extent = gs_stRenderExtent;
+    M_VK(CmdSetViewport)(hCommands, 0, 1, &stViewport);
+    M_VK(CmdSetScissor)(hCommands, 0, 1, &stScissor);
+    gs_bScissorClipped = 0;
+}
+
 static void fn_vBeginRendering(long bClear)
 {
     VkCommandBuffer hCommands = gs_a_stFrame[gs_lFrame].hCommands;
     VkRenderingAttachmentInfo stColor, stDepth;
     VkRenderingInfo stInfo;
-    VkViewport stViewport;
-    VkRect2D stScissor;
 
     memset(&stColor, 0, sizeof(stColor));
     stColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -1154,22 +1183,7 @@ static void fn_vBeginRendering(long bClear)
     M_VK(CmdBeginRendering)(hCommands, &stInfo);
     gs_bRendering = 1;
 
-    /* the shaders move the vertices by the Direct3D 6 driver's half pixel in
-       the window's pixels (pixel centres on whole coordinates); at another render scale the
-       target's pixels take half a target pixel instead, so its first column and row are
-       covered as at the window's size (nothing moves at 1x) */
-    stViewport.x = 0.5f - 0.5f * (float)gs_stRenderExtent.width / (float)gs_stExtent.width;
-    stViewport.y = 0.5f - 0.5f * (float)gs_stRenderExtent.height / (float)gs_stExtent.height;
-    stViewport.width = (float)gs_stRenderExtent.width;
-    stViewport.height = (float)gs_stRenderExtent.height;
-    stViewport.minDepth = 0.0f;
-    stViewport.maxDepth = 1.0f;
-    stScissor.offset.x = 0;
-    stScissor.offset.y = 0;
-    stScissor.extent = gs_stRenderExtent;
-    M_VK(CmdSetViewport)(hCommands, 0, 1, &stViewport);
-    M_VK(CmdSetScissor)(hCommands, 0, 1, &stScissor);
-    gs_bScissorClipped = 0;
+    fn_vSetTargetViewport(hCommands);
 }
 
 static void fn_vEndRendering(void)
@@ -1865,6 +1879,7 @@ void __cdecl GLI_fn_vPresentFrame(int iInterval, long bLowLatency)
     VkResult eResult;
     long bPresentWait;
 
+    GLI_g_bVKWithheld = 0;
     if ( fn_bFrameTimes() )
     {
         iInterval = 0;
@@ -2170,7 +2185,7 @@ void __cdecl GLI_VK_fn_vDrawPrimitive(DWORD ulType, DWORD ulVertexType, void *p_
     (void)ulVertexType;     /* always D3DFVF_TLVERTEX */
     (void)ulFlags;          /* clip / light flags: the vertices are transformed and lit */
 
-    if ( ulCount == 0 || !fn_bBeginFrame() )
+    if ( ulCount == 0 || GLI_g_bVKWithheld || !fn_bBeginFrame() )
     {
         return;
     }
@@ -2248,6 +2263,35 @@ unsigned char *__cdecl GLI_fn_p_ucAllocHwData(VkDeviceSize ulBytes, uint32_t *p_
     return p_stFrame->p_ucHwData + ulOffset;
 }
 
+/* the clip window: the PC branch clips the triangles to its edges, which the vertex shaders
+   put at (edge + 0.5) * scale on the target; the pixels drawn of the clipped triangle are those
+   whose centre lies on or right of (below) the first edge and left of (above) the second */
+static long fn_bGetClipRect(const float *a4_xClipWindow, VkRect2D *p_stRect)
+{
+    long lLeft, lRight, lTop, lBottom;
+    float xScaleX, xScaleY;
+
+    xScaleX = (float)gs_stRenderExtent.width / gs_xScreenWidth;
+    xScaleY = (float)gs_stRenderExtent.height / gs_xScreenHeight;
+    lLeft = (long)SDL_ceilf((a4_xClipWindow[0] + 0.5f) * xScaleX - 0.5f);
+    lRight = (long)SDL_ceilf((a4_xClipWindow[1] + 0.5f) * xScaleX - 0.5f);
+    lTop = (long)SDL_ceilf((a4_xClipWindow[2] + 0.5f) * xScaleY - 0.5f);
+    lBottom = (long)SDL_ceilf((a4_xClipWindow[3] + 0.5f) * xScaleY - 0.5f);
+    if ( lLeft < 0 ) lLeft = 0;
+    if ( lTop < 0 ) lTop = 0;
+    if ( lRight > (long)gs_stRenderExtent.width ) lRight = (long)gs_stRenderExtent.width;
+    if ( lBottom > (long)gs_stRenderExtent.height ) lBottom = (long)gs_stRenderExtent.height;
+    if ( lRight <= lLeft || lBottom <= lTop )
+    {
+        return 0;
+    }
+    p_stRect->offset.x = (int32_t)lLeft;
+    p_stRect->offset.y = (int32_t)lTop;
+    p_stRect->extent.width = (uint32_t)(lRight - lLeft);
+    p_stRect->extent.height = (uint32_t)(lBottom - lTop);
+    return 1;
+}
+
 long __cdecl GLI_VK_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOffset, VkDeviceSize ulIndexOffset,
                                    VkBuffer hEndBuffer, VkDeviceSize ulEndVertexOffset,
                                    uint32_t ulNbIndices, uint32_t ulDataOffset, long lCull, const float *a4_xClipWindow)
@@ -2258,8 +2302,6 @@ long __cdecl GLI_VK_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOff
     VkDeviceSize a_ulOffset[2];
     unsigned long ulKey = C_ulKeyHw;
     VkRect2D stScissor;
-    long lLeft, lRight, lTop, lBottom;
-    float xScaleX, xScaleY;
 
     if ( !gs_bFrameOpen || !gs_bRendering )
     {
@@ -2278,27 +2320,10 @@ long __cdecl GLI_VK_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOff
     M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hPipelineLayout, 1, 1,
                                 &p_stFrame->hHwSet, 1, &ulDataOffset);
 
-    /* the clip window: the PC branch clips the triangles to its edges, which the vertex shaders
-       put at (edge + 0.5) * scale on the target; the pixels drawn of the clipped triangle are those
-       whose centre lies on or right of (below) the first edge and left of (above) the second */
-    xScaleX = (float)gs_stRenderExtent.width / gs_xScreenWidth;
-    xScaleY = (float)gs_stRenderExtent.height / gs_xScreenHeight;
-    lLeft = (long)SDL_ceilf((a4_xClipWindow[0] + 0.5f) * xScaleX - 0.5f);
-    lRight = (long)SDL_ceilf((a4_xClipWindow[1] + 0.5f) * xScaleX - 0.5f);
-    lTop = (long)SDL_ceilf((a4_xClipWindow[2] + 0.5f) * xScaleY - 0.5f);
-    lBottom = (long)SDL_ceilf((a4_xClipWindow[3] + 0.5f) * xScaleY - 0.5f);
-    if ( lLeft < 0 ) lLeft = 0;
-    if ( lTop < 0 ) lTop = 0;
-    if ( lRight > (long)gs_stRenderExtent.width ) lRight = (long)gs_stRenderExtent.width;
-    if ( lBottom > (long)gs_stRenderExtent.height ) lBottom = (long)gs_stRenderExtent.height;
-    if ( lRight <= lLeft || lBottom <= lTop )
+    if ( !fn_bGetClipRect(a4_xClipWindow, &stScissor) )
     {
         return 1;
     }
-    stScissor.offset.x = (int32_t)lLeft;
-    stScissor.offset.y = (int32_t)lTop;
-    stScissor.extent.width = (uint32_t)(lRight - lLeft);
-    stScissor.extent.height = (uint32_t)(lBottom - lTop);
     M_VK(CmdSetScissor)(hCommands, 0, 1, &stScissor);
     gs_bScissorClipped = 1;
 
@@ -2312,6 +2337,33 @@ long __cdecl GLI_VK_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOff
     gs_lNbVertices += (long)ulNbIndices;
 #endif /* USE_PROFILER */
     return 1;
+}
+
+/* the modern renderer (GliModern/) draws the world instead of the engine's draws */
+void __cdecl GLI_VK_fn_vWithholdDraws(long bWithhold)
+{
+    GLI_g_bVKWithheld = bWithhold;
+}
+
+void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, void (*p_fn_vPicture)(const GLI_tdstVKHandOver *p_stFrame))
+{
+    GLI_tdstVKHandOver stFrame;
+
+    if ( !fn_bBeginFrame() || !fn_bGetClipRect(a4_xClipWindow, &stFrame.stClipWindow) )
+    {
+        return;
+    }
+    fn_vEndRendering();
+    stFrame.hCommands = gs_a_stFrame[gs_lFrame].hCommands;
+    stFrame.stExtent = gs_stRenderExtent;
+    stFrame.eColorFormat = gs_eColorFormat;
+    stFrame.eDepthFormat = C_eDepthFormat;
+    stFrame.eSamples = (VkSampleCountFlagBits)gs_lSamples;
+    fn_vBeginRendering(0);
+    p_fn_vPicture(&stFrame);
+    fn_vSetTargetViewport(stFrame.hCommands);
+    gs_stBound.bValid = 0;
+    gs_bStatesChanged = 1;
 }
 
 /*

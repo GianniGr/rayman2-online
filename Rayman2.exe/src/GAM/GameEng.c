@@ -34,6 +34,9 @@
 #include "MEC/dnmcame.h"
 
 #include "GAM/PlayAnim/PlayAnim.h"
+#ifdef RAYMAN2_MODERN
+#include "GliModern/GliModern.h"
+#endif /* RAYMAN2_MODERN */
 
 #include "GAM/effect.h"
 #include "GAM/Actions/MSPrtSrc.h"
@@ -612,6 +615,9 @@ void fn_vEngine(void)
                 PRF_fn_vStopChrono(PRF_C_ulFctBlendAnim, PRF_C_pvMisc);
             }
         }
+#ifdef RAYMAN2_MODERN
+        GLM_fn_vBeginWorld();
+#endif /* RAYMAN2_MODERN */
         SCT_fn_vSendSectorWhereIAmToViewportWithMirror(
             &stAbsolutePositionOfCamera, g_stEngineStructure.hGLDDevice, g_stEngineStructure.hGLDViewport, &g_stEngineStructure.stViewportAttr,
             hCamCurrentSector, g_stEngineStructure.ulDisplayMode);
@@ -686,6 +692,9 @@ void fn_vDisplayAll(void)
 
     PRF_fn_vStartChrono(PRF_C_ulFctSendToViewport, PRF_C_pvSendToViewPort);
     GLI_xSendListToViewport(&g_stEngineStructure.stViewportAttr);
+#ifdef RAYMAN2_MODERN
+    GLM_fn_vEndWorld(&g_stEngineStructure.stViewportAttr, !(GAM_g_ucEnginePass & GAM_C_ucEnginePassHidden));
+#endif /* RAYMAN2_MODERN */
     PRF_fn_vStopChrono(PRF_C_ulFctSendToViewport, PRF_C_pvSendToViewPort);
 
     if (GLD_bWriteToViewportFinished(g_stEngineStructure.hGLDDevice, g_stEngineStructure.hGLDViewport) == 0)

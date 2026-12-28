@@ -103,6 +103,9 @@ add_subdirectory(GliShared)
 add_subdirectory(GliGL3vf.dll)
 if(R2_GLI_VK)
   add_subdirectory(GliVKvf.dll)
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_subdirectory(GliModern)
+  endif()
 endif()
 
 # ---- the game -----------------------------------------------------------------------------------
@@ -118,6 +121,7 @@ if(R2_GLI_VK)
     # the modern renderer (docs/PLAN.md "Modern renderer"): 64-bit builds with Vulkan only
     target_sources(Rayman2 PRIVATE ${R2_MODERN_SOURCES})
     target_compile_definitions(Rayman2 PRIVATE RAYMAN2_MODERN)
+    target_link_libraries(Rayman2 PRIVATE GliModern)
   endif()
 endif()
 if(R2_REGRESS)

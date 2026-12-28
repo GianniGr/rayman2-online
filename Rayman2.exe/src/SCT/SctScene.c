@@ -43,6 +43,7 @@
 #include "PO/POProto.h"
 #include "POS.h"
 #include "POS/PosProto.h"
+#include "GliModern/GliModern.h"
 #include <SDL3/SDL_timer.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,7 +92,7 @@ const SCT_tdstScene *SCT_fn_p_stGetScene(void)
 	return SCT_gs_p_stScene;
 }
 
-/* the report's file, NULL: no report, and the feed is off */
+/* the report's file, NULL: no report */
 static const char *SCT_fn_szSceneReport(void)
 {
 	static const char	*s_szFile = NULL;
@@ -103,6 +104,12 @@ static const char *SCT_fn_szSceneReport(void)
 		s_bRead = 1;
 	}
 	return s_szFile;
+}
+
+/* the scene is made: the modern renderer draws it, or a report compares it */
+static long SCT_fn_bSceneFeed(void)
+{
+	return GLM_fn_bIsOn() || SCT_fn_szSceneReport() != NULL;
 }
 
 /* room for one more entry of a list */
@@ -793,7 +800,7 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
 	SCT_tdstScene									*p_stScene;
 	Uint64											ullStart;
 
-	if (SCT_fn_szSceneReport() == NULL)
+	if (!SCT_fn_bSceneFeed())
 		return;
 	ullStart = SDL_GetTicksNS();
 	p_stScene = SCT_gs_p_stPrevious;
@@ -823,7 +830,8 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
 		 || SCT_fn_wGetModeInGraphicList(hGraphicList) != C_SECT_ModeLookOnly)
 			SCT_fn_vWalkSceneSector(SECT_GetSectorInGraphicList(hGraphicList), _lDrawMask);
 	}
-	SCT_fn_vReportScene(SDL_GetTicksNS() - ullStart);
+	if (SCT_fn_szSceneReport() != NULL)
+		SCT_fn_vReportScene(SDL_GetTicksNS() - ullStart);
 	SCT_gs_bForget = FALSE;
 }
 
@@ -839,7 +847,7 @@ void SCT_fn_vAddSceneParticle(const MTH3D_tdstVector *_p_stCenter, const MTH3D_t
 {
 	SCT_tdstSceneSprite	*p_stSprite;
 
-	if (SCT_fn_szSceneReport() == NULL || (p_stSprite = SCT_fn_p_stNewSceneSprite()) == NULL)
+	if (!SCT_fn_bSceneFeed() || (p_stSprite = SCT_fn_p_stNewSceneSprite()) == NULL)
 		return;
 	p_stSprite->p_vId = NULL;
 	p_stSprite->lObject = -1;
@@ -860,7 +868,7 @@ void SCT_fn_vSetSceneSky(MTH_tdxReal _xU, MTH_tdxReal _xV, MTH_tdxReal _xFog, co
 {
 	SCT_tdstSceneSky	*p_stSky = &SCT_gs_p_stScene->stSky;
 
-	if (SCT_fn_szSceneReport() == NULL)
+	if (!SCT_fn_bSceneFeed())
 		return;
 	p_stSky->bSky = TRUE;
 	p_stSky->a2_xUV[0] = _xU;
