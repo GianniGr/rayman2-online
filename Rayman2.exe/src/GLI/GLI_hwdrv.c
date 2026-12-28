@@ -30,6 +30,7 @@
 #include "POS.h"
 #include "GLI/matstack.h"
 #include "SPO.h"
+#include "SCT/SctScene.h"
 #endif /* RAYMAN2_WIDE_LEVELS */
 
 #include <stddef.h>
@@ -744,6 +745,10 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
     stDraw.bAlphaPerPoint = (lDrawMask & GLI_C_lIsNotLightAlphaSensitive) == 0;
     if ( GLI_gs_bHwLightsOnCPU )
         stDraw.ulFlags |= GLI_C_ulHwDrawLightsOnCPU;
+#ifdef RAYMAN2_MODERN
+    if ( SCT_g_lSceneView != SCT_C_lSceneViewNone )
+        SCT_fn_vSceneElementSent(p_stGlobals, sIndex, &stDraw);
+#endif /* RAYMAN2_MODERN */
 
     GLI_DRV_g_vSetCamera(&stCamera);
     GLI_DRV_g_vSetObjectMatrix(&stObject);

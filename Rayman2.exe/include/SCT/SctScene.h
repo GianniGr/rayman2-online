@@ -17,8 +17,10 @@
 #include "GEO.h"
 #include "POS.h"
 #include "GLI/GLI_hwdrv.h"
+#include "GLI/MatScene.h"
 
 struct GLD_tdstViewportAttributes_;
+struct GLI_tdstInternalGlobalValuesFor3dEngine_;
 
 #define SCT_C_ulSceneCharacter  0x00000001ul    /* a part of an actor, else of the sector */
 #define SCT_C_ulSceneLookAt     0x00000002ul    /* the draw turns it to the camera; its matrix here is not turned */
@@ -36,6 +38,7 @@ typedef struct SCT_tdstSceneElement_
 	GLI_tdxHandleToHwElement	hPreviousEnd;
 	MTH_tdxReal					xPreviousRatio;
 	short						wIndex;			/* its index in the geometric object */
+	GLI_tdstSceneMaterial		stMaterial;		/* of triangles; sprites have none yet */
 } SCT_tdstSceneElement;
 
 /* An object. hSprObj is its stable id: the same superobject from draw to draw. The pointers
@@ -83,6 +86,10 @@ void SCT_fn_vForgetScene(void);
 #define SCT_C_lSceneViewMain	2
 extern long SCT_g_lSceneView;
 void SCT_fn_vSetSceneView(long _lView);
+/* Before an object is sent, and at each of its elements: after the material selection (_p_stDraw
+   NULL), and with what the GPU path gives the driver */
+void SCT_fn_vSceneObjectBegin(HIE_tdstSuperObject *_hSprObj);
+void SCT_fn_vSceneElementSent(const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals, short _wIndex, const GLI_tdstHwDraw *_p_stDraw);
 void SCT_fn_vSceneObjectSent(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObj, GEO_tdstGeometricObject *_p_stGeo);
 
 #endif /* RAYMAN2_MODERN */

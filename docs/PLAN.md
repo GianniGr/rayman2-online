@@ -117,7 +117,9 @@ the driver draws the HUD and the menus on top in the same frame.
 **The scene feed.** Before the sectors are sent, a list of every object the draw could send, seen or not: the
 superobject as its stable id, the level of detail, the matrix it is drawn with (between two steps with High FPS) and
 the driver's elements. With each come its matrix, shape and the camera of the previous draw, or the mark that there is
-none (first seen, another object, a jump, a camera cut, a restarted clock). It walks as the original's draw does,
+none (first seen, another object, a jump, a camera cut, a restarted clock). Each element of triangles has its material
+as a value (`GLI/MatScene.c`): the texture its animation shows now, scrolling, colours, transparency with the actor's
+distance fade, blending, culling side. The feed walks as the original's draw does,
 without the culling, and never writes to the engine. Off by default. `R2_SCENE_REPORT=FILE` in the environment turns
 it on and checks it: whatever the draw sends is looked up in the feed, one line per level and 50 draws.
 

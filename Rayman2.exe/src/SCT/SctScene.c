@@ -46,6 +46,7 @@ static long								*SCT_gs_d_lSlot;		/* the previous scene's objects by superobj
 static long								SCT_gs_lNbSlots;		/* a power of two */
 static ACP_tdxBool						SCT_gs_bForget = TRUE;
 static const POS_tdstCompletePosition	*SCT_gs_p_stSceneCamera;
+static MTH_tdxReal						SCT_gs_xSceneFade = 1.0f;	/* of the actor walked, by its distance */
 
 static void SCT_fn_vReportScene(unsigned long long ullTime);
 
@@ -189,12 +190,14 @@ static GEO_tdstGeometricObject *SCT_fn_p_stSceneGeometry(HIE_tdstSuperObject *_h
 	return GLI_hGetVisualSetGeometricForADistance(hVS, MTH3D_M_xNormVector(&stCenter));
 }
 
-static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperObject *_hOwner, const POS_tdstCompletePosition *_p_stMatrix, unsigned long _ulFlags)
+static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperObject *_hOwner, const POS_tdstCompletePosition *_p_stMatrix, unsigned long _ulFlags,
+                                  long _lDrawMask)
 {
 	SCT_tdstScene			*p_stScene = SCT_gs_p_stScene;
 	SCT_tdstSceneObject		*p_stObject;
 	const SCT_tdstSceneObject	*p_stPrevious;
 	GEO_tdstGeometricObject	*p_stGeo = SCT_fn_p_stSceneGeometry(_hSprObj, _p_stMatrix);
+	MTH_tdxReal				xAlpha;
 	short					wIndex;
 
 	if (p_stGeo == NULL || (short)p_stGeo->xNbPoints > SCT_C_lSceneMaxPoints
@@ -229,6 +232,9 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperO
 		p_stObject->ulFlags |= SCT_C_ulSceneNoPrevious;
 	else if (p_stPrevious->p_stGeo != p_stGeo)
 		p_stPrevious = NULL;	/* another level of detail: it moves on, but its elements are others */
+	/* as fn_vSendOneModuleToViewPort and GLI_xSendObjectToViewportWithLights */
+	xAlpha = SCT_gs_xSceneFade * HIE_fn_fGetSuperObjectTransparenceLevel(_hSprObj);
+	_lDrawMask |= GLI_C_lNotHideWhatIsUnderWater;
 	p_stObject->lFirstElement = p_stScene->lNbElements;
 	for (wIndex = 0; wIndex < p_stGeo->xNbElements; wIndex++)
 	{
@@ -238,6 +244,14 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperO
 			break;
 		p_stElement = &p_stScene->d_stElement[p_stScene->lNbElements++];
 		p_stElement->wIndex = wIndex;
+		memset(&p_stElement->stMaterial, 0, sizeof(p_stElement->stMaterial));
+		if (p_stGeo->d_xListOfElementsTypes[wIndex] == GEO_C_xElementIndexedTriangles)
+		{
+			ACP_tdxHandleOfMaterial	hMaterial;
+
+			GEO_vGetMaterialOfIndexedTriangles(p_stGeo, wIndex, &hMaterial);
+			GLI_fn_vGetSceneMaterial(&p_stElement->stMaterial, hMaterial, _lDrawMask, xAlpha);
+		}
 		p_stElement->hHwElement = GLI_fn_hHwElementOfObject(p_stGeo, wIndex, &p_stElement->hHwEnd, &p_stElement->xRatio);
 		p_stElement->hPreviousElement = p_stElement->hHwElement;
 		p_stElement->hPreviousEnd = p_stElement->hHwEnd;
@@ -276,7 +290,7 @@ static void SCT_fn_vWalkSceneObjects(HIE_tdstSuperObject *_hSprObj, HIE_tdstSupe
 	POS_fn_vMulMatrixMatrix(&stMatrix, (POS_tdstCompletePosition *)_p_stFather, HIE_fn_p_stGetDrawnLocalMatrix(_hSprObj, &stBuffer));
 	_lDrawMask &= HIE_fn_lGetSuperObjectDrawMask(_hSprObj);
 	if (HIE_M_MustBeDisplayed(_lDrawMask) && !HIE_fn_SO_bIsHidden(_hSprObj))
-		SCT_fn_vAddSceneObject(_hSprObj, _hOwner, &stMatrix, _hOwner != NULL ? SCT_C_ulSceneCharacter : 0);
+		SCT_fn_vAddSceneObject(_hSprObj, _hOwner, &stMatrix, _hOwner != NULL ? SCT_C_ulSceneCharacter : 0, _lDrawMask);
 
 	HIE_M_ForEachChildOf(_hSprObj, hChild, i)
 	{
@@ -285,8 +299,45 @@ static void SCT_fn_vWalkSceneObjects(HIE_tdstSuperObject *_hSprObj, HIE_tdstSupe
 	}
 }
 
+/* How far an actor with a transparency zone has faded, as HIE_fn_vSendCharacterToViewport sets the
+   far plane and GEO_lMainCullingSphere the level: 0 past the far plane, 1 before the zone */
+static MTH_tdxReal SCT_fn_xSceneFade(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperObject *_hSprObjSector, const POS_tdstCompletePosition *_p_stMatrix)
+{
+	GEO_tdxHandleToBoundingSphere	hSphere = (GEO_tdxHandleToBoundingSphere)HIE_fn_hGetSuperObjectBoundingVolume(_hSprObj);
+	POS_tdstCompletePosition		stInCamera;
+	MTH3D_tdstVector				stCenter;
+	MTH_tdxReal						xFar, xZone = 0.0f, xMax, xMin, xRadius, xNearest;
+
+	if (hSphere == NULL)
+		return 1.0f;
+	xFar = fn_xGetSectorZFar(_hSprObjSector);
+	xMax = MTH_M_xLongToReal(fn_ucStandardGameGetTransparencyZoneMaxSO(_hSprObj));
+	xMin = MTH_M_xLongToReal(fn_ucStandardGameGetTransparencyZoneMinSO(_hSprObj));
+	if (MTH_M_bIsNull(xFar))
+	{
+		xFar = xMax;
+		xZone = xMax - xMin;
+	}
+	else if (xMin < xFar)
+	{
+		xFar = MTH_M_xMin(xFar, xMax);
+		xZone = xFar - xMin;
+	}
+	if (!MTH_M_bDifferentZero(xFar))
+		return 1.0f;
+	POS_fn_vMulMatrixMatrix(&stInCamera, (POS_tdstCompletePosition *)SCT_gs_p_stSceneCamera, (POS_tdstCompletePosition *)_p_stMatrix);
+	POS_fn_vMulMatrixVertex(&stCenter, &stInCamera, GEO_fn_pGetCenterPointOfBoundingSphere(hSphere));
+	xRadius = GEO_fn_xGetRadiusOfBoundingSphere(hSphere) * POS_fn_xGetMaxScale(&stInCamera);
+	xNearest = stCenter.xZ - xRadius;
+	if (xNearest > xFar)
+		return 0.0f;
+	if (xZone != 0.0f && xNearest > xFar - xZone)
+		return 1.0f - (xNearest - xFar + xZone) * MTH_M_xInv(xZone);
+	return 1.0f;
+}
+
 /* An actor, as HIE_fn_vSendCharacterToViewport: its matrix goes through the platform it stands on */
-static void SCT_fn_vWalkSceneCharacter(HIE_tdstSuperObject *_hSprObj, long _lDrawMask)
+static void SCT_fn_vWalkSceneCharacter(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperObject *_hSprObjSector, long _lDrawMask)
 {
 	POS_tdstCompletePosition	stMatrix, stFather, stBuffer;
 	POS_tdstCompletePosition	*p_stDrawn;
@@ -309,11 +360,17 @@ static void SCT_fn_vWalkSceneCharacter(HIE_tdstSuperObject *_hSprObj, long _lDra
 	else
 		POS_fn_vCopyMatrix(&stMatrix, p_stDrawn);
 
+	if (fn_ulStandardGameGetCustomBitsSO(_hSprObj) & GAM_C_CustBitUsesTransparencyZone)
+	{
+		SCT_gs_xSceneFade = SCT_fn_xSceneFade(_hSprObj, _hSprObjSector, &stMatrix);
+		_lDrawMask &= ~GLI_C_lIsNotGrided;	/* else its transparency would not show */
+	}
 	HIE_M_ForEachChildOf(_hSprObj, hChild, i)
 	{
 		if (HIE_fn_ulGetSuperObjectType(hChild) != HIE_C_ulActor)
 			SCT_fn_vWalkSceneObjects(hChild, _hSprObj, &stMatrix, _lDrawMask);
 	}
+	SCT_gs_xSceneFade = 1.0f;
 }
 
 /* A sector: its scenery, then its actors. In the in-game menu the original sends no scenery and
@@ -336,7 +393,7 @@ static void SCT_fn_vWalkSceneSector(HIE_tdstSuperObject *_hSprObjSector, long _l
 
 		if ((lMask & GLI_C_lDrawNothing)
 		 && (!g_bInGameMenu || (fn_ulStandardGameGetCustomBitsSO(hCharacterSO) & GAM_C_CustBitUnfreezable)))
-			SCT_fn_vWalkSceneCharacter(hCharacterSO, lMask & _lDrawMask);
+			SCT_fn_vWalkSceneCharacter(hCharacterSO, _hSprObjSector, lMask & _lDrawMask);
 	}
 }
 
@@ -430,6 +487,12 @@ static struct
 	unsigned long		ulPrevious, ulPreviousWrong;	/* previous matrices checked, not what the last draw drew */
 	unsigned long		ulGap;			/* has a previous matrix, but the last draw did not send it */
 	MTH_tdxReal			xMaxPrevious;
+	unsigned long		ulMaterial;		/* main view: triangle elements after the material selection */
+	unsigned long		ulNoMaterial;	/* of them, their object is not in the feed */
+	unsigned long		ulTexture, ulOpacity, ulColor, ulState;	/* of them, another one than fed */
+	unsigned long		ulGpu, ulGpuUV, ulGpuCull, ulGpuDepth;	/* on the GPU path, and what differs there */
+	unsigned long		ulBlended, ulAdditive, ulCutOut, ulScrolled, ulAnimated, ulFaded, ulChrome;	/* kinds met */
+	MTH_tdxReal			xMaxOpacity;	/* the largest error */
 	unsigned long long	ullTime, ullMaxTime;
 } SCT_gs_stReport;
 
@@ -440,7 +503,9 @@ static void SCT_fn_vWriteReport(void)
 	if (SCT_gs_stReport.ulDraws != 0 && (p_stFile = fopen(SCT_fn_szSceneReport(), "a")) != NULL)
 	{
 		fprintf(p_stFile, "%s draws %lu objects %lu elements %lu notwin %lu double %lu sent %lu missing %lu mirror %lu mirrormissing %lu "
-		        "geometry %lu matrix %lu stack %lu maxmatrix %.4f maxstack %.4f forget %lu cut %lu first %lu other %lu jump %lu morph %lu prev %lu prevwrong %lu unsent %lu maxprev %.4f ns %llu maxns %llu\n", SCT_gs_stReport.szLevel, SCT_gs_stReport.ulDraws,
+		        "geometry %lu matrix %lu stack %lu maxmatrix %.4f maxstack %.4f forget %lu cut %lu first %lu other %lu jump %lu morph %lu prev %lu prevwrong %lu unsent %lu maxprev %.4f ns %llu maxns %llu "
+		        "material %lu nomaterial %lu texture %lu opacity %lu color %lu state %lu gpu %lu uv %lu cull %lu depth %lu "
+		        "blended %lu additive %lu cutout %lu scrolled %lu animated %lu faded %lu chrome %lu maxopacity %.6f\n", SCT_gs_stReport.szLevel, SCT_gs_stReport.ulDraws,
 		        SCT_gs_stReport.ulObjects, SCT_gs_stReport.ulElements, SCT_gs_stReport.ulNoTwin, SCT_gs_stReport.ulDouble,
 		        SCT_gs_stReport.a3_ulSent[SCT_C_lSceneViewMain], SCT_gs_stReport.a3_ulMissing[SCT_C_lSceneViewMain],
 		        SCT_gs_stReport.a3_ulSent[SCT_C_lSceneViewMirror], SCT_gs_stReport.a3_ulMissing[SCT_C_lSceneViewMirror],
@@ -448,7 +513,12 @@ static void SCT_fn_vWriteReport(void)
 		        SCT_gs_stReport.xMaxMatrix, SCT_gs_stReport.xMaxStack,
 		        SCT_gs_stReport.ulForget, SCT_gs_stReport.ulCut, SCT_gs_ulFirstSeen, SCT_gs_ulOther, SCT_gs_ulJump, SCT_gs_ulMorph,
 		        SCT_gs_stReport.ulPrevious, SCT_gs_stReport.ulPreviousWrong, SCT_gs_stReport.ulGap, SCT_gs_stReport.xMaxPrevious,
-		        SCT_gs_stReport.ullTime, SCT_gs_stReport.ullMaxTime);
+		        SCT_gs_stReport.ullTime, SCT_gs_stReport.ullMaxTime,
+		        SCT_gs_stReport.ulMaterial, SCT_gs_stReport.ulNoMaterial, SCT_gs_stReport.ulTexture, SCT_gs_stReport.ulOpacity,
+		        SCT_gs_stReport.ulColor, SCT_gs_stReport.ulState, SCT_gs_stReport.ulGpu, SCT_gs_stReport.ulGpuUV,
+		        SCT_gs_stReport.ulGpuCull, SCT_gs_stReport.ulGpuDepth, SCT_gs_stReport.ulBlended, SCT_gs_stReport.ulAdditive,
+		        SCT_gs_stReport.ulCutOut, SCT_gs_stReport.ulScrolled, SCT_gs_stReport.ulAnimated, SCT_gs_stReport.ulFaded,
+		        SCT_gs_stReport.ulChrome, SCT_gs_stReport.xMaxOpacity);
 		fclose(p_stFile);
 	}
 	memset(&SCT_gs_stReport, 0, sizeof(SCT_gs_stReport));
@@ -518,6 +588,81 @@ static long SCT_fn_bOtherMatrix(const GLI_tdstHwMatrix *_p_stCamera, const GLI_t
 	return bOther;
 }
 
+/* the object being sent, NULL: none (the original's shadows are sent beside the hierarchy) */
+static const SCT_tdstSceneObject	*SCT_gs_p_stSending;
+static ACP_tdxBool					SCT_gs_bSending = FALSE;
+
+void SCT_fn_vSceneObjectBegin(HIE_tdstSuperObject *_hSprObj)
+{
+	long	i;
+
+	SCT_gs_p_stSending = NULL;
+	SCT_gs_bSending = SCT_g_lSceneView == SCT_C_lSceneViewMain;
+	for (i = 0; i < SCT_gs_p_stScene->lNbObjects && SCT_gs_p_stSending == NULL; i++)
+		if (SCT_gs_p_stScene->d_stObject[i].hSprObj == _hSprObj)
+			SCT_gs_p_stSending = &SCT_gs_p_stScene->d_stObject[i];
+}
+
+/* has the draw's selection the flag as fed? */
+static long SCT_fn_bOtherFlag(const GLI_tdstSceneMaterial *_p_stMaterial, unsigned long _ulFlag, long _bDrawn)
+{
+	return ((_p_stMaterial->ulFlags & _ulFlag) != 0) != (_bDrawn != 0);
+}
+
+void SCT_fn_vSceneElementSent(const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals, short _wIndex, const GLI_tdstHwDraw *_p_stDraw)
+{
+	const GLI_tdstSceneMaterial	*p_stMaterial;
+	const GLI_tdstTexture		*p_stTexture = _p_stGlobals->p_stCurrentTexture;
+	GEO_tdstColor				stMul, stAdd;
+	long						lMask = _p_stGlobals->lCurrentDrawMask;
+
+	if (!SCT_gs_bSending)
+		return;
+	SCT_gs_stReport.ulMaterial += _p_stDraw == NULL;
+	if (SCT_gs_p_stSending == NULL || SCT_gs_p_stSending->p_stGeo != _p_stGlobals->p_stObj || _wIndex >= SCT_gs_p_stSending->lNbElements)
+	{
+		SCT_gs_stReport.ulNoMaterial += _p_stDraw == NULL;
+		return;
+	}
+	p_stMaterial = &SCT_gs_p_stScene->d_stElement[SCT_gs_p_stSending->lFirstElement + _wIndex].stMaterial;
+	if (_p_stDraw != NULL)
+	{
+		SCT_gs_stReport.ulGpu++;
+		SCT_gs_stReport.ulGpuUV += p_stMaterial->p_stTexture != NULL
+		                        && (memcmp(p_stMaterial->a2_xAddUV, _p_stDraw->a2_xAddUV, sizeof(_p_stDraw->a2_xAddUV)) != 0
+		                         || memcmp(p_stMaterial->a2_xScaleUV, _p_stDraw->a2_xScaleUV, sizeof(_p_stDraw->a2_xScaleUV)) != 0);
+		SCT_gs_stReport.ulGpuCull += p_stMaterial->lCull != _p_stDraw->lCull;
+		SCT_gs_stReport.ulGpuDepth += SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneInFront, _p_stDraw->xDepthOffset != 0.0f)
+		                           || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneAlphaOfPoints, _p_stDraw->bAlphaPerPoint);
+		return;
+	}
+	if (p_stTexture != NULL && !p_stTexture->bIsAvailable)
+		p_stTexture = NULL;
+	SCT_gs_stReport.ulTexture += p_stMaterial->p_stTexture != p_stTexture || p_stMaterial->hMaterial != _p_stGlobals->hCurrentMaterial;
+	if (p_stMaterial->xOpacity != _p_stGlobals->xGlobalAlpha)
+	{
+		SCT_gs_stReport.ulOpacity++;
+		SCT_gs_stReport.xMaxOpacity = MTH_M_xMax(SCT_gs_stReport.xMaxOpacity, MTH_M_xAbs(p_stMaterial->xOpacity - _p_stGlobals->xGlobalAlpha));
+	}
+	GLI_fn_vGetSceneMaterialColors(p_stMaterial, &_p_stGlobals->GLI_aDEF_stColorsRLIA, &stMul, &stAdd);
+	SCT_gs_stReport.ulColor += memcmp(&stMul, &_p_stGlobals->GLI_stColorsMul, sizeof(stMul)) != 0
+	                        || memcmp(&stAdd, &_p_stGlobals->GLI_stColorsAdd, sizeof(stAdd)) != 0;
+	SCT_gs_stReport.ulState += SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneBlended, _p_stGlobals->lClippingModeMask & 0x8000)
+	                        || (!(p_stMaterial->ulFlags & GLI_C_ulSceneAdditive)
+	                         && SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneNoFog, _p_stGlobals->xTextureDontAcceptFog))
+	                        || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneNoZWrite, !(lMask & GLI_C_lIsWriteZBuffer))
+	                        || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneNoZTest, !(lMask & 0x40000000l))
+	                        || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneChrome, !(lMask & GLI_C_lIsNotChromed))
+	                        || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneUnderWater, !(lMask & GLI_C_lNotHideWhatIsUnderWater));
+	SCT_gs_stReport.ulBlended += (p_stMaterial->ulFlags & GLI_C_ulSceneBlended) != 0;
+	SCT_gs_stReport.ulAdditive += (p_stMaterial->ulFlags & GLI_C_ulSceneAdditive) != 0;
+	SCT_gs_stReport.ulCutOut += (p_stMaterial->ulFlags & GLI_C_ulSceneAlphaTest) != 0;
+	SCT_gs_stReport.ulScrolled += p_stMaterial->a2_xAddUV[0] != 0.0f || p_stMaterial->a2_xAddUV[1] != 0.0f;
+	SCT_gs_stReport.ulAnimated += p_stMaterial->hMaterial->lNumberOfDisplayNode > 1;
+	SCT_gs_stReport.ulFaded += p_stMaterial->xOpacity != 1.0f;
+	SCT_gs_stReport.ulChrome += (p_stMaterial->ulFlags & GLI_C_ulSceneChrome) != 0;
+}
+
 void SCT_fn_vSceneObjectSent(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObj, GEO_tdstGeometricObject *_p_stGeo)
 {
 	const SCT_tdstScene	*p_stScene = SCT_gs_p_stScene;
@@ -526,6 +671,7 @@ void SCT_fn_vSceneObjectSent(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_t
 	GLI_tdstHwMatrix	stGlobal, stDrawn;
 	long				i;
 
+	SCT_gs_bSending = FALSE;
 	if (_p_stGeo == NULL)
 		return;
 	SCT_gs_stReport.a3_ulSent[SCT_g_lSceneView]++;

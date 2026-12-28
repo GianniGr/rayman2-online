@@ -79,6 +79,7 @@ endif()
 # What the modern renderer takes from the engine (RAYMAN2_MODERN)
 set(R2_MODERN_SOURCES)
 r2_sources(R2_MODERN_SOURCES SCT SctScene.c)
+r2_sources(R2_MODERN_SOURCES GLI MatScene.c)
 
 # The level loaders of 64-bit targets (RAYMAN2_WIDE_LEVELS): the files' 32-bit images rebuilt with wide pointers
 set(R2_WIDE_SOURCES)

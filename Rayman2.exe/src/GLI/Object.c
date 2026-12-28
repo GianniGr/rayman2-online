@@ -24,6 +24,7 @@
 #include "GLI/GLI_hwdrv.h"
 #endif /* RAYMAN2_WIDE_LEVELS */
 #include "GLI/GLI_ratio.h"
+#include "SCT/SctScene.h"
 
 #include "GLI.h"
 #include "GEO/GeoObj.h"
@@ -318,6 +319,10 @@ void __cdecl GLI_PC_fn_vSendTriangleElement(
     p_stSub = p_stGlobals->p_stObj;
     GEO_vGetMaterialOfIndexedTriangles(p_stSub, sIndex, &p_stGlobals->hCurrentMaterial);
     GLI_vDoMaterialSelection(p_stGlobals);
+#ifdef RAYMAN2_MODERN
+    if (SCT_g_lSceneView != SCT_C_lSceneViewNone)
+        SCT_fn_vSceneElementSent(p_stGlobals, sIndex, NULL);
+#endif /* RAYMAN2_MODERN */
 
     p_stSub  = p_stGlobals->p_stObj;
     p_stElem = (GEO_tdstElementIndexedTriangles *)((void **)p_stSub->d_stListOfElements)[sIndex];

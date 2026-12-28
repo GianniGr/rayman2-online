@@ -749,7 +749,10 @@ void fn_vSendOneModuleToViewPort(GLD_tdxHandleToViewportAttributes _hVpt,
     GEO_tdstGeometricObject *p_stLastObject = GLI_BIG_GLOBALS->p_stObj;
 
     if (SCT_g_lSceneView != SCT_C_lSceneViewNone)
+    {
+        SCT_fn_vSceneObjectBegin(_hSprObj);
         GLI_BIG_GLOBALS->p_stObj = NULL;    /* set by the send, when it sends the object */
+    }
 #endif /* RAYMAN2_MODERN */
 
     GLI_vSetLensFlareRef(_hSprObj);
