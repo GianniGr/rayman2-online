@@ -10,6 +10,8 @@ not listed here.
   ambient occlusion and global illumination are gone from the game, its menu and the launcher, with their pages Lighting
   and Effects. They were built onto the original renderer one by one; a separate modern renderer beside it will replace
   them. Until then v0.8.1 has them. Renderer, anisotropy, render scale, anti-aliasing, widescreen and High FPS stay.
+- **Fixed**: a see-through character could vanish in plain view when the one drawn before it was far away. Found in the
+  code; no such place is known in the game.
 
 ## v0.8.1 (2026-12-28)
 

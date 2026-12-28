@@ -318,7 +318,11 @@ void HIE_fn_vSendCharacterToViewport
     if( (_lCullingResult != GEO_C_lCullingIn) && hBoundingSphere )
         _lCullingResult = GEO_lCullingSphereNoMMM(_hVpt, p_stSphereCenter, xSphereRadius, HIE_fn_hGetSuperObjectGlobalMatrix(_hSprObj), _lCullingResult);
     else
+    {
         _lCullingResult  = GEO_C_lCullingIn;
+        /* FIX(BUGS.md#54): no culling, so no fade: not the level the last culled one left */
+        GEO_g_xZFarTransparencyLevel = MTH_C_ONE;
+    }
 
     _DrawMask |= ~HIE_C_InheritableFlags;
     _DrawMask &= HIE_fn_lGetSuperObjectDrawMask(_hSprObj);
