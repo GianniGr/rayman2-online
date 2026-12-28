@@ -26,19 +26,12 @@
 #include "GLD/GLD_Pub.h"
 #include "GLI/Vpt3D.h"
 #include "GAM/Actions/StdGame.h"
+#include "SCT/SctScene.h"
 
 /* The local matrices kept per step: a power of two, twice the superobjects of the dynamic world
    (the actors and the anim player's 512 channels) */
 #define HIE_C_lMaxBlendMatrix       2048
 #define HIE_M_lBlendIndex(_hSprObj) ((long)(((size_t)(_hSprObj) >> 4) & (HIE_C_lMaxBlendMatrix - 1)))
-
-/* Jumps, drawn whole (measured over the 75 parts of the regression run: steady motion of actors
-   and camera stays under 4 per step, teleports and camera cuts go from 4 to above 64). A move
-   above 4 is a jump; a turn of the camera above about 45 degrees in one step is a cut (trace
-   below 1 + 2 cos 45); an actor's turn above 120 degrees is taken whole by the blend itself. */
-#define HIE_C_xBlendMaxSqrMove      MTH_M_xFloatToReal(16.0f)
-#define HIE_C_xBlendCameraMinTrace  MTH_M_xFloatToReal(2.4f)
-#define HIE_C_xBlendActorMinTrace   MTH_C_ZERO
 
 typedef struct HIE_tdstBlendMatrix_
 {
@@ -181,6 +174,9 @@ void HIE_fn_vRestartBlend(void)
 {
     HIE_gs_bBlendStepDone = FALSE;
     HIE_gs_bBlendRestart = TRUE;
+#ifdef RAYMAN2_MODERN
+    SCT_fn_vForgetScene();
+#endif /* RAYMAN2_MODERN */
 }
 
 /*

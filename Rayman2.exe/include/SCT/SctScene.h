@@ -15,12 +15,15 @@
 
 #include "SPO.h"
 #include "GEO.h"
+#include "POS.h"
 #include "GLI/GLI_hwdrv.h"
 
 struct GLD_tdstViewportAttributes_;
 
 #define SCT_C_ulSceneCharacter  0x00000001ul    /* a part of an actor, else of the sector */
 #define SCT_C_ulSceneLookAt     0x00000002ul    /* the draw turns it to the camera; its matrix here is not turned */
+#define SCT_C_ulSceneNoPrevious 0x00000008ul    /* nothing to move from: first seen, another object under the same
+                                                   superobject, or a jump; the previous values are the current ones */
 #define SCT_C_ulSceneMirror     0x00000004ul    /* a mirror's surface: the original sends it with the mirror's view only */
 
 /* An element of an object: the driver's elements it is drawn from */
@@ -29,6 +32,9 @@ typedef struct SCT_tdstSceneElement_
 	GLI_tdxHandleToHwElement	hHwElement;		/* NULL: the driver has none (sprites, refused at load) */
 	GLI_tdxHandleToHwElement	hHwEnd;			/* a morphed object's: moved towards this one by xRatio, else NULL */
 	MTH_tdxReal					xRatio;
+	GLI_tdxHandleToHwElement	hPreviousElement;	/* the three in the previous draw: the same vertices in the same order */
+	GLI_tdxHandleToHwElement	hPreviousEnd;
+	MTH_tdxReal					xPreviousRatio;
 	short						wIndex;			/* its index in the geometric object */
 } SCT_tdstSceneElement;
 
@@ -37,11 +43,14 @@ typedef struct SCT_tdstSceneElement_
 typedef struct SCT_tdstSceneObject_
 {
 	HIE_tdstSuperObject			*hSprObj;
+	HIE_tdstSuperObject			*hOwner;		/* the actor it is a part of, NULL: scenery */
+	void						*hLinkedObject;	/* what the superobject shows (an animation's channels change it) */
 	GEO_tdstGeometricObject		*p_stGeo;		/* the level of detail for the camera's distance */
 	unsigned long				ulFlags;		/* SCT_C_ulScene* */
 	long						lFirstElement;	/* in SCT_tdstScene's d_stElement */
 	long						lNbElements;
 	GLI_tdstHwMatrix			stMatrix;		/* object to world, as this draw shows it */
+	GLI_tdstHwMatrix			stPreviousMatrix;	/* as the previous draw showed it */
 } SCT_tdstSceneObject;
 
 typedef struct SCT_tdstScene_
@@ -52,6 +61,9 @@ typedef struct SCT_tdstScene_
 	SCT_tdstSceneElement	*d_stElement;
 	long					lNbElements;
 	long					lMaxElements;
+	POS_tdstCompletePosition	stCamera;		/* world to camera */
+	POS_tdstCompletePosition	stPreviousCamera;
+	ACP_tdxBool				bCameraCut;			/* no previous camera: the first draw, or a cut */
 } SCT_tdstScene;
 
 /* The scene of the current draw */
@@ -60,6 +72,9 @@ const SCT_tdstScene *SCT_fn_p_stGetScene(void);
 /* Makes the scene for a draw seen from _hSprObjSector; nothing while the feed is off. The feed is
    on when the environment names a report file, R2_SCENE_REPORT */
 void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObjSector, long _lDrawMask);
+
+/* The next scene has no previous one (the engine clock starts: a level, a death, a reinit) */
+void SCT_fn_vForgetScene(void);
 
 /* The report: what the original's draw sends is looked up in the scene. The view being sent
    (SCT_C_lSceneView*), and an object it sent (p_stGeo NULL: nothing was) */

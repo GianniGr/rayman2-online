@@ -43,6 +43,13 @@ POS_tdstCompletePosition *HIE_hRetrieveCurrentMatrix(void);
 ACP_tdxHandleToRadiosity ISI_hComputeBlendRLI(ACP_tdxHandleToRadiosity hRLI1, ACP_tdxHandleToRadiosity hRLI2, ACP_tdxIndex xNumISILOD, float xPercent);
 
 /* The display between two logic steps (HIE/HieBlend.c) */
+/* Jumps, drawn whole (measured over the 75 parts of the regression run: steady motion of actors
+   and camera stays under 4 per step, teleports and camera cuts go from 4 to above 64). A move
+   above 4 is a jump; a turn of the camera above about 45 degrees in one step is a cut (trace
+   below 1 + 2 cos 45); an actor's turn above 120 degrees is taken whole by the blend itself. */
+#define HIE_C_xBlendMaxSqrMove      MTH_M_xFloatToReal(16.0f)
+#define HIE_C_xBlendCameraMinTrace  MTH_M_xFloatToReal(2.4f)
+#define HIE_C_xBlendActorMinTrace   MTH_C_ZERO
 struct GLD_tdstViewportAttributes_;   /* a parameter list alone would give the tag its own scope */
 void HIE_fn_vSnapshotLocalMatrices(struct HIE_tdstSuperObject_ *_hDynamicWorld, struct GLD_tdstViewportAttributes_ *_hVpt);
 ACP_tdxBool HIE_fn_bBeginBlend(struct GLD_tdstViewportAttributes_ *_hVpt, MTH_tdxReal *_p_xFactor);

@@ -39,14 +39,22 @@
 
 extern ACP_tdxBool g_bInGameMenu;
 
-static SCT_tdstScene					SCT_gs_stScene;
+static SCT_tdstScene					SCT_gs_a_stScene[2];
+static SCT_tdstScene					*SCT_gs_p_stScene = &SCT_gs_a_stScene[0];
+static SCT_tdstScene					*SCT_gs_p_stPrevious = &SCT_gs_a_stScene[1];	/* its superobjects are only compared, never read */
+static long								*SCT_gs_d_lSlot;		/* the previous scene's objects by superobject, -1: free */
+static long								SCT_gs_lNbSlots;		/* a power of two */
+static ACP_tdxBool						SCT_gs_bForget = TRUE;
 static const POS_tdstCompletePosition	*SCT_gs_p_stSceneCamera;
 
 static void SCT_fn_vReportScene(unsigned long long ullTime);
 
+/* why objects had no previous matrix, for the report */
+static unsigned long					SCT_gs_ulFirstSeen, SCT_gs_ulOther, SCT_gs_ulJump, SCT_gs_ulMorph;
+
 const SCT_tdstScene *SCT_fn_p_stGetScene(void)
 {
-	return &SCT_gs_stScene;
+	return SCT_gs_p_stScene;
 }
 
 /* the report's file, NULL: no report, and the feed is off */
@@ -77,6 +85,77 @@ static long SCT_fn_bSceneRoom(void **_p_d_vList, long *_p_lMax, long _lNb, size_
 	*_p_d_vList = d_vNew;
 	*_p_lMax = lMax;
 	return 1;
+}
+
+static long SCT_fn_lSceneSlot(const HIE_tdstSuperObject *_hSprObj)
+{
+	size_t	ulValue = (size_t)_hSprObj;
+
+	return (long)((((ulValue >> 4) ^ (ulValue >> 14)) * 40503u) & (size_t)(SCT_gs_lNbSlots - 1));
+}
+
+/* the previous scene's objects into the table; without room for it the scene has no previous one */
+static void SCT_fn_vIndexPreviousScene(void)
+{
+	long	i, lSlot, lSize = SCT_gs_lNbSlots != 0 ? SCT_gs_lNbSlots : 1024;
+
+	while (lSize < SCT_gs_p_stPrevious->lNbObjects * 2)
+		lSize *= 2;
+	if (lSize != SCT_gs_lNbSlots)
+	{
+		free(SCT_gs_d_lSlot);
+		SCT_gs_d_lSlot = (long *)malloc((size_t)lSize * sizeof(long));
+		SCT_gs_lNbSlots = SCT_gs_d_lSlot != NULL ? lSize : 0;
+	}
+	for (i = 0; i < SCT_gs_lNbSlots; i++)
+		SCT_gs_d_lSlot[i] = -1;
+	for (i = 0; i < SCT_gs_p_stPrevious->lNbObjects && SCT_gs_lNbSlots != 0; i++)
+	{
+		lSlot = SCT_fn_lSceneSlot(SCT_gs_p_stPrevious->d_stObject[i].hSprObj);
+		while (SCT_gs_d_lSlot[lSlot] != -1)
+			lSlot = (lSlot + 1) & (SCT_gs_lNbSlots - 1);
+		SCT_gs_d_lSlot[lSlot] = i;
+	}
+}
+
+static const SCT_tdstSceneObject *SCT_fn_p_stFindPrevious(const HIE_tdstSuperObject *_hSprObj)
+{
+	long	lSlot;
+
+	if (SCT_gs_lNbSlots == 0)
+		return NULL;
+	for (lSlot = SCT_fn_lSceneSlot(_hSprObj); SCT_gs_d_lSlot[lSlot] != -1; lSlot = (lSlot + 1) & (SCT_gs_lNbSlots - 1))
+	{
+		if (SCT_gs_p_stPrevious->d_stObject[SCT_gs_d_lSlot[lSlot]].hSprObj == _hSprObj)
+			return &SCT_gs_p_stPrevious->d_stObject[SCT_gs_d_lSlot[lSlot]];
+	}
+	return NULL;
+}
+
+/* POS_fn_bIsBlendJump for an object in the world: its axes may be scaled */
+static long SCT_fn_bIsSceneJump(const GLI_tdstHwMatrix *_p_stPrevious, const GLI_tdstHwMatrix *_p_stMatrix)
+{
+	const MTH_tdxReal	*p_xA = _p_stPrevious->a16_xValue, *p_xB = _p_stMatrix->a16_xValue;
+	MTH_tdxReal			xMove = 0.0f, xTrace = 0.0f;
+	long				i, j;
+
+	for (i = 0; i < 3; i++)
+	{
+		MTH_tdxReal	xDot = 0.0f, xSqrA = 0.0f, xSqrB = 0.0f;
+
+		xMove += (p_xB[12 + i] - p_xA[12 + i]) * (p_xB[12 + i] - p_xA[12 + i]);
+		for (j = 0; j < 3; j++)
+		{
+			xDot += p_xA[i * 4 + j] * p_xB[i * 4 + j];
+			xSqrA += p_xA[i * 4 + j] * p_xA[i * 4 + j];
+			xSqrB += p_xB[i * 4 + j] * p_xB[i * 4 + j];
+		}
+		if (xSqrA > 0.0f && xSqrB > 0.0f)
+			xTrace += xDot / MTH_M_xSqrt(xSqrA * xSqrB);
+		else
+			xTrace += 1.0f;		/* flat: no direction to turn */
+	}
+	return xMove > HIE_C_xBlendMaxSqrMove || xTrace < HIE_C_xBlendActorMinTrace;
 }
 
 /* the geometry of a superobject, as fn_vSendOneModuleToViewPort chooses it; NULL: it draws none */
@@ -110,10 +189,11 @@ static GEO_tdstGeometricObject *SCT_fn_p_stSceneGeometry(HIE_tdstSuperObject *_h
 	return GLI_hGetVisualSetGeometricForADistance(hVS, MTH3D_M_xNormVector(&stCenter));
 }
 
-static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, const POS_tdstCompletePosition *_p_stMatrix, unsigned long _ulFlags)
+static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperObject *_hOwner, const POS_tdstCompletePosition *_p_stMatrix, unsigned long _ulFlags)
 {
-	SCT_tdstScene			*p_stScene = &SCT_gs_stScene;
+	SCT_tdstScene			*p_stScene = SCT_gs_p_stScene;
 	SCT_tdstSceneObject		*p_stObject;
+	const SCT_tdstSceneObject	*p_stPrevious;
 	GEO_tdstGeometricObject	*p_stGeo = SCT_fn_p_stSceneGeometry(_hSprObj, _p_stMatrix);
 	short					wIndex;
 
@@ -122,6 +202,8 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, const POS_tdst
 		return;
 	p_stObject = &p_stScene->d_stObject[p_stScene->lNbObjects++];
 	p_stObject->hSprObj = _hSprObj;
+	p_stObject->hOwner = _hOwner;
+	p_stObject->hLinkedObject = HIE_fn_hGetSuperObjectObject(_hSprObj);
 	p_stObject->p_stGeo = p_stGeo;
 	p_stObject->ulFlags = _ulFlags;
 	if (GEO_bIsLookAt(p_stGeo))
@@ -129,6 +211,24 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, const POS_tdst
 	if (HIE_fn_ulGetSuperObjectType(_hSprObj) == HIE_C_ulIPO_Mirror)
 		p_stObject->ulFlags |= SCT_C_ulSceneMirror;
 	GLI_fn_vHwMatrixOfPosition(&p_stObject->stMatrix, (POS_tdstCompletePosition *)_p_stMatrix);
+	p_stPrevious = SCT_fn_p_stFindPrevious(_hSprObj);
+	if (p_stPrevious == NULL)
+		SCT_gs_ulFirstSeen++;
+	else if (p_stPrevious->hOwner != _hOwner || p_stPrevious->hLinkedObject != p_stObject->hLinkedObject)
+	{
+		SCT_gs_ulOther++;
+		p_stPrevious = NULL;
+	}
+	else if (SCT_fn_bIsSceneJump(&p_stPrevious->stMatrix, &p_stObject->stMatrix))
+	{
+		SCT_gs_ulJump++;
+		p_stPrevious = NULL;
+	}
+	p_stObject->stPreviousMatrix = p_stPrevious != NULL ? p_stPrevious->stMatrix : p_stObject->stMatrix;
+	if (p_stPrevious == NULL)
+		p_stObject->ulFlags |= SCT_C_ulSceneNoPrevious;
+	else if (p_stPrevious->p_stGeo != p_stGeo)
+		p_stPrevious = NULL;	/* another level of detail: it moves on, but its elements are others */
 	p_stObject->lFirstElement = p_stScene->lNbElements;
 	for (wIndex = 0; wIndex < p_stGeo->xNbElements; wIndex++)
 	{
@@ -139,29 +239,49 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, const POS_tdst
 		p_stElement = &p_stScene->d_stElement[p_stScene->lNbElements++];
 		p_stElement->wIndex = wIndex;
 		p_stElement->hHwElement = GLI_fn_hHwElementOfObject(p_stGeo, wIndex, &p_stElement->hHwEnd, &p_stElement->xRatio);
+		p_stElement->hPreviousElement = p_stElement->hHwElement;
+		p_stElement->hPreviousEnd = p_stElement->hHwEnd;
+		p_stElement->xPreviousRatio = p_stElement->xRatio;
+		if (p_stPrevious != NULL && wIndex < p_stPrevious->lNbElements)
+		{
+			const SCT_tdstSceneElement	*p_stLast = &SCT_gs_p_stPrevious->d_stElement[p_stPrevious->lFirstElement + wIndex];
+
+			/* the elements of a morph have the same vertices, so one in common makes all of them fit: another
+			   morph's copy may have got the memory of a freed one */
+			if (p_stElement->hHwElement != NULL
+			 && (p_stLast->hHwElement == p_stElement->hHwElement || p_stLast->hHwElement == p_stElement->hHwEnd
+			  || p_stLast->hHwEnd == p_stElement->hHwElement || (p_stLast->hHwEnd != NULL && p_stLast->hHwEnd == p_stElement->hHwEnd)))
+			{
+				p_stElement->hPreviousElement = p_stLast->hHwElement;
+				p_stElement->hPreviousEnd = p_stLast->hHwEnd;
+				p_stElement->xPreviousRatio = p_stLast->xRatio;
+				SCT_gs_ulMorph += p_stLast->xRatio != p_stElement->xRatio || p_stLast->hHwElement != p_stElement->hHwElement
+				               || p_stLast->hHwEnd != p_stElement->hHwEnd;
+			}
+		}
 	}
 	p_stObject->lNbElements = p_stScene->lNbElements - p_stObject->lFirstElement;
 }
 
 /* A superobject and its children, as HIE_fn_vSendStaticWorldToViewport and
-   HIE_fn_vSendCharacterModulesToViewPort (_ulFlags: SCT_C_ulSceneCharacter) */
-static void SCT_fn_vWalkSceneObjects(HIE_tdstSuperObject *_hSprObj, const POS_tdstCompletePosition *_p_stFather, long _lDrawMask, unsigned long _ulFlags)
+   HIE_fn_vSendCharacterModulesToViewPort (_hOwner: the actor) */
+static void SCT_fn_vWalkSceneObjects(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperObject *_hOwner, const POS_tdstCompletePosition *_p_stFather, long _lDrawMask)
 {
 	POS_tdstCompletePosition	stMatrix, stBuffer;
 	HIE_tdstSuperObject			*hChild;
 	ACP_tdxIndex				i;
 
-	if (_hSprObj->hLocalMatrix == NULL || ((_ulFlags & SCT_C_ulSceneCharacter) && HIE_fn_SO_bIsSuperimposed(_hSprObj)))
+	if (_hSprObj->hLocalMatrix == NULL || (_hOwner != NULL && HIE_fn_SO_bIsSuperimposed(_hSprObj)))
 		return;
 	POS_fn_vMulMatrixMatrix(&stMatrix, (POS_tdstCompletePosition *)_p_stFather, HIE_fn_p_stGetDrawnLocalMatrix(_hSprObj, &stBuffer));
 	_lDrawMask &= HIE_fn_lGetSuperObjectDrawMask(_hSprObj);
 	if (HIE_M_MustBeDisplayed(_lDrawMask) && !HIE_fn_SO_bIsHidden(_hSprObj))
-		SCT_fn_vAddSceneObject(_hSprObj, &stMatrix, _ulFlags);
+		SCT_fn_vAddSceneObject(_hSprObj, _hOwner, &stMatrix, _hOwner != NULL ? SCT_C_ulSceneCharacter : 0);
 
 	HIE_M_ForEachChildOf(_hSprObj, hChild, i)
 	{
-		if (!(_ulFlags & SCT_C_ulSceneCharacter) || HIE_fn_ulGetSuperObjectType(hChild) != HIE_C_ulActor)
-			SCT_fn_vWalkSceneObjects(hChild, &stMatrix, _lDrawMask, _ulFlags);
+		if (_hOwner == NULL || HIE_fn_ulGetSuperObjectType(hChild) != HIE_C_ulActor)
+			SCT_fn_vWalkSceneObjects(hChild, _hOwner, &stMatrix, _lDrawMask);
 	}
 }
 
@@ -192,7 +312,7 @@ static void SCT_fn_vWalkSceneCharacter(HIE_tdstSuperObject *_hSprObj, long _lDra
 	HIE_M_ForEachChildOf(_hSprObj, hChild, i)
 	{
 		if (HIE_fn_ulGetSuperObjectType(hChild) != HIE_C_ulActor)
-			SCT_fn_vWalkSceneObjects(hChild, &stMatrix, _lDrawMask, SCT_C_ulSceneCharacter);
+			SCT_fn_vWalkSceneObjects(hChild, _hSprObj, &stMatrix, _lDrawMask);
 	}
 }
 
@@ -207,7 +327,7 @@ static void SCT_fn_vWalkSceneSector(HIE_tdstSuperObject *_hSprObjSector, long _l
 	if (!g_bInGameMenu && HIE_fn_hGetSuperObjectBoundingVolume(_hSprObjSector) != NULL)
 	{
 		POS_fn_vSetIdentityMatrix(&stIdentity);
-		SCT_fn_vWalkSceneObjects(_hSprObjSector, &stIdentity, _lDrawMask, 0);
+		SCT_fn_vWalkSceneObjects(_hSprObjSector, NULL, &stIdentity, _lDrawMask);
 	}
 	SECT_M_ForEachCharListInSector(_hSprObjSector, hCharacter, i)
 	{
@@ -220,18 +340,48 @@ static void SCT_fn_vWalkSceneSector(HIE_tdstSuperObject *_hSprObjSector, long _l
 	}
 }
 
+void SCT_fn_vForgetScene(void)
+{
+	SCT_gs_bForget = TRUE;
+}
+
+/* the scene's camera and the previous one; a cut as HIE_fn_bBeginBlend finds it */
+static void SCT_fn_vSetSceneCamera(POS_tdstCompletePosition *_p_stCamera)
+{
+	POS_tdstCompletePosition	stWorld, stPreviousWorld;
+
+	POS_fn_vCopyMatrix(&SCT_gs_p_stScene->stCamera, _p_stCamera);
+	SCT_gs_p_stScene->bCameraCut = SCT_gs_bForget;
+	if (!SCT_gs_bForget)
+	{
+		POS_fn_vInvertIsoMatrix(&stWorld, &SCT_gs_p_stScene->stCamera);
+		POS_fn_vInvertIsoMatrix(&stPreviousWorld, &SCT_gs_p_stPrevious->stCamera);
+		SCT_gs_p_stScene->bCameraCut = POS_fn_bIsBlendJump(&stPreviousWorld, &stWorld, HIE_C_xBlendMaxSqrMove, HIE_C_xBlendCameraMinTrace);
+	}
+	POS_fn_vCopyMatrix(&SCT_gs_p_stScene->stPreviousCamera,
+	                   SCT_gs_p_stScene->bCameraCut ? &SCT_gs_p_stScene->stCamera : &SCT_gs_p_stPrevious->stCamera);
+	SCT_gs_p_stSceneCamera = &SCT_gs_p_stScene->stCamera;
+}
+
 void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObjSector, long _lDrawMask)
 {
 	SECT_tdxHandleOfElementLstGraphicInteraction	hGraphicList;
 	ACP_tdxIndex									i;
+	SCT_tdstScene									*p_stScene;
 	Uint64											ullStart;
 
 	if (SCT_fn_szSceneReport() == NULL)
 		return;
 	ullStart = SDL_GetTicksNS();
-	SCT_gs_stScene.lNbObjects = 0;
-	SCT_gs_stScene.lNbElements = 0;
-	SCT_gs_p_stSceneCamera = &((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam->stMatrix;
+	p_stScene = SCT_gs_p_stPrevious;
+	SCT_gs_p_stPrevious = SCT_gs_p_stScene;
+	SCT_gs_p_stScene = p_stScene;
+	if (SCT_gs_bForget)
+		SCT_gs_p_stPrevious->lNbObjects = SCT_gs_p_stPrevious->lNbElements = 0;
+	p_stScene->lNbObjects = 0;
+	p_stScene->lNbElements = 0;
+	SCT_fn_vIndexPreviousScene();
+	SCT_fn_vSetSceneCamera(&((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam->stMatrix);
 	SCT_fn_vWalkSceneSector(_hSprObjSector, _lDrawMask);
 	SECT_M_ForEachGraphicNodeInGraphicInteractionList(_hSprObjSector, hGraphicList, i)
 	{
@@ -240,6 +390,7 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
 			SCT_fn_vWalkSceneSector(SECT_GetSectorInGraphicList(hGraphicList), _lDrawMask);
 	}
 	SCT_fn_vReportScene(SDL_GetTicksNS() - ullStart);
+	SCT_gs_bForget = FALSE;
 }
 
 /*----------------------------------------------------------------------------------------*/
@@ -250,6 +401,18 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
 #define SCT_C_xSceneMaxError	0.00001f	/* of a matrix's element in camera space, against its largest term */
 
 long SCT_g_lSceneView = SCT_C_lSceneViewNone;
+
+/* what the main view of this draw and of the one before really drew: the camera matrix stack at each
+   send, and the camera. Kept apart from the feed, whose previous matrices are checked against it */
+#define SCT_C_lSceneMaxSent		4096
+typedef struct SCT_tdstSceneSent_
+{
+	long				lNb;
+	GLI_tdstHwMatrix	stCamera;
+	struct { HIE_tdstSuperObject *hSprObj; GLI_tdstHwMatrix stDrawn; } a_stObject[SCT_C_lSceneMaxSent];
+} SCT_tdstSceneSent;
+static SCT_tdstSceneSent	SCT_gs_a_stSent[2];
+static long					SCT_gs_lSent;
 
 static struct
 {
@@ -263,6 +426,10 @@ static struct
 	unsigned long		ulMatrix;		/* main view: another matrix than fed */
 	unsigned long		ulStack;		/* main view: the engine's global matrix (GLI_fn_bHwSendElement's) is not the one drawn */
 	MTH_tdxReal			xMaxMatrix, xMaxStack;	/* their largest errors */
+	unsigned long		ulForget, ulCut;		/* scenes without a previous one, camera cuts beside them */
+	unsigned long		ulPrevious, ulPreviousWrong;	/* previous matrices checked, not what the last draw drew */
+	unsigned long		ulGap;			/* has a previous matrix, but the last draw did not send it */
+	MTH_tdxReal			xMaxPrevious;
 	unsigned long long	ullTime, ullMaxTime;
 } SCT_gs_stReport;
 
@@ -273,21 +440,24 @@ static void SCT_fn_vWriteReport(void)
 	if (SCT_gs_stReport.ulDraws != 0 && (p_stFile = fopen(SCT_fn_szSceneReport(), "a")) != NULL)
 	{
 		fprintf(p_stFile, "%s draws %lu objects %lu elements %lu notwin %lu double %lu sent %lu missing %lu mirror %lu mirrormissing %lu "
-		        "geometry %lu matrix %lu stack %lu maxmatrix %.4f maxstack %.4f ns %llu maxns %llu\n", SCT_gs_stReport.szLevel, SCT_gs_stReport.ulDraws,
+		        "geometry %lu matrix %lu stack %lu maxmatrix %.4f maxstack %.4f forget %lu cut %lu first %lu other %lu jump %lu morph %lu prev %lu prevwrong %lu unsent %lu maxprev %.4f ns %llu maxns %llu\n", SCT_gs_stReport.szLevel, SCT_gs_stReport.ulDraws,
 		        SCT_gs_stReport.ulObjects, SCT_gs_stReport.ulElements, SCT_gs_stReport.ulNoTwin, SCT_gs_stReport.ulDouble,
 		        SCT_gs_stReport.a3_ulSent[SCT_C_lSceneViewMain], SCT_gs_stReport.a3_ulMissing[SCT_C_lSceneViewMain],
 		        SCT_gs_stReport.a3_ulSent[SCT_C_lSceneViewMirror], SCT_gs_stReport.a3_ulMissing[SCT_C_lSceneViewMirror],
 		        SCT_gs_stReport.ulGeometry, SCT_gs_stReport.ulMatrix, SCT_gs_stReport.ulStack,
 		        SCT_gs_stReport.xMaxMatrix, SCT_gs_stReport.xMaxStack,
+		        SCT_gs_stReport.ulForget, SCT_gs_stReport.ulCut, SCT_gs_ulFirstSeen, SCT_gs_ulOther, SCT_gs_ulJump, SCT_gs_ulMorph,
+		        SCT_gs_stReport.ulPrevious, SCT_gs_stReport.ulPreviousWrong, SCT_gs_stReport.ulGap, SCT_gs_stReport.xMaxPrevious,
 		        SCT_gs_stReport.ullTime, SCT_gs_stReport.ullMaxTime);
 		fclose(p_stFile);
 	}
 	memset(&SCT_gs_stReport, 0, sizeof(SCT_gs_stReport));
+	SCT_gs_ulFirstSeen = SCT_gs_ulOther = SCT_gs_ulJump = SCT_gs_ulMorph = 0;
 }
 
 static void SCT_fn_vReportScene(unsigned long long ullTime)
 {
-	const SCT_tdstScene	*p_stScene = &SCT_gs_stScene;
+	const SCT_tdstScene	*p_stScene = SCT_gs_p_stScene;
 	const char			*szLevel = fn_p_szGetLevelName();
 	long				i, j;
 
@@ -295,6 +465,11 @@ static void SCT_fn_vReportScene(unsigned long long ullTime)
 		SCT_fn_vWriteReport();
 	strncpy(SCT_gs_stReport.szLevel, szLevel, sizeof(SCT_gs_stReport.szLevel) - 1);
 	SCT_gs_stReport.ulDraws++;
+	SCT_gs_stReport.ulForget += SCT_gs_bForget != FALSE;
+	SCT_gs_stReport.ulCut += p_stScene->bCameraCut && !SCT_gs_bForget;
+	SCT_gs_lSent ^= 1;
+	SCT_gs_a_stSent[SCT_gs_lSent].lNb = 0;
+	GLI_fn_vHwMatrixOfPosition(&SCT_gs_a_stSent[SCT_gs_lSent].stCamera, (POS_tdstCompletePosition *)&p_stScene->stCamera);
 	SCT_gs_stReport.ulObjects += p_stScene->lNbObjects;
 	SCT_gs_stReport.ulElements += p_stScene->lNbElements;
 	for (i = 0; i < p_stScene->lNbElements; i++)
@@ -315,14 +490,13 @@ void SCT_fn_vSetSceneView(long _lView)
 	SCT_g_lSceneView = SCT_fn_szSceneReport() != NULL ? _lView : SCT_C_lSceneViewNone;
 }
 
-/* the camera's view of _p_stWorld against the matrix on the camera matrix stack: 1 when it is another
-   one, its largest error kept in *_p_xMax */
-static long SCT_fn_bOtherMatrix(const GLI_tdstHwMatrix *_p_stCamera, const GLI_tdstHwMatrix *_p_stWorld, MTH_tdxReal *_p_xMax)
+/* the camera's view of _p_stWorld against a matrix the draw drew with: 1 when it is another one,
+   its largest error kept in *_p_xMax */
+static long SCT_fn_bOtherMatrix(const GLI_tdstHwMatrix *_p_stCamera, const GLI_tdstHwMatrix *_p_stWorld,
+                                const GLI_tdstHwMatrix *_p_stDrawn, MTH_tdxReal *_p_xMax)
 {
-	GLI_tdstHwMatrix	stDrawn;
 	long				i, j, bOther = 0;
 
-	GLI_fn_vHwMatrixOfPosition(&stDrawn, g_p_stCurrentInCamCoordsMatrix);
 	for (i = 0; i < 16; i++)
 	{
 		MTH_tdxReal	xSum = 0.0f, xLargest = 1.0f, xError;
@@ -334,7 +508,7 @@ static long SCT_fn_bOtherMatrix(const GLI_tdstHwMatrix *_p_stCamera, const GLI_t
 			xSum += xTerm;
 			xLargest = MTH_M_xMax(xLargest, MTH_M_xAbs(xTerm));
 		}
-		xError = MTH_M_xAbs(xSum - stDrawn.a16_xValue[i]);
+		xError = MTH_M_xAbs(xSum - _p_stDrawn->a16_xValue[i]);
 		if (xError > SCT_C_xSceneMaxError * xLargest)
 		{
 			bOther = 1;
@@ -346,8 +520,10 @@ static long SCT_fn_bOtherMatrix(const GLI_tdstHwMatrix *_p_stCamera, const GLI_t
 
 void SCT_fn_vSceneObjectSent(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObj, GEO_tdstGeometricObject *_p_stGeo)
 {
-	const SCT_tdstScene	*p_stScene = &SCT_gs_stScene;
-	GLI_tdstHwMatrix	stCamera, stGlobal;
+	const SCT_tdstScene	*p_stScene = SCT_gs_p_stScene;
+	const SCT_tdstSceneObject	*p_stObject;
+	SCT_tdstSceneSent	*p_stSent = &SCT_gs_a_stSent[SCT_gs_lSent], *p_stLast = &SCT_gs_a_stSent[SCT_gs_lSent ^ 1];
+	GLI_tdstHwMatrix	stGlobal, stDrawn;
 	long				i;
 
 	if (_p_stGeo == NULL)
@@ -363,8 +539,27 @@ void SCT_fn_vSceneObjectSent(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_t
 	if (SCT_g_lSceneView != SCT_C_lSceneViewMain)
 		return;
 	SCT_gs_stReport.ulGeometry += p_stScene->d_stObject[i].p_stGeo != _p_stGeo;
-	GLI_fn_vHwMatrixOfPosition(&stCamera, &((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam->stMatrix);
+	p_stObject = &p_stScene->d_stObject[i];
+	GLI_fn_vHwMatrixOfPosition(&p_stSent->stCamera, &((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam->stMatrix);
+	GLI_fn_vHwMatrixOfPosition(&stDrawn, g_p_stCurrentInCamCoordsMatrix);
 	GLI_fn_vHwMatrixOfPosition(&stGlobal, g_p_stCurrentMatrix);
-	SCT_gs_stReport.ulMatrix += SCT_fn_bOtherMatrix(&stCamera, &p_stScene->d_stObject[i].stMatrix, &SCT_gs_stReport.xMaxMatrix);
-	SCT_gs_stReport.ulStack += SCT_fn_bOtherMatrix(&stCamera, &stGlobal, &SCT_gs_stReport.xMaxStack);
+	SCT_gs_stReport.ulMatrix += SCT_fn_bOtherMatrix(&p_stSent->stCamera, &p_stObject->stMatrix, &stDrawn, &SCT_gs_stReport.xMaxMatrix);
+	SCT_gs_stReport.ulStack += SCT_fn_bOtherMatrix(&p_stSent->stCamera, &stGlobal, &stDrawn, &SCT_gs_stReport.xMaxStack);
+	if (p_stSent->lNb < SCT_C_lSceneMaxSent)
+	{
+		p_stSent->a_stObject[p_stSent->lNb].hSprObj = _hSprObj;
+		p_stSent->a_stObject[p_stSent->lNb++].stDrawn = stDrawn;
+	}
+	if (p_stObject->ulFlags & SCT_C_ulSceneNoPrevious)
+		return;
+	for (i = 0; i < p_stLast->lNb && p_stLast->a_stObject[i].hSprObj != _hSprObj; i++)
+		;
+	if (i == p_stLast->lNb)
+	{
+		SCT_gs_stReport.ulGap++;
+		return;
+	}
+	SCT_gs_stReport.ulPrevious++;
+	SCT_gs_stReport.ulPreviousWrong += SCT_fn_bOtherMatrix(&p_stLast->stCamera, &p_stObject->stPreviousMatrix,
+	                                                       &p_stLast->a_stObject[i].stDrawn, &SCT_gs_stReport.xMaxPrevious);
 }
