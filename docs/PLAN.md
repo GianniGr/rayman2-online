@@ -120,7 +120,9 @@ the driver's elements. With each come its matrix, shape and the camera of the pr
 none (first seen, another object, a jump, a camera cut, a restarted clock). Each element of triangles has its material
 as a value (`GLI/MatScene.c`): the texture its animation shows now, scrolling, colours, transparency with the actor's
 distance fade, blending, culling side. The lights of the active sectors are in the scene once each; each object has the
-ones the original gives it and the colours its points start from, each sector its fog and far plane. The feed walks as
+ones the original gives it and the colours its points start from, each sector its fog and far plane. Sprites are
+rectangles in the world: the objects' come with the walk, the particles and the sky from the draw, which moves them only
+then. Lens flares are left out (no level shows one). The feed walks as
 the original's draw does,
 without the culling, and never writes to the engine. Off by default. `R2_SCENE_REPORT=FILE` in the environment turns
 it on and checks it: whatever the draw sends is looked up in the feed, one line per level and 50 draws.

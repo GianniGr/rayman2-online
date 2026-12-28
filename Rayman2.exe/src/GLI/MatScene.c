@@ -9,6 +9,7 @@
 #include "GLI.h"
 #include "GLI/GLI_Defn.h"
 #include "GLI/Init_Gli.h"
+#include "GLI/Texture.h"
 #include "GLI/Specif/PC_DevInfo.h"
 #include "GLI/Specif/textu_st.h"
 #include "GLI/hwdrv_st.h"
@@ -148,6 +149,35 @@ void GLI_fn_vGetSceneMaterial(GLI_tdstSceneMaterial *_p_stScene, ACP_tdxHandleOf
 
         _p_stScene->lCull = bPositive ? GLI_C_lHwCullNegative : GLI_C_lHwCullPositive;
     }
+}
+
+/* as GLI_vDoMaterialSelection makes ulColorInitForSprite */
+unsigned int GLI_fn_uiGetSceneSpriteColor(const GLI_tdstSceneMaterial *_p_stScene)
+{
+    unsigned int uiAmbient = ((unsigned int)(long)(_p_stScene->stAmbient.xR * 255.0f) & 0xff) << 16
+                           | ((unsigned int)(long)(_p_stScene->stAmbient.xG * 255.0f) & 0xff) << 8
+                           | ((unsigned int)(long)(_p_stScene->stAmbient.xB * 255.0f) & 0xff);
+    unsigned int uiColor = 0xffffffff;
+
+    if (!(_p_stScene->ulFlags & GLI_C_ulSceneSolid) && _p_stScene->xOpacity != 1.0f)
+    {
+        MTH_tdxReal xAlpha = _p_stScene->xOpacity + 49152.0f;
+        unsigned int uiAlpha = MTH_M_ulInterpretFloatAsLong(xAlpha);
+
+        uiColor = ((uiAlpha & 0x100) ? 0xff000000 : uiAlpha << 24) | uiAmbient;
+    }
+    if (_p_stScene->p_stTexture != NULL && (_p_stScene->p_stTexture->ulTextureCaps & GLI_C_lAAATexture))
+        uiColor = (uiColor & 0xff000000) | uiAmbient;
+    return uiColor;
+}
+
+void GLI_fn_vSetSceneSelectedTexture(GLI_tdstSceneMaterial *_p_stScene, const struct GLI_tdstTexture_ *_p_stTexture)
+{
+    long bScrolled = _p_stTexture != NULL && _p_stTexture->lIncrementIsEnable;
+
+    _p_stScene->p_stTexture = (_p_stTexture != NULL && _p_stTexture->bIsAvailable) ? (struct GLI_tdstTexture_ *)_p_stTexture : NULL;
+    _p_stScene->a2_xAddUV[0] = bScrolled ? _p_stTexture->xAddU : 0.0f;
+    _p_stScene->a2_xAddUV[1] = bScrolled ? _p_stTexture->xAddV : 0.0f;
 }
 
 void GLI_fn_vGetSceneMaterialColors(const GLI_tdstSceneMaterial *_p_stScene, const GEO_tdstColor *_p_stAmbientLight, GEO_tdstColor *_p_stMul, GEO_tdstColor *_p_stAdd)

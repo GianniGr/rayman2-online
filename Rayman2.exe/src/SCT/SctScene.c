@@ -26,6 +26,12 @@
 #include "GAM/Actions/StdGame.h"
 #include "GAM/STRUCTUR/Engmode.h"
 #include "GEO/GeoBdVol.h"
+#include "GEO/GeoSprit.h"
+#include "GMT/GmtFunct.h"
+#include "GLI/Camera.h"
+#include "MTH/MTH_fopt.h"
+#include "GLI/sprite.h"
+#include "GLI/Object.h"
 #include "GLI/GLI_BigGlobals.h"
 #include "GLI/GLI_Defn.h"
 #include "GLI/Vpt3D.h"
@@ -52,6 +58,8 @@ static long								*SCT_gs_d_lSlot;		/* the previous scene's objects by superobj
 static long								SCT_gs_lNbSlots;		/* a power of two */
 static ACP_tdxBool						SCT_gs_bForget = TRUE;
 static const POS_tdstCompletePosition	*SCT_gs_p_stSceneCamera;
+static struct GLD_tdstViewportAttributes_	*SCT_gs_p_stSceneVpt;
+static MTH3D_tdstVector					SCT_gs_a2_stCameraAxis[2];	/* its x and y in the world */
 static MTH_tdxReal						SCT_gs_xSceneFade = 1.0f;	/* of the actor walked, by its distance */
 
 /* the sector and the actor walked: what lights them */
@@ -74,6 +82,7 @@ static struct
 static void SCT_fn_vReportScene(unsigned long long ullTime);
 
 /* why objects had no previous matrix, for the report */
+static unsigned long					SCT_gs_ulSky;
 static unsigned long					SCT_gs_ulFirstSeen, SCT_gs_ulOther, SCT_gs_ulJump, SCT_gs_ulMorph;
 
 const SCT_tdstScene *SCT_fn_p_stGetScene(void)
@@ -455,6 +464,59 @@ static GEO_tdstGeometricObject *SCT_fn_p_stSceneGeometry(HIE_tdstSuperObject *_h
 	return GLI_hGetVisualSetGeometricForADistance(hVS, MTH3D_M_xNormVector(&stCenter));
 }
 
+static SCT_tdstSceneSprite *SCT_fn_p_stNewSceneSprite(void)
+{
+	SCT_tdstScene	*p_stScene = SCT_gs_p_stScene;
+
+	if (!SCT_fn_bSceneRoom((void **)&p_stScene->d_stSprite, &p_stScene->lMaxSprites, p_stScene->lNbSprites, sizeof(SCT_tdstSceneSprite)))
+		return NULL;
+	return &p_stScene->d_stSprite[p_stScene->lNbSprites++];
+}
+
+static void SCT_fn_vSetFacingAxes(SCT_tdstSceneSprite *_p_stSprite, MTH_tdxReal _xScaleX, MTH_tdxReal _xScaleY)
+{
+	_p_stSprite->ulFlags |= SCT_C_ulSceneFacing;
+	MTH3D_M_vMulScalarVector(&_p_stSprite->stAxisX, _xScaleX, &SCT_gs_a2_stCameraAxis[0]);
+	MTH3D_M_vMulScalarVector(&_p_stSprite->stAxisY, _xScaleY, &SCT_gs_a2_stCameraAxis[1]);
+}
+
+/* The sprites of an element of the object added last, as GLI_vDrawIndexedSprite draws them. Left out:
+   lens flares and sprites of a size on the screen; no level of the game was seen with one */
+static void SCT_fn_vAddSceneSprites(const GEO_tdstElementSprite *_p_stElement, const POS_tdstCompletePosition *_p_stMatrix, long _lDrawMask, MTH_tdxReal _xAlpha)
+{
+	SCT_tdstScene				*p_stScene = SCT_gs_p_stScene;
+	GEO_tdstGeometricObject		*p_stGeo = p_stScene->d_stObject[p_stScene->lNbObjects - 1].p_stGeo;
+	POS_tdstCompletePosition	stWorld, stInCamera;
+	long						i;
+
+	POS_fn_vCopyMatrix(&stWorld, (POS_tdstCompletePosition *)_p_stMatrix);
+	if (GEO_bIsLookAt(p_stGeo))
+		GEO_vTurnLookAt(p_stGeo, SCT_gs_p_stSceneVpt, &stWorld);
+	POS_fn_vMulMatrixMatrix(&stInCamera, (POS_tdstCompletePosition *)SCT_gs_p_stSceneCamera, &stWorld);
+	for (i = 0; i < _p_stElement->xNbSprites; i++)
+	{
+		const GEO_tdstIndexedSprite	*p_stIndexed = &_p_stElement->d_stListOfSprites[i];
+		GEO_tdstSprite				*p_stGeoSprite = (GEO_tdstSprite *)p_stIndexed->hSprite;
+		SCT_tdstSceneSprite			*p_stSprite;
+		MTH_tdxReal					xScaleX = 1.0f, xScaleY = 1.0f;
+
+		if (p_stGeoSprite == NULL || (*p_stGeoSprite->d_xSpriteDrawMode & (GEO_C_lSpriteDrawDisable | GEO_C_lSpriteDrawModeLensFlare))
+		 || !(*p_stGeoSprite->d_xSpriteDrawMode & GEO_C_lSpriteDrawMode2DScaled) || (p_stSprite = SCT_fn_p_stNewSceneSprite()) == NULL)
+			continue;
+		p_stSprite->p_vId = p_stIndexed;
+		p_stSprite->lObject = p_stScene->lNbObjects - 1;
+		p_stSprite->ulFlags = 0;
+		POS_fn_vMulMatrixVertex(&p_stSprite->stCenter, &stWorld, &p_stGeo->d_stListOfPoints[p_stIndexed->xCenterPoint]);
+		if (!POS_fn_ulIsNotScaledMatrix(&stInCamera))
+		{
+			xScaleX = POS_fn_xGetXScale(&stInCamera);
+			xScaleY = POS_fn_xGetYScale(&stInCamera);
+		}
+		SCT_fn_vSetFacingAxes(p_stSprite, p_stGeoSprite->d_xSizeOfSprite->xX * xScaleX, p_stGeoSprite->d_xSizeOfSprite->xY * xScaleY);
+		GLI_fn_vGetSceneMaterial(&p_stSprite->stMaterial, GMT_fn_hGetVisualMaterial(*p_stGeoSprite->d_hMaterial), _lDrawMask & ~GLI_C_lIsTestingBackface, _xAlpha);
+	}
+}
+
 static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperObject *_hOwner, const POS_tdstCompletePosition *_p_stMatrix, unsigned long _ulFlags,
                                   long _lDrawMask)
 {
@@ -521,6 +583,8 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperO
 			GEO_vGetMaterialOfIndexedTriangles(p_stGeo, wIndex, &hMaterial);
 			GLI_fn_vGetSceneMaterial(&p_stElement->stMaterial, hMaterial, _lDrawMask, xAlpha);
 		}
+		else if (p_stGeo->d_xListOfElementsTypes[wIndex] == GEO_C_xElementSprites)
+			SCT_fn_vAddSceneSprites((GEO_tdstElementSprite *)p_stGeo->d_stListOfElements[wIndex], _p_stMatrix, _lDrawMask, xAlpha);
 		p_stElement->hHwElement = GLI_fn_hHwElementOfObject(p_stGeo, wIndex, &p_stElement->hHwEnd, &p_stElement->xRatio);
 		p_stElement->hPreviousElement = p_stElement->hHwElement;
 		p_stElement->hPreviousEnd = p_stElement->hHwEnd;
@@ -689,6 +753,7 @@ void SCT_fn_vForgetScene(void)
 static void SCT_fn_vSetSceneCamera(POS_tdstCompletePosition *_p_stCamera)
 {
 	POS_tdstCompletePosition	stWorld, stPreviousWorld;
+	MTH3D_tdstVector			stForward;
 
 	POS_fn_vCopyMatrix(&SCT_gs_p_stScene->stCamera, _p_stCamera);
 	SCT_gs_p_stScene->bCameraCut = SCT_gs_bForget;
@@ -701,6 +766,8 @@ static void SCT_fn_vSetSceneCamera(POS_tdstCompletePosition *_p_stCamera)
 	POS_fn_vCopyMatrix(&SCT_gs_p_stScene->stPreviousCamera,
 	                   SCT_gs_p_stScene->bCameraCut ? &SCT_gs_p_stScene->stCamera : &SCT_gs_p_stPrevious->stCamera);
 	SCT_gs_p_stSceneCamera = &SCT_gs_p_stScene->stCamera;
+	POS_fn_vInvertIsoMatrix(&stWorld, &SCT_gs_p_stScene->stCamera);
+	POS_fn_vGetRotationMatrix(&stWorld, &SCT_gs_a2_stCameraAxis[0], &SCT_gs_a2_stCameraAxis[1], &stForward);
 }
 
 void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObjSector, long _lDrawMask)
@@ -723,6 +790,9 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
 	p_stScene->lNbSectors = 0;
 	p_stScene->lNbLights = 0;
 	p_stScene->lNbObjectLights = 0;
+	p_stScene->lNbSprites = 0;
+	p_stScene->stSky.bSky = FALSE;
+	SCT_gs_p_stSceneVpt = _p_stVpt;
 	SCT_fn_vIndexPreviousScene();
 	SCT_fn_vSetSceneCamera(&((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam->stMatrix);
 	/* as SECT_fn_vSendDynamicLightsFromWhereIAmToViewport: also of the sectors only a look mode shows */
@@ -739,6 +809,49 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
 	}
 	SCT_fn_vReportScene(SDL_GetTicksNS() - ullStart);
 	SCT_gs_bForget = FALSE;
+}
+
+/* what the draw has selected, with its own animation time */
+static void SCT_fn_vGetSelectedMaterial(GLI_tdstSceneMaterial *_p_stMaterial, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals)
+{
+	GLI_fn_vGetSceneMaterial(_p_stMaterial, _p_stGlobals->hCurrentMaterial, _p_stGlobals->lHierachDrawMask, GLI_vGetGlobalAlpha());
+	GLI_fn_vSetSceneSelectedTexture(_p_stMaterial, _p_stGlobals->p_stCurrentTexture);
+}
+
+void SCT_fn_vAddSceneParticle(const MTH3D_tdstVector *_p_stCenter, const MTH3D_tdstVector *_p_stAxisX, const MTH3D_tdstVector *_p_stAxisY,
+                              MTH_tdxReal _xScaleX, MTH_tdxReal _xScaleY, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals)
+{
+	SCT_tdstSceneSprite	*p_stSprite;
+
+	if (SCT_fn_szSceneReport() == NULL || (p_stSprite = SCT_fn_p_stNewSceneSprite()) == NULL)
+		return;
+	p_stSprite->p_vId = NULL;
+	p_stSprite->lObject = -1;
+	p_stSprite->ulFlags = SCT_C_ulSceneParticle;
+	p_stSprite->stCenter = *_p_stCenter;
+	if (_p_stAxisX == NULL)
+		SCT_fn_vSetFacingAxes(p_stSprite, _xScaleX, _xScaleY);
+	else
+	{
+		MTH3D_M_vMulScalarVector(&p_stSprite->stAxisX, _xScaleX, _p_stAxisX);
+		MTH3D_M_vMulScalarVector(&p_stSprite->stAxisY, _xScaleY, _p_stAxisY);
+	}
+	SCT_fn_vGetSelectedMaterial(&p_stSprite->stMaterial, _p_stGlobals);
+	p_stSprite->stMaterial.ulFlags |= GLI_C_ulSceneNoFog;	/* the draw sets xTextureDontAcceptFog */
+}
+
+void SCT_fn_vSetSceneSky(MTH_tdxReal _xU, MTH_tdxReal _xV, MTH_tdxReal _xFog, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals)
+{
+	SCT_tdstSceneSky	*p_stSky = &SCT_gs_p_stScene->stSky;
+
+	if (SCT_fn_szSceneReport() == NULL)
+		return;
+	p_stSky->bSky = TRUE;
+	p_stSky->a2_xUV[0] = _xU;
+	p_stSky->a2_xUV[1] = _xV;
+	p_stSky->xFog = _xFog;
+	SCT_fn_vGetSelectedMaterial(&p_stSky->stMaterial, _p_stGlobals);
+	SCT_gs_ulSky++;
 }
 
 /*----------------------------------------------------------------------------------------*/
@@ -787,6 +900,11 @@ static struct
 	unsigned long		ulLit;			/* main view: objects whose lights were compared */
 	unsigned long		ulActorLight, ulSceneryLight, ulFog, ulStart;	/* of them, others than fed */
 	unsigned long		ulLights, ulFed, ulFogged, ulStarted, ulBlendedStart, ulShortStart, ulOwn, ulMoving, ulSceneryLit;	/* what was met */
+	unsigned long		ulSprites;		/* fed with objects */
+	unsigned long		ulSprSent, ulSprMissing;	/* sent, not in the feed */
+	unsigned long		ulSprPlace, ulSprLook;	/* at another place on the screen, drawn with other colours or states */
+	unsigned long		ulParticles, ulPartPlace, ulPartLook, ulPartBehind;	/* the same; with a corner behind the camera, not compared */
+	MTH_tdxReal			xMaxPlace;		/* the largest error of a corner, in pixels */
 	unsigned long long	ullTime, ullMaxTime;
 } SCT_gs_stReport;
 
@@ -801,7 +919,8 @@ static void SCT_fn_vWriteReport(void)
 		        "material %lu nomaterial %lu texture %lu opacity %lu color %lu state %lu gpu %lu uv %lu cull %lu depth %lu "
 		        "blended %lu additive %lu cutout %lu scrolled %lu animated %lu faded %lu chrome %lu maxopacity %.6f "
 		        "lit %lu actorlight %lu scenerylight %lu fog %lu start %lu lights %lu objectlights %lu fogged %lu started %lu blendedstart %lu shortstart %lu own %lu "
-		        "moving %lu scenerylit %lu\n", SCT_gs_stReport.szLevel, SCT_gs_stReport.ulDraws,
+		        "moving %lu scenerylit %lu sprites %lu spritesent %lu spritemissing %lu spriteplace %lu spritelook %lu "
+		        "particles %lu partplace %lu partlook %lu partbehind %lu maxplace %.4f sky %lu\n", SCT_gs_stReport.szLevel, SCT_gs_stReport.ulDraws,
 		        SCT_gs_stReport.ulObjects, SCT_gs_stReport.ulElements, SCT_gs_stReport.ulNoTwin, SCT_gs_stReport.ulDouble,
 		        SCT_gs_stReport.a3_ulSent[SCT_C_lSceneViewMain], SCT_gs_stReport.a3_ulMissing[SCT_C_lSceneViewMain],
 		        SCT_gs_stReport.a3_ulSent[SCT_C_lSceneViewMirror], SCT_gs_stReport.a3_ulMissing[SCT_C_lSceneViewMirror],
@@ -818,11 +937,13 @@ static void SCT_fn_vWriteReport(void)
 		        SCT_gs_stReport.ulLit, SCT_gs_stReport.ulActorLight, SCT_gs_stReport.ulSceneryLight, SCT_gs_stReport.ulFog,
 		        SCT_gs_stReport.ulStart, SCT_gs_stReport.ulLights, SCT_gs_stReport.ulFed, SCT_gs_stReport.ulFogged, SCT_gs_stReport.ulStarted,
 		        SCT_gs_stReport.ulBlendedStart, SCT_gs_stReport.ulShortStart, SCT_gs_stReport.ulOwn,
-		        SCT_gs_stReport.ulMoving, SCT_gs_stReport.ulSceneryLit);
+		        SCT_gs_stReport.ulMoving, SCT_gs_stReport.ulSceneryLit, SCT_gs_stReport.ulSprites, SCT_gs_stReport.ulSprSent,
+		        SCT_gs_stReport.ulSprMissing, SCT_gs_stReport.ulSprPlace, SCT_gs_stReport.ulSprLook, SCT_gs_stReport.ulParticles,
+		        SCT_gs_stReport.ulPartPlace, SCT_gs_stReport.ulPartLook, SCT_gs_stReport.ulPartBehind, SCT_gs_stReport.xMaxPlace, SCT_gs_ulSky);
 		fclose(p_stFile);
 	}
 	memset(&SCT_gs_stReport, 0, sizeof(SCT_gs_stReport));
-	SCT_gs_ulFirstSeen = SCT_gs_ulOther = SCT_gs_ulJump = SCT_gs_ulMorph = 0;
+	SCT_gs_ulFirstSeen = SCT_gs_ulOther = SCT_gs_ulJump = SCT_gs_ulMorph = SCT_gs_ulSky = 0;
 }
 
 static void SCT_fn_vReportScene(unsigned long long ullTime)
@@ -843,6 +964,7 @@ static void SCT_fn_vReportScene(unsigned long long ullTime)
 	SCT_gs_stReport.ulObjects += p_stScene->lNbObjects;
 	SCT_gs_stReport.ulElements += p_stScene->lNbElements;
 	SCT_gs_stReport.ulLights += p_stScene->lNbLights;
+	SCT_gs_stReport.ulSprites += p_stScene->lNbSprites;
 	SCT_gs_stReport.ulMoving += SCT_gs_stWalk.lNbMoving;
 	for (i = 0; i < p_stScene->lNbElements; i++)
 		SCT_gs_stReport.ulNoTwin += p_stScene->d_stElement[i].hHwElement == NULL;
@@ -1022,6 +1144,99 @@ void SCT_fn_vSceneElementSent(const struct GLI_tdstInternalGlobalValuesFor3dEngi
 	SCT_gs_stReport.ulAnimated += p_stMaterial->hMaterial->lNumberOfDisplayNode > 1;
 	SCT_gs_stReport.ulFaded += p_stMaterial->xOpacity != 1.0f;
 	SCT_gs_stReport.ulChrome += (p_stMaterial->ulFlags & GLI_C_ulSceneChrome) != 0;
+}
+
+/* Projects the fed corners as GLI_xSerialProjection and compares them with those sent, in pixels. A
+   rounding of the world's coordinates grows with the nearness of the camera. The draw's quick inverse
+   comes from a table, 0.03 % off: at the edge of a step the rounding decides which side is taken, so
+   both are right. -1: a corner is behind the near plane */
+static long SCT_fn_bOtherPlace(const SCT_tdstSceneSprite *_p_stSprite, const GLI_tdstAligned2DVector *_a4_stCorner, const struct GLI_tdstCamera_ *_p_stCam)
+{
+	static const MTH_tdxReal	s_a4_xX[4] = { -1.0f, 1.0f, 1.0f, -1.0f }, s_a4_xY[4] = { 1.0f, 1.0f, -1.0f, -1.0f };
+	MTH_tdxReal	xZ = 0.0f;
+	long		i, j, bOther = 0;
+
+	for (i = 0; i < 4; i++)
+	{
+		MTH3D_tdstVector	stWorld, stCamera;
+		MTH_tdxReal			xPixels, xLargest, xError = 0.0f;
+
+		stWorld.xX = _p_stSprite->stCenter.xX + s_a4_xX[i] * _p_stSprite->stAxisX.xX + s_a4_xY[i] * _p_stSprite->stAxisY.xX;
+		stWorld.xY = _p_stSprite->stCenter.xY + s_a4_xX[i] * _p_stSprite->stAxisX.xY + s_a4_xY[i] * _p_stSprite->stAxisY.xY;
+		stWorld.xZ = _p_stSprite->stCenter.xZ + s_a4_xX[i] * _p_stSprite->stAxisX.xZ + s_a4_xY[i] * _p_stSprite->stAxisY.xZ;
+		POS_fn_vMulMatrixVertex(&stCamera, (POS_tdstCompletePosition *)&_p_stCam->stMatrix, &stWorld);
+		if (stCamera.xZ < _p_stCam->xNear)
+			return -1;
+		if (i == 0 || !(_p_stSprite->ulFlags & SCT_C_ulSceneFacing))	/* turned to the camera: one depth for all */
+			xZ = stCamera.xZ;
+		for (j = -1; j <= 1; j++)
+		{
+			MTH_tdxReal	xStep = xZ * (1.0f + j * SCT_C_xSceneMaxError), xX, xY, xOff;
+
+			xPixels = _p_stCam->xScreen * MTH_M_xInvLow(xStep);
+			xX = _p_stCam->stTrans.xX + stCamera.xX * _p_stCam->stScale.xX * xPixels;
+			xY = _p_stCam->stTrans.xY + stCamera.xY * _p_stCam->stScale.xY * xPixels;
+			xOff = MTH_M_xMax(MTH_M_xAbs(xX - _a4_stCorner[i].xX), MTH_M_xAbs(xY - _a4_stCorner[i].xY));
+			xError = j == -1 ? xOff : MTH_M_xMin(xError, xOff);
+		}
+		xPixels = _p_stCam->xScreen / xZ;
+		xLargest = MTH_M_xMax(1.0f, MTH_M_xMax(MTH_M_xAbs(stWorld.xX), MTH_M_xMax(MTH_M_xAbs(stWorld.xY), MTH_M_xAbs(stWorld.xZ))));
+		if (xError > 0.02f + SCT_C_xSceneMaxError * xLargest * MTH_M_xAbs(xPixels) * MTH_M_xMax(MTH_M_xAbs(_p_stCam->stScale.xX), MTH_M_xAbs(_p_stCam->stScale.xY)))
+		{
+			bOther = 1;
+			SCT_gs_stReport.xMaxPlace = MTH_M_xMax(SCT_gs_stReport.xMaxPlace, xError);
+		}
+	}
+	return bOther;
+}
+
+void SCT_fn_vSceneSpriteSent(const void *_p_vId, const GLI_tdstAligned2DVector *_a4_stCorner, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals)
+{
+	const SCT_tdstScene			*p_stScene = SCT_gs_p_stScene;
+	const SCT_tdstSceneSprite	*p_stSprite = NULL;
+	const GLI_tdstSceneMaterial	*p_stMaterial;
+	const GLI_tdstTexture		*p_stTexture = _p_stGlobals->p_stCurrentTexture;
+	long						i, bPlace, bLook, lMask = _p_stGlobals->lCurrentDrawMask;
+
+	if (SCT_fn_szSceneReport() == NULL || (_p_vId != NULL && !SCT_gs_bSending))
+		return;
+	if (_p_vId == NULL)
+		p_stSprite = &p_stScene->d_stSprite[p_stScene->lNbSprites - 1];
+	else
+	{
+		SCT_gs_stReport.ulSprSent++;
+		for (i = 0; i < p_stScene->lNbSprites && p_stSprite == NULL; i++)
+			if (p_stScene->d_stSprite[i].p_vId == _p_vId && &p_stScene->d_stObject[p_stScene->d_stSprite[i].lObject] == SCT_gs_p_stSending)
+				p_stSprite = &p_stScene->d_stSprite[i];
+		if (p_stSprite == NULL)
+		{
+			SCT_gs_stReport.ulSprMissing++;
+			return;
+		}
+	}
+	if (p_stTexture != NULL && !p_stTexture->bIsAvailable)
+		p_stTexture = NULL;
+	p_stMaterial = &p_stSprite->stMaterial;
+	bPlace = SCT_fn_bOtherPlace(p_stSprite, _a4_stCorner, ((GLI_tdstSpecificAttributesFor3D *)SCT_gs_p_stSceneVpt->p_vSpecificToXD)->p_stCam);
+	bLook = p_stMaterial->p_stTexture != p_stTexture || p_stMaterial->hMaterial != _p_stGlobals->hCurrentMaterial
+	     || GLI_fn_uiGetSceneSpriteColor(p_stMaterial) != (unsigned int)_p_stGlobals->ulColorInitForSprite
+	     || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneBlended, _p_stGlobals->lClippingModeMask & 0x8000)
+	     || (!(p_stMaterial->ulFlags & GLI_C_ulSceneAdditive)
+	      && SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneNoFog, _p_stGlobals->xTextureDontAcceptFog))
+	     || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneNoZWrite, !(lMask & GLI_C_lIsWriteZBuffer))
+	     || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneNoZTest, !(lMask & 0x40000000l));
+	if (_p_vId != NULL)
+	{
+		SCT_gs_stReport.ulSprPlace += bPlace != 0;
+		SCT_gs_stReport.ulSprLook += bLook;
+	}
+	else
+	{
+		SCT_gs_stReport.ulParticles++;
+		SCT_gs_stReport.ulPartPlace += bPlace > 0;
+		SCT_gs_stReport.ulPartBehind += bPlace < 0;
+		SCT_gs_stReport.ulPartLook += bLook;
+	}
 }
 
 void SCT_fn_vSceneObjectSent(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObj, GEO_tdstGeometricObject *_p_stGeo)

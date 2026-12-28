@@ -50,5 +50,12 @@ void GLI_fn_vGetSceneMaterial(GLI_tdstSceneMaterial *_p_stScene, ACP_tdxHandleOf
    sum of the object's ambient lights in _p_stAmbientLight */
 void GLI_fn_vGetSceneMaterialColors(const GLI_tdstSceneMaterial *_p_stScene, const GEO_tdstColor *_p_stAmbientLight, GEO_tdstColor *_p_stMul, GEO_tdstColor *_p_stAdd);
 
+/* A sprite's colour, alpha in the top byte: no light changes it */
+unsigned int GLI_fn_uiGetSceneSpriteColor(const GLI_tdstSceneMaterial *_p_stScene);
+
+/* The texture and its scrolling as GLI_vDoMaterialSelection has just chosen them, for what has an
+   animation time of its own (particles) */
+void GLI_fn_vSetSceneSelectedTexture(GLI_tdstSceneMaterial *_p_stScene, const struct GLI_tdstTexture_ *_p_stTexture);
+
 #endif /* RAYMAN2_MODERN */
 #endif /* RAYMAN2_GLI_MATSCENE_H */

@@ -88,6 +88,30 @@ typedef struct SCT_tdstSceneObject_
 	long						lNbStartColors;	/* may be less than its points (SCT_fn_bGetSceneStartColors) */
 } SCT_tdstSceneObject;
 
+#define SCT_C_ulSceneFacing		0x00000001ul	/* turned to the camera: its axes are the camera's */
+#define SCT_C_ulSceneParticle	0x00000002ul	/* no object's: a part of AGO/AGO.c */
+
+/* A sprite, a rectangle in the world. Its corners, with their texture coordinates:
+   centre - X + Y (1,1), centre + X + Y (0,1), centre + X - Y (0,0), centre - X - Y (1,0) */
+typedef struct SCT_tdstSceneSprite_
+{
+	const void				*p_vId;			/* an object's: its place in the element (GEO_tdstIndexedSprite), a stable id; else NULL */
+	long					lObject;		/* in SCT_tdstScene's d_stObject; its fog is the sector's. -1: none */
+	unsigned long			ulFlags;		/* SCT_C_ulScene* */
+	MTH3D_tdstVector		stCenter;
+	MTH3D_tdstVector		stAxisX, stAxisY;	/* half its size */
+	GLI_tdstSceneMaterial	stMaterial;		/* its colour: GLI_fn_uiGetSceneSpriteColor */
+} SCT_tdstSceneSprite;
+
+/* The sky of the camera's sector: a picture over the screen, moved by where the camera looks */
+typedef struct SCT_tdstSceneSky_
+{
+	ACP_tdxBool				bSky;
+	MTH_tdxReal				a2_xUV[2];		/* at the top left; one more at the bottom right */
+	MTH_tdxReal				xFog;			/* how much of the picture is left by the fog's colour, 0 to 1 */
+	GLI_tdstSceneMaterial	stMaterial;
+} SCT_tdstSceneSky;
+
 typedef struct SCT_tdstScene_
 {
 	SCT_tdstSceneObject		*d_stObject;
@@ -105,6 +129,10 @@ typedef struct SCT_tdstScene_
 	long					*d_lObjectLight;	/* indices in d_stLight; a light two sectors send is there twice */
 	long					lNbObjectLights;
 	long					lMaxObjectLights;
+	SCT_tdstSceneSprite		*d_stSprite;		/* the objects', then the particles */
+	long					lNbSprites;
+	long					lMaxSprites;
+	SCT_tdstSceneSky		stSky;
 	POS_tdstCompletePosition	stCamera;		/* world to camera */
 	POS_tdstCompletePosition	stPreviousCamera;
 	ACP_tdxBool				bCameraCut;			/* no previous camera: the first draw, or a cut */
@@ -120,6 +148,12 @@ long SCT_fn_bGetSceneStartColors(const SCT_tdstSceneObject *_p_stObject, ISI_tds
    on when the environment names a report file, R2_SCENE_REPORT */
 void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObjSector, long _lDrawMask);
 
+/* The particles and the sky are only known when they are drawn, after the sectors: the draw adds them,
+   after its material selection. Axes NULL: turned to the camera */
+void SCT_fn_vAddSceneParticle(const MTH3D_tdstVector *_p_stCenter, const MTH3D_tdstVector *_p_stAxisX, const MTH3D_tdstVector *_p_stAxisY,
+                              MTH_tdxReal _xScaleX, MTH_tdxReal _xScaleY, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals);
+void SCT_fn_vSetSceneSky(MTH_tdxReal _xU, MTH_tdxReal _xV, MTH_tdxReal _xFog, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals);
+
 /* The next scene has no previous one (the engine clock starts: a level, a death, a reinit) */
 void SCT_fn_vForgetScene(void);
 
@@ -134,6 +168,9 @@ void SCT_fn_vSetSceneView(long _lView);
    NULL), and with what the GPU path gives the driver */
 void SCT_fn_vSceneObjectBegin(HIE_tdstSuperObject *_hSprObj);
 void SCT_fn_vSceneElementSent(const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals, short _wIndex, const GLI_tdstHwDraw *_p_stDraw);
+/* Before a sprite is sent, with its corners on the screen; _p_vId NULL: the particle added last */
+struct GLI_tdstAligned2DVector_;
+void SCT_fn_vSceneSpriteSent(const void *_p_vId, const struct GLI_tdstAligned2DVector_ *_a4_stCorner, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals);
 void SCT_fn_vSceneObjectSent(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSuperObject *_hSprObj, GEO_tdstGeometricObject *_p_stGeo);
 
 #endif /* RAYMAN2_MODERN */

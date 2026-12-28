@@ -18,6 +18,9 @@
 #include "GLI/Proj.h"
 #include "GLI/Specif/PC_Proj.h"
 #include "GLI/sprite.h"
+#ifdef RAYMAN2_MODERN
+#include "SCT/SctScene.h"
+#endif /* RAYMAN2_MODERN */
 
 tdstLensFlareTab g_stLensFlare;   /* 0x005036C0 */
 
@@ -307,6 +310,9 @@ void GLI_vDrawIndexedSprite(struct GLD_tdstViewportAttributes_ *p_stVpt,
         /* FIX(BUGS.md#56): GLI_DRV_vComputeFogEffect writes 32 bits a point */
         p_stGlobaleMT->ulSpecularColorForSprite = ((unsigned int *)p_stGlobaleMT->GLI_aDEF_stColorsRLIS)[p_stISpr->xCenterPoint];
         GLI_vDoMaterialSelection(p_stGlobaleMT);
+#ifdef RAYMAN2_MODERN
+        SCT_fn_vSceneSpriteSent(p_stISpr, a4_st2DVertex, p_stGlobaleMT);
+#endif /* RAYMAN2_MODERN */
         GLI_DRV_g_vSendSpriteToClip(a4_st2DVertex, p_stGlobaleMT->GLI_ScreenPoint[p_stISpr->xCenterPoint].xOoZ, p_stGlobaleMT);
         p_stGlobaleMT->lHierachDrawMask = lSavedDrawMode;
     }
@@ -517,8 +523,16 @@ int __cdecl GLI_vDrawWorldSprite(
     GLI_vDoMaterialSelection(GLI_BIG_GLOBALS);
     GLI_BIG_GLOBALS->xTextureDontAcceptFog = 1;
     GLI_BIG_GLOBALS->xWaterPlaneDistance = 0;
+#ifdef RAYMAN2_MODERN
+    SCT_fn_vAddSceneParticle(&stSrc, NULL, NULL, fscaleX, fscaleY, GLI_BIG_GLOBALS);
+#endif /* RAYMAN2_MODERN */
     if ((st2DDest.xOoZ > 0.0f) && (st2DDest.xOoZ <= 4.0f))
+    {
+#ifdef RAYMAN2_MODERN
+        SCT_fn_vSceneSpriteSent(NULL, a4_st2DVertex, GLI_BIG_GLOBALS);
+#endif /* RAYMAN2_MODERN */
         GLI_DRV_g_vSendSpriteToClip(a4_st2DVertex, st2DDest.xOoZ, GLI_BIG_GLOBALS);
+    }
     GLI_BIG_GLOBALS->lHierachDrawMask = lSavedDrawMode;
 
     g_bTakeCareOfAnimationCoordination = 0;
@@ -538,6 +552,9 @@ int GLI_vDrawWorldPlanarSprite(MTH3D_tdstVector *pPosition,
     GLI_tdstAligned2DVector aProj[5];
     GLI_tdstAligned3DVector a5_stSaved[5];
     long lSavedDrawMode;
+#ifdef RAYMAN2_MODERN
+    static const MTH3D_tdstVector stAxisX = { 1.0f, 0.0f, 0.0f }, stAxisY = { 0.0f, -1.0f, 0.0f };
+#endif /* RAYMAN2_MODERN */
 
     p_stCam = ((GLI_tdstSpecificAttributesFor3D *)_p_stViewport->p_vSpecificToXD)->p_stCam;
 
@@ -574,6 +591,10 @@ int GLI_vDrawWorldPlanarSprite(MTH3D_tdstVector *pPosition,
     GLI_vDoMaterialSelection(GLI_BIG_GLOBALS);
     GLI_BIG_GLOBALS->xTextureDontAcceptFog = 1;
     GLI_BIG_GLOBALS->xWaterPlaneDistance = 1;
+#ifdef RAYMAN2_MODERN
+    SCT_fn_vAddSceneParticle(&aPts[4], &stAxisX, &stAxisY, fscaleX, fscaleY, GLI_BIG_GLOBALS);
+    SCT_fn_vSceneSpriteSent(NULL, aProj, GLI_BIG_GLOBALS);
+#endif /* RAYMAN2_MODERN */
     (*GLI_DRV_g_vSendSpriteToClip)(aProj,
                                    aProj[4].xOoZ,
                                    GLI_BIG_GLOBALS);
@@ -649,6 +670,10 @@ int GLI_vDrawWorldOrthoPlanarSprite(MTH3D_tdstVector *pPosition,
     GLI_vDoMaterialSelection(GLI_BIG_GLOBALS);
     GLI_BIG_GLOBALS->xTextureDontAcceptFog = 1;
     GLI_BIG_GLOBALS->xWaterPlaneDistance = 1;
+#ifdef RAYMAN2_MODERN
+    SCT_fn_vAddSceneParticle(&aPts[4], p_stV1, p_stV2, fscaleX, fscaleY, GLI_BIG_GLOBALS);
+    SCT_fn_vSceneSpriteSent(NULL, aProj, GLI_BIG_GLOBALS);
+#endif /* RAYMAN2_MODERN */
     (*GLI_DRV_g_vSendSpriteToClip)(aProj,
                                    aProj[4].xOoZ,
                                    GLI_BIG_GLOBALS);
@@ -729,6 +754,9 @@ unsigned char __cdecl fn_bDisplaySky(void *hCamSector, void *hCamera, void *p_st
         (GLI_BIG_GLOBALS->ulColorInitForSprite & 0xffffffUL)
         | ((unsigned long)hSectorObject->FogIntensity << 24);
 
+#ifdef RAYMAN2_MODERN
+    SCT_fn_vSetSceneSky(a4_stUV[0].xU, a4_stUV[0].xV, (float)hSectorObject->FogIntensity / 255.0f, GLI_BIG_GLOBALS);
+#endif /* RAYMAN2_MODERN */
     GLI_DRV_g_vSetClipWindow(
         (float)p_stVptAttr->dwClipLeftInPix,
         (float)p_stVptAttr->dwClipRightInPix,
