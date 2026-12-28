@@ -10,6 +10,12 @@
  */
 
 #include "SCT/SctScene.h"
+#include "SCT/Sector.h"
+#include "GLI/Specif/PC_Light.h"
+#include "GAM/Actions/MSlight.h"
+#include "ISI/ISI_Ext.h"
+#include "ISI/ISI_Func.h"
+#include "ISI/Specif/PC_Func.h"
 #include "HIE/HieSpObj.h"
 #include "SPO/HieExt.h"
 #include "SPO/HieDraw.h"
@@ -47,6 +53,23 @@ static long								SCT_gs_lNbSlots;		/* a power of two */
 static ACP_tdxBool						SCT_gs_bForget = TRUE;
 static const POS_tdstCompletePosition	*SCT_gs_p_stSceneCamera;
 static MTH_tdxReal						SCT_gs_xSceneFade = 1.0f;	/* of the actor walked, by its distance */
+
+/* the sector and the actor walked: what lights them */
+static struct
+{
+	long							lSector;
+	long							lNbMoving;		/* the dynamic lights, the first in d_lObjectLight */
+	long							lFirstActors, lNbActors;	/* the sector's static lights for its actors */
+	long							lOwn;			/* the actor's own light, -1: none */
+	ACP_tdxBool						bActor;
+	ACP_tdxBool						bOff, bOwnOff;	/* taken from it (HIE_C_Flag_ExcluLight, its own start colours) */
+	GEO_tdxHandleToBoundingSphere	hSphere;		/* NULL: every light reaches it */
+	MTH3D_tdstVector				stCenter;
+	MTH_tdxReal						xRadius;
+	long							lFirstLight, lNbLights;	/* what is left for its parts */
+	unsigned char					ucNbRLI, ucIndex1, ucIndex2;	/* HIE_vSetCharactereRLI */
+	MTH_tdxReal						xPercent;
+} SCT_gs_stWalk;
 
 static void SCT_fn_vReportScene(unsigned long long ullTime);
 
@@ -159,6 +182,248 @@ static long SCT_fn_bIsSceneJump(const GLI_tdstHwMatrix *_p_stPrevious, const GLI
 	return xMove > HIE_C_xBlendMaxSqrMove || xTrace < HIE_C_xBlendActorMinTrace;
 }
 
+/*----------------------------------------------------------------------------------------*/
+/* Lights, fog, start colours                                                             */
+/*----------------------------------------------------------------------------------------*/
+
+/* the light's index in the scene's list, -1: it lights nothing (fog) */
+static long SCT_fn_lAddSceneLight(const GLI_tdstLight *_p_stLight, HIE_tdstSuperObject *_hOwner, unsigned long _ulFlags)
+{
+	SCT_tdstScene	*p_stScene = SCT_gs_p_stScene;
+	long			i;
+
+	if (_p_stLight == NULL || _p_stLight->lTypeOfLight < GLI_C_lParallelLight || _p_stLight->lTypeOfLight > GLI_C_lParallelLight_With_Limit)
+		return -1;
+	for (i = 0; i < p_stScene->lNbLights && p_stScene->d_stLight[i].p_stLight != _p_stLight; i++)
+		;
+	if (i == p_stScene->lNbLights)
+	{
+		if (!SCT_fn_bSceneRoom((void **)&p_stScene->d_stLight, &p_stScene->lMaxLights, p_stScene->lNbLights, sizeof(SCT_tdstSceneLight)))
+			return -1;
+		p_stScene->lNbLights++;
+		p_stScene->d_stLight[i].p_stLight = _p_stLight;
+		p_stScene->d_stLight[i].hOwner = NULL;
+		p_stScene->d_stLight[i].ulFlags = 0;
+	}
+	if (_hOwner != NULL)
+		p_stScene->d_stLight[i].hOwner = _hOwner;
+	p_stScene->d_stLight[i].ulFlags |= _ulFlags;
+	return i;
+}
+
+static void SCT_fn_vAddObjectLight(long _lLight)
+{
+	SCT_tdstScene	*p_stScene = SCT_gs_p_stScene;
+
+	if (_lLight >= 0
+	 && SCT_fn_bSceneRoom((void **)&p_stScene->d_lObjectLight, &p_stScene->lMaxObjectLights, p_stScene->lNbObjectLights, sizeof(long)))
+		p_stScene->d_lObjectLight[p_stScene->lNbObjectLights++] = _lLight;
+}
+
+/* as SECT_fn_vSendDynamicLightsOfASector */
+static void SCT_fn_vAddMovingLights(HIE_tdstSuperObject *_hSprObjSector)
+{
+	SECT_tdxHandleOfSectorObject		hSector = (SECT_tdxHandleOfSectorObject)HIE_fn_hGetSuperObjectObject(_hSprObjSector);
+	SECT_tdxHandleOfElementLstDNMLights	hElement, hLast = NULL;
+	ACP_tdxIndex						i;
+
+	LST2_M_DynamicForEachElementOf(&hSector->stListOfDNMLights, hElement, i)
+	{
+		if (hElement == hLast)
+			break;
+		SCT_fn_vAddObjectLight(SCT_fn_lAddSceneLight(hElement->hDNMLights, NULL, SCT_C_ulSceneLightMoving));
+		hLast = hElement;
+	}
+}
+
+/* the values GLI_vSetFog2 keeps, as they are drawn */
+static void SCT_fn_vSetSceneFog(SCT_tdstSceneSector *_p_stSector, MTH_tdxReal _xBlendStart, MTH_tdxReal _xDepthStart, MTH_tdxReal _xBlendEnd,
+                                MTH_tdxReal _xDepthEnd, MTH_tdxReal _xInfinite, const GEO_tdstColor *_p_stColor)
+{
+	tdstFogParams	*p_stFog = &_p_stSector->stFog;
+
+	_p_stSector->bFog = TRUE;
+	p_stFog->xDepthStart = _xDepthEnd < _xDepthStart ? _xDepthEnd : _xDepthStart;
+	p_stFog->xDepthEnd = _xDepthEnd < _xDepthStart ? _xDepthStart : _xDepthEnd;
+	p_stFog->xInfinite = _xInfinite < p_stFog->xDepthEnd ? _xDepthEnd : _xInfinite;
+	p_stFog->xBlendStart = _xBlendStart < 0.0f ? 0.0f : _xBlendStart > 255.0f ? 255.0f : _xBlendStart;
+	p_stFog->xBlendEnd = _xBlendEnd < 0.0f ? 0.0f : _xBlendEnd > 255.0f ? 255.0f : _xBlendEnd;
+	p_stFog->stColor = *_p_stColor;
+	/* the driver keeps its colour between 0 and 1 (GLI_UpdateFogParameters): Nave_15 has -1 */
+	p_stFog->stColor.xR = MTH_M_xMin(MTH_M_xMax(p_stFog->stColor.xR, 0.0f), 1.0f);
+	p_stFog->stColor.xG = MTH_M_xMin(MTH_M_xMax(p_stFog->stColor.xG, 0.0f), 1.0f);
+	p_stFog->stColor.xB = MTH_M_xMin(MTH_M_xMax(p_stFog->stColor.xB, 0.0f), 1.0f);
+}
+
+/* A sector into the scene: its static lights, its fog (SECT_fn_vSendFogToViewport) and the lights of
+   its actors (SCT_fn_vSendSectorToViewportDynamic) */
+static void SCT_fn_vAddSceneSector(HIE_tdstSuperObject *_hSprObjSector, long _lDrawMask)
+{
+	SCT_tdstScene							*p_stScene = SCT_gs_p_stScene;
+	SECT_tdxHandleOfSectorObject			hSector = (SECT_tdxHandleOfSectorObject)HIE_fn_hGetSuperObjectObject(_hSprObjSector);
+	SECT_tdxHandleOfElementLstStaticLights	hElement;
+	SCT_tdstSceneSector						stSector;
+	ACP_tdxIndex							i;
+	long									lLight;
+
+	memset(&stSector, 0, sizeof(stSector));
+	stSector.hSprObj = _hSprObjSector;
+	stSector.xFar = fn_xGetSectorZFar(_hSprObjSector);
+	if (GLI_cGlobalFogIsOn)
+		SCT_fn_vSetSceneFog(&stSector, GLI_xFogBlendNear, GLI_xFogNear, GLI_xFogBlendFar, GLI_xFogFar, GLI_xFogInfinite, &GLI_stFogColor);
+	SCT_gs_stWalk.lFirstActors = p_stScene->lNbObjectLights;
+	LST2_M_StaticForEachElementOf(&hSector->stListOfStaticLights, hElement, i)
+	{
+		struct GLI_tdstLight_	*p_stLight = hElement->hStaticLights;
+		long					bActors = (GLI_ucGetObjectLighted(p_stLight) & GLI_C_LightPerso) != 0;
+
+		if (p_stLight->lTypeOfLight == GLI_C_lFogLight && !stSector.bFog)
+			SCT_fn_vSetSceneFog(&stSector, GLI_fn_xFogGetBlendNear(p_stLight), GLI_fn_xFogGetNear(p_stLight), GLI_fn_xFogGetBlendFar(p_stLight),
+			                    GLI_fn_xFogGetFar(p_stLight), GLI_fn_xFogGetInfinite(p_stLight), &p_stLight->stColor);
+		lLight = SCT_fn_lAddSceneLight(p_stLight, NULL, SCT_C_ulSceneLightStatic | (bActors ? SCT_C_ulSceneLightActors : 0));
+		if (bActors && (_lDrawMask & GLI_C_lIsUseStaticLights) && (HIE_fn_lGetSuperObjectDrawMask(_hSprObjSector) & GLI_C_lIsUseStaticLights))
+			SCT_fn_vAddObjectLight(lLight);
+	}
+	SCT_gs_stWalk.lNbActors = p_stScene->lNbObjectLights - SCT_gs_stWalk.lFirstActors;
+	SCT_gs_stWalk.lSector = p_stScene->lNbSectors;
+	if (SCT_fn_bSceneRoom((void **)&p_stScene->d_stSector, &p_stScene->lMaxSectors, p_stScene->lNbSectors, sizeof(SCT_tdstSceneSector)))
+		p_stScene->d_stSector[p_stScene->lNbSectors++] = stSector;
+}
+
+static void SCT_fn_vAddWalkLight(long _lLight)
+{
+	GLI_tdstLight	*p_stLight = (GLI_tdstLight *)SCT_gs_p_stScene->d_stLight[_lLight].p_stLight;
+
+	if (p_stLight->b_lOnOff
+	 && (SCT_gs_stWalk.hSphere == NULL || GLI_bDoesLightAffectBV(p_stLight, &SCT_gs_stWalk.stCenter, SCT_gs_stWalk.xRadius)))
+		SCT_fn_vAddObjectLight(_lLight);
+}
+
+/* the lights of the objects walked from here on, in the order the original sums them */
+static void SCT_fn_vSetWalkLights(void)
+{
+	SCT_tdstScene	*p_stScene = SCT_gs_p_stScene;
+	long			i;
+
+	SCT_gs_stWalk.lFirstLight = p_stScene->lNbObjectLights;
+	for (i = 0; i < SCT_gs_stWalk.lNbMoving && !SCT_gs_stWalk.bOff; i++)
+		SCT_fn_vAddWalkLight(p_stScene->d_lObjectLight[i]);
+	for (i = 0; i < SCT_gs_stWalk.lNbActors && SCT_gs_stWalk.bActor && !SCT_gs_stWalk.bOff; i++)
+		SCT_fn_vAddWalkLight(p_stScene->d_lObjectLight[SCT_gs_stWalk.lFirstActors + i]);
+	if (SCT_gs_stWalk.lOwn >= 0 && !SCT_gs_stWalk.bOwnOff)
+		SCT_fn_vAddWalkLight(SCT_gs_stWalk.lOwn);
+	SCT_gs_stWalk.lNbLights = p_stScene->lNbObjectLights - SCT_gs_stWalk.lFirstLight;
+}
+
+/* scenery: the moving lights only */
+static void SCT_fn_vWalkScenery(void)
+{
+	SCT_gs_stWalk.bActor = FALSE;
+	SCT_gs_stWalk.lOwn = -1;
+	SCT_gs_stWalk.bOff = SCT_gs_stWalk.bOwnOff = FALSE;
+	SCT_gs_stWalk.hSphere = NULL;
+	SCT_gs_stWalk.ucNbRLI = 0;
+	SCT_fn_vSetWalkLights();
+}
+
+/* an actor, as HIE_fn_vSendCharacterToViewport: with start colours of its own no light, else none but
+   its own when it excludes them; and only those that reach its sphere */
+static void SCT_fn_vWalkActorLights(HIE_tdstSuperObject *_hSprObj, const POS_tdstCompletePosition *_p_stMatrix)
+{
+	SCT_gs_stWalk.ucIndex1 = SCT_gs_stWalk.ucIndex2 = 0;
+	SCT_gs_stWalk.xPercent = 0.0f;
+	SCT_gs_stWalk.ucNbRLI = fn_ucGetNumberOfRLIFromCharacter(_hSprObj, &SCT_gs_stWalk.ucIndex1, &SCT_gs_stWalk.ucIndex2, &SCT_gs_stWalk.xPercent);
+	SCT_gs_stWalk.bActor = TRUE;
+	SCT_gs_stWalk.lOwn = -1;
+	SCT_gs_stWalk.bOwnOff = FALSE;
+	SCT_gs_stWalk.bOff = SCT_gs_stWalk.ucNbRLI > 0 || HIE_fn_bGetSuperObjectExcluLight(_hSprObj);
+	if (SCT_gs_stWalk.ucNbRLI == 0)
+		SCT_gs_stWalk.lOwn = SCT_fn_lAddSceneLight(HIE_fn_hGetSuperObjectLight(_hSprObj), _hSprObj, SCT_C_ulSceneLightOwn);
+	SCT_gs_stWalk.hSphere = (GEO_tdxHandleToBoundingSphere)HIE_fn_hGetSuperObjectBoundingVolume(_hSprObj);
+	if (SCT_gs_stWalk.hSphere != NULL)
+	{
+		SCT_gs_stWalk.xRadius = POS_fn_xGetMaxScale((POS_tdstCompletePosition *)_p_stMatrix) * GEO_fn_xGetRadiusOfBoundingSphere(SCT_gs_stWalk.hSphere);
+		POS_fn_vMulMatrixVertex(&SCT_gs_stWalk.stCenter, (POS_tdstCompletePosition *)_p_stMatrix, GEO_fn_pGetCenterPointOfBoundingSphere(SCT_gs_stWalk.hSphere));
+	}
+	SCT_fn_vSetWalkLights();
+}
+
+/* The list an object's points start from, as fn_vSendOneModuleToViewPort and
+   GLI_lSendVisualSetToViewportWithRLI2 choose it */
+static void SCT_fn_vSetSceneStartColors(SCT_tdstSceneObject *_p_stObject, long _lDrawMask)
+{
+	unsigned long				ulType = HIE_fn_ulGetSuperObjectType(_p_stObject->hSprObj);
+	ACP_tdxHandleToRadiosity	hRLI = NULL, hEnd = NULL;
+	GEO_tdstVisualSet			*hVS;
+	ACP_tdxIndex				xLOD;
+
+	_p_stObject->d_stStartColor = _p_stObject->d_stEndColor = NULL;
+	_p_stObject->xColorRatio = 0.0f;
+	_p_stObject->lNbStartColors = 0;
+	if (!(_lDrawMask & GLI_C_lIsUseRLI))
+		return;
+	if (ulType == HIE_C_ulPO)
+	{
+		unsigned char	ucIndex1 = (unsigned char)(SCT_gs_stWalk.ucIndex1 - 1), ucIndex2 = (unsigned char)(SCT_gs_stWalk.ucIndex2 - 1);
+
+		hVS = PO_fn_hGetVisualSet((PO_tdxHandleToPhysicalObject)_p_stObject->hLinkedObject);
+		if (SCT_gs_stWalk.ucNbRLI == 0 && hVS->xNbLodDefinitions == 1)
+			hRLI = GLI_hGetRLI(hVS, 0);
+		else if (SCT_gs_stWalk.ucNbRLI == 1)
+			hRLI = GLI_hGetRLI(hVS, ucIndex1);
+		else if (SCT_gs_stWalk.ucNbRLI == 2)
+		{
+			hEnd = GLI_hGetRLI(hVS, ucIndex2);
+			hRLI = hEnd != NULL ? GLI_hGetRLI(hVS, ucIndex1) : NULL;
+		}
+	}
+	else if (ulType == HIE_C_ulIPO || ulType == HIE_C_ulIPO_Mirror)
+	{
+		hVS = PO_fn_hGetVisualSet(IPO_fn_hGetPhysicalObject(_p_stObject->hLinkedObject));
+		hRLI = IPO_fn_hGetRadiosity(_p_stObject->hLinkedObject);
+	}
+	else
+		return;
+	if (hRLI == NULL)
+		return;
+	for (xLOD = 0; xLOD < hVS->xNbLodDefinitions && hVS->d_p_stLodDefinitions[xLOD] != _p_stObject->p_stGeo; xLOD++)
+		;
+	if (xLOD >= ISI_fn_xGetNbLOD(hRLI) || (hEnd != NULL && xLOD != 0))	/* only the first level is blended */
+		return;
+	_p_stObject->d_stStartColor = ISI_fn_dGetVertexRLILOD(hRLI, xLOD);
+	_p_stObject->lNbStartColors = ISI_fn_xGetNbVertexRLILOD(hRLI, xLOD);
+	if (hEnd != NULL)
+	{
+		_p_stObject->d_stEndColor = ISI_fn_dGetVertexRLILOD(hEnd, xLOD);
+		_p_stObject->xColorRatio = SCT_gs_stWalk.xPercent;
+	}
+}
+
+long SCT_fn_bGetSceneStartColors(const SCT_tdstSceneObject *_p_stObject, ISI_tdstColor *_d_stColor)
+{
+	static ISI_tdstColor	s_a_stBlended[SCT_C_lSceneMaxPoints];
+	const ISI_tdstColor		*d_stFrom = _p_stObject->d_stStartColor, *d_stTo = _p_stObject->d_stEndColor;
+	MTH_tdxReal				xTo = _p_stObject->xColorRatio, xFrom = 1.0f - xTo;
+	long					i, lNb = _p_stObject->lNbStartColors;
+
+	if (d_stFrom == NULL)
+		return 0;
+	if (d_stTo != NULL)
+	{
+		lNb = lNb < SCT_C_lSceneMaxPoints ? lNb : SCT_C_lSceneMaxPoints;
+		for (i = 0; i < lNb; i++)
+		{
+			s_a_stBlended[i].xRed = (ISI_tdxColorComp)(d_stFrom[i].xRed * xFrom + d_stTo[i].xRed * xTo);
+			s_a_stBlended[i].xGreen = (ISI_tdxColorComp)(d_stFrom[i].xGreen * xFrom + d_stTo[i].xGreen * xTo);
+			s_a_stBlended[i].xBlue = (ISI_tdxColorComp)(d_stFrom[i].xBlue * xFrom + d_stTo[i].xBlue * xTo);
+			s_a_stBlended[i].xAlpha = (ISI_tdxColorComp)(d_stFrom[i].xAlpha * xFrom + d_stTo[i].xAlpha * xTo);
+		}
+		d_stFrom = s_a_stBlended;
+	}
+	GLI_fn_vCompleteRLI(_d_stColor, d_stFrom, lNb, _p_stObject->p_stGeo);
+	return 1;
+}
+
 /* the geometry of a superobject, as fn_vSendOneModuleToViewPort chooses it; NULL: it draws none */
 static GEO_tdstGeometricObject *SCT_fn_p_stSceneGeometry(HIE_tdstSuperObject *_hSprObj, const POS_tdstCompletePosition *_p_stMatrix)
 {
@@ -232,6 +497,10 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperO
 		p_stObject->ulFlags |= SCT_C_ulSceneNoPrevious;
 	else if (p_stPrevious->p_stGeo != p_stGeo)
 		p_stPrevious = NULL;	/* another level of detail: it moves on, but its elements are others */
+	p_stObject->lSector = SCT_gs_stWalk.lSector;
+	p_stObject->lFirstLight = SCT_gs_stWalk.lFirstLight;
+	p_stObject->lNbLights = SCT_gs_stWalk.lNbLights;
+	SCT_fn_vSetSceneStartColors(p_stObject, _lDrawMask);
 	/* as fn_vSendOneModuleToViewPort and GLI_xSendObjectToViewportWithLights */
 	xAlpha = SCT_gs_xSceneFade * HIE_fn_fGetSuperObjectTransparenceLevel(_hSprObj);
 	_lDrawMask |= GLI_C_lNotHideWhatIsUnderWater;
@@ -288,6 +557,11 @@ static void SCT_fn_vWalkSceneObjects(HIE_tdstSuperObject *_hSprObj, HIE_tdstSupe
 	if (_hSprObj->hLocalMatrix == NULL || (_hOwner != NULL && HIE_fn_SO_bIsSuperimposed(_hSprObj)))
 		return;
 	POS_fn_vMulMatrixMatrix(&stMatrix, (POS_tdstCompletePosition *)_p_stFather, HIE_fn_p_stGetDrawnLocalMatrix(_hSprObj, &stBuffer));
+	if (_hOwner != NULL && HIE_fn_bGetSuperObjectExcluLight(_hSprObj))
+	{
+		SCT_gs_stWalk.bOff = SCT_gs_stWalk.bOwnOff = TRUE;
+		SCT_fn_vSetWalkLights();
+	}
 	_lDrawMask &= HIE_fn_lGetSuperObjectDrawMask(_hSprObj);
 	if (HIE_M_MustBeDisplayed(_lDrawMask) && !HIE_fn_SO_bIsHidden(_hSprObj))
 		SCT_fn_vAddSceneObject(_hSprObj, _hOwner, &stMatrix, _hOwner != NULL ? SCT_C_ulSceneCharacter : 0, _lDrawMask);
@@ -296,6 +570,12 @@ static void SCT_fn_vWalkSceneObjects(HIE_tdstSuperObject *_hSprObj, HIE_tdstSupe
 	{
 		if (_hOwner == NULL || HIE_fn_ulGetSuperObjectType(hChild) != HIE_C_ulActor)
 			SCT_fn_vWalkSceneObjects(hChild, _hOwner, &stMatrix, _lDrawMask);
+	}
+	if (_hOwner != NULL && HIE_fn_bGetSuperObjectExcluLight(_hSprObj))
+	{
+		/* the original gives all lights back, also those the actor had none of */
+		SCT_gs_stWalk.bOff = SCT_gs_stWalk.bOwnOff = FALSE;
+		SCT_fn_vSetWalkLights();
 	}
 }
 
@@ -365,6 +645,7 @@ static void SCT_fn_vWalkSceneCharacter(HIE_tdstSuperObject *_hSprObj, HIE_tdstSu
 		SCT_gs_xSceneFade = SCT_fn_xSceneFade(_hSprObj, _hSprObjSector, &stMatrix);
 		_lDrawMask &= ~GLI_C_lIsNotGrided;	/* else its transparency would not show */
 	}
+	SCT_fn_vWalkActorLights(_hSprObj, &stMatrix);
 	HIE_M_ForEachChildOf(_hSprObj, hChild, i)
 	{
 		if (HIE_fn_ulGetSuperObjectType(hChild) != HIE_C_ulActor)
@@ -381,8 +662,10 @@ static void SCT_fn_vWalkSceneSector(HIE_tdstSuperObject *_hSprObjSector, long _l
 	POS_tdstCompletePosition			stIdentity;
 	ACP_tdxIndex						i;
 
+	SCT_fn_vAddSceneSector(_hSprObjSector, _lDrawMask);
 	if (!g_bInGameMenu && HIE_fn_hGetSuperObjectBoundingVolume(_hSprObjSector) != NULL)
 	{
+		SCT_fn_vWalkScenery();
 		POS_fn_vSetIdentityMatrix(&stIdentity);
 		SCT_fn_vWalkSceneObjects(_hSprObjSector, NULL, &stIdentity, _lDrawMask);
 	}
@@ -437,8 +720,16 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
 		SCT_gs_p_stPrevious->lNbObjects = SCT_gs_p_stPrevious->lNbElements = 0;
 	p_stScene->lNbObjects = 0;
 	p_stScene->lNbElements = 0;
+	p_stScene->lNbSectors = 0;
+	p_stScene->lNbLights = 0;
+	p_stScene->lNbObjectLights = 0;
 	SCT_fn_vIndexPreviousScene();
 	SCT_fn_vSetSceneCamera(&((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam->stMatrix);
+	/* as SECT_fn_vSendDynamicLightsFromWhereIAmToViewport: also of the sectors only a look mode shows */
+	SCT_fn_vAddMovingLights(_hSprObjSector);
+	SECT_M_ForEachGraphicNodeInGraphicInteractionList(_hSprObjSector, hGraphicList, i)
+		SCT_fn_vAddMovingLights(SECT_GetSectorInGraphicList(hGraphicList));
+	SCT_gs_stWalk.lNbMoving = p_stScene->lNbObjectLights;
 	SCT_fn_vWalkSceneSector(_hSprObjSector, _lDrawMask);
 	SECT_M_ForEachGraphicNodeInGraphicInteractionList(_hSprObjSector, hGraphicList, i)
 	{
@@ -493,6 +784,9 @@ static struct
 	unsigned long		ulGpu, ulGpuUV, ulGpuCull, ulGpuDepth;	/* on the GPU path, and what differs there */
 	unsigned long		ulBlended, ulAdditive, ulCutOut, ulScrolled, ulAnimated, ulFaded, ulChrome;	/* kinds met */
 	MTH_tdxReal			xMaxOpacity;	/* the largest error */
+	unsigned long		ulLit;			/* main view: objects whose lights were compared */
+	unsigned long		ulActorLight, ulSceneryLight, ulFog, ulStart;	/* of them, others than fed */
+	unsigned long		ulLights, ulFed, ulFogged, ulStarted, ulBlendedStart, ulShortStart, ulOwn, ulMoving, ulSceneryLit;	/* what was met */
 	unsigned long long	ullTime, ullMaxTime;
 } SCT_gs_stReport;
 
@@ -505,7 +799,9 @@ static void SCT_fn_vWriteReport(void)
 		fprintf(p_stFile, "%s draws %lu objects %lu elements %lu notwin %lu double %lu sent %lu missing %lu mirror %lu mirrormissing %lu "
 		        "geometry %lu matrix %lu stack %lu maxmatrix %.4f maxstack %.4f forget %lu cut %lu first %lu other %lu jump %lu morph %lu prev %lu prevwrong %lu unsent %lu maxprev %.4f ns %llu maxns %llu "
 		        "material %lu nomaterial %lu texture %lu opacity %lu color %lu state %lu gpu %lu uv %lu cull %lu depth %lu "
-		        "blended %lu additive %lu cutout %lu scrolled %lu animated %lu faded %lu chrome %lu maxopacity %.6f\n", SCT_gs_stReport.szLevel, SCT_gs_stReport.ulDraws,
+		        "blended %lu additive %lu cutout %lu scrolled %lu animated %lu faded %lu chrome %lu maxopacity %.6f "
+		        "lit %lu actorlight %lu scenerylight %lu fog %lu start %lu lights %lu objectlights %lu fogged %lu started %lu blendedstart %lu shortstart %lu own %lu "
+		        "moving %lu scenerylit %lu\n", SCT_gs_stReport.szLevel, SCT_gs_stReport.ulDraws,
 		        SCT_gs_stReport.ulObjects, SCT_gs_stReport.ulElements, SCT_gs_stReport.ulNoTwin, SCT_gs_stReport.ulDouble,
 		        SCT_gs_stReport.a3_ulSent[SCT_C_lSceneViewMain], SCT_gs_stReport.a3_ulMissing[SCT_C_lSceneViewMain],
 		        SCT_gs_stReport.a3_ulSent[SCT_C_lSceneViewMirror], SCT_gs_stReport.a3_ulMissing[SCT_C_lSceneViewMirror],
@@ -518,7 +814,11 @@ static void SCT_fn_vWriteReport(void)
 		        SCT_gs_stReport.ulColor, SCT_gs_stReport.ulState, SCT_gs_stReport.ulGpu, SCT_gs_stReport.ulGpuUV,
 		        SCT_gs_stReport.ulGpuCull, SCT_gs_stReport.ulGpuDepth, SCT_gs_stReport.ulBlended, SCT_gs_stReport.ulAdditive,
 		        SCT_gs_stReport.ulCutOut, SCT_gs_stReport.ulScrolled, SCT_gs_stReport.ulAnimated, SCT_gs_stReport.ulFaded,
-		        SCT_gs_stReport.ulChrome, SCT_gs_stReport.xMaxOpacity);
+		        SCT_gs_stReport.ulChrome, SCT_gs_stReport.xMaxOpacity,
+		        SCT_gs_stReport.ulLit, SCT_gs_stReport.ulActorLight, SCT_gs_stReport.ulSceneryLight, SCT_gs_stReport.ulFog,
+		        SCT_gs_stReport.ulStart, SCT_gs_stReport.ulLights, SCT_gs_stReport.ulFed, SCT_gs_stReport.ulFogged, SCT_gs_stReport.ulStarted,
+		        SCT_gs_stReport.ulBlendedStart, SCT_gs_stReport.ulShortStart, SCT_gs_stReport.ulOwn,
+		        SCT_gs_stReport.ulMoving, SCT_gs_stReport.ulSceneryLit);
 		fclose(p_stFile);
 	}
 	memset(&SCT_gs_stReport, 0, sizeof(SCT_gs_stReport));
@@ -542,6 +842,8 @@ static void SCT_fn_vReportScene(unsigned long long ullTime)
 	GLI_fn_vHwMatrixOfPosition(&SCT_gs_a_stSent[SCT_gs_lSent].stCamera, (POS_tdstCompletePosition *)&p_stScene->stCamera);
 	SCT_gs_stReport.ulObjects += p_stScene->lNbObjects;
 	SCT_gs_stReport.ulElements += p_stScene->lNbElements;
+	SCT_gs_stReport.ulLights += p_stScene->lNbLights;
+	SCT_gs_stReport.ulMoving += SCT_gs_stWalk.lNbMoving;
 	for (i = 0; i < p_stScene->lNbElements; i++)
 		SCT_gs_stReport.ulNoTwin += p_stScene->d_stElement[i].hHwElement == NULL;
 	for (i = 0; i < p_stScene->lNbObjects; i++)
@@ -591,6 +893,7 @@ static long SCT_fn_bOtherMatrix(const GLI_tdstHwMatrix *_p_stCamera, const GLI_t
 /* the object being sent, NULL: none (the original's shadows are sent beside the hierarchy) */
 static const SCT_tdstSceneObject	*SCT_gs_p_stSending;
 static ACP_tdxBool					SCT_gs_bSending = FALSE;
+static ACP_tdxBool					SCT_gs_bLit, SCT_gs_bStarted;	/* already compared for this object */
 
 void SCT_fn_vSceneObjectBegin(HIE_tdstSuperObject *_hSprObj)
 {
@@ -598,6 +901,7 @@ void SCT_fn_vSceneObjectBegin(HIE_tdstSuperObject *_hSprObj)
 
 	SCT_gs_p_stSending = NULL;
 	SCT_gs_bSending = SCT_g_lSceneView == SCT_C_lSceneViewMain;
+	SCT_gs_bLit = SCT_gs_bStarted = FALSE;
 	for (i = 0; i < SCT_gs_p_stScene->lNbObjects && SCT_gs_p_stSending == NULL; i++)
 		if (SCT_gs_p_stScene->d_stObject[i].hSprObj == _hSprObj)
 			SCT_gs_p_stSending = &SCT_gs_p_stScene->d_stObject[i];
@@ -607,6 +911,57 @@ void SCT_fn_vSceneObjectBegin(HIE_tdstSuperObject *_hSprObj)
 static long SCT_fn_bOtherFlag(const GLI_tdstSceneMaterial *_p_stMaterial, unsigned long _ulFlag, long _bDrawn)
 {
 	return ((_p_stMaterial->ulFlags & _ulFlag) != 0) != (_bDrawn != 0);
+}
+
+extern struct GLI_tdstLight_	*gs_aDEF_p_CurrentListOfLight[];
+extern long						gs_CurrentNumberOfLightInViewport;
+
+/* the lights GLI_vSendObjectToLights uses for the object being sent, and its fog, against the feed's */
+static void SCT_fn_vCheckSceneLights(const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals)
+{
+	const SCT_tdstScene			*p_stScene = SCT_gs_p_stScene;
+	const SCT_tdstSceneObject	*p_stObject = SCT_gs_p_stSending;
+	const SCT_tdstSceneSector	*p_stSector = &p_stScene->d_stSector[p_stObject->lSector];
+	long						i, lNb = 0, bOther = 0;
+
+	for (i = 0; i < gs_CurrentNumberOfLightInViewport; i++)
+	{
+		const GLI_tdstLight	*p_stLight = gs_aDEF_p_CurrentListOfLight[i];
+
+		if (!p_stLight->b_lOnOff || !p_stLight->bValid || !g_ucTableOfActiveLightsForChar[i]
+		 || p_stLight->lTypeOfLight < GLI_C_lParallelLight || p_stLight->lTypeOfLight > GLI_C_lParallelLight_With_Limit)
+			continue;
+		bOther |= lNb >= p_stObject->lNbLights
+		       || p_stScene->d_stLight[p_stScene->d_lObjectLight[p_stObject->lFirstLight + lNb]].p_stLight != p_stLight;
+		lNb++;
+	}
+	bOther |= lNb != p_stObject->lNbLights;
+	SCT_gs_stReport.ulLit++;
+	if (p_stObject->hOwner != NULL)
+		SCT_gs_stReport.ulActorLight += bOther;
+	else
+		SCT_gs_stReport.ulSceneryLight += bOther;
+	SCT_gs_stReport.ulFed += p_stObject->lNbLights;
+	SCT_gs_stReport.ulSceneryLit += p_stObject->hOwner == NULL && p_stObject->lNbLights != 0;
+	for (i = 0; i < p_stObject->lNbLights; i++)
+		SCT_gs_stReport.ulOwn += (p_stScene->d_stLight[p_stScene->d_lObjectLight[p_stObject->lFirstLight + i]].ulFlags & SCT_C_ulSceneLightOwn) != 0;
+	SCT_gs_stReport.ulFogged += p_stSector->bFog != FALSE;
+	SCT_gs_stReport.ulFog += (p_stSector->bFog != FALSE) != (_p_stGlobals->xFogIsOn != 0)
+	                      || (p_stSector->bFog && memcmp(&p_stSector->stFog, _p_stGlobals->p_stActiveFog, sizeof(tdstFogParams)) != 0);
+}
+
+/* the start colours the GPU path gives the driver against the feed's */
+static void SCT_fn_vCheckSceneStart(const short *_d_wStartColor)
+{
+	static ISI_tdstColor		s_a_stColor[SCT_C_lSceneMaxPoints];
+	const SCT_tdstSceneObject	*p_stObject = SCT_gs_p_stSending;
+	long						bStart = SCT_fn_bGetSceneStartColors(p_stObject, s_a_stColor);
+
+	SCT_gs_stReport.ulStarted += bStart;
+	SCT_gs_stReport.ulBlendedStart += p_stObject->d_stEndColor != NULL;
+	SCT_gs_stReport.ulShortStart += bStart && p_stObject->lNbStartColors < p_stObject->p_stGeo->xNbPoints;
+	SCT_gs_stReport.ulStart += bStart != (_d_wStartColor != NULL)
+	                        || (bStart && memcmp(s_a_stColor, _d_wStartColor, p_stObject->p_stGeo->xNbPoints * sizeof(ISI_tdstColor)) != 0);
 }
 
 void SCT_fn_vSceneElementSent(const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals, short _wIndex, const GLI_tdstHwDraw *_p_stDraw)
@@ -625,8 +980,14 @@ void SCT_fn_vSceneElementSent(const struct GLI_tdstInternalGlobalValuesFor3dEngi
 		return;
 	}
 	p_stMaterial = &SCT_gs_p_stScene->d_stElement[SCT_gs_p_stSending->lFirstElement + _wIndex].stMaterial;
+	if (!SCT_gs_bLit)
+		SCT_fn_vCheckSceneLights(_p_stGlobals);
+	SCT_gs_bLit = TRUE;
 	if (_p_stDraw != NULL)
 	{
+		if (!SCT_gs_bStarted)
+			SCT_fn_vCheckSceneStart(_p_stDraw->d_wStartColor);
+		SCT_gs_bStarted = TRUE;
 		SCT_gs_stReport.ulGpu++;
 		SCT_gs_stReport.ulGpuUV += p_stMaterial->p_stTexture != NULL
 		                        && (memcmp(p_stMaterial->a2_xAddUV, _p_stDraw->a2_xAddUV, sizeof(_p_stDraw->a2_xAddUV)) != 0

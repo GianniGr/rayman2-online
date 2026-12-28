@@ -79,19 +79,18 @@ long GLI_lGetVisualSetNumbertOfLOD( GEO_tdstVisualSet *p_stVisualSet )
 #define GLI_C_lMaxRLIPoints     2500    /* GLI_xSendObjectToViewportWithLights draws no larger object */
 static ISI_tdstColor GLI_gs_a_stCompletedRLI[GLI_C_lMaxRLIPoints];
 
-/* The list with a colour for every point: a point without one takes the colour of the point at its
-   place, or none (0) */
-static ISI_tdstColor *GLI_fn_d_stCompleteRLI(ISI_tdstColor *d_stColor, long lNbColors, GEO_tdstGeometricObject *p_stObj)
+/* A colour for every point: one without takes the colour of the point at its place, or none (0) */
+void GLI_fn_vCompleteRLI(ISI_tdstColor *d_stDest, const ISI_tdstColor *d_stColor, long lNbColors, const GEO_tdstGeometricObject *p_stObj)
 {
-    MTH3D_tdstVector *d_stPoint = p_stObj->d_stListOfPoints;
+    const MTH3D_tdstVector *d_stPoint = p_stObj->d_stListOfPoints;
     long lNbPoints = p_stObj->xNbPoints;
     long lPoint, lOther;
 
-    if (d_stColor == NULL || lNbColors >= lNbPoints || lNbPoints > GLI_C_lMaxRLIPoints)
-        return d_stColor;
-    memset(GLI_gs_a_stCompletedRLI, 0, lNbPoints * sizeof(ISI_tdstColor));
+    if (lNbColors > lNbPoints)
+        lNbColors = lNbPoints;
+    memset(d_stDest, 0, lNbPoints * sizeof(ISI_tdstColor));
     if (lNbColors > 0)
-        memcpy(GLI_gs_a_stCompletedRLI, d_stColor, lNbColors * sizeof(ISI_tdstColor));
+        memcpy(d_stDest, d_stColor, lNbColors * sizeof(ISI_tdstColor));
     for (lPoint = lNbColors; lPoint < lNbPoints; lPoint++)
     {
         for (lOther = 0; lOther < lNbColors; lOther++)
@@ -99,11 +98,19 @@ static ISI_tdstColor *GLI_fn_d_stCompleteRLI(ISI_tdstColor *d_stColor, long lNbC
             if (d_stPoint[lOther].xX == d_stPoint[lPoint].xX && d_stPoint[lOther].xY == d_stPoint[lPoint].xY
                 && d_stPoint[lOther].xZ == d_stPoint[lPoint].xZ)
             {
-                GLI_gs_a_stCompletedRLI[lPoint] = d_stColor[lOther];
+                d_stDest[lPoint] = d_stColor[lOther];
                 break;
             }
         }
     }
+}
+
+/* The list, or a completed copy of it */
+static ISI_tdstColor *GLI_fn_d_stCompleteRLI(ISI_tdstColor *d_stColor, long lNbColors, GEO_tdstGeometricObject *p_stObj)
+{
+    if (d_stColor == NULL || lNbColors >= p_stObj->xNbPoints || p_stObj->xNbPoints > GLI_C_lMaxRLIPoints)
+        return d_stColor;
+    GLI_fn_vCompleteRLI(GLI_gs_a_stCompletedRLI, d_stColor, lNbColors, p_stObj);
     return GLI_gs_a_stCompletedRLI;
 }
 

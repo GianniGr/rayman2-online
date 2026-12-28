@@ -18,6 +18,8 @@
 #include "POS.h"
 #include "GLI/GLI_hwdrv.h"
 #include "GLI/MatScene.h"
+#include "GLI/light_st.h"
+#include "GLI/light.h"
 
 struct GLD_tdstViewportAttributes_;
 struct GLI_tdstInternalGlobalValuesFor3dEngine_;
@@ -41,6 +43,29 @@ typedef struct SCT_tdstSceneElement_
 	GLI_tdstSceneMaterial		stMaterial;		/* of triangles; sprites have none yet */
 } SCT_tdstSceneElement;
 
+#define SCT_C_ulSceneLightMoving	0x00000001ul	/* of the sectors' dynamic lists */
+#define SCT_C_ulSceneLightStatic	0x00000002ul	/* of a sector's static list: in the scenery's start colours already */
+#define SCT_C_ulSceneLightActors	0x00000004ul	/* a static one that lights the sector's actors */
+#define SCT_C_ulSceneLightOwn		0x00000008ul	/* an actor's own, for its parts only */
+
+/* A light of the active sectors, each once, also when it is off (b_lOnOff). The original gives each
+   object only some of them: the objects' lists */
+typedef struct SCT_tdstSceneLight_
+{
+	const GLI_tdstLight			*p_stLight;		/* its stable id */
+	HIE_tdstSuperObject			*hOwner;		/* the actor whose own it is, else NULL */
+	unsigned long				ulFlags;		/* SCT_C_ulSceneLight* */
+} SCT_tdstSceneLight;
+
+/* An active sector: the fog and the far plane of its scenery and actors */
+typedef struct SCT_tdstSceneSector_
+{
+	HIE_tdstSuperObject			*hSprObj;
+	ACP_tdxBool					bFog;
+	tdstFogParams				stFog;
+	MTH_tdxReal					xFar;			/* 0: none */
+} SCT_tdstSceneSector;
+
 /* An object. hSprObj is its stable id: the same superobject from draw to draw. The pointers
    hold until the next logic step. */
 typedef struct SCT_tdstSceneObject_
@@ -54,6 +79,13 @@ typedef struct SCT_tdstSceneObject_
 	long						lNbElements;
 	GLI_tdstHwMatrix			stMatrix;		/* object to world, as this draw shows it */
 	GLI_tdstHwMatrix			stPreviousMatrix;	/* as the previous draw showed it */
+	long						lSector;		/* in SCT_tdstScene's d_stSector */
+	long						lFirstLight;	/* the lights the original gives it: in SCT_tdstScene's d_lObjectLight */
+	long						lNbLights;
+	const ISI_tdstColor			*d_stStartColor;	/* the colours its points start from, before the lights; NULL: 0 */
+	const ISI_tdstColor			*d_stEndColor;	/* not NULL: moved towards these by xColorRatio */
+	MTH_tdxReal					xColorRatio;
+	long						lNbStartColors;	/* may be less than its points (SCT_fn_bGetSceneStartColors) */
 } SCT_tdstSceneObject;
 
 typedef struct SCT_tdstScene_
@@ -64,6 +96,15 @@ typedef struct SCT_tdstScene_
 	SCT_tdstSceneElement	*d_stElement;
 	long					lNbElements;
 	long					lMaxElements;
+	SCT_tdstSceneSector		*d_stSector;
+	long					lNbSectors;
+	long					lMaxSectors;
+	SCT_tdstSceneLight		*d_stLight;
+	long					lNbLights;
+	long					lMaxLights;
+	long					*d_lObjectLight;	/* indices in d_stLight; a light two sectors send is there twice */
+	long					lNbObjectLights;
+	long					lMaxObjectLights;
 	POS_tdstCompletePosition	stCamera;		/* world to camera */
 	POS_tdstCompletePosition	stPreviousCamera;
 	ACP_tdxBool				bCameraCut;			/* no previous camera: the first draw, or a cut */
@@ -71,6 +112,9 @@ typedef struct SCT_tdstScene_
 
 /* The scene of the current draw */
 const SCT_tdstScene *SCT_fn_p_stGetScene(void);
+
+/* The start colour of each point of an object into _d_stColor (2500 at most); 0: it has none */
+long SCT_fn_bGetSceneStartColors(const SCT_tdstSceneObject *_p_stObject, ISI_tdstColor *_d_stColor);
 
 /* Makes the scene for a draw seen from _hSprObjSector; nothing while the feed is off. The feed is
    on when the environment names a report file, R2_SCENE_REPORT */

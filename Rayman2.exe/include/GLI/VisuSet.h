@@ -27,6 +27,8 @@ extern void   GLI_lSendVisualSetToViewportBV2( struct GLD_tdstViewportAttributes
 
 extern void   GLI_lSendVisualSetToViewportWithRLI2( struct GLD_tdstViewportAttributes_ *p_stVpt, struct GEO_tdstVisualSet_ *p_stVisualSet, MTH3D_tdstVector *p_xCenter, long lDrawModeMask, ACP_tdxHandleToRadiosity hISI);
 
+/* A list of start colours with one for every point of the object, up to 2500 (BUGS.md#53) */
+extern void GLI_fn_vCompleteRLI(struct ISI_tdstColor_ *d_stDest, const struct ISI_tdstColor_ *d_stColor, long lNbColors, const GEO_tdstGeometricObject *p_stObj);
 extern ACP_tdxHandleToRadiosity GLI_hGetRLI ( GEO_tdxHandleToVisualSet hVisualSet, unsigned char ucIndex ) ;
 extern ACP_tdxHandleToRadiosity GLI_hComputeBlendRLI (GEO_tdxHandleToVisualSet hVisualSet, unsigned char ucIndex1, unsigned char ucIndex2, ACP_tdxIndex xNumISILOD,MTH_tdxReal xPercent) ;
 extern void GLI_vVisualSetSetRLITable (GEO_tdxHandleToVisualSet hVisualSet, ACP_tdxHandleToRadiosity *d_hRLI, long lNumberOfTable) ;
