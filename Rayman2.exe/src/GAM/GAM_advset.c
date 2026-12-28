@@ -53,15 +53,10 @@
 #include "GLI/Specif/GLI_Drivers.h"
 #endif /* USE_GLI_VK */
 #include "GLI/GLD.h"
-#include "GLI/GLI_hwdrv.h"
 #include "SPO.h"
-#ifdef RAYMAN2_WIDE_LEVELS
-#include "GLI/GLI_hwdrv.h"
-#endif /* RAYMAN2_WIDE_LEVELS */
 #include "GLI/GLI_ratio.h"
 #include "GAM/Basic.h"
 #include "GAM/Specif/Rumble.h"
-#include "SHW/ShwLevel.h"
 #include "IPT/Specif/sdl_ipt.h"
 #ifdef RAYMAN2_REGRESS
 #include "app/regress.h"
@@ -74,11 +69,8 @@
 /* strings of procedure 0x171 in the pages' confirm rules that open a page (the settings' own:
    gs_a_stSettings) */
 #define C_szActionDisplay       "R2:AdvancedSettings:Display"
-#define C_szActionGraphics      "R2:AdvancedSettings:Graphics"
-#define C_szActionLighting      "R2:AdvancedSettings:Lighting"
-#define C_szActionEffects       "R2:AdvancedSettings:Effects"
-
 #ifdef USE_GLI_VK
+#define C_szActionGraphics      "R2:AdvancedSettings:Graphics"
 /* the Graphics page's rule without condition (each frame): drawn again once the renderer has changed */
 #define C_szActionRendererRefresh "R2:AdvancedSettings:RendererRefresh"
 /* the renderers' names in ubi.ini (GLI/Specif/GLI_Drivers.h) */
@@ -109,7 +101,7 @@
 #define C_lEntryLastLine        850
 #define C_lMaxEntries           (1 + (C_lEntryLastLine - C_lEntryFirstLine) / C_lEntryLineStepDense)
 
-#define C_lNbPages              6       /* the pages with a behaviour of their own */
+#define C_lNbPages              4       /* the pages with a behaviour of their own */
 #define C_lMaxPatchedTrees      8
 #define C_lMaxPageRules         8
 #define C_lMaxCameraRules       16      /* the camera target's behaviour, the page's rule included */
@@ -147,6 +139,7 @@ static char *const gs_a_szDisplayTitle[] =
     "/C:SCHERMO",
     "/C:ANZEIGE"
 };
+#ifdef USE_GLI_VK
 /* the Graphics page: its entry on the Port Options page and its title */
 static char gs_szActionGraphics[] = C_szActionGraphics;
 static char *const gs_a_szGraphicsTitle[] =
@@ -157,26 +150,7 @@ static char *const gs_a_szGraphicsTitle[] =
     "/C:GRAFICA",
     "/C:GRAFIK"
 };
-/* the Lighting page: its entry on the Port Options page and its title */
-static char gs_szActionLighting[] = C_szActionLighting;
-static char *const gs_a_szLightingTitle[] =
-{
-    "/C:LIGHTING",
-    "/C:ECLAIRAGE",
-    "/C:ILUMINACION",
-    "/C:ILLUMINAZIONE",
-    "/C:BELEUCHTUNG"
-};
-/* the Effects page: its entry on the Port Options page and its title */
-static char gs_szActionEffects[] = C_szActionEffects;
-static char *const gs_a_szEffectsTitle[] =
-{
-    "/C:EFFECTS",
-    "/C:EFFETS",
-    "/C:EFECTOS",
-    "/C:EFFETTI",
-    "/C:EFFEKTE"
-};
+#endif /* USE_GLI_VK */
 static char *const gs_a_szPadButtonsTitle[] =
 {
     "/C:GAMEPAD BUTTONS",
@@ -274,12 +248,6 @@ struct tdstSetting_
 static long fn_lReadOnUnlessZero(const tdstSettingKind *p_stKind, const char *szValue)
 {
     return (strcmp(szValue, "0") != 0) ? 1 : 0;
-}
-
-/* on only if the key's number is 1 */
-static long fn_lReadOffUnlessOne(const tdstSettingKind *p_stKind, const char *szValue)
-{
-    return (atol(szValue) == 1) ? 1 : 0;
 }
 
 /* on only if the key's text is 1, as the level loader reads it (GAM/Specif/DCLevel.c) */
@@ -419,8 +387,6 @@ static long fn_lNextFrameLimit(long lCurrent)
 
 static const tdstSettingKind gs_stKindOn =
     { gs_a_lOnOff, M_lNbOf(gs_a_lOnOff), 1, FALSE, fn_lReadOnUnlessZero, NULL, fn_vOnOffText };
-static const tdstSettingKind gs_stKindOff =
-    { gs_a_lOnOff, M_lNbOf(gs_a_lOnOff), 0, FALSE, fn_lReadOffUnlessOne, NULL, fn_vOnOffText };
 #ifdef USE_GLI_VK
 static const tdstSettingKind gs_stKindRenderer =
     { gs_a_lOnOff, M_lNbOf(gs_a_lOnOff), 0, FALSE, NULL, NULL, fn_vRendererText };
@@ -474,59 +440,6 @@ static ACP_tdxBool fn_bRenderScale(void)
 static ACP_tdxBool fn_bAntiAliasing(void)
 {
     return (ACP_tdxBool)(GLD_PC_lGetQualityLimit(GLD_PC_C_lQualityAntiAliasing) > 1);
-}
-
-/* HDR: the bound driver can draw with more range and tone map */
-static ACP_tdxBool fn_bToneMap(void)
-{
-    return (ACP_tdxBool)(GLD_PC_lGetQualityLimit(GLD_PC_C_lQualityToneMap) >= 1);
-}
-
-/* The bloom is the tone map's: HDR on, and the bound driver has the bloom's passes */
-static ACP_tdxBool fn_bBloom(void)
-{
-    return (ACP_tdxBool)(fn_bToneMap() && GLD_PC_lGetQuality(GLD_PC_C_lQualityToneMap) == 1
-                         && GLD_PC_lGetQualityLimit(GLD_PC_C_lQualityBloom) >= 1);
-}
-
-/* The bound driver lights in its hardware branch (GLI/GLI_hwdrv.c: built with the wide level
-   loader, bound from a driver that offers it) */
-static ACP_tdxBool fn_bPixelLighting(void)
-{
-#ifdef RAYMAN2_WIDE_LEVELS
-    return (ACP_tdxBool)(GLD_PC_lGetQualityLimit(GLD_PC_C_lQualityPixelLighting) >= 1 && GLI_fn_lIsHardwareDriver());
-#else /* RAYMAN2_WIDE_LEVELS */
-    return FALSE;
-#endif /* RAYMAN2_WIDE_LEVELS */
-}
-
-/* The bound driver draws the shadows (its limit, which it gives again as what it can draw
-   changes: the Vulkan driver's ray-traced shadows need per-pixel lighting) */
-static ACP_tdxBool fn_bShadows(void)
-{
-#ifdef RAYMAN2_WIDE_LEVELS
-    return (ACP_tdxBool)(GLD_PC_lGetQualityLimit(GLD_PC_C_lQualityShadows) >= 1 && GLI_fn_lIsHardwareDriver());
-#else /* RAYMAN2_WIDE_LEVELS */
-    return FALSE;
-#endif /* RAYMAN2_WIDE_LEVELS */
-}
-
-/* The bound driver lights per pixel (the setting on) and casts rays (the quality's limit: it
-   made the ray-traced shader) */
-static ACP_tdxBool fn_bRayTraced(long lQuality)
-{
-    return (ACP_tdxBool)(fn_bPixelLighting() && GLD_PC_lGetQuality(GLD_PC_C_lQualityPixelLighting) == 1
-                         && GLD_PC_lGetQualityLimit(lQuality) >= 1);
-}
-
-static ACP_tdxBool fn_bAmbientOcclusion(void)
-{
-    return fn_bRayTraced(GLD_PC_C_lQualityAmbientOcclusion);
-}
-
-static ACP_tdxBool fn_bGlobalIllumination(void)
-{
-    return fn_bRayTraced(GLD_PC_C_lQualityGlobalIllumination);
 }
 
 /*----------------------------------------------------------------------------------------*/
@@ -625,13 +538,6 @@ static void fn_vSetInterpolation(long lInterpolation)
     HIE_fn_vSetBlendOn((ACP_tdxBool)(lInterpolation != 0));
 }
 
-/* the engine's own shadows follow the renderer's */
-static void fn_vSetShadows(long lShadows)
-{
-    GLD_PC_vSetQuality(GLD_PC_C_lQualityShadows, lShadows);
-    SHW_fn_vSetLevelOfQualityOfShadows(lShadows ? SHW_C_xHighQualityShadow : SHW_C_xLowQualityShadow);
-}
-
 /*----------------------------------------------------------------------------------------*/
 /* The settings, in the order they are read */
 static tdstSetting gs_a_stSettings[] =
@@ -679,39 +585,7 @@ static tdstSetting gs_a_stSettings[] =
     { GAM_C_hGraphicsAntiAliasing, "R2:AdvancedSettings:AntiAliasing", GAM_C_szIniAntiAliasing,
       &gs_stKindAntiAliasing, fn_bAntiAliasing, GLD_PC_C_lQualityAntiAliasing, NULL, NULL,
       { "/C:ANTI-ALIASING - %s", "/C:ANTICRENELAGE - %s", "/C:ANTIALIASING - %s", "/C:ANTIALIASING - %s",
-        "/C:KANTENGLAETTUNG - %s" } },
-    { GAM_C_hGraphicsToneMap, "R2:AdvancedSettings:HDR", GAM_C_szIniToneMap,
-      &gs_stKindOff, fn_bToneMap, GLD_PC_C_lQualityToneMap, NULL, NULL,
-      { "/C:HDR - %s", "/C:HDR - %s", "/C:HDR - %s", "/C:HDR - %s", "/C:HDR - %s" } },
-    { GAM_C_hGraphicsPixelLighting, "R2:AdvancedSettings:PixelLighting", GAM_C_szIniPixelLighting,
-      &gs_stKindOff, fn_bPixelLighting, GLD_PC_C_lQualityPixelLighting, NULL, NULL,
-      { "/C:PER-PIXEL LIGHTING - %s", "/C:LUMI\xE8RE PAR PIXEL - %s", "/C:LUZ POR PIXEL - %s",
-        "/C:LUCE PER PIXEL - %s", "/C:PIXELBELEUCHTUNG - %s" } },
-    { GAM_C_hLightingShadows, "R2:AdvancedSettings:Shadows", GAM_C_szIniShadows,
-      &gs_stKindOff, fn_bShadows, GLD_PC_C_lQualityShadows, NULL, fn_vSetShadows,
-      { "/C:SHADOWS - %s", "/C:OMBRES - %s", "/C:SOMBRAS - %s", "/C:OMBRE - %s", "/C:SCHATTEN - %s" } },
-    { GAM_C_hLightingAmbientOcclusion, "R2:AdvancedSettings:AmbientOcclusion", GAM_C_szIniAmbientOcclusion,
-      &gs_stKindOff, fn_bAmbientOcclusion, GLD_PC_C_lQualityAmbientOcclusion, NULL, NULL,
-      { "/C:AMBIENT OCCLUSION - %s", "/C:OCCLUSION AMBIANTE - %s", "/C:OCLUSION AMBIENTAL - %s",
-        "/C:OMBRE AMBIENTALI - %s", "/C:UMGEBUNGSSCHATTEN - %s" } },
-    { GAM_C_hLightingGlobalIllumination, "R2:AdvancedSettings:GlobalIllumination", GAM_C_szIniGlobalIllumination,
-      &gs_stKindOff, fn_bGlobalIllumination, GLD_PC_C_lQualityGlobalIllumination, NULL, NULL,
-      { "/C:GLOBAL ILLUMINATION - %s", "/C:LUMI\xE8RE GLOBALE - %s", "/C:ILUMINACION GLOBAL - %s",
-        "/C:LUCE GLOBALE - %s", "/C:GLOBALES LICHT - %s" } },
-    /* every driver: the scenery's lights go through the engine's light pipeline, the sectors
-       take a change at their next draw (SCT/Specif/SectLgt.c) */
-    { GAM_C_hLightingSceneryLights, "R2:AdvancedSettings:SceneryLights", GAM_C_szIniSceneryLights,
-      &gs_stKindOff, NULL, GLD_PC_C_lQualitySceneryLights, NULL, NULL,
-      { "/C:DYNAMIC LIGHTING - %s", "/C:LUMI\xE8RE DYNAMIQUE - %s", "/C:LUZ DIN\xE1MICA - %s",
-        "/C:LUCE DINAMICA - %s", "/C:DYNAMISCHES LICHT - %s" } },
-    /* every driver: the luminous actors' lights (SCT/Specif/SectMov.c) */
-    { GAM_C_hLightingMovingLights, "R2:AdvancedSettings:MovingLights", GAM_C_szIniMovingLights,
-      &gs_stKindOff, NULL, GLD_PC_C_lQualityMovingLights, NULL, NULL,
-      { "/C:MOVING LIGHTS - %s", "/C:LUMI\xE8RES MOBILES - %s", "/C:LUCES M\xF3VILES - %s", "/C:LUCI MOBILI - %s",
-        "/C:BEWEGTE LICHTER - %s" } },
-    { GAM_C_hEffectsBloom, "R2:AdvancedSettings:Bloom", GAM_C_szIniBloom,
-      &gs_stKindOff, fn_bBloom, GLD_PC_C_lQualityBloom, NULL, NULL,
-      { "/C:BLOOM - %s", "/C:BLOOM - %s", "/C:BLOOM - %s", "/C:BLOOM - %s", "/C:BLOOM - %s" } }
+        "/C:KANTENGLAETTUNG - %s" } }
 };
 #define C_lNbSettings   M_lNbOf(gs_a_stSettings)
 
@@ -881,53 +755,27 @@ static const tdstPageEntry gs_a_stDisplayEntries[] =
 };
 static tdstPage gs_stDisplay = { gs_a_stDisplayEntries, M_lNbOf(gs_a_stDisplayEntries), GAM_C_hDisplayTitle, TRUE };
 
+#ifdef USE_GLI_VK
 /* The Graphics page (docs/PLAN.md "Vulkan renderer" VK3): the renderer and the picture's
-   settings; only the Vulkan driver has the first three of them */
+   settings, which only the Vulkan driver has: a build without it has no such page */
 static const tdstPageEntry gs_a_stGraphicsEntries[] =
 {
-#ifdef USE_GLI_VK
     { GAM_C_hGraphicsRenderer, NULL, NULL },
     { GAM_C_hGraphicsAnisotropy, NULL, NULL },
     { GAM_C_hGraphicsRenderScale, NULL, NULL },
-    { GAM_C_hGraphicsAntiAliasing, NULL, NULL },
-#endif /* USE_GLI_VK */
-    { GAM_C_hGraphicsToneMap, NULL, NULL }
+    { GAM_C_hGraphicsAntiAliasing, NULL, NULL }
 };
 static tdstPage gs_stGraphics = { gs_a_stGraphicsEntries, M_lNbOf(gs_a_stGraphicsEntries), GAM_C_hGraphicsTitle, TRUE };
-
-/* The Lighting page (docs/PLAN.md "Vulkan renderer" V4d, VKL): the scenery lit by its lights
-   and by the luminous actors (every driver), the hardware branch's lighting and shadows (the wide level loader's), its
-   ray-traced light (the Vulkan driver's) */
-static const tdstPageEntry gs_a_stLightingEntries[] =
-{
-    { GAM_C_hLightingSceneryLights, NULL, NULL },
-    { GAM_C_hLightingMovingLights, NULL, NULL },
-#ifdef RAYMAN2_WIDE_LEVELS
-    { GAM_C_hGraphicsPixelLighting, NULL, NULL },
-    { GAM_C_hLightingShadows, NULL, NULL },
-#ifdef USE_GLI_VK
-    { GAM_C_hLightingAmbientOcclusion, NULL, NULL },
-    { GAM_C_hLightingGlobalIllumination, NULL, NULL }
 #endif /* USE_GLI_VK */
-#endif /* RAYMAN2_WIDE_LEVELS */
-};
-static tdstPage gs_stLighting = { gs_a_stLightingEntries, M_lNbOf(gs_a_stLightingEntries), GAM_C_hLightingTitle, TRUE };
-
-/* The Effects page: what is added to the finished picture */
-static const tdstPageEntry gs_a_stEffectsEntries[] =
-{
-    { GAM_C_hEffectsBloom, NULL, NULL }
-};
-static tdstPage gs_stEffects = { gs_a_stEffectsEntries, M_lNbOf(gs_a_stEffectsEntries), GAM_C_hEffectsTitle, TRUE };
 
 /* The Port Options page: the pages it opens, then its own settings; the Dreamcast levels last
    (inactive without DCDATA/) */
 static const tdstPageEntry gs_a_stEntries[] =
 {
     { GAM_C_hDisplayTitle, gs_szActionDisplay, &gs_stDisplay },
+#ifdef USE_GLI_VK
     { GAM_C_hGraphicsTitle, gs_szActionGraphics, &gs_stGraphics },
-    { GAM_C_hLightingTitle, gs_szActionLighting, &gs_stLighting },
-    { GAM_C_hEffectsTitle, gs_szActionEffects, &gs_stEffects },
+#endif /* USE_GLI_VK */
     { GAM_C_hAdvancedSettingsRumble, NULL, NULL },
     { GAM_C_hAdvancedSettingsDreamcast, NULL, NULL }
 };
@@ -982,12 +830,10 @@ char *GAM_fn_szGetAdvancedSettingsText(long hText)
         return fn_szSettingText(p_stSetting, lLanguage);
     if (hText == GAM_C_hDisplayTitle)
         return gs_a_szDisplayTitle[lLanguage];
+#ifdef USE_GLI_VK
     if (hText == GAM_C_hGraphicsTitle)
         return gs_a_szGraphicsTitle[lLanguage];
-    if (hText == GAM_C_hLightingTitle)
-        return gs_a_szLightingTitle[lLanguage];
-    if (hText == GAM_C_hEffectsTitle)
-        return gs_a_szEffectsTitle[lLanguage];
+#endif /* USE_GLI_VK */
     if (hText == GAM_C_hPadButtonsTitle)
         return gs_a_szPadButtonsTitle[lLanguage];
     if (hText >= GAM_C_hFirstPadButton && hText < GAM_C_hFirstPadButton + GAM_C_lNbPadButtonLines)

@@ -259,46 +259,6 @@ void * __cdecl GLI_fn_p_vBufferUpload(VkBuffer hBuffer, VkDeviceSize ulOffset, V
     return p_ucBytes;
 }
 
-/* the mean colour of a level of RGBA texels (R in the low byte): at most 8 x 8 of them, evenly
-   spread; the key's texels (alpha 0) left out. The level is in upload memory, slow to read. */
-static void fn_vTextureMean(GLI_tdstVKTexture *p_stVKTexture, const unsigned int *p_ulTexels, long lWidth, long lHeight)
-{
-    long lStepX = lWidth > 8 ? lWidth / 8 : 1;
-    long lStepY = lHeight > 8 ? lHeight / 8 : 1;
-    unsigned long a3_ulSum[3] = { 0, 0, 0 };
-    unsigned long ulCount = 0;
-    long x, y;
-
-    p_stVKTexture->a4_xMean[0] = p_stVKTexture->a4_xMean[1] = p_stVKTexture->a4_xMean[2] = 1.0f;
-    p_stVKTexture->a4_xMean[3] = 1.0f;
-    if ( p_ulTexels == NULL )
-    {
-        return;
-    }
-    for ( y = lStepY / 2 ; y < lHeight ; y += lStepY )
-    {
-        for ( x = lStepX / 2 ; x < lWidth ; x += lStepX )
-        {
-            unsigned int ulTexel = p_ulTexels[y * lWidth + x];
-
-            if ( (ulTexel >> 24) == 0 && p_stVKTexture->bColorKey )
-            {
-                continue;
-            }
-            a3_ulSum[0] += ulTexel & 0xFF;
-            a3_ulSum[1] += (ulTexel >> 8) & 0xFF;
-            a3_ulSum[2] += (ulTexel >> 16) & 0xFF;
-            ulCount++;
-        }
-    }
-    if ( ulCount != 0 )
-    {
-        p_stVKTexture->a4_xMean[0] = (float)a3_ulSum[0] / (255.0f * (float)ulCount);
-        p_stVKTexture->a4_xMean[1] = (float)a3_ulSum[1] / (255.0f * (float)ulCount);
-        p_stVKTexture->a4_xMean[2] = (float)a3_ulSum[2] / (255.0f * (float)ulCount);
-    }
-}
-
 void __cdecl GLI_fn_vCloseTextureUploads(void)
 {
     if ( GLI_g_hVKDevice == VK_NULL_HANDLE )
@@ -358,8 +318,6 @@ GLI_VK_DRV_vDownLoadTextures(long bRestore, long lTextureMode, int bReloading)
         unsigned int *p_ulTexels;
         long lWidth, lHeight, lLevels, lLevel;
         unsigned char *p_ucColorTable = NULL;
-        unsigned int *p_ulLast;
-        long lLastWidth, lLastHeight;
 
         if ( GLI_gs_aDEFTableOfTextureMemoryChannels[lSlot] == C_ulSlotEmpty )
         {
@@ -408,9 +366,6 @@ GLI_VK_DRV_vDownLoadTextures(long bRestore, long lTextureMode, int bReloading)
             GLI_fn_vConvertTextureLevel(*(unsigned int **)(p_ucTexture + C_lTexBitmap), p_ulTexels, lWidth,
                                         lHeight, &stFormat, p_ucTexture);
         }
-        p_ulLast = p_ulTexels;
-        lLastWidth = lWidth;
-        lLastHeight = lHeight;
 
         /* mip levels: the engine halves its conversion buffer in place, level by level */
         for ( lLevel = 1 ; lLevel <= lLevels ; lLevel++ )
@@ -437,11 +392,7 @@ GLI_VK_DRV_vDownLoadTextures(long bRestore, long lTextureMode, int bReloading)
                 GLI_fn_vConvertTextureLevel((const unsigned int *)GLI_gs_p_ConvertBufferMipMapping, p_ulTexels,
                                             lWidth, lHeight, &stFormat, p_ucTexture);
             }
-            p_ulLast = p_ulTexels;
-            lLastWidth = lWidth;
-            lLastHeight = lHeight;
         }
-        fn_vTextureMean(p_stVKTexture, p_ulLast, lLastWidth, lLastHeight);
         GLI_fn_vEndTextureUpload(p_stVKTexture, lLevels + 1);
 
         *(GLI_tdstVKTexture **)(p_ucTexture + C_lTexSpecParam) = p_stVKTexture;

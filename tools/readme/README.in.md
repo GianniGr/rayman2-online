@@ -90,13 +90,10 @@ Gamepad (Xbox layout, other pads by position):
 **Port Options** in the main menu:
 
 - **Display**: High FPS, VSync, FPS limit, Interpolation, Widescreen
-- **Graphics**: renderer (OpenGL, Vulkan), anisotropy (texture filtering), render scale, anti-aliasing, HDR
-- **Lighting**: dynamic lighting, moving lights, per-pixel lighting, shadows, ambient occlusion, global illumination
-- **Effects**: bloom (needs HDR)
+- **Graphics**: renderer (OpenGL, Vulkan), anisotropy (texture filtering), render scale, anti-aliasing
 - Rumble, Dreamcast levels
 
-Entries the renderer or the graphics card cannot do are greyed out; what a 32-bit build cannot do is not
-listed. The Graphics, Lighting and Effects options are off by default.
+Entries the renderer or the graphics card cannot do are greyed out. The Graphics options are off by default.
 
 What each option does: [CHANGELOG.md](CHANGELOG.md), v0.7.0.
 

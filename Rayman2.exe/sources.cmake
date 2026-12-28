@@ -58,9 +58,7 @@ r2_sources(R2_SOURCES RAY/Specif PC_Light.c)
 r2_sources(R2_SOURCES RND RND_Main.c)
 r2_sources(R2_SOURCES SAI MmgSai.c SAI_main.c SAI_Priv.c SAI_Pub.c SAI_Save.c)
 r2_sources(R2_SOURCES SCT Sectdraw.c Sectmir.c Sector.c)
-r2_sources(R2_SOURCES SCT/Specif SectLgt.c SectMov.c)
 r2_sources(R2_SOURCES SHW ShadDraw.c)
-r2_sources(R2_SOURCES SHW/Specif ShwLevel.c)
 r2_sources(R2_SOURCES SND sdl_snd.c SND_file.c snderr.c sndfile.c sndldbin.c sndmem.c sndplay.c
   sndreal.c sndrnd.c sndrndom.c sndseq.c sndspace.c sndswtch.c sndtheme.c SndThrd.c sndvect.c
   sound3d.c)

@@ -1,8 +1,7 @@
 /*
  ----------------------------------------------------------------------------------------
   GLI_HwLight.glsl : the resident elements' per-draw data and the PC light pipeline's
-  lighting, shared by their vertex shader (GLI_HwElement.vert, per point) and fragment
-  shader (GLI_HwElement.frag, per pixel). The OpenGL driver compiles it too, before its own
+  lighting, for their vertex shader (GLI_HwElement.vert, per point). The OpenGL driver compiles it too, before its own
   GLI_HwElement.vert (GliGL3vf.dll/shaders), with GLI_GL defined: GLSL 3.30 has no storage
   buffer, so there the header is a uniform block and the points a texture buffer.
  ----------------------------------------------------------------------------------------
@@ -14,7 +13,7 @@ struct GLI_tdstHwLightData
     vec4  v_Vector;         /* xyz: the parallel light's axis or the light's object space position, w: near^2 */
     vec4  v_CameraOrigin;   /* xyz: camera space position, w: far^2 */
     vec4  v_Factors;        /* x: span, y: the object matrix's largest scale */
-    uvec4 v_Kind;           /* x: GLI_C_lHwLight*, y: channels (0 RGBA, 1 alpha, 2 RGB), z: flags (1 unshadowed, 2 a moving light: its rays stop at near; bits 8-15 its number), w: counted pair + 1 */
+    uvec4 v_Kind;           /* x: GLI_C_lHwLight*, y: channels (0 RGBA, 1 alpha, 2 RGB) */
 };
 #if defined(GLI_GL)
 /* GLSL 3.30: no precise (the products are left to the compiler), no bitfieldExtract (a
@@ -30,12 +29,10 @@ layout(std140) uniform GLI_tdstHwDrawData
     mat4  m_Object;
     mat4  m_View;
     mat4  m_Projection;
-    vec4  v_Params;         /* x: depth offset, y: near plane depth, z: the short rays' length (0: none),
-                               w: the rays, 1 shadows + 2 AO + 4 bounce */
+    vec4  v_Params;         /* x: depth offset, y: near plane depth */
     vec4  v_UV;             /* xy: added, zw: scale */
     vec4  v_ColorsMul;      /* the element's colour terms */
     vec4  v_ColorsAdd;
-    vec4  v_Texture;        /* the bound texture's mean colour */
     vec4  v_Fog;            /* the fog ramp (GLI_DRV_vComputeFogEffect): offset, slope, end, the far alpha's bits */
     uvec4 v_Flags;          /* x: fog per point, y: alpha per point, z: start colours,
                                w: the CPU's colours hold terms not computed here */
@@ -62,12 +59,10 @@ layout(set = 1, binding = 0, std430) readonly buffer GLI_tdstHwDrawData
     mat4  m_Object;
     mat4  m_View;
     mat4  m_Projection;
-    vec4  v_Params;         /* x: depth offset, y: near plane depth, z: the short rays' length (0: none),
-                               w: the rays, 1 shadows + 2 AO + 4 bounce */
+    vec4  v_Params;         /* x: depth offset, y: near plane depth */
     vec4  v_UV;             /* xy: added, zw: scale */
     vec4  v_ColorsMul;      /* the element's colour terms */
     vec4  v_ColorsAdd;
-    vec4  v_Texture;        /* the bound texture's mean colour */
     vec4  v_Fog;            /* the fog ramp (GLI_DRV_vComputeFogEffect): offset, slope, end, the far alpha's bits */
     uvec4 v_Flags;          /* x: fog per point, y: alpha per point, z: start colours,
                                w: the CPU's colours hold terms not computed here */
@@ -136,11 +131,6 @@ float GLI_fn_xDot(vec3 stA, vec3 stB)
     precise float xDot = stA.x * stB.x + stA.y * stB.y + stA.z * stB.z;
     return xDot;
 }
-
-#ifdef GLI_HW_SHADOW
-/* whether light i reaches the point unhidden (GLI_HwElement.frag, ray queries) */
-bool GLI_fn_bLightReaches(uint i, vec3 stPosition);
-#endif
 
 /* a light's factor at a point (object space position and normal, camera space position), with
    the formula of the PC light pipeline (GLI/pc_light_pipeline.c); false where it does not light
@@ -232,48 +222,6 @@ bool GLI_fn_bLightFactor(GLI_tdstHwLightData stData, vec3 stPosition, vec3 stNor
     return true;
 }
 
-#ifdef GLI_HW_POINT_SHADOW
-/* the moving lights' own shadow maps (per pixel, where the shadows are not ray traced): the
-   distance to the light over its far radius, nearest of what it lights, in a cube about it;
-   u_PointShadow world position and far radius (0: no map) */
-#if defined(GLI_GL)
-uniform samplerCubeShadow u_PointShadowMap0;
-uniform samplerCubeShadow u_PointShadowMap1;
-uniform vec4 u_PointShadow[2];
-#else
-/* the cubes, and the lights in the frame's per-draw data, written at the submission (vk_draw.c) */
-layout(set = 1, binding = 5) uniform samplerCubeShadow u_PointShadowMap0;
-layout(set = 1, binding = 6) uniform samplerCubeShadow u_PointShadowMap1;
-layout(set = 1, binding = 7, std430) readonly buffer GLI_tdstHwPointShadow
-{
-    vec4 a_vLight[2];
-} g_stPointShadow;
-#define u_PointShadow g_stPointShadow.a_vLight
-#endif /* GLI_GL */
-const float C_xPointShadowBias = 0.04;      /* world units, and as much again per 100 of distance */
-
-/* the share of a moving light that reaches the point (object space position and normal) */
-float GLI_fn_xPointShadow(uint ulFlags, vec3 stPosition, vec3 stNormal)
-{
-    uint ulLight = (ulFlags >> 8) & 255u;
-
-    if ( (ulFlags & 2u) == 0u || ulLight >= 2u || u_PointShadow[ulLight].w <= 0.0 )
-        return 1.0;
-    vec3 stWorldNormal = mat3(d.m_Object) * stNormal;
-    float xNormal = length(stWorldNormal);
-    vec3 stWorld = (d.m_Object * vec4(stPosition, 1.0)).xyz;
-    if ( xNormal > 0.0 )
-        stWorld += stWorldNormal * (C_xPointShadowBias / xNormal);
-    vec3 stDirection = stWorld - u_PointShadow[ulLight].xyz;
-    float xDistance = length(stDirection);
-    float xRef = (xDistance - C_xPointShadowBias * (1.0 + 0.01 * xDistance)) / u_PointShadow[ulLight].w;
-    if ( xRef >= 1.0 )
-        return 1.0;
-    return ulLight == 0u ? texture(u_PointShadowMap0, vec4(stDirection, xRef))
-                         : texture(u_PointShadowMap1, vec4(stDirection, xRef));
-}
-#endif
-
 /* the light colour at a point (object space position and normal, camera space position) from
    its start colour and the object's lights in their order */
 vec4 GLI_fn_vLightColor(vec4 stStart, vec3 stPosition, vec3 stNormal, vec3 stCamera)
@@ -287,15 +235,6 @@ vec4 GLI_fn_vLightColor(vec4 stStart, vec3 stPosition, vec3 stNormal, vec3 stCam
 
         if ( !GLI_fn_bLightFactor(stData, stPosition, stNormal, stCamera, xFactor) )
             continue;
-#ifdef GLI_HW_SHADOW
-        /* the painting lights (by the distance alone) light without a direction: unshadowed; the
-           fill lights (flag 1) too, their rays still cast to measure the class */
-        if ( stData.v_Kind.x != 4u && !GLI_fn_bLightReaches(i, stPosition) )
-            continue;
-#endif
-#ifdef GLI_HW_POINT_SHADOW
-        xFactor *= GLI_fn_xPointShadow(stData.v_Kind.z, stPosition, stNormal);
-#endif
         precise vec4 stSum = stData.v_Color * xFactor + stColor;
         stColor = GLI_fn_vChannels(stColor, stSum, stData.v_Kind.y);
     }
@@ -332,15 +271,3 @@ uint GLI_fn_ulPackColor(vec4 stColor)
     return (ulAlpha << 24) | (GLI_fn_ulChannel(stValue.r) << 16) | (GLI_fn_ulChannel(stValue.g) << 8)
            | GLI_fn_ulChannel(stValue.b);
 }
-
-/* the start colour of a point for the per-pixel lighting: limited to what the point's packed colour
-   can show. The levels' colours go far outside of it; the PC branch limits them at the points and
-   interpolates then, so without a light a face keeps its colours */
-vec4 GLI_fn_vPixelStartColor(uint ulPoint)
-{
-    vec4 stStart = GLI_fn_vStartColor(ulPoint);
-    vec4 stValue = clamp(stStart * d.v_ColorsMul + d.v_ColorsAdd, vec4(0.0), vec4(255.0 / 512.0));
-
-    return mix(stStart, (stValue - d.v_ColorsAdd) / d.v_ColorsMul, notEqual(d.v_ColorsMul, vec4(0.0)));
-}
-

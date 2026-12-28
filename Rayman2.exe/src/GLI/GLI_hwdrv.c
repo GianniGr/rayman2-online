@@ -26,8 +26,6 @@
 #include "GLI/watrplan.h"
 #include "GLI/light_st.h"
 #include "GLI/GLD.h"
-/* the light's slot for the shadow class (SCT/Specif/SectLgt.c) */
-extern unsigned long __cdecl SECT_fn_ulLightClassSlot(struct GLI_tdstLight_ *hLight);
 #include "GLI/light.h"
 #include "POS.h"
 #include "GLI/matstack.h"
@@ -54,10 +52,6 @@ long (__cdecl *GLI_DRV_g_xSendElementMorphTriangles)(GLI_tdxHandleToHwElement hS
                                                    MTH_tdxReal xRatio, long lMaterial, const GLI_tdstHwDraw *p_stDraw);
 
 static long GLI_gs_lHardwareDriver = 0;
-static long GLI_gs_bHwShadowCaster = 0;   /* GLI_fn_vHwSetShadowCaster */
-static GLI_tdstHwMatrix GLI_gs_stHwShadow; /* GLI_fn_vHwSetShadowView; all 0: no map */
-static MTH_tdxReal GLI_gs_a_a4_xHwPointShadow[GLI_C_lHwNbPointShadows][4]; /* GLI_fn_vHwSetPointShadows */
-static MTH_tdxReal GLI_gs_a_xHwPointShadowNear[GLI_C_lHwNbPointShadows];
 
 void GLI_fn_vBindHardwareDriver(const struct GLI_tdstDriver_ *p_stDriver)
 {
@@ -74,32 +68,6 @@ void GLI_fn_vBindHardwareDriver(const struct GLI_tdstDriver_ *p_stDriver)
     GLI_gs_lHardwareDriver = (p_stDriver->xSendElementIndexedTriangles != NULL);
     if ( GLI_gs_lHardwareDriver )
         SDL_Log("GLI: hardware branch bound");
-}
-
-void GLI_fn_vHwSetShadowCaster(long bCaster)
-{
-    GLI_gs_bHwShadowCaster = bCaster != 0;
-}
-
-void GLI_fn_vHwSetShadowView(const struct GLI_tdstHwMatrix_ *p_stShadow)
-{
-    if ( p_stShadow != NULL )
-        GLI_gs_stHwShadow = *p_stShadow;
-    else
-        memset(&GLI_gs_stHwShadow, 0, sizeof(GLI_gs_stHwShadow));
-}
-
-void GLI_fn_vHwSetPointShadows(long lNbLights, const MTH_tdxReal *a_xLights, const MTH_tdxReal *a_xNear)
-{
-    long lLight;
-
-    memset(GLI_gs_a_a4_xHwPointShadow, 0, sizeof(GLI_gs_a_a4_xHwPointShadow));
-    memset(GLI_gs_a_xHwPointShadowNear, 0, sizeof(GLI_gs_a_xHwPointShadowNear));
-    for ( lLight = 0 ; lLight < lNbLights && lLight < GLI_C_lHwNbPointShadows ; lLight++ )
-    {
-        memcpy(GLI_gs_a_a4_xHwPointShadow[lLight], &a_xLights[4 * lLight], sizeof(GLI_gs_a_a4_xHwPointShadow[lLight]));
-        GLI_gs_a_xHwPointShadowNear[lLight] = a_xNear[lLight];
-    }
 }
 
 long GLI_fn_lIsHardwareDriver(void)
@@ -576,12 +544,9 @@ void GLI_fn_vHwSetObjectLighting(struct GLI_tdstInternalGlobalValuesFor3dEngine_
         /* the parallel light with limit lights no point of an object with a bounding sphere
            (GLI_vSendObjectToParallelLightOtherType: it returns when the object's sphere meets the
            light's, and else every point of the object is at least the light's radius away, where
-           its points' test fails), unless the scenery is lit by its lights: then the CPU lights it
-           as the RLI holds it */
+           its points' test fails) */
         if ( p_stLight->lTypeOfLight == GLI_C_lParallelLight_With_Limit
-             && (MTH_M_ulInterpretFloatAsLong(p_stGlobals->stRadiusOfCurrentBoundingSphere) & 0x7FFFFFFFUL) != 0
-             && GLD_PC_lGetQuality(GLD_PC_C_lQualitySceneryLights) != 1
-             )
+             && (MTH_M_ulInterpretFloatAsLong(p_stGlobals->stRadiusOfCurrentBoundingSphere) & 0x7FFFFFFFUL) != 0 )
             continue;
         if ( p_stLight->lTypeOfLight == GLI_C_lHotSpotLight || p_stLight->lTypeOfLight == GLI_C_lParallelLight_With_Limit )
         {
@@ -603,8 +568,6 @@ void GLI_fn_vHwSetObjectLighting(struct GLI_tdstInternalGlobalValuesFor3dEngine_
         p_stHw = &GLI_gs_a_stHwObjectLight[GLI_gs_lHwNbObjectLights++];
         memset(p_stHw, 0, sizeof(*p_stHw));
         p_stHw->stColor = p_stLight->stColor;
-        if ( GLD_PC_lGetQuality(GLD_PC_C_lQualityShadows) == 1 )
-            p_stHw->ulClassSlot = SECT_fn_ulLightClassSlot(p_stLight);
         p_stHw->xMaxScale = xMaxScale;
         ucIsAlpha = p_stLight->ucIsAlpha;
         if ( p_stLight->lTypeOfLight == GLI_C_lParallelLight )
@@ -724,15 +687,10 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
     stCamera.a4_xClipWindow[1] = (MTH_tdxReal)p_stGlobals->p_stVpt->dwClipRightInPix;
     stCamera.a4_xClipWindow[2] = (MTH_tdxReal)p_stGlobals->p_stVpt->dwClipTopInPix;
     stCamera.a4_xClipWindow[3] = (MTH_tdxReal)p_stGlobals->p_stVpt->dwClipBottomInPix;
-    stCamera.stShadow = GLI_gs_stHwShadow;
-    memcpy(stCamera.a_a4_xPointShadow, GLI_gs_a_a4_xHwPointShadow, sizeof(stCamera.a_a4_xPointShadow));
-    memcpy(stCamera.a_xPointShadowNear, GLI_gs_a_xHwPointShadowNear, sizeof(stCamera.a_xPointShadowNear));
 
     memset(&stObject, 0, sizeof(stObject));
     stObject.ulObjectId = (unsigned long)(size_t)p_stObject;
     stObject.ulFlags = GLI_C_ulHwObjectVisible;
-    if ( GLI_gs_bHwShadowCaster )
-        stObject.ulFlags |= GLI_C_ulHwObjectCastsShadow;
     GLI_fn_vHwMatrixOfPosition(&stObject.stMatrix, (POS_tdstCompletePosition *)g_p_stCurrentMatrix);
     stObject.stPreviousMatrix = stObject.stMatrix;
 

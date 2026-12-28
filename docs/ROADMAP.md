@@ -23,7 +23,10 @@ change when measurements say so. Latest release: v0.8.0 (2026-12-25).
 | later | Gamepad hotplug | **done** (2026-12-09) | v0.6.0 |
 | later | Gamepad rumble | **done** (2026-12-09) | v0.6.0 |
 | later | Homebrew ports (PSP, Wii U, the first Xbox) | open | |
-| later | Vulkan renderer: GPU transform and lighting, physics for particles and debris, ray and path tracing | renderer, transform and lighting on the GPU, and ray-traced shadows, ambient occlusion and global illumination done (2026-12-25); physics and path tracing open | v0.7.0 |
+| later | Vulkan renderer: the original's look, transform and lighting on the GPU | **done** (2026-12-25) | v0.7.0 |
+| later | Original and modern apart: the lighting extras leave the original renderer | **done** (2026-12-28) | |
+| later | Modern renderer beside the original one: clustered lights, shadows, materials, probes, effects | open | |
+| later | Path traced renderer | open, after the modern renderer | |
 | later | Reading the Dreamcast level files | inventory done (2026-11-29), loading open | |
 
 How the finished milestones were reached: [history/PLAN_full.md](history/PLAN_full.md).
@@ -40,14 +43,13 @@ the start 2.7 s instead of 8.1 s (2026-12-26). The game plays the same, and the 
 systems with little memory. Open: a test on a slow machine; loading a save, which copies all of its files.
 
 ## Later: Vulkan renderer
-A second renderer beside the existing ones: transform and lighting on the GPU, then higher
-fidelity up to ray and path tracing (x64, FSR); a render thread after ray tracing (2026-12-11:
-it would save only about 0.2 ms a frame today). A GPU physics step simulates what is
+Two paths side by side. The original's look, on OpenGL and Vulkan, with transform and lighting on the GPU, stays as
+it is. A modern renderer is built beside it (Vulkan, 64-bit), and a path traced one after that; the lighting extras
+of v0.7.0 and v0.8.0, which were built onto the original path, are removed (2026-12-28). A GPU physics step simulates what is
 only drawn: particles and debris that bounce and settle on the level, parts thrown off enemies
 and objects; it never feeds the game logic, so the game plays exactly as before. The first step, a Vulkan driver of the
 existing interface, is done (2026-12-09: CMake `R2_GLI_VK`, same picture as OpenGL); so are transform and
-lighting of the level's elements on the GPU (64-bit builds) and ray-traced shadows, ambient occlusion and
-global illumination (v0.7.0). Open: PLAN, "Vulkan renderer".
+lighting of the level's elements on the GPU (64-bit builds). Open: PLAN, "Vulkan renderer".
 
 ## Later: Dreamcast level files
 The engine reads the PC release's level files. Goal: also load the levels of the Dreamcast

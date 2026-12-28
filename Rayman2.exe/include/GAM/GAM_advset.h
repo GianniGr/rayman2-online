@@ -28,17 +28,8 @@
 #define GAM_C_hGraphicsAnisotropy           19017   /* "Anisotropy" with its value (GLI/DevQual.c) */
 #define GAM_C_hGraphicsRenderScale          19018   /* "Render scale" with its value (GLI/DevQual.c) */
 #define GAM_C_hGraphicsAntiAliasing         19019   /* "Anti-aliasing" with its value (GLI/DevQual.c) */
-#define GAM_C_hGraphicsToneMap              19020   /* "HDR" with its value (GLI/DevQual.c) */
-#define GAM_C_hGraphicsPixelLighting        19021   /* "Per-pixel lighting" with its value (GLI/DevQual.c) */
-#define GAM_C_hLightingTitle                19022   /* Port Options entry and page title: the lighting's settings */
-#define GAM_C_hLightingSceneryLights        19023   /* "Dynamic lighting" with its value (GLI/DevQual.c) */
-#define GAM_C_hLightingShadows              19024   /* "Shadows" with its value (GLI/DevQual.c) */
-#define GAM_C_hLightingAmbientOcclusion     19025   /* "Ambient occlusion" with its value (GLI/DevQual.c) */
-#define GAM_C_hLightingGlobalIllumination   19026   /* "Global illumination" with its value (GLI/DevQual.c) */
+/* 19020 to 19026, 19028 to 19030: free */
 #define GAM_C_hDisplayTitle                 19027   /* Port Options entry and page title: the frames and the view */
-#define GAM_C_hLightingMovingLights         19028   /* "Moving lights" with its value (GLI/DevQual.c) */
-#define GAM_C_hEffectsTitle                 19029   /* Port Options entry and page title: effects on the picture */
-#define GAM_C_hEffectsBloom                 19030   /* "Bloom" with its value (GLI/DevQual.c) */
 #define GAM_C_hGraphicsRenderer             19031   /* "Renderer" with its value (GLI/Specif/GLI_Drivers.h) */
 #define GAM_C_lNbAdvancedSettingsTexts      32
 
@@ -61,27 +52,6 @@
 #define GAM_C_szIniAnisotropy               "Anisotropy"
 #define GAM_C_szIniRenderScale              "RenderScale"
 #define GAM_C_szIniAntiAliasing             "AntiAliasing"
-#define GAM_C_szIniToneMap                  "HDR"
-#define GAM_C_szIniPixelLighting            "PixelLighting"
-/* ubi.ini key in the same section: 1 ray-traced shadows of the per-pixel lights, 0 (default)
-   none (docs/PLAN.md "VKL" L3); the Lighting page's "Shadows" */
-#define GAM_C_szIniShadows                  "Shadows"
-/* ubi.ini key in the same section: 1 the per-pixel lit colour darkened by ray-traced
-   occlusion, 0 (default) none (docs/PLAN.md "VKL" L4); the Lighting page's "Ambient occlusion" */
-#define GAM_C_szIniAmbientOcclusion         "AmbientOcclusion"
-/* ubi.ini key in the same section: 1 the per-pixel lit colour plus one bounce of light off the
-   surfaces nearby, ray traced; 0 (default) none (docs/PLAN.md "VKL" L4); the Lighting page's
-   "Global illumination" */
-#define GAM_C_szIniGlobalIllumination       "GlobalIllumination"
-/* ubi.ini key in the same section: 1 the scenery lit by its sector's lights in place of its
-   RLI, 0 (default) the RLI (docs/PLAN.md "VKL" L1); the Lighting page's "Dynamic lighting" */
-#define GAM_C_szIniSceneryLights            "SceneryLights"
-/* ubi.ini key in the same section: 1 the luminous actors (lums, fires) light what is near them,
-   0 (default) not (docs/PLAN.md "Lights" L1); the Lighting page's "Moving lights" */
-#define GAM_C_szIniMovingLights             "MovingLights"
-/* ubi.ini key in the same section: 1 what is drawn above white (lums, beams, magic) glows, with
-   the tone map; 0 (default) not (docs/PLAN.md "Lights" G1); the Effects page's "Bloom" */
-#define GAM_C_szIniBloom                    "Bloom"
 
 /* The text of a fork handle in the current language (FON_fn_szGetTextPointerForHandle) */
 extern char *GAM_fn_szGetAdvancedSettingsText(long hText);

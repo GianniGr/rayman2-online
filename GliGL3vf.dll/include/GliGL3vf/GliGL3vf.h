@@ -78,7 +78,6 @@ typedef ptrdiff_t       GLintptr;
 #define GL_VENDOR                   0x1F00
 #define GL_RENDERER                 0x1F01
 #define GL_VERSION                  0x1F02
-#define GL_NEAREST                  0x2600
 #define GL_LINEAR                   0x2601
 #define GL_LINEAR_MIPMAP_LINEAR     0x2703
 #define GL_TEXTURE_MAG_FILTER       0x2800
@@ -113,24 +112,6 @@ typedef ptrdiff_t       GLintptr;
 #define GL_MAX_TEXTURE_BUFFER_SIZE  0x8C2B
 #define GL_R32UI                    0x8236
 #define GL_RGBA32UI                 0x8D70
-#define GL_FRAMEBUFFER              0x8D40
-#define GL_FRAMEBUFFER_COMPLETE     0x8CD5
-#define GL_DEPTH_ATTACHMENT         0x8D00
-#define GL_DEPTH_COMPONENT          0x1902
-#define GL_DEPTH_COMPONENT24        0x81A6
-#define GL_RGBA16F                  0x881A
-#define GL_HALF_FLOAT               0x140B
-#define GL_COLOR_ATTACHMENT0        0x8CE0
-#define GL_TEXTURE_BASE_LEVEL       0x813C
-#define GL_LINEAR_MIPMAP_NEAREST    0x2701
-#define GL_TEXTURE_CUBE_MAP         0x8513
-#define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
-#define GL_TEXTURE_WRAP_R           0x8072
-#define GL_TEXTURE_COMPARE_MODE     0x884C
-#define GL_TEXTURE_COMPARE_FUNC     0x884D
-#define GL_COMPARE_REF_TO_TEXTURE   0x884E
-#define GL_POLYGON_OFFSET_FILL      0x8037
-#define GL_NONE                     0
 
 #define GLI_GL_CALL __stdcall   /* empty off Windows (cpa_std.h) */
 
@@ -196,19 +177,7 @@ typedef ptrdiff_t       GLintptr;
     GLI_M_GLF(void,   TexBuffer,               (GLenum target, GLenum ifmt, GLuint buffer))     \
     GLI_M_GLF(void,   BindBufferRange,         (GLenum target, GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size)) \
     GLI_M_GLF(GLuint, GetUniformBlockIndex,    (GLuint p, const GLchar *name))                  \
-    GLI_M_GLF(void,   UniformBlockBinding,     (GLuint p, GLuint block, GLuint binding))       \
-    GLI_M_GLF(void,   Uniform4fv,              (GLint loc, GLsizei n, const GLfloat *v))        \
-    GLI_M_GLF(void,   UniformMatrix4fv,        (GLint loc, GLsizei n, GLboolean transpose, const GLfloat *v)) \
-    GLI_M_GLF(void,   PolygonOffset,           (GLfloat factor, GLfloat units))                 \
-    GLI_M_GLF(void,   ColorMask,               (GLboolean r, GLboolean g, GLboolean b, GLboolean a)) \
-    GLI_M_GLF(void,   DrawBuffer,              (GLenum buf))                                    \
-    GLI_M_GLF(void,   ReadBuffer,              (GLenum buf))                                    \
-    GLI_M_GLF(void,   GenFramebuffers,         (GLsizei n, GLuint *ids))                        \
-    GLI_M_GLF(void,   DeleteFramebuffers,      (GLsizei n, const GLuint *ids))                  \
-    GLI_M_GLF(void,   BindFramebuffer,         (GLenum target, GLuint fb))                      \
-    GLI_M_GLF(void,   FramebufferTexture2D,    (GLenum target, GLenum att, GLenum textarget, GLuint tex, GLint level)) \
-    GLI_M_GLF(GLenum, CheckFramebufferStatus,  (GLenum target))                                \
-    GLI_M_GLF(void,   GenerateMipmap,          (GLenum target))
+    GLI_M_GLF(void,   UniformBlockBinding,     (GLuint p, GLuint block, GLuint binding))
 
 #define GLI_M_GLF(Ret, Name, Args) Ret (GLI_GL_CALL *p_fn_##Name) Args;
 typedef struct GLI_tdstGLFunctions_
@@ -248,12 +217,6 @@ void __cdecl GLI_GL3_fn_vSetViewport(long lScreenWidth, long lScreenHeight, long
 void __cdecl GLI_GL3_fn_vClearBuffers(long bZBuffer, long bColor, unsigned long ulColor);
 void __cdecl GLI_GL3_fn_vDrawBitmap(const unsigned int *p_ulRGBA, long lWidth, long lHeight,
                                 long lLeft, long lTop, long lRight, long lBottom);
-/* the frame's target: the window, or with the tone map a floating-point picture (made or
-   dropped as the engine asks), bound for the frame's draws */
-void __cdecl GLI_fn_vBindFrameTarget(void);
-/* with the tone map: the picture brought into the window (before the swap); the window is
-   then bound until GLI_fn_vBindFrameTarget */
-void __cdecl GLI_fn_vToneMap(void);
 /* ---- Hardware branch (ogl_hw.c) ----------------------------------------------------- */
 /* the elements made since the last report, in the log (at the frame's beginning) */
 void __cdecl GLI_GL3_fn_vReportHwElements(void);
@@ -263,14 +226,7 @@ void __cdecl GLI_GL3_fn_vCloseHwElements(void);
    branch's draws (GLI_fn_vFlushDraws draws both); 0: not drawn */
 long __cdecl GLI_GL3_fn_bDrawHwElement(GLuint uiBuffer, GLintptr ulVertexOffset, GLintptr ulIndexOffset, long lNbIndices,
                                    GLuint uiEndBuffer, GLintptr ulEndVertexOffset, uint32_t *p_ulData, GLsizeiptr ulBytes, GLsizeiptr ulHeaderBytes, long lCull,
-                                   const float *a4_xClipWindow, const float *a4_xSphere, long bCaster);
-/* the frame's view of the drawn actors' shadow map (the engine's, with the camera: world to
-   x, y in [-1, 1] and depth in [0, 1]; a16_xShadow[15] 0: no map) */
-void __cdecl GLI_GL3_fn_vSetShadowView(const float *a16_xShadow);
-/* the moving lights that cast shadows by a map of their own (the engine's, with the camera:
-   GLI_C_lHwNbPointShadows of world position and far radius, far 0: none; their near radius) */
-void __cdecl GLI_GL3_fn_vSetPointShadows(const float *a_xLights, const float *a_xNear);
-
+                                   const float *a4_xClipWindow);
 /* the bitmap last drawn by GLI_GL3_fn_vDrawBitmap drawn again with some of its rows replaced */
 long __cdecl GLI_GL3_fn_bDrawBitmapRows(const unsigned int *p_ulRows, long lWidth, long lHeight,
                                     long lFirstRow, long lNbRows,

@@ -34,16 +34,7 @@ long __cdecl GLD_PC_lGetVerticalSyncInEffect(void);
 #define GLD_PC_C_lQualityAnisotropy     0   /* texture filter: 1 (the original's), 2, 4, 8, 16 */
 #define GLD_PC_C_lQualityRenderScale    1   /* picture drawn at % of the window: 100 (the original's), 50, 75, 150, 200 */
 #define GLD_PC_C_lQualityAntiAliasing   2   /* samples per pixel: 1 (the original's), 2, 4, 8 */
-#define GLD_PC_C_lQualityToneMap        3   /* 0 (the original's), 1: drawn with more range, tone mapped */
-#define GLD_PC_C_lQualityPixelLighting  4   /* 0 (the original's: per point), 1: the hardware branch's lights per pixel */
-#define GLD_PC_C_lQualityShadows        5   /* 0 (the original's), 1: the drawn actors cast a shadow (SHW/ShwLevel.h); the
-                                               driver's limit 1: it draws them now (Vulkan: ray queries, per-pixel lighting on) */
-#define GLD_PC_C_lQualitySceneryLights  6   /* 0 (the original's: the RLI), 1: the scenery lit by its sector's lights (SCT/Specif/SectLgt.c), every driver */
-#define GLD_PC_C_lQualityAmbientOcclusion 7 /* 0 (the original's), 1: the per-pixel lit colour darkened by ray-traced occlusion */
-#define GLD_PC_C_lQualityGlobalIllumination 8 /* 0 (the original's), 1: the per-pixel lit colour plus one bounce of light, ray traced */
-#define GLD_PC_C_lQualityMovingLights   9   /* 0 (the original's), 1: the luminous actors light what is near (SCT/Specif/SectMov.c), every driver */
-#define GLD_PC_C_lQualityBloom          10  /* 0 (the original's), 1: what is drawn above white glows (the tone map's pass) */
-#define GLD_PC_C_lNbQualities           11
+#define GLD_PC_C_lNbQualities           3
 void __cdecl GLD_PC_vSetQuality(long lQuality, long lValue);
 long __cdecl GLD_PC_lGetQuality(long lQuality);
 void __cdecl GLD_PC_vSetQualityLimit(long lQuality, long lLimit);

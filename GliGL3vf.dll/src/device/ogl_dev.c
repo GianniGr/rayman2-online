@@ -222,7 +222,6 @@ void __cdecl GLI_GL3_fn_vSwapBuffers(long bSynchro)
         gs_iSwapInterval = iInterval;
     }
     GLI_fn_vFlushDraws(0);
-    GLI_fn_vToneMap();
     fn_vGivePicture();
 #if defined(USE_PROFILER)
     fn_vHashFrame();
@@ -230,7 +229,6 @@ void __cdecl GLI_GL3_fn_vSwapBuffers(long bSynchro)
     PRF_fn_vStartChrono(PRF_C_ulFctFlip, PRF_C_pvGetDevice);
     SDL_GL_SwapWindow((SDL_Window *)GLI_GL3_g_p_stSDLWindow);
     PRF_fn_vStopChrono(PRF_C_ulFctFlip, PRF_C_pvGetDevice);
-    GLI_fn_vBindFrameTarget();
 #if defined(USE_PROFILER)
     {
         extern void GLI_fn_vProfileFrame(void);

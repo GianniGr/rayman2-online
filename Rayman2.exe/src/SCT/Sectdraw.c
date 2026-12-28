@@ -22,7 +22,6 @@
 #include "PRF.h"
 #include "GLI/Object.h"
 #include "SPO/HieMtStk.h"
-#include "SHW/ShwLevel.h"
 
 #define GEO_C_lCullingOut_PC 0x00
 
@@ -194,17 +193,7 @@ long SCT_fn_lSendSectorToViewportStatic(
 			{
 
 				PRF_fn_vStartChrono(PRF_C_ulFctStaticWorld, _hSprObjSector);
-				{
-				/* the scenery lit by its lights in place of its RLI (SCT/Specif/SectLgt.c) */
-				long lDrawMask = _lDrawMask;
-				ACP_tdxIndex xNbMapLights = SECT_fn_xSendStaticLightsToViewportForMap(_p_stVpt, _hSprObjSector, &lDrawMask);
-
-				SECT_fn_vActivateMovingLights();	/* the luminous actors' lights (SCT/Specif/SectMov.c) */
-
-				HIE_fn_vSendStaticWorldToViewport(_p_stVpt, _hSprObjSector, lDrawMask, lCullingResult);
-				if (xNbMapLights)
-					GLI_vPopLightsInViewport(_p_stVpt, (unsigned long)xNbMapLights);
-				}
+				HIE_fn_vSendStaticWorldToViewport(_p_stVpt, _hSprObjSector, _lDrawMask, lCullingResult);
 				PRF_fn_vStopChrono(PRF_C_ulFctStaticWorld, _hSprObjSector);
 			}
 
@@ -319,16 +308,12 @@ void __cdecl SCT_fn_vSendSectorToViewportDynamic(MTH3D_tdstVector *_p_stAbsolute
 		if ( lDrawmaskOfCharacter & GLI_C_lDrawNothing )
 		{
 			PRF_fn_vStartChrono(PRF_C_ulFctCharacters, hCharacterSO);
-			SHW_fn_vSetShadowCaster(hCharacterSO);	/* the drawn actors' shadow (SHW/ShwLevel.h) */
-			SECT_fn_vMarkMovingLightTexture();		/* the colour of its light (SCT/Specif/SectMov.c) */
 			HIE_fn_vSendCharacterToViewport(
 				_p_stVpt,
 				hCharacterSO,
 				lDrawmaskOfCharacter & _lDrawMask,
 				_lCullingResult
 				);
-			SHW_fn_vSetShadowCaster(NULL);
-			SECT_fn_vNoteMovingLightTexture(hCharacterSO);
 			PRF_fn_vStopChrono(PRF_C_ulFctCharacters, hCharacterSO);
 
 			PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
@@ -378,8 +363,6 @@ void SCT_fn_vSendSectorWhereIAmToViewport(
 	a_lCullingResultArray = alloca(sizeof(long) * (LST2_M_StaticGetNumberOfElements(&(hSectorObject->stListOfSectorsInGraphicInteraction)) +1 ));
 
 	SECT_fn_vSendDynamicLightsFromWhereIAmToViewport(_p_stVpt, _hSprObjSector);
-	/* the luminous actors' lights (SCT/Specif/SectMov.c) */
-	SECT_fn_vSendMovingLightsToViewport(_p_stVpt, (MTH3D_tdstVector *)_p_stAbsolutePositionOfCamera, _hSprObjSector);
 	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
 	HIE_fn_bInitCameraMatrixStack(_p_stVpt);
 

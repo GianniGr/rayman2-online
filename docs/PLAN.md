@@ -92,19 +92,21 @@ driver.
 ## Vulkan renderer
 
 `GliVKvf.dll/`, Vulkan 1.3, built in with `R2_GLI_VK`. Done: the same picture as OpenGL (VK0), transform
-and lighting on the GPU (VK1), per-pixel lighting, tone map, anti-aliasing and render scale (VK3), ray-traced
-shadows, reflections, ambient occlusion and one-bounce global illumination (VK4, VKL). Open, after the
-cleanup: physics of drawn particles and debris (VKP), path tracing (VK5), a render thread (VK2: it would
-save about 0.2 ms a frame).
+and lighting on the GPU with the original's formulas (VK1), anisotropy, anti-aliasing and render scale (VK3).
+Both renderers draw the original's look and nothing else (28.12.2026). Open: the modern renderer below, physics
+of drawn particles and debris (VKP), a render thread (VK2: it would save about 0.2 ms a frame).
 
 **Changing the renderer while the game runs:** a table of entry points per driver
 (`GLI/Specif/GLI_Drivers.c`); the game closes the old one, replaces the window, starts the new one and
 uploads the textures again.
 
-## Lights
+## Modern renderer
 
-Dynamic lights on both renderers, each effect a key in `ubi.ini`, off by default: scenery lit by its
-sector's lights (VKL), moving lights and their shadows (L1, L2), bloom (G1).
+A second path beside the original one, Vulkan and 64-bit only, never mixed into it: its own scene feed, frame,
+lights, shadows, materials and image. The extras once built onto the original path (per-pixel lighting, scenery and
+moving lights, shadows, ambient occlusion, global illumination, HDR, bloom) were removed from it on 28.12.2026; the
+tag `pre-original` has them, with the measured lum colours and the test for fill lights, which the new path can use.
+A path traced renderer comes after it.
 
 ## Dreamcast render effects
 

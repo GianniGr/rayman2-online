@@ -948,12 +948,7 @@ void __cdecl GLI_vSendObjectToParallelLightOtherType(struct GLI_tdstLight_ *p_st
     xMaxScale = POS_fn_xGetMaxScale(p_stEngine->gs_st_CurrentMatrix);
     xSqrRadius = MTH_M_xSqr(p_stLight->xRadius);
 
-    if (MTH_M_bDifferentZero(p_stEngine->stRadiusOfCurrentBoundingSphere)
-        /* the scenery lit by its lights (SCT/Specif/SectLgt.c, the only way a map light gets
-           here): the box light as the level's RLI holds it, per point without this test (the
-           test returns when the object meets the light, so it lights no point of an object) */
-        && GLD_PC_lGetQuality(GLD_PC_C_lQualitySceneryLights) != 1
-        ) {
+    if (MTH_M_bDifferentZero(p_stEngine->stRadiusOfCurrentBoundingSphere)) {
         MTH3D_M_vSubVector(&stDiff, &stLightCenter, &stObjCenter);
         xDist = MTH3D_M_xQuickNormVector(&stDiff);
         xReach = p_stEngine->stRadiusOfCurrentBoundingSphere + p_stLight->xRadius;

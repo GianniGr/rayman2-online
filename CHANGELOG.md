@@ -6,6 +6,10 @@ not listed here.
 
 ## Unreleased
 
+- **The original's look only, for now**: HDR, bloom, dynamic lighting, moving lights, per-pixel lighting, shadows,
+  ambient occlusion and global illumination are gone from the game, its menu and the launcher, with their pages Lighting
+  and Effects. They were built onto the original renderer one by one; a separate modern renderer beside it will replace
+  them. Until then v0.8.0 has them. Renderer, anisotropy, render scale, anti-aliasing, widescreen and High FPS stay.
 - **Fix: flickering shapes on the OpenGL renderer** (issue #12): in the 64-bit versions, things that change their
   shape, such as the butterfly in the menu, were drawn wrongly in every second picture.
 - **Music no longer stops the picture on slow disks**: many tunes are chains of short files, a new one every second or

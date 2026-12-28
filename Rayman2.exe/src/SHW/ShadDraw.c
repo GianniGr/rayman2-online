@@ -17,7 +17,6 @@
 
 #include "GLI/GLD.h"
 #include "SHW/ShwConst.h"
-#include "SHW/ShwLevel.h"
 
 /* 0x005115CC */
 GLD_tdstDeviceAttributes    g_stDevAttrib;
@@ -99,7 +98,6 @@ void SHW_fn_vInitShadow(GLD_tdhDevice _hGLDDevice)
 void SHW_fn_vInitShadowCounter(void)
 {
 	g_xIndexOfShadow=0;
-	SHW_fn_vInitShadowView();	/* the drawn actors' shadow map (SHW/ShwLevel.h) */
 }
 
 /* 0x0044C450 */

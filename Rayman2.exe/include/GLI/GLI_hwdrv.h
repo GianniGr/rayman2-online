@@ -36,29 +36,6 @@ void GLI_fn_vBindHardwareDriver(const struct GLI_tdstDriver_ *p_stDriver);
 /**********************************************************************************************/
 long GLI_fn_lIsHardwareDriver(void);
 
-/**********************************************************************************************/
-/* Name: GLI_fn_vHwSetShadowCaster */
-/* Goal: The objects sent next cast the drawn actors' shadow (1) or not (0): the character */
-/*       draw sets it around an actor's send (SHW_fn_vSetShadowCaster) */
-/**********************************************************************************************/
-void GLI_fn_vHwSetShadowCaster(long bCaster);
-
-struct GLI_tdstHwMatrix_;
-/**********************************************************************************************/
-/* Name: GLI_fn_vHwSetShadowView */
-/* Goal: The frame's view of the drawn actors' shadow map, world to its clip space (NULL: no */
-/*       map), handed to the driver with the camera (SHW_fn_vInitShadowView) */
-/**********************************************************************************************/
-void GLI_fn_vHwSetShadowView(const struct GLI_tdstHwMatrix_ *p_stShadow);
-
-/**********************************************************************************************/
-/* Name: GLI_fn_vHwSetPointShadows */
-/* Goal: The moving lights that cast shadows by a map of their own (lNbLights, at most */
-/*       GLI_C_lHwNbPointShadows: world position and far radius, four reals each; their near */
-/*       radius), handed to the driver with the camera (SCT/Specif/SectMov.c) */
-/**********************************************************************************************/
-void GLI_fn_vHwSetPointShadows(long lNbLights, const MTH_tdxReal *a_xLights, const MTH_tdxReal *a_xNear);
-
 #ifdef RAYMAN2_WIDE_LEVELS
 #include "GEO.h"
 #include "MMG/SNA_wide.h"

@@ -46,8 +46,6 @@ struct GLI_tdstHwElement_
     uint64_t        ulIndexOffset;  /* in the chunk's buffer */
     long            lNbVertices;
     long            lNbIndices;
-    float           a4_xSphere[4];  /* its points' bounding sphere (GLI_fn_vHwBoundingSphere): the
-                                       shadow map's casters (ogl_draw.c) */
 };
 
 static GLI_tdstHwChunk gs_a_stChunk[C_lHwMaxChunks];
@@ -220,7 +218,6 @@ GLI_tdxHandleToHwElement __cdecl GLI_GL3_DRV_xLoadElementIndexedTriangles(const 
     p_stHw->ulIndexOffset = p_stHw->ulOffset + ulVertexBytes;
     p_stHw->lNbVertices = p_stElement->lNbVertices;
     p_stHw->lNbIndices = 3 * p_stElement->lNbTriangles;
-    GLI_fn_vHwBoundingSphere(p_stElement, p_stHw->a4_xSphere);
 
     /* the copy target: no binding the draws use is changed */
     GLI_fn_vHwBuildVertices(p_stElement, d_xVertex);
@@ -276,8 +273,6 @@ void __cdecl GLI_GL3_DRV_vSetCamera(const GLI_tdstHwCamera *p_stCamera)
     if ( p_stCamera != NULL )
     {
         gs_stCamera = *p_stCamera;
-        GLI_GL3_fn_vSetShadowView(gs_stCamera.stShadow.a16_xValue);
-        GLI_GL3_fn_vSetPointShadows(&gs_stCamera.a_a4_xPointShadow[0][0], gs_stCamera.a_xPointShadowNear);
     }
 }
 
@@ -348,8 +343,7 @@ static long fn_bSendElement(GLI_tdxHandleToHwElement hElement, GLI_tdxHandleToHw
                                  (GLintptr)hElement->ulIndexOffset, hElement->lNbIndices,
                                  uiEndBuffer, ulEndVertexOffset, gs_a_ulDrawData,
                                  (GLsizeiptr)ulBytes, (GLsizeiptr)sizeof(GLI_tdstHwDrawData), p_stDraw->lCull,
-                                 gs_stCamera.a4_xClipWindow,
-                                 hElement->a4_xSphere, (gs_stObject.ulFlags & GLI_C_ulHwObjectCastsShadow) != 0);
+                                 gs_stCamera.a4_xClipWindow);
 }
 
 long __cdecl GLI_GL3_DRV_xSendElementIndexedTriangles(GLI_tdxHandleToHwElement hElement, long lMaterial,

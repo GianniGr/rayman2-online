@@ -86,7 +86,7 @@
       "id": "renderer",
       "label": "Renderer",
       "group": "Graphics",
-      "help": "Vulkan needs a graphics card and driver with Vulkan 1.3; it adds anti-aliasing, render scale and texture filtering, and ray-traced lighting on cards that can.",
+      "help": "Vulkan needs a graphics card and driver with Vulkan 1.3; it adds anti-aliasing, render scale and texture filtering.",
       "choices": [
         { "label": "OpenGL 3.3", "set": { "Rayman2/GLI_DllFile": "GliGL3", "Rayman2/GLI_Dll": "OpenGL3" } },
         { "label": "Vulkan 1.3", "set": { "Rayman2/GLI_DllFile": "GliVK", "Rayman2/GLI_Dll": "Vulkan" } }
@@ -136,97 +136,6 @@
       ],
       "defaults": { "Rayman2/AntiAliasing": "1" },
       "when": { "Rayman2/GLI_DllFile": "GliVK" }
-    },
-    {
-      "id": "hdr",
-      "label": "HDR",
-      "group": "Graphics",
-      "help": "Draws with more range, so overlapping glows, fire and light beams no longer burn to flat white. For any display.",
-      "choices": [
-        { "label": "On", "set": { "Rayman2/HDR": "1" } },
-        { "label": "Off", "set": { "Rayman2/HDR": "0" } }
-      ],
-      "defaults": { "Rayman2/HDR": "0" }
-    },
-    {
-      "id": "scenerylights",
-      "label": "Dynamic Lighting",
-      "group": "Lighting",
-      "help": "The scenery is lit by the level's lights instead of its stored colours.",
-      "choices": [
-        { "label": "On", "set": { "Rayman2/SceneryLights": "1" } },
-        { "label": "Off", "set": { "Rayman2/SceneryLights": "0" } }
-      ],
-      "defaults": { "Rayman2/SceneryLights": "0" }
-    },
-    {
-      "id": "movinglights",
-      "label": "Moving Lights",
-      "group": "Lighting",
-      "help": "Lums, fireballs, flames, the fairy and shots light what is near them.",
-      "choices": [
-        { "label": "On", "set": { "Rayman2/MovingLights": "1" } },
-        { "label": "Off", "set": { "Rayman2/MovingLights": "0" } }
-      ],
-      "defaults": { "Rayman2/MovingLights": "0" }
-    },
-    {
-      "id": "pixellighting",
-      "label": "Per-Pixel Lighting",
-      "group": "Lighting",
-      "help": "Lights computed at every pixel: round, smooth light pools. 64-bit version only.",
-      "choices": [
-        { "label": "On", "set": { "Rayman2/PixelLighting": "1" } },
-        { "label": "Off", "set": { "Rayman2/PixelLighting": "0" } }
-      ],
-      "defaults": { "Rayman2/PixelLighting": "0" }
-    },
-    {
-      "id": "shadows",
-      "label": "Shadows",
-      "group": "Lighting",
-      "help": "Rayman and the other characters near him cast soft shadows. 64-bit version only.",
-      "choices": [
-        { "label": "On", "set": { "Rayman2/Shadows": "1" } },
-        { "label": "Off", "set": { "Rayman2/Shadows": "0" } }
-      ],
-      "defaults": { "Rayman2/Shadows": "0" }
-    },
-    {
-      "id": "ambientocclusion",
-      "label": "Ambient Occlusion",
-      "group": "Lighting",
-      "help": "Corners and creases are darker, ray traced. Needs Vulkan, Per-Pixel Lighting, a graphics card with ray tracing and the 64-bit version.",
-      "choices": [
-        { "label": "On", "set": { "Rayman2/AmbientOcclusion": "1" } },
-        { "label": "Off", "set": { "Rayman2/AmbientOcclusion": "0" } }
-      ],
-      "defaults": { "Rayman2/AmbientOcclusion": "0" },
-      "when": { "Rayman2/GLI_DllFile": "GliVK", "Rayman2/PixelLighting": "1" }
-    },
-    {
-      "id": "globalillumination",
-      "label": "Global Illumination",
-      "group": "Lighting",
-      "help": "Light bounces once off nearby surfaces, ray traced. Needs Vulkan, Per-Pixel Lighting, a graphics card with ray tracing and the 64-bit version.",
-      "choices": [
-        { "label": "On", "set": { "Rayman2/GlobalIllumination": "1" } },
-        { "label": "Off", "set": { "Rayman2/GlobalIllumination": "0" } }
-      ],
-      "defaults": { "Rayman2/GlobalIllumination": "0" },
-      "when": { "Rayman2/GLI_DllFile": "GliVK", "Rayman2/PixelLighting": "1" }
-    },
-    {
-      "id": "bloom",
-      "label": "Bloom",
-      "group": "Effects",
-      "help": "What shines brighter than white (the sun, lums, magic) glows softly into its surroundings. Needs HDR.",
-      "choices": [
-        { "label": "On", "set": { "Rayman2/Bloom": "1" } },
-        { "label": "Off", "set": { "Rayman2/Bloom": "0" } }
-      ],
-      "defaults": { "Rayman2/Bloom": "0" },
-      "when": { "Rayman2/HDR": "1" }
     },
     {
       "id": "rumble",

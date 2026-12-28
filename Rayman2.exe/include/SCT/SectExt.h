@@ -158,21 +158,6 @@ for														\
 	_i>0; 									\
 	_i--,(_hSoundList)=SECT_fn_hGetNextSoundNodeInSoundList(_hSoundList)			\
 )
-/* SCT/Specif/SectLgt.c: the sector's lights for the map sent for its scenery's draw, in place of
-   the RLI (docs/PLAN.md "VKL" L1); 0 lights and the mask unchanged with the setting off */
-struct HIE_tdstSuperObject_;
-short __cdecl SECT_fn_xSendStaticLightsToViewportForMap(void *_p_stVpt, struct HIE_tdstSuperObject_ *_hSprObjSector,
-                                                        long *_p_lDrawMask);
-/* SCT/Specif/SectMov.c: the luminous actors' lights sent to the viewport (docs/PLAN.md "Lights"
-   L1); nothing with the setting off */
-void __cdecl SECT_fn_vSendMovingLightsToViewport(void *_p_stVpt, MTH3D_tdstVector *_p_stCamera,
-                                                 struct HIE_tdstSuperObject_ *_hSprObjSector);
-void __cdecl SECT_fn_vActivateMovingLights(void);
-struct GLI_tdstLight_;
-long __cdecl SECT_fn_lMovingLightIndex(struct GLI_tdstLight_ *hLight);
-void __cdecl SECT_fn_vMarkMovingLightTexture(void);
-void __cdecl SECT_fn_vNoteMovingLightTexture(struct HIE_tdstSuperObject_ *_hActor);
-
 #define SCT_M_ForEachSoundEventNodeInSoundEventList(_hSector,_hSoundEventList,_i) \
 for														\
 (														\

@@ -20,8 +20,6 @@ extern void SHW_fn_vInitShadow(GLD_tdhDevice _hGLDDevice);
 /* 0x0044C440 */
 extern void SHW_fn_vInitShadowCounter(void);
 
-extern void SHW_fn_vSetLevelOfQualityOfShadows(short xQualityOfShadow);
-
 extern ACP_tdxBool SHW_fn_bIntersectShadowSuperObjectLevel1(
                   MTH3D_tdstVector           *p_stVertexA,
                   MTH3D_tdstVector           *p_stVertexB,
