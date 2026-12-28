@@ -73,6 +73,39 @@ long GLI_lGetVisualSetNumbertOfLOD( GEO_tdstVisualSet *p_stVisualSet )
 #include "HDL/HDL.h"
 #include "GLI/GLI_BigGlobals.h"
 #include "GLI/light.h"
+#include <string.h>
+
+/* the start colours of an object that has more points than its list has colours (BUGS.md#53) */
+#define GLI_C_lMaxRLIPoints     2500    /* GLI_xSendObjectToViewportWithLights draws no larger object */
+static ISI_tdstColor GLI_gs_a_stCompletedRLI[GLI_C_lMaxRLIPoints];
+
+/* The list with a colour for every point: a point without one takes the colour of the point at its
+   place, or none (0) */
+static ISI_tdstColor *GLI_fn_d_stCompleteRLI(ISI_tdstColor *d_stColor, long lNbColors, GEO_tdstGeometricObject *p_stObj)
+{
+    MTH3D_tdstVector *d_stPoint = p_stObj->d_stListOfPoints;
+    long lNbPoints = p_stObj->xNbPoints;
+    long lPoint, lOther;
+
+    if (d_stColor == NULL || lNbColors >= lNbPoints || lNbPoints > GLI_C_lMaxRLIPoints)
+        return d_stColor;
+    memset(GLI_gs_a_stCompletedRLI, 0, lNbPoints * sizeof(ISI_tdstColor));
+    if (lNbColors > 0)
+        memcpy(GLI_gs_a_stCompletedRLI, d_stColor, lNbColors * sizeof(ISI_tdstColor));
+    for (lPoint = lNbColors; lPoint < lNbPoints; lPoint++)
+    {
+        for (lOther = 0; lOther < lNbColors; lOther++)
+        {
+            if (d_stPoint[lOther].xX == d_stPoint[lPoint].xX && d_stPoint[lOther].xY == d_stPoint[lPoint].xY
+                && d_stPoint[lOther].xZ == d_stPoint[lPoint].xZ)
+            {
+                GLI_gs_a_stCompletedRLI[lPoint] = d_stColor[lOther];
+                break;
+            }
+        }
+    }
+    return GLI_gs_a_stCompletedRLI;
+}
 
 /* 0x0042af70 */
 void GLI_lSendVisualSetToViewportWithRLI2(struct GLD_tdstViewportAttributes_ *_hVpt, GEO_tdstVisualSet *_hVS, MTH3D_tdstVector *_p_stCenter,
@@ -107,9 +140,13 @@ void GLI_lSendVisualSetToViewportWithRLI2(struct GLD_tdstViewportAttributes_ *_h
     else {
         sIndex = 0;
     }
-    if ((hISI != NULL) && (sIndex <= ISI_fn_xGetNbLOD(hISI))) {
+    /* FIX(BUGS.md#53): no level of detail past the list's last, no colour past a level's last */
+    if ((hISI != NULL) && (sIndex < ISI_fn_xGetNbLOD(hISI)) && _hVS->d_p_stLodDefinitions[sIndex] != NULL) {
         /* 0x0042af70 */
-        GLI_xSetRLIForNextObjectToDraw(ISI_fn_dGetVertexRLILOD(hISI, sIndex), _hVS->d_p_stLodDefinitions[sIndex]);
+        GLI_xSetRLIForNextObjectToDraw(GLI_fn_d_stCompleteRLI(ISI_fn_dGetVertexRLILOD(hISI, sIndex),
+                                                              ISI_fn_xGetNbVertexRLILOD(hISI, sIndex),
+                                                              _hVS->d_p_stLodDefinitions[sIndex]),
+                                       _hVS->d_p_stLodDefinitions[sIndex]);
     }
     if (_hVS->d_p_stLodDefinitions[sIndex] != NULL) {
         GLI_xSendObjectToViewportWithLights(_hVpt, _hVS->d_p_stLodDefinitions[sIndex], _lDrawMask);

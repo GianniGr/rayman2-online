@@ -22,6 +22,8 @@ not listed here.
   own resolution instead of 640 x 480.
 - **Fix: moving objects shook with High FPS**: in the 64-bit versions with interpolation on, objects stood still between
   two of the game's 60 steps a second while the camera moved on smoothly. Now they move with it.
+- **Fix: wrong colours on the back of a branch** in the four scenes at Polokus' stone (after each mask): the game's data
+  lacks half of the colours, and random memory was shown instead.
 
 ## v0.8.0 (2026-12-25)
 

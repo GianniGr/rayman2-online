@@ -66,7 +66,7 @@ GEO_tdstVisualSet *fn_h_LoadVisualSet(SNA_tdxWideAddress _xVisualSet)
         xList, hVisualSet->lNumberOfRLI > 0 ? (unsigned long)hVisualSet->lNumberOfRLI : 0, &d_p_vOld);
     hVisualSet->d_hRLI = d_hRLI != NULL ? d_hRLI : (ACP_tdxHandleToRadiosity *)d_p_vOld;
     for (lIndex = 0; d_hRLI != NULL && lIndex < hVisualSet->lNumberOfRLI; lIndex++)
-        d_hRLI[lIndex] = fn_h_LoadRLI(SNA_fn_xWideReadPointer(xList + 4 * (unsigned long)lIndex), hVisualSet);
+        d_hRLI[lIndex] = fn_h_LoadRLI(SNA_fn_xWideReadPointer(xList + 4 * (unsigned long)lIndex));
     return hVisualSet;
 }
 

@@ -43,6 +43,7 @@ You need your own copy of the game. This repository contains no game data and no
 - Levels load faster from slow disks
 - Unknown resolution
 - Fix: moving objects shook with High FPS
+- Fix: wrong colours on the back of a branch
 
 **In progress:**
 
