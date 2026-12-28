@@ -178,9 +178,10 @@ typedef struct GLI_tdstHwMorph_
     GEO_tdstGeometricObject *p_stStart;
     GEO_tdstGeometricObject *p_stEnd;
     MTH_tdxReal             xRatio;
+    long                    bWaiting;   /* at its end: the copy is not made again */
 } GLI_tdstHwMorph;
 
-#define GLI_C_lHwMaxMorphs  128l    /* the morph tasks (MOR_C_NbMorphTasks) by their levels of detail */
+#define GLI_C_lHwMaxMorphs  256l    /* the morph tasks (MOR_C_NbMorphTasks) by their levels of detail */
 
 static GLI_tdstHwMorph GLI_gs_a_stHwMorph[GLI_C_lHwMaxMorphs];
 static long GLI_gs_lHwNbMorphs = 0;
@@ -191,7 +192,7 @@ void GLI_fn_vHwClearMorphs(void)
 }
 
 void GLI_fn_vHwSetMorph(GEO_tdstGeometricObject *p_stMorph, GEO_tdstGeometricObject *p_stStart,
-                        GEO_tdstGeometricObject *p_stEnd, MTH_tdxReal xRatio)
+                        GEO_tdstGeometricObject *p_stEnd, MTH_tdxReal xRatio, long bWaiting)
 {
     GLI_tdstHwMorph *p_stEntry;
 
@@ -202,6 +203,7 @@ void GLI_fn_vHwSetMorph(GEO_tdstGeometricObject *p_stMorph, GEO_tdstGeometricObj
     p_stEntry->p_stStart = p_stStart;
     p_stEntry->p_stEnd = p_stEnd;
     p_stEntry->xRatio = xRatio;
+    p_stEntry->bWaiting = bWaiting;
 }
 
 /* two elements whose twins have the same vertices in the same order (GLI_fn_hLoadHwElement:
@@ -224,9 +226,66 @@ static long GLI_fn_bHwSameElement(GEO_tdstElementIndexedTriangles *p_stA, GEO_td
                               (size_t)p_stA->xNbElementUV * sizeof(p_stA->d_stListOfElementUV[0])) == 0);
 }
 
+/* The two shapes of a morph may list their triangles' corners differently (the copy has the start's):
+   then the end's own twin does not fit, and one of the end's points under the start's triangles is made */
+typedef struct GLI_tdstHwMorphEnd_
+{
+    GEO_tdstElementIndexedTriangles *p_stStart;     /* NULL: free */
+    GEO_tdstGeometricObject         *p_stEnd;
+    SNA_tdxWideAddress              xStartSource;   /* gone with either one's block */
+    SNA_tdxWideAddress              xEndSource;
+    GLI_tdxHandleToHwElement        hHwElement;     /* NULL between a release and the next draw */
+    long                            bRefused;
+} GLI_tdstHwMorphEnd;
+
+#define GLI_C_lHwMaxMorphEnds   64l
+
+static GLI_tdstHwMorphEnd GLI_gs_a_stHwMorphEnd[GLI_C_lHwMaxMorphEnds];
+
+static GLI_tdxHandleToHwElement GLI_fn_hLoadHwElement(GEO_tdstGeometricObject *p_stObject,
+                                                       GEO_tdstElementIndexedTriangles *p_stElement);
+
+static GLI_tdxHandleToHwElement GLI_fn_hHwMorphEnd(GEO_tdstElementIndexedTriangles *p_stStart, GEO_tdstGeometricObject *p_stEnd,
+                                                    GEO_tdstElementIndexedTriangles *p_stEndElement)
+{
+    GLI_tdstHwMorphEnd *p_stEntry = NULL;
+    long lEntry;
+
+    for ( lEntry = 0 ; lEntry < GLI_C_lHwMaxMorphEnds ; lEntry++ )
+    {
+        GLI_tdstHwMorphEnd *p_stThis = &GLI_gs_a_stHwMorphEnd[lEntry];
+
+        if ( p_stThis->p_stStart == p_stStart && p_stThis->p_stEnd == p_stEnd )
+        {
+            p_stEntry = p_stThis;
+            break;
+        }
+        if ( p_stThis->p_stStart == NULL && p_stEntry == NULL )
+            p_stEntry = p_stThis;
+    }
+    if ( p_stEntry == NULL )
+        return NULL;
+    if ( p_stEntry->p_stStart == NULL )
+    {
+        p_stEntry->p_stStart = p_stStart;
+        p_stEntry->p_stEnd = p_stEnd;
+        p_stEntry->xStartSource = GLI_fn_p_stTwinSlot(p_stStart)->xSource;
+        p_stEntry->xEndSource = GLI_fn_p_stTwinSlot(p_stEndElement)->xSource;
+        p_stEntry->hHwElement = NULL;
+        p_stEntry->bRefused = 0;
+    }
+    if ( p_stEntry->hHwElement == NULL && !p_stEntry->bRefused )
+    {
+        p_stEntry->hHwElement = GLI_fn_hLoadHwElement(p_stEnd, p_stStart);
+        p_stEntry->bRefused = p_stEntry->hHwElement == NULL;
+    }
+    return p_stEntry->hHwElement;
+}
+
 /* a morph copy's element: its start twin (NULL: the PC branch draws it), the end twin and
-   the ratio */
-static GLI_tdxHandleToHwElement GLI_fn_hHwMorphElement(GEO_tdstGeometricObject *p_stObject, short sIndex,
+   the ratio. A waiting morph and one with an end of its own only for the scene feed (bScene): the
+   original's draw has the copy's computed normals there, the twins' blended ones look a little different */
+static GLI_tdxHandleToHwElement GLI_fn_hHwMorphElement(GEO_tdstGeometricObject *p_stObject, short sIndex, long bScene,
                                                        GLI_tdxHandleToHwElement *p_hEnd, MTH_tdxReal *p_xRatio)
 {
     long lMorph;
@@ -241,6 +300,8 @@ static GLI_tdxHandleToHwElement GLI_fn_hHwMorphElement(GEO_tdstGeometricObject *
 
         if ( p_stEntry->p_stMorph != p_stObject )
             continue;
+        if ( p_stEntry->bWaiting && !bScene )
+            return NULL;
         if ( sIndex >= p_stEntry->p_stStart->xNbElements || sIndex >= p_stEntry->p_stEnd->xNbElements
              || p_stEntry->p_stStart->d_xListOfElementsTypes[sIndex] != GEO_C_xElementIndexedTriangles
              || p_stEntry->p_stEnd->d_xListOfElementsTypes[sIndex] != GEO_C_xElementIndexedTriangles )
@@ -251,8 +312,16 @@ static GLI_tdxHandleToHwElement GLI_fn_hHwMorphElement(GEO_tdstGeometricObject *
         hStart = GLI_fn_hHwElement(p_stStart);
         hEnd = GLI_fn_hHwElement(p_stEnd);
         if ( hStart == NULL || hEnd == NULL || p_stCopy == NULL
-             || !GLI_fn_bHwSameElement(p_stCopy, p_stStart, 1) || !GLI_fn_bHwSameElement(p_stEnd, p_stStart, 0) )
+             || !GLI_fn_bHwSameElement(p_stCopy, p_stStart, 1) )
             return NULL;
+        if ( !GLI_fn_bHwSameElement(p_stEnd, p_stStart, 0) )
+        {
+            if ( !bScene )
+                return NULL;
+            hEnd = GLI_fn_hHwMorphEnd(p_stStart, p_stEntry->p_stEnd, p_stEnd);
+            if ( hEnd == NULL )
+                return NULL;
+        }
         *p_hEnd = hEnd;
         *p_xRatio = p_stEntry->xRatio;
         return hStart;
@@ -270,7 +339,7 @@ GLI_tdxHandleToHwElement GLI_fn_hHwElement(void *p_vElement)
     return p_stSlot->p_vElement == p_vElement ? p_stSlot->hHwElement : NULL;
 }
 
-GLI_tdxHandleToHwElement GLI_fn_hHwElementOfObject(GEO_tdstGeometricObject *p_stObject, short sIndex,
+GLI_tdxHandleToHwElement GLI_fn_hHwElementOfObject(GEO_tdstGeometricObject *p_stObject, short sIndex, long bScene,
                                                    GLI_tdxHandleToHwElement *p_hEnd, MTH_tdxReal *p_xRatio)
 {
     GLI_tdxHandleToHwElement hHwElement = GLI_fn_hHwElement(p_stObject->d_stListOfElements[sIndex]);
@@ -278,7 +347,7 @@ GLI_tdxHandleToHwElement GLI_fn_hHwElementOfObject(GEO_tdstGeometricObject *p_st
     *p_hEnd = NULL;
     *p_xRatio = 0.0f;
     if ( hHwElement == NULL )
-        hHwElement = GLI_fn_hHwMorphElement(p_stObject, sIndex, p_hEnd, p_xRatio);
+        hHwElement = GLI_fn_hHwMorphElement(p_stObject, sIndex, bScene, p_hEnd, p_xRatio);
     return hHwElement;
 }
 
@@ -413,6 +482,20 @@ void GLI_fn_vHwLoadGeometricObject(GEO_tdstGeometricObject *p_stObject, SNA_tdxW
 void GLI_fn_vHwForgetRange(SNA_tdxWideAddress xBase, unsigned long ulSize)
 {
     unsigned long ulSlot;
+    long lEntry;
+
+    for ( lEntry = 0 ; lEntry < GLI_C_lHwMaxMorphEnds ; lEntry++ )
+    {
+        GLI_tdstHwMorphEnd *p_stEntry = &GLI_gs_a_stHwMorphEnd[lEntry];
+
+        if ( p_stEntry->p_stStart != NULL && (p_stEntry->xStartSource - xBase < ulSize || p_stEntry->xEndSource - xBase < ulSize) )
+        {
+            if ( GLI_gs_lHardwareDriver && p_stEntry->hHwElement != NULL )
+                GLI_DRV_g_vFreeElement(p_stEntry->hHwElement);
+            p_stEntry->p_stStart = NULL;
+            p_stEntry->hHwElement = NULL;
+        }
+    }
 
     for ( ulSlot = 0 ; ulSlot < GLI_gs_ulTwinSize && GLI_gs_ulTwinCount > 0 ; ulSlot++ )
     {
@@ -437,6 +520,15 @@ void GLI_fn_vHwForgetRange(SNA_tdxWideAddress xBase, unsigned long ulSize)
 void GLI_fn_vHwReleaseTwins(void)
 {
     unsigned long ulSlot;
+    long lEntry;
+
+    for ( lEntry = 0 ; lEntry < GLI_C_lHwMaxMorphEnds ; lEntry++ )
+    {
+        if ( GLI_gs_a_stHwMorphEnd[lEntry].hHwElement != NULL )
+            GLI_DRV_g_vFreeElement(GLI_gs_a_stHwMorphEnd[lEntry].hHwElement);
+        GLI_gs_a_stHwMorphEnd[lEntry].hHwElement = NULL;
+        GLI_gs_a_stHwMorphEnd[lEntry].bRefused = 0;
+    }
 
     for ( ulSlot = 0 ; ulSlot < GLI_gs_ulTwinSize ; ulSlot++ )
     {
@@ -671,7 +763,7 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
 
     if ( !GLI_gs_lHardwareDriver || !GLI_fn_bHwBranchWanted() )
         return 0;
-    hHwElement = GLI_fn_hHwElementOfObject(p_stObject, sIndex, &hHwEnd, &xMorphRatio);
+    hHwElement = GLI_fn_hHwElementOfObject(p_stObject, sIndex, 0, &hHwEnd, &xMorphRatio);
     if ( hHwElement == NULL
          || (lDrawMask & GLI_C_lHwUVOfElement) == 0
          || (lDrawMask & GLI_C_lHwNoWaterCull) == 0

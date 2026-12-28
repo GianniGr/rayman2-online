@@ -86,9 +86,10 @@ GLI_tdxHandleToHwElement GLI_fn_hHwElement(void *p_vElement);
 /**********************************************************************************************/
 /* Name: GLI_fn_hHwElementOfObject */
 /* Goal: The GPU twin an object's element is drawn from. A morphed object's: its start twin, */
-/*       with the end twin and the ratio (else NULL and 0) */
+/*       with the end twin and the ratio (else NULL and 0). bScene: for the scene feed, which */
+/*       also takes waiting morphs and ends with other corners; the original's draw does not */
 /**********************************************************************************************/
-GLI_tdxHandleToHwElement GLI_fn_hHwElementOfObject(GEO_tdstGeometricObject *p_stObject, short sIndex,
+GLI_tdxHandleToHwElement GLI_fn_hHwElementOfObject(GEO_tdstGeometricObject *p_stObject, short sIndex, long bScene,
                                                    GLI_tdxHandleToHwElement *p_hEnd, MTH_tdxReal *p_xRatio);
 
 /**********************************************************************************************/
@@ -105,6 +106,6 @@ void GLI_fn_vHwMatrixOfPosition(GLI_tdstHwMatrix *p_stMatrix, struct POS_stCompl
 /**********************************************************************************************/
 void GLI_fn_vHwClearMorphs(void);
 void GLI_fn_vHwSetMorph(GEO_tdstGeometricObject *p_stMorph, GEO_tdstGeometricObject *p_stStart,
-                        GEO_tdstGeometricObject *p_stEnd, MTH_tdxReal xRatio);
+                        GEO_tdstGeometricObject *p_stEnd, MTH_tdxReal xRatio, long bWaiting);
 #endif /* RAYMAN2_WIDE_LEVELS */
 

@@ -33,6 +33,8 @@ struct GLI_tdstInternalGlobalValuesFor3dEngine_;
 #define SCT_C_ulSceneWave       0x00000010ul    /* the wave effect moves its points in the camera's space (GLI_vSinusEffetOn3DVertex);
                                                    its sprites here are moved already */
 
+#define SCT_C_ulSceneWaveColors 0x00000020ul    /* the wave effect replaces its start colours (GLI_DoSinusEffetOnRLI) */
+
 /* An element of an object: the driver's elements it is drawn from */
 typedef struct SCT_tdstSceneElement_
 {

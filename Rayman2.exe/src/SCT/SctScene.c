@@ -563,6 +563,8 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperO
 	if ((g_cSinusEffectState == 1 && !(_lDrawMask & GLI_C_lHasNotSinusEffect))
 	 || (g_cSinusEffectState == 2 && (_lDrawMask & GLI_C_lHasNotSinusEffect)) || g_cSinusEffectState == 3)
 		p_stObject->ulFlags |= SCT_C_ulSceneWave;
+	if (!(_lDrawMask & GLI_C_lIsNotSinusEffectOnRLI) || g_cSinusEffectState == 3)
+		p_stObject->ulFlags |= SCT_C_ulSceneWaveColors;
 	GLI_fn_vHwMatrixOfPosition(&p_stObject->stMatrix, (POS_tdstCompletePosition *)_p_stMatrix);
 	p_stPrevious = SCT_fn_p_stFindPrevious(_hSprObj);
 	if (p_stPrevious == NULL)
@@ -608,7 +610,7 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperO
 		}
 		else if (p_stGeo->d_xListOfElementsTypes[wIndex] == GEO_C_xElementSprites)
 			SCT_fn_vAddSceneSprites((GEO_tdstElementSprite *)p_stGeo->d_stListOfElements[wIndex], _p_stMatrix, _lDrawMask, xAlpha);
-		p_stElement->hHwElement = GLI_fn_hHwElementOfObject(p_stGeo, wIndex, &p_stElement->hHwEnd, &p_stElement->xRatio);
+		p_stElement->hHwElement = GLI_fn_hHwElementOfObject(p_stGeo, wIndex, TRUE, &p_stElement->hHwEnd, &p_stElement->xRatio);
 		p_stElement->hPreviousElement = p_stElement->hHwElement;
 		p_stElement->hPreviousEnd = p_stElement->hHwEnd;
 		p_stElement->xPreviousRatio = p_stElement->xRatio;

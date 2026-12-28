@@ -240,6 +240,31 @@ ACP_tdxIndex __cdecl MOR_fn_xMorphing(HIE_tdxHandleToSuperObject _hActorSuperObj
 	return	xMorphListIndex;
 }
 
+#ifdef RAYMAN2_WIDE_LEVELS
+/* what each task's copy was made from last: the hardware branch draws it from the two sources' GPU twins */
+typedef struct MOR_tdstHwMorph_
+{
+    GEO_tdstVisualSet *hStart;
+    GEO_tdstVisualSet *hEnd;
+    MTH_tdxReal        xRatio;
+} MOR_tdstHwMorph;
+
+static MOR_tdstHwMorph MOR_gs_a_stHwMorph[MAX_MORPH_TASKS];   /* hStart NULL: not made yet */
+
+/* for this step; also for a copy that waits at its end and is not made again */
+static void MOR_fn_vSetHwMorph(const MOR_tdstMorphStruct *mp, long bWaiting)
+{
+    const MOR_tdstHwMorph *p_stHwMorph = &MOR_gs_a_stHwMorph[mp - MorphList];
+    short j;
+
+    if (p_stHwMorph->hStart == NULL)
+        return;
+    for (j = 0; j < GLI_lGetVisualSetNumbertOfLOD(p_stHwMorph->hStart); j++)
+        GLI_fn_vHwSetMorph(mp->p_stMorphPO->_hVisualSet->d_p_stLodDefinitions[j], p_stHwMorph->hStart->d_p_stLodDefinitions[j],
+                           p_stHwMorph->hEnd->d_p_stLodDefinitions[j], p_stHwMorph->xRatio, bWaiting);
+}
+#endif /* RAYMAN2_WIDE_LEVELS */
+
 void __cdecl MOR_fn_vMorphTo(MOR_tdstMorphStruct *mp)
 {
     MTH_tdxReal            xRatio;
@@ -270,11 +295,13 @@ void __cdecl MOR_fn_vMorphTo(MOR_tdstMorphStruct *mp)
         }
 
         GEO_vEndModifyObject2(geo3);
-#ifdef RAYMAN2_WIDE_LEVELS
-        /* the hardware branch draws geo3 from geo1's and geo2's GPU twins */
-        GLI_fn_vHwSetMorph(geo3, geo1, geo2, xRatio);
-#endif /* RAYMAN2_WIDE_LEVELS */
     }
+#ifdef RAYMAN2_WIDE_LEVELS
+    MOR_gs_a_stHwMorph[mp - MorphList].hStart = phy1->_hVisualSet;
+    MOR_gs_a_stHwMorph[mp - MorphList].hEnd = phy2->_hVisualSet;
+    MOR_gs_a_stHwMorph[mp - MorphList].xRatio = xRatio;
+    MOR_fn_vSetHwMorph(mp, FALSE);
+#endif /* RAYMAN2_WIDE_LEVELS */
 }
 
 void MOR_fn_vCleanMorph (MOR_tdstMorphStruct * mp)
@@ -284,6 +311,9 @@ void MOR_fn_vCleanMorph (MOR_tdstMorphStruct * mp)
 		return;
 	}
 
+#ifdef RAYMAN2_WIDE_LEVELS
+	MOR_gs_a_stHwMorph[mp - MorphList].hStart = NULL;
+#endif /* RAYMAN2_WIDE_LEVELS */
 	memset(mp , 0 , sizeof (MOR_tdstMorphStruct));
 
 	mp -> bInUse = FALSE;
@@ -332,7 +362,12 @@ void __cdecl GEO_fn_vMorphAddInMainLoop(void)
                 if (mp->iCurrent - iIncrement < mp->iEnd)
                     mp->iCurrent = mp->iEnd;
                 else
+                {
+#ifdef RAYMAN2_WIDE_LEVELS
+                    MOR_fn_vSetHwMorph(mp, TRUE);
+#endif /* RAYMAN2_WIDE_LEVELS */
                     break;
+                }
             }
             MOR_fn_vMorphTo(mp);
             break;
