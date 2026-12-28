@@ -122,10 +122,21 @@ as a value (`GLI/MatScene.c`): the texture its animation shows now, scrolling, c
 distance fade, blending, culling side. The lights of the active sectors are in the scene once each; each object has the
 ones the original gives it and the colours its points start from, each sector its fog and far plane. Sprites are
 rectangles in the world: the objects' come with the walk, the particles and the sky from the draw, which moves them only
-then. Lens flares are left out (no level shows one). The feed walks as
-the original's draw does,
-without the culling, and never writes to the engine. Off by default. `R2_SCENE_REPORT=FILE` in the environment turns
+then. Lens flares are left out (no level shows one). The feed walks as the original's draw does, without the culling,
+and never writes to the engine. Off by default. `R2_SCENE_REPORT=FILE` in the environment turns
 it on and checks it: whatever the draw sends is looked up in the feed, one line per level and 50 draws.
+
+**The frame** (planned 28.12.2026, not built). The game still walks and sends the main view as always, so its state and
+the animations' clocks stay the same; the Vulkan driver only withholds those draws. When the world is complete (sectors,
+particles, sky; `fn_vDisplayAll`, before the counters) the driver ends its rendering, the module draws the scene and hands
+back a finished picture, and the driver goes on in the same command buffer with HUD, menus and full screen tints.
+- Passes in one fixed list with the images each reads and writes; the barriers come from that list. No general graph
+  compiler: about ten passes are planned.
+- Colour in linear 16-bit float, depth 32-bit float (the original's are 8 and 16 bits, and stay the driver's own).
+- Textures in one array indexed by the material. Objects, materials and lights in buffers written once a frame, so a
+  draw changes no binding.
+- Every pipeline is made while a level loads or at start, none during play.
+- Where the device lacks what this needs, Modern is not offered and Original runs.
 
 ## Dreamcast render effects
 
