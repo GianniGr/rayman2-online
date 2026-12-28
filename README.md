@@ -31,9 +31,12 @@ You need your own copy of the game. This repository contains no game data and no
 - Language screen only at the first start, released in v0.3.0
 - Gamepad hotplug, released in v0.6.0
 - Gamepad rumble, released in v0.6.0
+- Vulkan renderer: the original's look, transform and lighting on the GPU, released in v0.7.0
+- Original and modern apart: the lighting extras leave the original renderer
 
 **New since v0.8.0** (in the next release):
 
+- The original's look only, for now
 - Fix: flickering shapes on the OpenGL renderer
 - Music no longer stops the picture on slow disks
 - Saving no longer stops the picture as long
@@ -44,10 +47,9 @@ You need your own copy of the game. This repository contains no game data and no
 
 - Windows (32- and 64-bit) and Linux: builds released; all play identically (2026-12-25)
 - Loading without stutter: music, saving, level changes and the start done (2026-12-26); a test on a slow machine open
-- Vulkan renderer: GPU transform and lighting, physics for particles and debris, ray and path tracing: renderer, transform and lighting on the GPU, and ray-traced shadows, ambient occlusion and global illumination done (2026-12-25); physics and path tracing open
 - Reading the Dreamcast level files: inventory done (2026-11-29), loading open
 
-**Planned:** macOS; Homebrew ports (PSP, Wii U, the first Xbox).
+**Planned:** macOS; Homebrew ports (PSP, Wii U, the first Xbox); Modern renderer beside the original one: clustered lights, shadows, materials, probes, effects; Path traced renderer.
 
 Every change is measured with a regression harness (fixed input, engine state hashed every frame,
 compared against a baseline).
@@ -126,13 +128,10 @@ Gamepad (Xbox layout, other pads by position):
 **Port Options** in the main menu:
 
 - **Display**: High FPS, VSync, FPS limit, Interpolation, Widescreen
-- **Graphics**: renderer (OpenGL, Vulkan), anisotropy (texture filtering), render scale, anti-aliasing, HDR
-- **Lighting**: dynamic lighting, moving lights, per-pixel lighting, shadows, ambient occlusion, global illumination
-- **Effects**: bloom (needs HDR)
+- **Graphics**: renderer (OpenGL, Vulkan), anisotropy (texture filtering), render scale, anti-aliasing
 - Rumble, Dreamcast levels
 
-Entries the renderer or the graphics card cannot do are greyed out; what a 32-bit build cannot do is not
-listed. The Graphics, Lighting and Effects options are off by default.
+Entries the renderer or the graphics card cannot do are greyed out. The Graphics options are off by default.
 
 What each option does: [CHANGELOG.md](CHANGELOG.md), v0.7.0.
 
