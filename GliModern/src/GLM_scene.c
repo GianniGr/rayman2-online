@@ -1,7 +1,9 @@
 /*
  ----------------------------------------------------------------------------------------
-  GLM_scene.c : the modern renderer's scene pass: the opaque triangles of the engine's scene
-  feed (SCT/SctScene.h), from the driver's resident elements (GliVKvf.dll/src/render/vk_hw.c).
+  GLM_scene.c : the modern renderer's scene pass: the triangles of the engine's scene feed
+  (SCT/SctScene.h), the opaque ones from the driver's resident elements (GliVKvf.dll/src/render/vk_hw.c).
+  The blended ones are sorted one by one as the original's z-sorted list, written into the frame's
+  buffer in that order and drawn at once.
 
   What the shaders read is written once a frame into one buffer: the view, a record per
   element drawn and the objects' start colours. All textures are in one array, so a draw
@@ -31,6 +33,7 @@
 #define C_lMaxDraws             8192
 #define C_lMaxPoints            2500            /* GLI_xSendObjectToViewportWithLights draws no larger object */
 #define C_ulColorBytes          (4ul << 20)     /* the start colours of a frame: 512 K points */
+#define C_lMaxBlended           8192            /* triangles; the original's list holds 2048 */
 #define C_ulInFrontBits         0x38D1B717ul    /* GLI_hwdrv.c: the 1/z bias of objects over coplanar ones, 1e-4 */
 
 /* shaders/GLM_Scene.glsl */
@@ -44,6 +47,12 @@
 #define C_ulAlphaFormat  0x0800ul
 #define C_ulColourKey    0x1000ul
 #define C_ulAlphaTest    0x2000ul
+#define C_ulAdditive     0x4000ul
+
+#define C_lOpaque   0           /* the pipelines */
+#define C_lCutOut   1
+#define C_lBlended  2
+#define C_lNbPipelines  3
 
 typedef struct GLM_tdstView_
 {
@@ -84,6 +93,22 @@ typedef struct GLM_tdstDrawCall_
     unsigned char     ucCull;       /* GLI_C_lHwCull* */
 } GLM_tdstDrawCall;
 
+/* a corner of a blended triangle, in camera space */
+typedef struct GLM_tdstCorner_
+{
+    float    a3_xPosition[3];
+    float    a3_xNormal[3];         /* the object's */
+    float    a2_xUV[2];
+    uint32_t ulPoint;
+    uint32_t ulDraw;
+} GLM_tdstCorner;
+
+typedef struct GLM_tdstBlended_
+{
+    GLM_tdstCorner a3_stCorner[3];
+    uint32_t       bNoZTest;
+} GLM_tdstBlended;
+
 /* one frame in flight */
 typedef struct GLM_tdstFrame_
 {
@@ -103,7 +128,7 @@ extern MTH_tdxReal a3_lSinRLIAmp[3];
 static VkDescriptorSetLayout GLM_gs_hSetLayout = VK_NULL_HANDLE;
 static VkDescriptorPool      GLM_gs_hPool = VK_NULL_HANDLE;
 static VkPipelineLayout      GLM_gs_hLayout = VK_NULL_HANDLE;
-static VkPipeline            GLM_gs_a_hPipeline[2];         /* opaque, with holes */
+static VkPipeline            GLM_gs_a_hPipeline[C_lNbPipelines];
 static VkFormat              GLM_gs_eColorFormat;           /* what they were made for */
 static VkSampleCountFlagBits GLM_gs_eSamples;
 static VkImage               GLM_gs_hDepthImage = VK_NULL_HANDLE;
@@ -112,9 +137,13 @@ static VkImageView           GLM_gs_hDepthView = VK_NULL_HANDLE;
 static VkExtent2D            GLM_gs_stDepthExtent;
 static VkSampleCountFlagBits GLM_gs_eDepthSamples;
 static GLM_tdstFrame         GLM_gs_a_stFrame[C_lVKNbFrames];
+static VkDeviceSize          GLM_gs_ulCornerOffset;         /* the blended triangles, after them */
 static VkDeviceSize          GLM_gs_ulColorOffset;          /* the start colours in a frame's buffer */
 static long                  GLM_gs_bFailed = 0;            /* said once, no scene from then on */
 static GLM_tdstDrawCall      GLM_gs_a_stCall[C_lMaxDraws];
+static GLM_tdstBlended       GLM_gs_a_stBlended[C_lMaxBlended];
+static uint64_t              GLM_gs_a_ulBlendedKey[C_lMaxBlended];   /* sorted: the depth's step, then the last one sent first */
+static long                  GLM_gs_lNbBlended = 0;
 static long                  GLM_gs_bFull = 0;              /* said once */
 
 /*----------------------------------------------------------------------------------------*/
@@ -134,7 +163,7 @@ static void GLM_fn_vDropPipelines(void)
 {
     long i;
 
-    for ( i = 0 ; i < 2 ; i++ )
+    for ( i = 0 ; i < C_lNbPipelines ; i++ )
     {
         M_VK(DestroyPipeline)(GLI_g_hVKDevice, GLM_gs_a_hPipeline[i], NULL);
         GLM_gs_a_hPipeline[i] = VK_NULL_HANDLE;
@@ -234,6 +263,7 @@ static long GLM_fn_bMakeSets(void)
     }
     GLM_gs_ulColorOffset = sizeof(GLM_tdstView) + C_lMaxDraws * sizeof(GLM_tdstDraw);
     GLM_gs_ulColorOffset = (GLM_gs_ulColorOffset + ulAlign - 1) / ulAlign * ulAlign;
+    GLM_gs_ulCornerOffset = GLM_gs_ulColorOffset + C_ulColorBytes;
     for ( i = 0 ; i < C_lVKNbFrames ; i++ )
     {
         GLM_tdstFrame *p_stFrame = &GLM_gs_a_stFrame[i];
@@ -247,7 +277,8 @@ static long GLM_fn_bMakeSets(void)
         stAlloc.descriptorPool = GLM_gs_hPool;
         stAlloc.descriptorSetCount = 1;
         stAlloc.pSetLayouts = &GLM_gs_hSetLayout;
-        if ( !GLI_fn_bCreateVKBuffer(GLM_gs_ulColorOffset + C_ulColorBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &p_stFrame->hBuffer,
+        if ( !GLI_fn_bCreateVKBuffer(GLM_gs_ulCornerOffset + 3 * C_lMaxBlended * sizeof(GLM_tdstCorner),
+                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &p_stFrame->hBuffer,
                                      &p_stFrame->hMemory, &p_vMapped)
              || M_VK(AllocateDescriptorSets)(GLI_g_hVKDevice, &stAlloc, &p_stFrame->hSet) != VK_SUCCESS )
         {
@@ -297,13 +328,20 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     static const VkDynamicState a_eDynamic[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE,
                                                  VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE };
     /* a resident element's vertex: position, normal, UV, the point's index; a morph's end */
-    static const VkVertexInputAttributeDescription a_stAttribute[6] = {
+    static const VkVertexInputAttributeDescription a_stAttribute[7] = {
         { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },  { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12 }, { 2, 0, VK_FORMAT_R32G32_SFLOAT, 24 },
-        { 3, 0, VK_FORMAT_R32_UINT, 48 },         { 4, 1, VK_FORMAT_R32G32B32_SFLOAT, 0 },  { 5, 1, VK_FORMAT_R32G32B32_SFLOAT, 12 } };
+        { 3, 0, VK_FORMAT_R32_UINT, 48 },         { 4, 1, VK_FORMAT_R32G32B32_SFLOAT, 0 },  { 5, 1, VK_FORMAT_R32G32B32_SFLOAT, 12 },
+        { 6, 0, VK_FORMAT_R32_UINT, 48 } };     /* not read */
+    /* GLM_tdstCorner */
+    static const VkVertexInputAttributeDescription a_stCornerAttribute[7] = {
+        { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },  { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12 }, { 2, 0, VK_FORMAT_R32G32_SFLOAT, 24 },
+        { 3, 0, VK_FORMAT_R32_UINT, 32 },         { 4, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },  { 5, 0, VK_FORMAT_R32G32B32_SFLOAT, 12 },
+        { 6, 0, VK_FORMAT_R32_UINT, 36 } };
+    static const VkVertexInputBindingDescription stCornerBinding = { 0, sizeof(GLM_tdstCorner), VK_VERTEX_INPUT_RATE_VERTEX };
     static const VkVertexInputBindingDescription a_stBinding[2] = {
         { 0, 52, VK_VERTEX_INPUT_RATE_VERTEX }, { 1, 52, VK_VERTEX_INPUT_RATE_VERTEX } };
-    static const VkSpecializationMapEntry stEntry = { 0, 0, sizeof(VkBool32) };
-    VkBool32 bCutOut;
+    static const VkSpecializationMapEntry a2_stEntry[2] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) } };
+    VkBool32 a2_bKind[2];       /* cut out, blended */
     VkSpecializationInfo stSpecialization;
     VkPipelineShaderStageCreateInfo a_stStage[2];
     VkPipelineVertexInputStateCreateInfo stVertexInput;
@@ -319,7 +357,7 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     VkGraphicsPipelineCreateInfo stInfo;
     long i, bMade = 1;
 
-    if ( GLM_gs_a_hPipeline[1] != VK_NULL_HANDLE && GLM_gs_eColorFormat == _p_stFrame->eColorFormat
+    if ( GLM_gs_a_hPipeline[C_lBlended] != VK_NULL_HANDLE && GLM_gs_eColorFormat == _p_stFrame->eColorFormat
          && GLM_gs_eSamples == _p_stFrame->eSamples )
     {
         return 1;
@@ -328,15 +366,16 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     GLM_gs_eColorFormat = _p_stFrame->eColorFormat;
     GLM_gs_eSamples = _p_stFrame->eSamples;
     memset(&stSpecialization, 0, sizeof(stSpecialization));
-    stSpecialization.mapEntryCount = 1;
-    stSpecialization.pMapEntries = &stEntry;
-    stSpecialization.dataSize = sizeof(bCutOut);
-    stSpecialization.pData = &bCutOut;
+    stSpecialization.mapEntryCount = 2;
+    stSpecialization.pMapEntries = a2_stEntry;
+    stSpecialization.dataSize = sizeof(a2_bKind);
+    stSpecialization.pData = a2_bKind;
     memset(a_stStage, 0, sizeof(a_stStage));
     a_stStage[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     a_stStage[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
     a_stStage[0].module = GLM_fn_hCreateShader(GLM_gs_a_ulSceneVertex, sizeof(GLM_gs_a_ulSceneVertex));
     a_stStage[0].pName = "main";
+    a_stStage[0].pSpecializationInfo = &stSpecialization;
     a_stStage[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     a_stStage[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     a_stStage[1].module = GLM_fn_hCreateShader(GLM_gs_a_ulSceneFragment, sizeof(GLM_gs_a_ulSceneFragment));
@@ -346,7 +385,7 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     stVertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
     stVertexInput.vertexBindingDescriptionCount = 2;
     stVertexInput.pVertexBindingDescriptions = a_stBinding;
-    stVertexInput.vertexAttributeDescriptionCount = 6;
+    stVertexInput.vertexAttributeDescriptionCount = 7;
     stVertexInput.pVertexAttributeDescriptions = a_stAttribute;
     memset(&stAssembly, 0, sizeof(stAssembly));
     stAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -395,9 +434,19 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     stInfo.pColorBlendState = &stBlend;
     stInfo.pDynamicState = &stDynamic;
     stInfo.layout = GLM_gs_hLayout;
-    for ( i = 0 ; i < 2 && bMade ; i++ )
+    for ( i = 0 ; i < C_lNbPipelines && bMade ; i++ )
     {
-        bCutOut = i == 1 ? VK_TRUE : VK_FALSE;
+        a2_bKind[0] = i == C_lCutOut ? VK_TRUE : VK_FALSE;
+        a2_bKind[1] = i == C_lBlended ? VK_TRUE : VK_FALSE;
+        if ( i == C_lBlended )
+        {
+            stVertexInput.vertexBindingDescriptionCount = 1;
+            stVertexInput.pVertexBindingDescriptions = &stCornerBinding;
+            stVertexInput.pVertexAttributeDescriptions = a_stCornerAttribute;
+            stBlendAttachment.blendEnable = VK_TRUE;    /* the shader's colour has its alpha in it */
+            stBlendAttachment.srcColorBlendFactor = stBlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            stBlendAttachment.dstColorBlendFactor = stBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        }
         bMade = a_stStage[0].module != VK_NULL_HANDLE && a_stStage[1].module != VK_NULL_HANDLE
                 && M_VK(CreateGraphicsPipelines)(GLI_g_hVKDevice, VK_NULL_HANDLE, 1, &stInfo, NULL, &GLM_gs_a_hPipeline[i]) == VK_SUCCESS;
     }
@@ -673,20 +722,119 @@ static void GLM_fn_vMakeFog(GLM_tdstDraw *_p_stDraw, const tdstFogParams *_p_stF
                             | (uint32_t)(_p_stFog->stColor.xB * 255.0f) << 16;
 }
 
-/* the records of the scene's opaque elements into the frame's buffer, their draws into GLM_gs_a_stCall */
+static void GLM_fn_vSayFull(void)
+{
+    if ( !GLM_gs_bFull )
+    {
+        SDL_Log("GliModern: more to draw than fits, %d elements or %d blended triangles", C_lMaxDraws, C_lMaxBlended);
+    }
+    GLM_gs_bFull = 1;
+}
+
+/* a blended element's triangles into GLM_gs_a_stBlended. The key is the original's (GLI_InsertListNode): the upper
+   half of the farthest corner's 0.25 / z as a float, and of the same one the last triangle sent is drawn first */
+static void GLM_fn_vAddBlended(const GEO_tdstGeometricObject *_p_stGeo, const GEO_tdstElementIndexedTriangles *_p_stElement,
+                               const float (*_a_a3_xCamera)[3], const GLM_tdstView *_p_stView, long _lCull, float _xDepthOffset, uint32_t _ulDraw, long _bNoZTest)
+{
+    float xNear = _p_stView->a4_xScreen[2];
+    float xSide = _p_stView->a4_xProjection[0] * _p_stView->a4_xProjection[1] < 0.0f ? -1.0f : 1.0f;
+    long lFace, lCorner;
+
+    for ( lFace = 0 ; lFace < _p_stElement->xNbFaces ; lFace++ )
+    {
+        const ACP_tdxIndex *a3_xIndex = _p_stElement->d_stListOfFacesTripled[lFace].a3_xIndex;
+        const float *p_xA = _a_a3_xCamera[a3_xIndex[0]], *p_xB = _a_a3_xCamera[a3_xIndex[1]], *p_xC = _a_a3_xCamera[a3_xIndex[2]];
+        GLM_tdstBlended *p_stBlended = &GLM_gs_a_stBlended[GLM_gs_lNbBlended];
+        float xFar = SDL_max(p_xA[2], SDL_max(p_xB[2], p_xC[2])), xInverse, xTurn;
+        uint32_t ulBits;
+
+        if ( !(xFar > xNear) )
+        {
+            continue;
+        }
+        if ( _lCull != GLI_C_lHwCullNone )
+        {
+            /* the side the camera sees, as the area on the screen has its sign */
+            xTurn = xSide * (p_xA[0] * (p_xB[1] * p_xC[2] - p_xB[2] * p_xC[1]) + p_xA[1] * (p_xB[2] * p_xC[0] - p_xB[0] * p_xC[2])
+                             + p_xA[2] * (p_xB[0] * p_xC[1] - p_xB[1] * p_xC[0]));
+            if ( _lCull == GLI_C_lHwCullNegative ? xTurn >= 0.0f : xTurn <= 0.0f )
+            {
+                continue;
+            }
+        }
+        if ( GLM_gs_lNbBlended == C_lMaxBlended )
+        {
+            GLM_fn_vSayFull();
+            return;
+        }
+        xInverse = 0.25f / xFar + _xDepthOffset;
+        memcpy(&ulBits, &xInverse, sizeof(ulBits));
+        GLM_gs_a_ulBlendedKey[GLM_gs_lNbBlended] = (uint64_t)(ulBits >> 16) << 32 | (uint32_t)(C_lMaxBlended - 1 - GLM_gs_lNbBlended);
+        p_stBlended->bNoZTest = _bNoZTest != 0;
+        for ( lCorner = 0 ; lCorner < 3 ; lCorner++ )
+        {
+            GLM_tdstCorner *p_stCorner = &p_stBlended->a3_stCorner[lCorner];
+            long lPoint = a3_xIndex[lCorner];
+
+            memcpy(p_stCorner->a3_xPosition, _a_a3_xCamera[lPoint], sizeof(p_stCorner->a3_xPosition));
+            memset(p_stCorner->a3_xNormal, 0, sizeof(p_stCorner->a3_xNormal));
+            if ( _p_stGeo->d_stListOfPointsNormals != NULL )
+            {
+                memcpy(p_stCorner->a3_xNormal, &_p_stGeo->d_stListOfPointsNormals[lPoint], sizeof(p_stCorner->a3_xNormal));
+            }
+            p_stCorner->a2_xUV[0] = p_stCorner->a2_xUV[1] = 0.0f;
+            if ( _p_stElement->xNbElementUV > 0 && _p_stElement->d_stListOfFacesTripledIndexUV != NULL && _p_stElement->d_stListOfElementUV != NULL )
+            {
+                const ACP_tdst2DUVValues *p_stUV = &_p_stElement->d_stListOfElementUV[_p_stElement->d_stListOfFacesTripledIndexUV[lFace].a3_xIndex[lCorner]];
+
+                p_stCorner->a2_xUV[0] = p_stUV->xU;
+                p_stCorner->a2_xUV[1] = p_stUV->xV;
+            }
+            p_stCorner->ulPoint = (uint32_t)lPoint;
+            p_stCorner->ulDraw = _ulDraw;
+        }
+        GLM_gs_lNbBlended++;
+    }
+}
+
+static int SDLCALL GLM_fn_iCompareKeys(const void *_p_vA, const void *_p_vB)
+{
+    uint64_t ulA = *(const uint64_t *)_p_vA, ulB = *(const uint64_t *)_p_vB;
+
+    return ulA < ulB ? -1 : ulA > ulB;
+}
+
+/* the blended triangles, sorted, into the frame's buffer */
+static void GLM_fn_vWriteBlended(GLM_tdstFrame *_p_stData)
+{
+    unsigned char *p_ucOut = _p_stData->p_ucMapped + GLM_gs_ulCornerOffset;
+    long i;
+
+    SDL_qsort(GLM_gs_a_ulBlendedKey, (size_t)GLM_gs_lNbBlended, sizeof(GLM_gs_a_ulBlendedKey[0]), GLM_fn_iCompareKeys);
+    for ( i = 0 ; i < GLM_gs_lNbBlended ; i++ )
+    {
+        const GLM_tdstBlended *p_stBlended = &GLM_gs_a_stBlended[C_lMaxBlended - 1 - (uint32_t)GLM_gs_a_ulBlendedKey[i]];
+
+        memcpy(p_ucOut + (size_t)i * sizeof(p_stBlended->a3_stCorner), p_stBlended->a3_stCorner, sizeof(p_stBlended->a3_stCorner));
+    }
+}
+
+/* the records of the scene's elements into the frame's buffer, the opaque ones' draws into GLM_gs_a_stCall */
 static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_stScene, const GLM_tdstView *_p_stView,
                             struct GLD_tdstViewportAttributes_ *_p_stVpt)
 {
     static ISI_tdstColor s_a_stColor[C_lMaxPoints];
+    static float s_a_a3_xCamera[C_lMaxPoints][3];       /* the object's points, when it has blended elements */
     static const uint32_t s_ulInFront = C_ulInFrontBits;
     GLM_tdstDraw *d_stOut = (GLM_tdstDraw *)(_p_stData->p_ucMapped + sizeof(GLM_tdstView));
     unsigned char *d_ucColor = _p_stData->p_ucMapped + GLM_gs_ulColorOffset;
     float a4_a3_xPlane[4][3], xInFront;
     GLI_tdstHwMatrix stCamera;
     GLM_tdstDraw stDraw;
-    long lObject, lElement, lNbCalls = 0;
+    long lObject, lElement, lNbCalls = 0, lNbDraws = 0;
     size_t ulNbColors = 0;
 
+    GLM_gs_lNbBlended = 0;
     memcpy(&xInFront, &s_ulInFront, sizeof(xInFront));
     GLM_fn_vMakePlanes(a4_a3_xPlane, _p_stView, _p_stVpt);
     GLI_fn_vHwMatrixOfPosition(&stCamera, (POS_tdstCompletePosition *)&_p_stScene->stCamera);
@@ -697,7 +845,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
         const SCT_tdstSceneElement *d_stElement = &_p_stScene->d_stElement[p_stObject->lFirstElement];
         GEO_tdstColor stAmbient;
         float xDistance;
-        long bPrepared = 0, bMorph = 0;
+        long bPrepared = 0, bMorph = 0, bPoints = 0;
         uint32_t ulObjectFlags = 0;
 
         /* a mirror's surface is sent with the mirror's view only */
@@ -721,18 +869,16 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
             GLM_tdstDrawCall *p_stCall = &GLM_gs_a_stCall[lNbCalls];
             GLI_tdstVKElement stEnd;
             GEO_tdstColor stMul, stAdd;
+            long bBlended = (p_stMaterial->ulFlags & GLI_C_ulSceneBlended) != 0;
 
-            if ( (p_stMaterial->ulFlags & GLI_C_ulSceneBlended) || !GLI_VK_fn_bGetElement(p_stElement->hHwElement, &p_stCall->stElement) )
+            if ( bBlended ? p_stObject->p_stGeo->d_xListOfElementsTypes[p_stElement->wIndex] != GEO_C_xElementIndexedTriangles
+                          : !GLI_VK_fn_bGetElement(p_stElement->hHwElement, &p_stCall->stElement) )
             {
                 continue;
             }
-            if ( lNbCalls == C_lMaxDraws - 1 )
+            if ( lNbDraws == C_lMaxDraws - 1 )
             {
-                if ( !GLM_gs_bFull )
-                {
-                    SDL_Log("GliModern: more than %d elements to draw", C_lMaxDraws - 1);
-                }
-                GLM_gs_bFull = 1;
+                GLM_fn_vSayFull();
                 return lNbCalls;
             }
             if ( !bPrepared )
@@ -779,6 +925,30 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
             if ( p_stMaterial->ulFlags & GLI_C_ulSceneChrome ) stDraw.ulFlags |= C_ulChrome;
             if ( p_stMaterial->ulFlags & GLI_C_ulSceneColourKey ) stDraw.ulFlags |= C_ulColourKey;
             if ( p_stMaterial->ulFlags & GLI_C_ulSceneAlphaTest ) stDraw.ulFlags |= C_ulAlphaTest;
+            if ( p_stMaterial->ulFlags & GLI_C_ulSceneAdditive ) stDraw.ulFlags |= C_ulAdditive;
+            stDraw.a2_ulUnused[0] = stDraw.a2_ulUnused[1] = 0;
+            if ( bBlended )
+            {
+                long i, k;
+
+                for ( i = 0 ; i < p_stObject->p_stGeo->xNbPoints && !bPoints ; i++ )
+                {
+                    const MTH3D_tdstVector *p_stPoint = &p_stObject->p_stGeo->d_stListOfPoints[i];
+
+                    for ( k = 0 ; k < 3 ; k++ )
+                    {
+                        s_a_a3_xCamera[i][k] = stDraw.a12_xCamera[4 * k] * p_stPoint->xX + stDraw.a12_xCamera[4 * k + 1] * p_stPoint->xY
+                                               + stDraw.a12_xCamera[4 * k + 2] * p_stPoint->xZ + stDraw.a12_xCamera[4 * k + 3];
+                    }
+                }
+                bPoints = 1;
+                stDraw.xMorphRatio = 0.0f;      /* a morph's copy has its points moved already */
+                GLM_fn_vAddBlended(p_stObject->p_stGeo, (const GEO_tdstElementIndexedTriangles *)p_stObject->p_stGeo->d_stListOfElements[p_stElement->wIndex],
+                                   (const float (*)[3])s_a_a3_xCamera, _p_stView, p_stMaterial->lCull, stDraw.xDepthOffset, (uint32_t)lNbDraws,
+                                   (p_stMaterial->ulFlags & GLI_C_ulSceneNoZTest) != 0);
+                memcpy(&d_stOut[lNbDraws++], &stDraw, sizeof(stDraw));
+                continue;
+            }
             p_stCall->hEndBuffer = p_stCall->stElement.hBuffer;
             p_stCall->ulEndOffset = p_stCall->stElement.ulVertexOffset;
             stDraw.xMorphRatio = 0.0f;
@@ -790,10 +960,9 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
                 stDraw.xMorphRatio = p_stElement->xRatio;
                 stDraw.ulFlags |= C_ulMorph;
             }
-            stDraw.a2_ulUnused[0] = stDraw.a2_ulUnused[1] = 0;
-            memcpy(&d_stOut[lNbCalls], &stDraw, sizeof(stDraw));    /* mapped: written, never read */
+            memcpy(&d_stOut[lNbDraws], &stDraw, sizeof(stDraw));    /* mapped: written, never read */
             p_stCall->xKey = xDistance;
-            p_stCall->ulIndex = (uint32_t)lNbCalls;
+            p_stCall->ulIndex = (uint32_t)lNbDraws++;
             p_stCall->bCutOut = (stDraw.ulFlags & C_ulTexture) != 0 && (stDraw.ulFlags & (C_ulColourKey | C_ulAlphaTest)) != 0;
             p_stCall->bNoZTest = (p_stMaterial->ulFlags & GLI_C_ulSceneNoZTest) != 0;
             p_stCall->bNoZWrite = (p_stMaterial->ulFlags & GLI_C_ulSceneNoZWrite) != 0;
@@ -831,6 +1000,35 @@ static int SDLCALL GLM_fn_iCompareCalls(const void *_p_vA, const void *_p_vB)
 /*----------------------------------------------------------------------------------------*/
 /* The pass                                                                                */
 /*----------------------------------------------------------------------------------------*/
+static void GLM_fn_vRecordBlended(VkCommandBuffer _hCommands, const GLM_tdstFrame *_p_stData)
+{
+    long lFirst = 0, lEnd;
+
+    if ( GLM_gs_lNbBlended == 0 )
+    {
+        return;
+    }
+    M_VK(CmdBindPipeline)(_hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, GLM_gs_a_hPipeline[C_lBlended]);
+    M_VK(CmdBindVertexBuffers)(_hCommands, 0, 1, &_p_stData->hBuffer, &GLM_gs_ulCornerOffset);
+    M_VK(CmdSetCullMode)(_hCommands, VK_CULL_MODE_NONE);
+    M_VK(CmdSetDepthWriteEnable)(_hCommands, VK_FALSE);
+    while ( lFirst < GLM_gs_lNbBlended )
+    {
+        uint32_t bNoZTest = GLM_gs_a_stBlended[C_lMaxBlended - 1 - (uint32_t)GLM_gs_a_ulBlendedKey[lFirst]].bNoZTest;
+
+        for ( lEnd = lFirst + 1 ; lEnd < GLM_gs_lNbBlended ; lEnd++ )
+        {
+            if ( GLM_gs_a_stBlended[C_lMaxBlended - 1 - (uint32_t)GLM_gs_a_ulBlendedKey[lEnd]].bNoZTest != bNoZTest )
+            {
+                break;
+            }
+        }
+        M_VK(CmdSetDepthTestEnable)(_hCommands, bNoZTest ? VK_FALSE : VK_TRUE);
+        M_VK(CmdDraw)(_hCommands, (uint32_t)(3 * (lEnd - lFirst)), 1, (uint32_t)(3 * lFirst), 0);
+        lFirst = lEnd;
+    }
+}
+
 static void GLM_fn_vRecordCalls(VkCommandBuffer _hCommands, long _lNbCalls)
 {
     long lCall, lPipeline = -1, lCull = -1, lZTest = -1, lZWrite = -1;
@@ -893,6 +1091,14 @@ void GLM_fn_vDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
     memcpy(p_stData->p_ucMapped, &stView, sizeof(stView));
     lNbCalls = p_stScene != NULL ? GLM_fn_lCollect(p_stData, p_stScene, &stView, _p_stVpt) : 0;
     SDL_qsort(GLM_gs_a_stCall, (size_t)lNbCalls, sizeof(GLM_gs_a_stCall[0]), GLM_fn_iCompareCalls);
+    if ( p_stScene != NULL )
+    {
+        GLM_fn_vWriteBlended(p_stData);
+    }
+    else
+    {
+        GLM_gs_lNbBlended = 0;
+    }
 
     /* the depth of the frame before is not kept */
     GLI_fn_vVKImageBarrier(_p_stFrame->hCommands, GLM_gs_hDepthImage, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
@@ -925,5 +1131,6 @@ void GLM_fn_vDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
     M_VK(CmdSetScissor)(_p_stFrame->hCommands, 0, 1, &_p_stFrame->stClipWindow);
     M_VK(CmdBindDescriptorSets)(_p_stFrame->hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, GLM_gs_hLayout, 0, 1, &p_stData->hSet, 0, NULL);
     GLM_fn_vRecordCalls(_p_stFrame->hCommands, lNbCalls);
+    GLM_fn_vRecordBlended(_p_stFrame->hCommands, p_stData);
     M_VK(CmdEndRendering)(_p_stFrame->hCommands);
 }

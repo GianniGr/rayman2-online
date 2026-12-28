@@ -16,6 +16,8 @@ layout(location = 2) in vec2 a_UV;
 layout(location = 3) in uint a_Point;
 layout(location = 4) in vec3 a_EndPosition;     /* a morph's end element, else the same one */
 layout(location = 5) in vec3 a_EndNormal;
+layout(location = 6) in uint a_Draw;            /* blended: its GLM_tdstDraw, else the instance's */
+layout(constant_id = 1) const bool C_bBlended = false;  /* sorted on the CPU: the position is in camera space */
 layout(set = 0, binding = 0, std430) readonly buffer GLM_tdstFrame
 {
     vec4  v_Projection;     /* camera to screen pixels: x and y scale, x and y centre */
@@ -59,7 +61,7 @@ vec3 GLM_fn_vWave(vec3 p)
 
 void main()
 {
-    GLM_tdstDraw d = f.a_stDraw[gl_InstanceIndex];
+    GLM_tdstDraw d = f.a_stDraw[C_bBlended ? a_Draw : uint(gl_InstanceIndex)];
     vec4 stPosition = vec4(a_Position, 1.0);
     vec3 stNormal = a_Normal;
 
@@ -68,7 +70,8 @@ void main()
         stPosition.xyz = mix(a_Position, a_EndPosition, d.xMorphRatio);
         stNormal = normalize(mix(a_Normal, a_EndNormal, d.xMorphRatio));
     }
-    vec3 cam = vec3(dot(d.a3_v_Camera[0], stPosition), dot(d.a3_v_Camera[1], stPosition), dot(d.a3_v_Camera[2], stPosition));
+    vec3 cam = C_bBlended ? a_Position
+               : vec3(dot(d.a3_v_Camera[0], stPosition), dot(d.a3_v_Camera[1], stPosition), dot(d.a3_v_Camera[2], stPosition));
     if ( (d.ulFlags & C_ulWave) != 0u )
         cam = GLM_fn_vWave(cam);
     vec2 stPixel = cam.xy * f.v_Projection.xy + cam.z * f.v_Projection.zw;

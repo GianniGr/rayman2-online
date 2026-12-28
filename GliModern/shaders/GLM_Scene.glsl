@@ -13,6 +13,7 @@
 #define C_ulAlphaFormat  0x0800u    /* the texture's format has alpha */
 #define C_ulColourKey    0x1000u
 #define C_ulAlphaTest    0x2000u
+#define C_ulAdditive     0x4000u    /* blended: the texture's colour is added, not lit */
 
 /* one element of an object (GLM_tdstDraw) */
 struct GLM_tdstDraw
