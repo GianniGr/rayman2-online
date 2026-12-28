@@ -29,6 +29,7 @@
 #include "GLI/light.h"
 #include "POS.h"
 #include "GLI/matstack.h"
+#include "SPO.h"
 #endif /* RAYMAN2_WIDE_LEVELS */
 
 #include <stddef.h>
@@ -700,7 +701,10 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
     memset(&stObject, 0, sizeof(stObject));
     stObject.ulObjectId = (unsigned long)(size_t)p_stObject;
     stObject.ulFlags = GLI_C_ulHwObjectVisible;
-    GLI_fn_vHwMatrixOfPosition(&stObject.stMatrix, (POS_tdstCompletePosition *)g_p_stCurrentMatrix);
+    /* FIX(BUGS.md#52): the matrix the PC branch draws with (gs_st_CurrentMatrixMultiplyedWithCameraMatrix),
+       without the camera */
+    GLI_fn_vHwMatrixOfPosition(&stObject.stMatrix,
+                               GEO_bIsLookAt(p_stObject) ? g_p_stCurrentMatrix : HIE_fn_p_stGetDrawnMatrix());
     stObject.stPreviousMatrix = stObject.stMatrix;
 
     memset(&stDraw, 0, sizeof(stDraw));

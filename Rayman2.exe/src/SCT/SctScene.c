@@ -424,7 +424,7 @@ static struct
 	unsigned long		a3_ulMissing[3];/* of them, not in the feed */
 	unsigned long		ulGeometry;		/* main view: another level of detail than fed */
 	unsigned long		ulMatrix;		/* main view: another matrix than fed */
-	unsigned long		ulStack;		/* main view: the engine's global matrix (GLI_fn_bHwSendElement's) is not the one drawn */
+	unsigned long		ulStack;		/* main view: GLI_fn_bHwSendElement's matrix is not the one drawn */
 	MTH_tdxReal			xMaxMatrix, xMaxStack;	/* their largest errors */
 	unsigned long		ulForget, ulCut;		/* scenes without a previous one, camera cuts beside them */
 	unsigned long		ulPrevious, ulPreviousWrong;	/* previous matrices checked, not what the last draw drew */
@@ -542,7 +542,7 @@ void SCT_fn_vSceneObjectSent(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_t
 	p_stObject = &p_stScene->d_stObject[i];
 	GLI_fn_vHwMatrixOfPosition(&p_stSent->stCamera, &((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam->stMatrix);
 	GLI_fn_vHwMatrixOfPosition(&stDrawn, g_p_stCurrentInCamCoordsMatrix);
-	GLI_fn_vHwMatrixOfPosition(&stGlobal, g_p_stCurrentMatrix);
+	GLI_fn_vHwMatrixOfPosition(&stGlobal, HIE_fn_p_stGetDrawnMatrix());
 	SCT_gs_stReport.ulMatrix += SCT_fn_bOtherMatrix(&p_stSent->stCamera, &p_stObject->stMatrix, &stDrawn, &SCT_gs_stReport.xMaxMatrix);
 	SCT_gs_stReport.ulStack += SCT_fn_bOtherMatrix(&p_stSent->stCamera, &stGlobal, &stDrawn, &SCT_gs_stReport.xMaxStack);
 	if (p_stSent->lNb < SCT_C_lSceneMaxSent)

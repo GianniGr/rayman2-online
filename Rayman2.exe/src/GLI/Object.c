@@ -46,6 +46,7 @@ struct GLI_tdstMaterial_ *gs_hDefaultMaterial;
 
 void __cdecl GLI_ComputeClippingMask(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_stG); /* 0x0042A720 */
 
+#include "SPO.h"
 #include "SPO/HieDrw.h"
 
 #define GLI_SPRITE_MATERIAL_MASK   (GLI_C_lAllIsEnable - GLI_C_lIsTestingBackface - GLI_C_lIsNotGrided)
@@ -396,6 +397,9 @@ void __cdecl GLI_xSendObjectToViewportWithLights(
     if (GEO_bIsLookAt(p_stGeo))
     {
         stSavedMatrix = *g_p_stCurrentMatrix;
+        /* FIX(BUGS.md#52): between two steps it stands where it is drawn, not where the step put it */
+        if (HIE_fn_p_stGetStepCameraMatrix() != NULL)
+            *g_p_stCurrentMatrix = *HIE_fn_p_stGetDrawnMatrix();
         GEO_vTurnLookAt(p_stGeo, p_stVpt, g_p_stCurrentMatrix);
         POS_fn_vMulMatrixMatrix(&GLI_BIG_GLOBALS->gs_st_CurrentMatrixMultiplyedWithCameraMatrix,
                                 &p_stSpecific->p_stCam->stMatrix,

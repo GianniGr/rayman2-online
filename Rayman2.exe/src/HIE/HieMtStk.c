@@ -88,9 +88,25 @@ extern POS_tdstCompletePosition HIE_g_a_stCameraMatrixStack[HIE_C_lMaxMatrixInSt
 	g_p_stCurrentInCamCoordsMatrix = &HIE_g_a_stCameraMatrixStack[HIE_g_lNbMatrixInCameraStack-1];	\
 }
 
+/* The camera matrix stack without the camera: the matrix to world each object is drawn with. The
+   hierarchy's global matrix is not always that one: it is the step's while the draw is blended
+   (HIE/HieBlend.c), and one computed earlier in the frame stays */
+static POS_tdstCompletePosition HIE_gs_a_stDrawnMatrixStack[HIE_C_lMaxMatrixInStack + 1];
+
+void HIE_fn_vSetDrawnMatrix(long _lIndex, POS_tdstCompletePosition *_p_stLocalMatrix)
+{
+	POS_fn_vMulMatrixMatrix(&HIE_gs_a_stDrawnMatrixStack[_lIndex], &HIE_gs_a_stDrawnMatrixStack[_lIndex-1], _p_stLocalMatrix);
+}
+
+POS_tdstCompletePosition *HIE_fn_p_stGetDrawnMatrix(void)
+{
+	return &HIE_gs_a_stDrawnMatrixStack[HIE_g_lNbMatrixInCameraStack-1];
+}
+
 ACP_tdxBool HIE_fn_bInitCameraMatrixStack(GLD_tdxHandleToViewportAttributes _hVpt)
 {
 	HIE_g_lNbMatrixInCameraStack=0;
+	POS_fn_vSetIdentityMatrix(&HIE_gs_a_stDrawnMatrixStack[0]);
 	POS_fn_vCopyMatrix(&HIE_g_a_stCameraMatrixStack[HIE_g_lNbMatrixInCameraStack] , &((( GLI_tdstSpecificAttributesFor3D *)_hVpt->p_vSpecificToXD)->p_stCam)->stMatrix);
 	HIE_fn_vInitBlendedCameraMatrixStack(&HIE_g_a_stCameraMatrixStack[HIE_g_lNbMatrixInCameraStack]);
 	HIE_g_lNbMatrixInCameraStack++;
@@ -105,6 +121,7 @@ ACP_tdxBool HIE_fn_bPushOnCameraMatrixStack( GEO_tdxHandleToMatrix _hMatrix )
 
 	POS_fn_vMulMatrixMatrix( &HIE_g_a_stCameraMatrixStack[HIE_g_lNbMatrixInCameraStack] , &HIE_g_a_stCameraMatrixStack[HIE_g_lNbMatrixInCameraStack-1]
 																						,  _hMatrix );
+	HIE_fn_vSetDrawnMatrix(HIE_g_lNbMatrixInCameraStack, _hMatrix);
 	HIE_g_lNbMatrixInCameraStack++;
 	HIE_M_vUpdateCameraMatrixStack();
 

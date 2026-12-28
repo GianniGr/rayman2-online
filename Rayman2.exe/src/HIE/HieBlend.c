@@ -370,6 +370,7 @@ ACP_tdxBool HIE_fn_bPushOnBlendedCameraMatrixStack(HIE_tdstSuperObject *_hSprObj
         p_stDrawnMatrix = (POS_tdstCompletePosition *)_hSprObj->hLocalMatrix;
     POS_fn_vMulMatrixMatrix(&HIE_g_a_stCameraMatrixStack[lTop], &HIE_g_a_stCameraMatrixStack[lTop - 1],
                             p_stDrawnMatrix);
+    HIE_fn_vSetDrawnMatrix(lTop, p_stDrawnMatrix);
     HIE_g_lNbMatrixInCameraStack++;
     g_p_stCurrentInCamCoordsMatrix = &HIE_g_a_stCameraMatrixStack[HIE_g_lNbMatrixInCameraStack - 1];
     return TRUE;

@@ -42,6 +42,7 @@ You need your own copy of the game. This repository contains no game data and no
 - Saving no longer stops the picture as long
 - Levels load faster from slow disks
 - Unknown resolution
+- Fix: moving objects shook with High FPS
 
 **In progress:**
 

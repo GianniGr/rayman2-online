@@ -20,6 +20,8 @@ not listed here.
   old hard disk's access times it now waits for the disk 2.6 s instead of 6.5 s on average. The start of the game gains too.
 - **Unknown resolution**: if `ubi.ini` names a resolution the screen does not have, the game now starts in the screen's
   own resolution instead of 640 x 480.
+- **Fix: moving objects shook with High FPS**: in the 64-bit versions with interpolation on, objects stood still between
+  two of the game's 60 steps a second while the camera moved on smoothly. Now they move with it.
 
 ## v0.8.0 (2026-12-25)
 

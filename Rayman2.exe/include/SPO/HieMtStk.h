@@ -54,6 +54,10 @@ HIE_fn_bStoreMatrix( GEO_tdxHandleToMatrix _hMatrix );
 extern ACP_tdxBool
 HIE_fn_bInitCameraMatrixStack(GLD_tdxHandleToViewportAttributes _hVpt);
 
+/* the matrix to world the object on top of the camera matrix stack is drawn with, and its push */
+extern POS_tdstCompletePosition *HIE_fn_p_stGetDrawnMatrix(void);
+extern void HIE_fn_vSetDrawnMatrix(long _lIndex, POS_tdstCompletePosition *_p_stLocalMatrix);
+
 extern ACP_tdxBool
 HIE_fn_bPushOnCameraMatrixStack(GEO_tdxHandleToMatrix _hMatrix);
 
