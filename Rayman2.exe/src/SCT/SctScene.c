@@ -31,6 +31,7 @@
 #include "GLI/Camera.h"
 #include "MTH/MTH_fopt.h"
 #include "GLI/sprite.h"
+#include "GLI/watrplan.h"
 #include "GLI/Object.h"
 #include "GLI/GLI_BigGlobals.h"
 #include "GLI/GLI_Defn.h"
@@ -486,9 +487,13 @@ static void SCT_fn_vAddSceneSprites(const GEO_tdstElementSprite *_p_stElement, c
 {
 	SCT_tdstScene				*p_stScene = SCT_gs_p_stScene;
 	GEO_tdstGeometricObject		*p_stGeo = p_stScene->d_stObject[p_stScene->lNbObjects - 1].p_stGeo;
-	POS_tdstCompletePosition	stWorld, stInCamera;
+	ACP_tdxBool					bWave = (p_stScene->d_stObject[p_stScene->lNbObjects - 1].ulFlags & SCT_C_ulSceneWave) != 0;
+	POS_tdstCompletePosition	stWorld, stInCamera, stCameraInWorld;
+	MTH3D_tdstVector			stCenter;
 	long						i;
 
+	if (bWave)
+		POS_fn_vInvertIsoMatrix(&stCameraInWorld, (POS_tdstCompletePosition *)SCT_gs_p_stSceneCamera);
 	POS_fn_vCopyMatrix(&stWorld, (POS_tdstCompletePosition *)_p_stMatrix);
 	if (GEO_bIsLookAt(p_stGeo))
 		GEO_vTurnLookAt(p_stGeo, SCT_gs_p_stSceneVpt, &stWorld);
@@ -506,7 +511,14 @@ static void SCT_fn_vAddSceneSprites(const GEO_tdstElementSprite *_p_stElement, c
 		p_stSprite->p_vId = p_stIndexed;
 		p_stSprite->lObject = p_stScene->lNbObjects - 1;
 		p_stSprite->ulFlags = 0;
-		POS_fn_vMulMatrixVertex(&p_stSprite->stCenter, &stWorld, &p_stGeo->d_stListOfPoints[p_stIndexed->xCenterPoint]);
+		if (bWave)
+		{
+			POS_fn_vMulMatrixVertex(&stCenter, &stInCamera, &p_stGeo->d_stListOfPoints[p_stIndexed->xCenterPoint]);
+			GLI_vSinusEffetOn3DVertex(&stCenter.xX);
+			POS_fn_vMulMatrixVertex(&p_stSprite->stCenter, &stCameraInWorld, &stCenter);
+		}
+		else
+			POS_fn_vMulMatrixVertex(&p_stSprite->stCenter, &stWorld, &p_stGeo->d_stListOfPoints[p_stIndexed->xCenterPoint]);
 		if (!POS_fn_ulIsNotScaledMatrix(&stInCamera))
 		{
 			xScaleX = POS_fn_xGetXScale(&stInCamera);
@@ -540,6 +552,10 @@ static void SCT_fn_vAddSceneObject(HIE_tdstSuperObject *_hSprObj, HIE_tdstSuperO
 		p_stObject->ulFlags |= SCT_C_ulSceneLookAt;
 	if (HIE_fn_ulGetSuperObjectType(_hSprObj) == HIE_C_ulIPO_Mirror)
 		p_stObject->ulFlags |= SCT_C_ulSceneMirror;
+	/* as GLI_xSendObjectToViewportWithLights */
+	if ((g_cSinusEffectState == 1 && !(_lDrawMask & GLI_C_lHasNotSinusEffect))
+	 || (g_cSinusEffectState == 2 && (_lDrawMask & GLI_C_lHasNotSinusEffect)) || g_cSinusEffectState == 3)
+		p_stObject->ulFlags |= SCT_C_ulSceneWave;
 	GLI_fn_vHwMatrixOfPosition(&p_stObject->stMatrix, (POS_tdstCompletePosition *)_p_stMatrix);
 	p_stPrevious = SCT_fn_p_stFindPrevious(_hSprObj);
 	if (p_stPrevious == NULL)
@@ -903,7 +919,7 @@ static struct
 	unsigned long		ulSprites;		/* fed with objects */
 	unsigned long		ulSprSent, ulSprMissing;	/* sent, not in the feed */
 	unsigned long		ulSprPlace, ulSprLook;	/* at another place on the screen, drawn with other colours or states */
-	unsigned long		ulParticles, ulPartPlace, ulPartLook, ulPartBehind;	/* the same; with a corner behind the camera, not compared */
+	unsigned long		ulParticles, ulPartPlace, ulPartLook, ulPartBehind;	/* the same; of both, with a corner before the near plane, not compared */
 	MTH_tdxReal			xMaxPlace;		/* the largest error of a corner, in pixels */
 	unsigned long long	ullTime, ullMaxTime;
 } SCT_gs_stReport;
@@ -1146,42 +1162,43 @@ void SCT_fn_vSceneElementSent(const struct GLI_tdstInternalGlobalValuesFor3dEngi
 	SCT_gs_stReport.ulChrome += (p_stMaterial->ulFlags & GLI_C_ulSceneChrome) != 0;
 }
 
-/* Projects the fed corners as GLI_xSerialProjection and compares them with those sent, in pixels. A
-   rounding of the world's coordinates grows with the nearness of the camera. The draw's quick inverse
-   comes from a table, 0.03 % off: at the edge of a step the rounding decides which side is taken, so
-   both are right. -1: a corner is behind the near plane */
+/* how far _xValue is outside of what lies between two others */
+static MTH_tdxReal SCT_fn_xOutside(MTH_tdxReal _xValue, MTH_tdxReal _xOne, MTH_tdxReal _xOther)
+{
+	return MTH_M_xMax(0.0f, MTH_M_xMax(MTH_M_xMin(_xOne, _xOther) - _xValue, _xValue - MTH_M_xMax(_xOne, _xOther)));
+}
+
+/* Projects the fed corners as GLI_xSerialProjection and compares them with those sent, in pixels. The
+   depth is only known to the rounding of the world's coordinates, and the draw's quick inverse comes
+   from a table: a corner is right between the projections at both ends of that rounding.
+   -1: a corner is behind the near plane */
 static long SCT_fn_bOtherPlace(const SCT_tdstSceneSprite *_p_stSprite, const GLI_tdstAligned2DVector *_a4_stCorner, const struct GLI_tdstCamera_ *_p_stCam)
 {
 	static const MTH_tdxReal	s_a4_xX[4] = { -1.0f, 1.0f, 1.0f, -1.0f }, s_a4_xY[4] = { 1.0f, 1.0f, -1.0f, -1.0f };
-	MTH_tdxReal	xZ = 0.0f;
-	long		i, j, bOther = 0;
+	MTH_tdxReal	xScaleX = _p_stCam->stScale.xX * _p_stCam->xScreen, xScaleY = _p_stCam->stScale.xY * _p_stCam->xScreen;
+	long		i, bOther = 0;
 
 	for (i = 0; i < 4; i++)
 	{
 		MTH3D_tdstVector	stWorld, stCamera;
-		MTH_tdxReal			xPixels, xLargest, xError = 0.0f;
+		MTH_tdxReal			xRounding, xNearZ, xFarZ, xX, xY, xNearInv, xFarInv, xError;
 
 		stWorld.xX = _p_stSprite->stCenter.xX + s_a4_xX[i] * _p_stSprite->stAxisX.xX + s_a4_xY[i] * _p_stSprite->stAxisY.xX;
 		stWorld.xY = _p_stSprite->stCenter.xY + s_a4_xX[i] * _p_stSprite->stAxisX.xY + s_a4_xY[i] * _p_stSprite->stAxisY.xY;
 		stWorld.xZ = _p_stSprite->stCenter.xZ + s_a4_xX[i] * _p_stSprite->stAxisX.xZ + s_a4_xY[i] * _p_stSprite->stAxisY.xZ;
 		POS_fn_vMulMatrixVertex(&stCamera, (POS_tdstCompletePosition *)&_p_stCam->stMatrix, &stWorld);
-		if (stCamera.xZ < _p_stCam->xNear)
+		xRounding = SCT_C_xSceneMaxError * MTH_M_xMax(1.0f, MTH_M_xMax(MTH_M_xAbs(stWorld.xX), MTH_M_xMax(MTH_M_xAbs(stWorld.xY), MTH_M_xAbs(stWorld.xZ))));
+		xNearZ = stCamera.xZ - xRounding;
+		xFarZ = stCamera.xZ + xRounding;
+		if (stCamera.xZ < _p_stCam->xNear || xNearZ <= 0.0f)
 			return -1;
-		if (i == 0 || !(_p_stSprite->ulFlags & SCT_C_ulSceneFacing))	/* turned to the camera: one depth for all */
-			xZ = stCamera.xZ;
-		for (j = -1; j <= 1; j++)
-		{
-			MTH_tdxReal	xStep = xZ * (1.0f + j * SCT_C_xSceneMaxError), xX, xY, xOff;
-
-			xPixels = _p_stCam->xScreen * MTH_M_xInvLow(xStep);
-			xX = _p_stCam->stTrans.xX + stCamera.xX * _p_stCam->stScale.xX * xPixels;
-			xY = _p_stCam->stTrans.xY + stCamera.xY * _p_stCam->stScale.xY * xPixels;
-			xOff = MTH_M_xMax(MTH_M_xAbs(xX - _a4_stCorner[i].xX), MTH_M_xAbs(xY - _a4_stCorner[i].xY));
-			xError = j == -1 ? xOff : MTH_M_xMin(xError, xOff);
-		}
-		xPixels = _p_stCam->xScreen / xZ;
-		xLargest = MTH_M_xMax(1.0f, MTH_M_xMax(MTH_M_xAbs(stWorld.xX), MTH_M_xMax(MTH_M_xAbs(stWorld.xY), MTH_M_xAbs(stWorld.xZ))));
-		if (xError > 0.02f + SCT_C_xSceneMaxError * xLargest * MTH_M_xAbs(xPixels) * MTH_M_xMax(MTH_M_xAbs(_p_stCam->stScale.xX), MTH_M_xAbs(_p_stCam->stScale.xY)))
+		xNearInv = MTH_M_xInvLow(xNearZ);
+		xFarInv = MTH_M_xInvLow(xFarZ);
+		xX = _a4_stCorner[i].xX - _p_stCam->stTrans.xX;
+		xY = _a4_stCorner[i].xY - _p_stCam->stTrans.xY;
+		xError = MTH_M_xMax(SCT_fn_xOutside(xX, stCamera.xX * xScaleX * xNearInv, stCamera.xX * xScaleX * xFarInv),
+		                    SCT_fn_xOutside(xY, stCamera.xY * xScaleY * xNearInv, stCamera.xY * xScaleY * xFarInv));
+		if (xError > 0.02f + xRounding * xNearInv * MTH_M_xMax(MTH_M_xAbs(xScaleX), MTH_M_xAbs(xScaleY)))
 		{
 			bOther = 1;
 			SCT_gs_stReport.xMaxPlace = MTH_M_xMax(SCT_gs_stReport.xMaxPlace, xError);
@@ -1225,16 +1242,16 @@ void SCT_fn_vSceneSpriteSent(const void *_p_vId, const GLI_tdstAligned2DVector *
 	      && SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneNoFog, _p_stGlobals->xTextureDontAcceptFog))
 	     || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneNoZWrite, !(lMask & GLI_C_lIsWriteZBuffer))
 	     || SCT_fn_bOtherFlag(p_stMaterial, GLI_C_ulSceneNoZTest, !(lMask & 0x40000000l));
+	SCT_gs_stReport.ulPartBehind += bPlace < 0;
 	if (_p_vId != NULL)
 	{
-		SCT_gs_stReport.ulSprPlace += bPlace != 0;
+		SCT_gs_stReport.ulSprPlace += bPlace > 0;
 		SCT_gs_stReport.ulSprLook += bLook;
 	}
 	else
 	{
 		SCT_gs_stReport.ulParticles++;
 		SCT_gs_stReport.ulPartPlace += bPlace > 0;
-		SCT_gs_stReport.ulPartBehind += bPlace < 0;
 		SCT_gs_stReport.ulPartLook += bLook;
 	}
 }

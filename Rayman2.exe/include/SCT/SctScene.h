@@ -30,6 +30,9 @@ struct GLI_tdstInternalGlobalValuesFor3dEngine_;
                                                    superobject, or a jump; the previous values are the current ones */
 #define SCT_C_ulSceneMirror     0x00000004ul    /* a mirror's surface: the original sends it with the mirror's view only */
 
+#define SCT_C_ulSceneWave       0x00000010ul    /* the wave effect moves its points in the camera's space (GLI_vSinusEffetOn3DVertex);
+                                                   its sprites here are moved already */
+
 /* An element of an object: the driver's elements it is drawn from */
 typedef struct SCT_tdstSceneElement_
 {
