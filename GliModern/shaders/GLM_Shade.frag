@@ -17,6 +17,13 @@ layout(location = 1) in vec4 v_Position;
 layout(location = 2) in float v_Fog;
 layout(location = 0) out vec4 o_Color;
 
+/* half the edge's width, of half the tile */
+#define C_xSoftMin  0.012
+#define C_xSoftMore 0.12
+#define C_xSoftMax  0.04
+
+const vec2 a4_v_Tap[4] = vec2[4]( vec2(0.35, 0.85), vec2(-0.85, 0.35), vec2(-0.35, -0.85), vec2(0.85, -0.35) );
+
 void main()
 {
     vec3  stX = dFdx(v_Position.xyz), stY = dFdy(v_Position.xyz);
@@ -24,7 +31,13 @@ void main()
     if ( max(abs(v_Tile.x), abs(v_Tile.y)) >= v_Tile.w || v_Position.w >= 1.0 )
         discard;
 
-    float xDark = 1.0 - textureLod(u_ShadowMap, vec3(w.s.v_Atlas.xy + v_Tile.xy / v_Tile.w * w.s.v_Atlas.zw, min(v_Tile.z / v_Tile.w, 1.0)), 0.0);
+    /* the edge: hard where the actor stands, wider the farther behind it. Inside the tile: the next one is another actor's */
+    vec3  t = v_Tile.xyz / v_Tile.w;
+    float xSoft = clamp(C_xSoftMin + C_xSoftMore * (v_Position.w - 0.15), C_xSoftMin, C_xSoftMax), xDark = 0.0;
+
+    t.z = min(t.z, 1.0);
+    for ( int i = 0 ; i < 4 ; i++ )
+        xDark += 0.25 - 0.25 * textureLod(u_ShadowMap, vec3(w.s.v_Atlas.xy + clamp(t.xy + a4_v_Tap[i] * xSoft, -0.995, 0.995) * w.s.v_Atlas.zw, t.z), 0.0);
 
     if ( xDark == 0.0 )
         discard;

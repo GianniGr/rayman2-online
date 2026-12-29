@@ -73,8 +73,8 @@ uint32_t GLM_fn_ulShadowsOn(const struct SCT_tdstSceneObject_ *_p_stObject, cons
 long GLM_fn_bMakeShadows(VkDescriptorSetLayout _hSetLayout);
 void GLM_fn_vChooseShadows(const struct SCT_tdstScene_ *_p_stScene, const struct GLI_tdstHwMatrix_ *_p_stCamera,
                            const float _a4_a3_xPlane[4][3], const float *_a4_xProjection, const float *_a4_xScreen);
-long GLM_fn_lShadowOf(const struct SCT_tdstSceneObject_ *_p_stObject);
-void GLM_fn_vAddShadowDraw(long _lShadow, const GLI_tdstVKElement *_p_stElement, VkBuffer _hEndBuffer, VkDeviceSize _ulEndOffset, uint32_t _ulIndex, long _bCutOut);
+uint32_t GLM_fn_ulShadowsOf(const struct SCT_tdstSceneObject_ *_p_stObject);
+void GLM_fn_vAddShadowDraw(uint32_t _ulShadows, const GLI_tdstVKElement *_p_stElement, VkBuffer _hEndBuffer, VkDeviceSize _ulEndOffset, uint32_t _ulIndex, long _bCutOut);
 void GLM_fn_vRecordShadows(VkCommandBuffer _hCommands, VkDescriptorSet _hSet);
 long GLM_fn_lGetNbShadows(void);
 const VkRect2D *GLM_fn_p_stGetShadowPart(long _lShadow);

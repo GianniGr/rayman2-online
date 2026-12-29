@@ -1211,8 +1211,8 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
         const SCT_tdstSceneElement *d_stElement = &_p_stScene->d_stElement[p_stObject->lFirstElement];
         GEO_tdstColor stAmbient;
         float a4_xSphere[4];
-        long bPrepared = 0, bMorph = 0, bPoints = 0, lShadow, bSeen;
-        uint32_t ulObjectFlags = 0, ulShadows = 0;
+        long bPrepared = 0, bMorph = 0, bPoints = 0, bSeen;
+        uint32_t ulObjectFlags = 0, ulShadows = 0, ulOwnShadows;
 
         if ( lSprite < _p_stScene->lNbSprites && _p_stScene->d_stSprite[lSprite].lObject == lObject )
         {
@@ -1227,10 +1227,10 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
         {
             bMorph |= d_stElement[lElement].hHwEnd != NULL;
         }
-        lShadow = GLM_fn_lShadowOf(p_stObject);
+        ulOwnShadows = GLM_fn_ulShadowsOf(p_stObject);
         GLM_fn_vObjectToCamera(stDraw.a12_xCamera, p_stObject, &stCamera, _p_stVpt);
         bSeen = GLM_fn_bSeen(p_stObject, stDraw.a12_xCamera, (const float (*)[3])a4_a3_xPlane, a4_xSphere) || bMorph;
-        if ( !bSeen && lShadow < 0 )        /* its shadow may be in sight */
+        if ( !bSeen && ulOwnShadows == 0 )        /* its shadow may be in sight */
         {
             continue;
         }
@@ -1347,9 +1347,9 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
             p_stCall->bLate = p_stCall->bNoZTest || p_stCall->bNoZWrite;
             p_stCall->ucCull = (unsigned char)p_stMaterial->lCull;
             p_stCall->ucShadows = (unsigned char)ulShadows;
-            if ( lShadow >= 0 && !p_stCall->bLate )
+            if ( ulOwnShadows != 0 && !p_stCall->bLate )
             {
-                GLM_fn_vAddShadowDraw(lShadow, &p_stCall->stElement, p_stCall->hEndBuffer, p_stCall->ulEndOffset, p_stCall->ulIndex, p_stCall->bCutOut);
+                GLM_fn_vAddShadowDraw(ulOwnShadows, &p_stCall->stElement, p_stCall->hEndBuffer, p_stCall->ulEndOffset, p_stCall->ulIndex, p_stCall->bCutOut);
             }
             lNbCalls += bSeen;
         }
