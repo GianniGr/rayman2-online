@@ -2,11 +2,12 @@
 # the Vulkan driver's device, in the driver's frame. 64-bit builds with the Vulkan driver only.
 set(R2_GLM_SOURCES
   src/GLM_frame.c
+  src/GLM_pass.c
   src/GLM_scene.c)
 
 set(R2_GLM_GEN ${CMAKE_CURRENT_BINARY_DIR}/gen/GliModern)
 set(R2_GLM_SPV)
-foreach(szShader GLM_Scene.vert GLM_Scene.frag)
+foreach(szShader GLM_Scene.vert GLM_Scene.frag GLM_Image.vert GLM_Image.frag)
   set(szSpv ${R2_GLM_GEN}/${szShader}.spv)
   add_custom_command(OUTPUT ${szSpv}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${R2_GLM_GEN}
@@ -17,11 +18,17 @@ foreach(szShader GLM_Scene.vert GLM_Scene.frag)
   list(APPEND R2_GLM_SPV ${szSpv})
 endforeach()
 set(R2_GLM_EMBED ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/embed_spv.cmake)
-set(R2_GLM_SHADER_H ${R2_GLM_GEN}/GLM_Shaders.h)
+list(GET R2_GLM_SPV 0 1 szSceneSpv)
+list(GET R2_GLM_SPV 2 3 szImageSpv)
+set(R2_GLM_SHADER_H ${R2_GLM_GEN}/GLM_Shaders.h ${R2_GLM_GEN}/GLM_PassShaders.h)
 add_custom_command(OUTPUT ${R2_GLM_SHADER_H}
-  COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_SHADER_H}"
+  COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_GEN}/GLM_Shaders.h"
           "-DNAMES=GLM_gs_a_ulSceneVertex$<SEMICOLON>GLM_gs_a_ulSceneFragment"
-          "-DFILES=$<JOIN:${R2_GLM_SPV},$<SEMICOLON>>"
+          "-DFILES=$<JOIN:${szSceneSpv},$<SEMICOLON>>"
+          -P ${R2_GLM_EMBED}
+  COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_GEN}/GLM_PassShaders.h"
+          "-DNAMES=GLM_gs_a_ulImageVertex$<SEMICOLON>GLM_gs_a_ulImageFragment"
+          "-DFILES=$<JOIN:${szImageSpv},$<SEMICOLON>>"
           -P ${R2_GLM_EMBED}
   DEPENDS ${R2_GLM_SPV} ${R2_GLM_EMBED}
   COMMENT "GliModern: shaders"

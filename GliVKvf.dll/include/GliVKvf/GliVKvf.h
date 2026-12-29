@@ -226,6 +226,7 @@ typedef struct GLI_tdstVKHandOver_
     VkRect2D              stClipWindow;   /* the world's part of it */
     VkViewport            stViewport;     /* the driver's (half a pixel, the render scale) */
     float                 xScreenWidth, xScreenHeight;    /* the pixels the engine projects to */
+    VkImage               hTargetImage;   /* the target without samples, a colour attachment, copied from; drawn so far where bClear is 0 */
     VkImageView           hColorView;     /* the target, multisampled where eSamples says so; a colour attachment */
     long                  lFrame;         /* the frame in flight, below C_lVKNbFrames */
     long                  lFirstSampler;  /* this frame's samplers: C_lVKNbAddressModes from here (GLI_fn_hGetVKSampler) */

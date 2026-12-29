@@ -2489,6 +2489,7 @@ void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, long (*p_fn_bDraw)
     fn_vGetTargetViewport(&stFrame.stViewport);
     stFrame.xScreenWidth = gs_xScreenWidth;
     stFrame.xScreenHeight = gs_xScreenHeight;
+    stFrame.hTargetImage = gs_hTargetImage;
     stFrame.hColorView = gs_hMultiView != VK_NULL_HANDLE ? gs_hMultiView : gs_hTargetView;
     stFrame.lFrame = gs_lFrame;
     stFrame.lFirstSampler = gs_lAnisotropy;

@@ -127,15 +127,14 @@ and never writes to the engine. On with the renderer. `R2_SCENE_REPORT=FILE` in 
 turns it on without it and checks it: whatever the draw sends is looked up in the feed, one line per level and 50 draws.
 
 **The frame.** Built so far, on with `R2_MODERN=1` in the environment: the hand-over and the triangles
-(`GLM_scene.c`) with their textures, start colours, fog, morphs and the wave effect, drawn straight into the driver's
-target; the sky after the solid ones, where nothing covers it; then the see-through ones with the sprites, particles and
+(`GLM_scene.c`) with their textures, start colours, fog, morphs and the wave effect, drawn into the module's own image; the sky after the solid ones, where nothing covers it; then the see-through ones with the sprites, particles and
 tints, sorted one by one as the original's list and drawn at once. The objects' lights are the original's, per point, all in
 camera space; two differences are meant. Where the original cuts a triangle at the view's edges it mixes the colours in
 whole steps and loses up to 7 of 255 at every cut, so large see-through surfaces come out darker and thinner (Ball,
 Whale_05); this renderer's are exact. And the original lights a mirrored part (a left hand made from the right one) with
 a parallel light from the mirrored direction, this renderer from the light's. The pause menu's background is the
-driver's, drawn before the hand-over. The passes, the linear colour and the
-pipelines at load are planned. The game still walks and sends the main view as always, so its state and
+driver's, drawn before the hand-over and copied under the world. The passes are a fixed list (`GLM_pass.c`): that copy
+where there is one, the scene, the output into the driver's target. The linear colour and the pipelines at load are planned. The game still walks and sends the main view as always, so its state and
 the animations' clocks stay the same; the Vulkan driver only withholds those draws. When the world is complete (sectors,
 particles, sky, the pause menu's background, which lies behind the world; `fn_vDisplayAll`, before the counters) the driver
 ends its rendering, the module draws the scene and then its finished picture into the view's clip window (the cinema bars
@@ -143,9 +142,9 @@ are what lies outside it), and the driver goes on in the same command buffer wit
 driver's rendering starts with its first draw and keeps the clear and the bars until then, so the module's pass usually
 comes first and clears the target itself: ending a pass and going on with it cost an Intel UHD 0.3 ms a frame.
 - Passes in one fixed list with the images each reads and writes; the barriers come from that list. No general graph
-  compiler: about ten passes are planned.
-- Colour linear, in 16-bit float or a packed 32-bit float format, whichever measures better: full screen memory traffic
-  is what a slow graphics chip pays for (an almost empty 1080p frame costs an MX130 0.73 ms). Depth 32-bit float (the original's are 8 and 16 bits, and stay the driver's own).
+  compiler: about ten passes are planned. `R2_VK_PASSTIMES=FILE` in the environment writes each pass's time.
+- Colour linear, in a packed 32-bit float format: full screen memory traffic is what a slow graphics chip pays for (an
+  almost empty 1080p frame costs an MX130 0.73 ms), and 16-bit float costs it 0.35 ms more, an Intel UHD 0.15. Depth 32-bit float (the original's are 8 and 16 bits, and stay the driver's own).
 - Textures in one array indexed by the material. Objects, materials and lights in buffers written once a frame, so a
   draw binds only its element's vertices. Objects outside the clip window are left out by their bounding sphere, the
   rest drawn front to back, those with holes in their texture after the others.

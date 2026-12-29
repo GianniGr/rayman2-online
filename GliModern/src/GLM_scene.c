@@ -29,6 +29,7 @@
 /* SPIR-V of shaders/ (generated at build time, CMakeLists.txt) */
 #include "GliModern/GLM_Shaders.h"
 
+#define C_eSceneColorFormat     VK_FORMAT_B10G11R11_UFLOAT_PACK32  /* 16-bit float costs an MX130 0.35 ms a frame more, an Intel UHD 0.15 */
 #define C_eSceneDepthFormat     VK_FORMAT_D32_SFLOAT
 #define C_lMaxDraws             8192
 #define C_lMaxPoints            2500            /* GLI_xSendObjectToViewportWithLights draws no larger object */
@@ -156,18 +157,13 @@ static VkDescriptorSetLayout GLM_gs_hSetLayout = VK_NULL_HANDLE;
 static VkDescriptorPool      GLM_gs_hPool = VK_NULL_HANDLE;
 static VkPipelineLayout      GLM_gs_hLayout = VK_NULL_HANDLE;
 static VkPipeline            GLM_gs_a_hPipeline[C_lNbPipelines];
-static VkFormat              GLM_gs_eColorFormat;           /* what they were made for */
-static VkSampleCountFlagBits GLM_gs_eSamples;
-static VkImage               GLM_gs_hDepthImage = VK_NULL_HANDLE;
-static VkDeviceMemory        GLM_gs_hDepthMemory = VK_NULL_HANDLE;
-static VkImageView           GLM_gs_hDepthView = VK_NULL_HANDLE;
-static VkExtent2D            GLM_gs_stDepthExtent;
-static VkSampleCountFlagBits GLM_gs_eDepthSamples;
+static VkSampleCountFlagBits GLM_gs_eSamples;               /* what they were made for */
 static GLM_tdstFrame         GLM_gs_a_stFrame[C_lVKNbFrames];
 static VkDeviceSize          GLM_gs_ulCornerOffset;         /* the blended triangles, after them */
 static VkDeviceSize          GLM_gs_ulColorOffset;          /* the start colours in a frame's buffer */
 static long                  GLM_gs_bFailed = 0;            /* said once, no scene from then on */
 static GLM_tdstDrawCall      GLM_gs_a_stCall[C_lMaxDraws];
+static long                  GLM_gs_lNbCalls, GLM_gs_lNbEarly;      /* the early ones are drawn before the sky */
 static GLM_tdstBlended       GLM_gs_a_stBlended[C_lMaxBlended];
 static uint64_t              GLM_gs_a_ulBlendedKey[C_lMaxBlended];   /* sorted: the depth's step, then the last one sent first */
 static long                  GLM_gs_lNbBlended = 0;
@@ -177,16 +173,6 @@ static long                  GLM_gs_bFull = 0;              /* said once */
 /*----------------------------------------------------------------------------------------*/
 /* What is made on the device                                                              */
 /*----------------------------------------------------------------------------------------*/
-static void GLM_fn_vDropDepth(void)
-{
-    M_VK(DestroyImageView)(GLI_g_hVKDevice, GLM_gs_hDepthView, NULL);
-    M_VK(DestroyImage)(GLI_g_hVKDevice, GLM_gs_hDepthImage, NULL);
-    M_VK(FreeMemory)(GLI_g_hVKDevice, GLM_gs_hDepthMemory, NULL);
-    GLM_gs_hDepthView = VK_NULL_HANDLE;
-    GLM_gs_hDepthImage = VK_NULL_HANDLE;
-    GLM_gs_hDepthMemory = VK_NULL_HANDLE;
-}
-
 static void GLM_fn_vDropPipelines(void)
 {
     long i;
@@ -202,7 +188,7 @@ void GLM_fn_vCloseScene(void)
 {
     long i;
 
-    GLM_fn_vDropDepth();
+    GLM_fn_vClosePasses();
     GLM_fn_vDropPipelines();
     for ( i = 0 ; i < C_lVKNbFrames ; i++ )
     {
@@ -334,20 +320,30 @@ static long GLM_fn_bMakeSets(void)
     return M_VK(CreatePipelineLayout)(GLI_g_hVKDevice, &stLayout, NULL, &GLM_gs_hLayout) == VK_SUCCESS;
 }
 
-/* the depth, as large as the driver's target; it changes only after the driver waited for the device */
-static long GLM_fn_bMakeDepth(const GLI_tdstVKHandOver *_p_stFrame)
+/* the images, as large as the driver's target, with its samples */
+static long GLM_fn_bMakeImages(const GLI_tdstVKHandOver *_p_stFrame)
 {
-    if ( GLM_gs_hDepthView != VK_NULL_HANDLE && GLM_gs_eDepthSamples == _p_stFrame->eSamples
-         && GLM_gs_stDepthExtent.width == _p_stFrame->stExtent.width && GLM_gs_stDepthExtent.height == _p_stFrame->stExtent.height )
+    if ( !_p_stFrame->bClear
+         && !GLM_fn_bMakeImage(GLM_C_lImageBehind, _p_stFrame->eColorFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                               _p_stFrame->stExtent, VK_SAMPLE_COUNT_1_BIT) )
     {
-        return 1;
+        return 0;
     }
-    GLM_fn_vDropDepth();
-    GLM_gs_stDepthExtent = _p_stFrame->stExtent;
-    GLM_gs_eDepthSamples = _p_stFrame->eSamples;
-    return GLI_fn_bCreateVKImage(C_eSceneDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
-                                 (long)_p_stFrame->stExtent.width, (long)_p_stFrame->stExtent.height, 1, (long)_p_stFrame->eSamples,
-                                 &GLM_gs_hDepthImage, &GLM_gs_hDepthMemory, &GLM_gs_hDepthView);
+    if ( _p_stFrame->eSamples == VK_SAMPLE_COUNT_1_BIT )
+    {
+        GLM_fn_vDropImageOf(GLM_C_lImageSceneMulti);
+    }
+    else if ( !GLM_fn_bMakeImage(GLM_C_lImageSceneMulti, C_eSceneColorFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                                 _p_stFrame->stExtent, _p_stFrame->eSamples) )
+    {
+        return 0;
+    }
+    return GLM_fn_bMakeImage(GLM_C_lImageScene, C_eSceneColorFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                             _p_stFrame->stExtent, VK_SAMPLE_COUNT_1_BIT)
+           && GLM_fn_bMakeImage(GLM_C_lImageDepth, C_eSceneDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                                _p_stFrame->stExtent, _p_stFrame->eSamples)
+           && GLM_fn_bMakeImagePipeline(GLM_C_lTargetScene, C_eSceneColorFormat, C_eSceneDepthFormat, _p_stFrame->eSamples)
+           && GLM_fn_bMakeImagePipeline(GLM_C_lTargetDriver, _p_stFrame->eColorFormat, VK_FORMAT_UNDEFINED, _p_stFrame->eSamples);
 }
 
 /* the two pipelines; made again when the target's format or samples change (the driver waited then) */
@@ -365,6 +361,7 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
         { 0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },  { 1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12 }, { 2, 0, VK_FORMAT_R32G32_SFLOAT, 24 },
         { 3, 0, VK_FORMAT_R32_UINT, 32 },         { 4, 0, VK_FORMAT_R32G32B32_SFLOAT, 0 },  { 5, 0, VK_FORMAT_R32G32B32_SFLOAT, 12 },
         { 6, 0, VK_FORMAT_R32_UINT, 36 } };
+    static const VkFormat eColorFormat = C_eSceneColorFormat;
     static const VkVertexInputBindingDescription stCornerBinding = { 0, sizeof(GLM_tdstCorner), VK_VERTEX_INPUT_RATE_VERTEX };
     static const VkVertexInputBindingDescription a_stBinding[2] = {
         { 0, 52, VK_VERTEX_INPUT_RATE_VERTEX }, { 1, 52, VK_VERTEX_INPUT_RATE_VERTEX } };
@@ -385,13 +382,11 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     VkGraphicsPipelineCreateInfo stInfo;
     long i, bMade = 1;
 
-    if ( GLM_gs_a_hPipeline[C_lNbPipelines - 1] != VK_NULL_HANDLE && GLM_gs_eColorFormat == _p_stFrame->eColorFormat
-         && GLM_gs_eSamples == _p_stFrame->eSamples )
+    if ( GLM_gs_a_hPipeline[C_lNbPipelines - 1] != VK_NULL_HANDLE && GLM_gs_eSamples == _p_stFrame->eSamples )
     {
         return 1;
     }
     GLM_fn_vDropPipelines();
-    GLM_gs_eColorFormat = _p_stFrame->eColorFormat;
     GLM_gs_eSamples = _p_stFrame->eSamples;
     memset(&stSpecialization, 0, sizeof(stSpecialization));
     stSpecialization.mapEntryCount = 2;
@@ -433,8 +428,8 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     memset(&stDepth, 0, sizeof(stDepth));
     stDepth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     stDepth.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
-    memset(&stBlendAttachment, 0, sizeof(stBlendAttachment));   /* the target's alpha keeps its clear value 1 */
-    stBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+    memset(&stBlendAttachment, 0, sizeof(stBlendAttachment));   /* alpha stays 1; without it some devices read the pixel first */
+    stBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     memset(&stBlend, 0, sizeof(stBlend));
     stBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     stBlend.attachmentCount = 1;
@@ -446,7 +441,7 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     memset(&stRendering, 0, sizeof(stRendering));
     stRendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     stRendering.colorAttachmentCount = 1;
-    stRendering.pColorAttachmentFormats = &_p_stFrame->eColorFormat;
+    stRendering.pColorAttachmentFormats = &eColorFormat;
     stRendering.depthAttachmentFormat = C_eSceneDepthFormat;
     memset(&stInfo, 0, sizeof(stInfo));
     stInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
@@ -1412,30 +1407,139 @@ static void GLM_fn_vRecordCalls(VkCommandBuffer _hCommands, long _lFirst, long _
     }
 }
 
+/* the pause menu's background is under the world: the driver's target as it is */
+static long GLM_fn_bIsBehindWanted(const GLI_tdstVKHandOver *_p_stFrame)
+{
+    return !_p_stFrame->bClear;
+}
+
+static void GLM_fn_vRecordBehindPass(const GLI_tdstVKHandOver *_p_stFrame)
+{
+    VkImageCopy stCopy;
+
+    GLI_fn_vVKImageBarrier(_p_stFrame->hCommands, _p_stFrame->hTargetImage, VK_IMAGE_ASPECT_COLOR_BIT,
+                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    memset(&stCopy, 0, sizeof(stCopy));
+    stCopy.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    stCopy.srcSubresource.layerCount = 1;
+    stCopy.dstSubresource = stCopy.srcSubresource;
+    stCopy.extent.width = _p_stFrame->stExtent.width;
+    stCopy.extent.height = _p_stFrame->stExtent.height;
+    stCopy.extent.depth = 1;
+    M_VK(CmdCopyImage)(_p_stFrame->hCommands, _p_stFrame->hTargetImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       GLM_fn_hGetImage(GLM_C_lImageBehind), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &stCopy);
+    GLI_fn_vVKImageBarrier(_p_stFrame->hCommands, _p_stFrame->hTargetImage, VK_IMAGE_ASPECT_COLOR_BIT,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                           VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
+static void GLM_fn_vRecordScenePass(const GLI_tdstVKHandOver *_p_stFrame)
+{
+    const GLM_tdstFrame *p_stData = &GLM_gs_a_stFrame[_p_stFrame->lFrame];
+    VkCommandBuffer hCommands = _p_stFrame->hCommands;
+    VkRenderingAttachmentInfo stColor, stDepth;
+    VkRenderingInfo stInfo;
+
+    memset(&stColor, 0, sizeof(stColor));
+    stColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    stColor.imageView = GLM_fn_hGetView(GLM_C_lImageScene);
+    stColor.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    stColor.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    stColor.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    memcpy(stColor.clearValue.color.float32, _p_stFrame->a4_xClearColor, sizeof(_p_stFrame->a4_xClearColor));
+    if ( _p_stFrame->eSamples != VK_SAMPLE_COUNT_1_BIT )
+    {
+        stColor.imageView = GLM_fn_hGetView(GLM_C_lImageSceneMulti);
+        stColor.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        stColor.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        stColor.resolveImageView = GLM_fn_hGetView(GLM_C_lImageScene);
+        stColor.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+    memset(&stDepth, 0, sizeof(stDepth));
+    stDepth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    stDepth.imageView = GLM_fn_hGetView(GLM_C_lImageDepth);
+    stDepth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    stDepth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    stDepth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    stInfo.renderArea.extent = _p_stFrame->stExtent;
+    stInfo.layerCount = 1;
+    stInfo.colorAttachmentCount = 1;
+    stInfo.pColorAttachments = &stColor;
+    stInfo.pDepthAttachment = &stDepth;
+    M_VK(CmdBeginRendering)(hCommands, &stInfo);
+    M_VK(CmdSetScissor)(hCommands, 0, 1, &_p_stFrame->stClipWindow);
+    if ( GLM_fn_bIsBehindWanted(_p_stFrame) )
+    {
+        GLM_fn_vDrawImage(hCommands, GLM_C_lTargetScene, GLM_C_lImageBehind);
+    }
+    M_VK(CmdSetViewport)(hCommands, 0, 1, &_p_stFrame->stViewport);
+    M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, GLM_gs_hLayout, 0, 1, &p_stData->hSet, 0, NULL);
+    GLM_fn_vRecordCalls(hCommands, 0, GLM_gs_lNbEarly);
+    GLM_fn_vRecordSky(hCommands, p_stData, SCT_fn_p_stGetScene());
+    GLM_fn_vRecordCalls(hCommands, GLM_gs_lNbEarly, GLM_gs_lNbCalls);
+    GLM_fn_vRecordBlended(hCommands, p_stData);
+    M_VK(CmdEndRendering)(hCommands);
+}
+
+/* the finished picture into the driver's target, where the driver goes on */
+static void GLM_fn_vRecordOutputPass(const GLI_tdstVKHandOver *_p_stFrame)
+{
+    VkRenderingAttachmentInfo stColor;
+    VkRenderingInfo stInfo;
+
+    memset(&stColor, 0, sizeof(stColor));
+    stColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    stColor.imageView = _p_stFrame->hColorView;
+    stColor.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    stColor.loadOp = _p_stFrame->bClear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+    stColor.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    memcpy(stColor.clearValue.color.float32, _p_stFrame->a4_xClearColor, sizeof(_p_stFrame->a4_xClearColor));
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    stInfo.renderArea.extent = _p_stFrame->stExtent;    /* the clear goes beyond the clip window (the scissor) */
+    stInfo.layerCount = 1;
+    stInfo.colorAttachmentCount = 1;
+    stInfo.pColorAttachments = &stColor;
+    M_VK(CmdBeginRendering)(_p_stFrame->hCommands, &stInfo);
+    M_VK(CmdSetScissor)(_p_stFrame->hCommands, 0, 1, &_p_stFrame->stClipWindow);
+    GLM_fn_vDrawImage(_p_stFrame->hCommands, GLM_C_lTargetDriver, GLM_C_lImageScene);
+    M_VK(CmdEndRendering)(_p_stFrame->hCommands);
+}
+
+static const GLM_tdstPass GLM_gs_a_stPass[] =
+{
+    { "behind", 0, 1u << GLM_C_lImageBehind, 1, GLM_fn_bIsBehindWanted, GLM_fn_vRecordBehindPass },
+    { "scene", 1u << GLM_C_lImageBehind, 1u << GLM_C_lImageSceneMulti | 1u << GLM_C_lImageScene | 1u << GLM_C_lImageDepth, 0,
+      NULL, GLM_fn_vRecordScenePass },
+    { "output", 1u << GLM_C_lImageScene, 0, 0, NULL, GLM_fn_vRecordOutputPass },
+};
+
 long GLM_fn_bDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstViewportAttributes_ *_p_stVpt)
 {
     const SCT_tdstScene *p_stScene = SCT_fn_p_stGetScene();
     GLM_tdstFrame *p_stData = &GLM_gs_a_stFrame[_p_stFrame->lFrame];
-    VkRenderingAttachmentInfo stColor, stDepth;
-    VkRenderingInfo stInfo;
     GLM_tdstView stView;
-    long lNbCalls, lNbEarly;
 
     if ( GLM_gs_bFailed )
     {
         return 0;
     }
-    if ( !GLM_fn_bMakeSets() || !GLM_fn_bMakeDepth(_p_stFrame) || !GLM_fn_bMakePipelines(_p_stFrame) )
+    if ( !GLM_fn_bMakeSets() || !GLM_fn_bMakePasses() || !GLM_fn_bMakeImages(_p_stFrame) || !GLM_fn_bMakePipelines(_p_stFrame) )
     {
-        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliModern: the scene pass could not be made");
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliModern: the scene's passes could not be made");
         GLM_gs_bFailed = 1;
         return 0;
     }
     GLM_fn_vWriteSamplers(p_stData, _p_stFrame->lFirstSampler);
     GLM_fn_vMakeView(&stView, _p_stFrame, ((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam);
     memcpy(p_stData->p_ucMapped, &stView, sizeof(stView));
-    lNbCalls = p_stScene != NULL ? GLM_fn_lCollect(p_stData, p_stScene, &stView, _p_stVpt) : 0;
-    SDL_qsort(GLM_gs_a_stCall, (size_t)lNbCalls, sizeof(GLM_gs_a_stCall[0]), GLM_fn_iCompareCalls);
+    GLM_gs_lNbCalls = p_stScene != NULL ? GLM_fn_lCollect(p_stData, p_stScene, &stView, _p_stVpt) : 0;
+    SDL_qsort(GLM_gs_a_stCall, (size_t)GLM_gs_lNbCalls, sizeof(GLM_gs_a_stCall[0]), GLM_fn_iCompareCalls);
     if ( p_stScene != NULL )
     {
         GLM_fn_vWriteBlended(p_stData);
@@ -1444,45 +1548,9 @@ long GLM_fn_bDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
     {
         GLM_gs_lNbBlended = GLM_gs_bSky = 0;
     }
-    for ( lNbEarly = 0 ; lNbEarly < lNbCalls && !GLM_gs_a_stCall[lNbEarly].bLate ; lNbEarly++ )
+    for ( GLM_gs_lNbEarly = 0 ; GLM_gs_lNbEarly < GLM_gs_lNbCalls && !GLM_gs_a_stCall[GLM_gs_lNbEarly].bLate ; GLM_gs_lNbEarly++ )
     {
     }
-
-    /* the depth of the frame before is not kept */
-    GLI_fn_vVKImageBarrier(_p_stFrame->hCommands, GLM_gs_hDepthImage, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                           VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                           VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-                           VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-                           VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-    memset(&stColor, 0, sizeof(stColor));
-    stColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    stColor.imageView = _p_stFrame->hColorView;
-    stColor.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    stColor.loadOp = _p_stFrame->bClear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-    memcpy(stColor.clearValue.color.float32, _p_stFrame->a4_xClearColor, sizeof(_p_stFrame->a4_xClearColor));
-    stColor.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    memset(&stDepth, 0, sizeof(stDepth));
-    stDepth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-    stDepth.imageView = GLM_gs_hDepthView;
-    stDepth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    stDepth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    stDepth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    memset(&stInfo, 0, sizeof(stInfo));
-    stInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    stInfo.renderArea.extent = _p_stFrame->stExtent;    /* the clear goes beyond the clip window (the scissor) */
-    stInfo.layerCount = 1;
-    stInfo.colorAttachmentCount = 1;
-    stInfo.pColorAttachments = &stColor;
-    stInfo.pDepthAttachment = &stDepth;
-    M_VK(CmdBeginRendering)(_p_stFrame->hCommands, &stInfo);
-    M_VK(CmdSetViewport)(_p_stFrame->hCommands, 0, 1, &_p_stFrame->stViewport);
-    M_VK(CmdSetScissor)(_p_stFrame->hCommands, 0, 1, &_p_stFrame->stClipWindow);
-    M_VK(CmdBindDescriptorSets)(_p_stFrame->hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, GLM_gs_hLayout, 0, 1, &p_stData->hSet, 0, NULL);
-    GLM_fn_vRecordCalls(_p_stFrame->hCommands, 0, lNbEarly);
-    GLM_fn_vRecordSky(_p_stFrame->hCommands, p_stData, p_stScene);
-    GLM_fn_vRecordCalls(_p_stFrame->hCommands, lNbEarly, lNbCalls);
-    GLM_fn_vRecordBlended(_p_stFrame->hCommands, p_stData);
-    M_VK(CmdEndRendering)(_p_stFrame->hCommands);
+    GLM_fn_vRunPasses(_p_stFrame, GLM_gs_a_stPass, (long)(sizeof(GLM_gs_a_stPass) / sizeof(GLM_gs_a_stPass[0])));
     return 1;
 }
