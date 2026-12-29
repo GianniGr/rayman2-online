@@ -174,6 +174,34 @@ def build_dll_folder(exe, game):
             shutil.copyfile(os.path.join(os.path.dirname(exe), name), os.path.join(BOX, name))
 
 
+def stop_box():
+    """A game a crashed or hung run left in this sandbox, stopped; no other one (it may be somebody's play)."""
+    if not WINDOWS:
+        return
+    ids = (wt.DWORD * 4096)()
+    used = wt.DWORD()
+    if not ctypes.windll.psapi.EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(used)):
+        return
+    k32 = ctypes.WinDLL("kernel32")
+    k32.OpenProcess.restype = wt.HANDLE
+    k32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+    k32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+    k32.TerminateProcess.argtypes = [wt.HANDLE, wt.UINT]
+    k32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+    k32.CloseHandle.argtypes = [wt.HANDLE]
+    game = os.path.normcase(os.path.abspath(os.path.join(BOX, "Rayman2.exe")))
+    for pid in ids[:used.value // ctypes.sizeof(wt.DWORD)]:
+        h = k32.OpenProcess(0x1000 | 0x0001 | 0x00100000, False, pid)   # QUERY_LIMITED|TERMINATE|SYNCHRONIZE
+        if not h:
+            continue
+        path = ctypes.create_unicode_buffer(1024)
+        size = wt.DWORD(len(path))
+        if k32.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(size)) and os.path.normcase(path.value) == game:
+            k32.TerminateProcess(h, 1)
+            k32.WaitForSingleObject(h, 5000)
+        k32.CloseHandle(h)
+
+
 def build_sandbox(exe):
     game = game_dir()
     gdata = os.path.join(game, "Data")
@@ -416,9 +444,10 @@ def main():
     map_path = a.map or os.path.splitext(os.path.abspath(a.exe))[0] + ".map"
     if not os.path.exists(map_path):
         map_path = os.path.join(os.path.dirname(os.path.abspath(a.exe)), "Rayman2.map")
+    if a.level:     # an exe without its symbols is refused before it starts
+        LevelPoke(None, map_path, a.level)
     # a previous run that crashed or hung keeps the sandbox exe locked
-    subprocess.run(["taskkill", "/F", "/IM", "Rayman2.exe"], capture_output=True)
-    time.sleep(0.5)
+    stop_box()
     exe = build_sandbox(os.path.abspath(a.exe))
     if a.mode:
         set_mode(os.path.join(BOX, "ubi.ini"), a.mode)

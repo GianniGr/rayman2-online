@@ -79,8 +79,7 @@ def rc_text(rc):
 def launch(a, out, env_add, timeout):
     """EXE in a fresh sandbox with the harness variables env_add; the exit code, None on timeout."""
     if run.WINDOWS and not os.environ.get("R2_RUN_BOX"):    # a worker leaves its siblings running
-        subprocess.run(["taskkill", "/F", "/IM", "Rayman2.exe"], capture_output=True)
-        time.sleep(0.5)
+        run.stop_box()
     exe = run.build_sandbox(os.path.abspath(a.exe))
     if not a.sound:
         sound_off()
