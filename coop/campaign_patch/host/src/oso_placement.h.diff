@@ -1,0 +1,83 @@
+--- a/src/oso_placement.h
++++ b/src/oso_placement.h
+@@ -65,6 +65,9 @@
+ {
+     memcpy(oso_cp_origin.point,pos,sizeof oso_cp_origin.point);
+     oso_cp_origin.active=1;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_ENCOUNTER_FIXTURE)
++    oso_rejoin_point(pos,1);
++#endif
+ }
+ 
+ static int oso_cp_overlap_positions(MTH3D_tdstVector *pos,unsigned active,
+@@ -75,14 +78,15 @@
+     OsoStand *fallback=NULL;
+     unsigned safe=0;
+     if (!active || active>15u || active!=(oso_active_roster()&15u) ||
+-        oso_dead_mask() || oso_life_wiped() || !oso_cp_valid(anchor)) return -1;
++        oso_life_wiped() || !oso_cp_valid(anchor)) return -1;
+     /* The marker radius is 1.5. An accepted support sample can be up to
+      * another 2 units behind its owner. Exclude that whole restored area. */
+     if (oso_cp_origin.active) for (i=0;i<4;i++)
+         if (oso_cp_distance(anchor,oso_cp_origin.point[i])<=3.5*3.5) return -1;
+     for (i=0;i<4;i++) {
+         OsoStand *prior;
+-        if (!(active&(1u<<i)) || !supported[i] || oso_cp_distance(anchor,pos[i])>2.25 ||
++        if (!(active&(1u<<i)) || (oso_dead_mask()&(1u<<i)) || !supported[i] ||
++            oso_cp_distance(anchor,pos[i])>2.25 ||
+             !oso_cp_target(pos[i]) || !(prior=oso_last_support(i,&floor[i])) ||
+             !oso_cp_target(prior->pos)) continue;
+         safe|=1u<<i;
+@@ -200,13 +204,27 @@
+     unsigned frames,limit;
+     unsigned long owner;
+     uint64_t lease;
++    int guests,lost,released;
+ } oso_cp_opening;
++#ifdef OSO_HAS_CHECKPOINT_HEALTH
++static int oso_cp_glob_status(void);
++static int oso_glob_identity(int bind);
++#endif
+ 
+ static void oso_cp_open_arm(const char *level,int (*status)(void),unsigned limit)
+ {
+     if (oso_cp_opening.stage || !status || !limit ||
+         _stricmp(g_stEngineStructure.szLevelName,level) || !g_stEngineStructure.g_hMainActor ||
+-        !(oso_active_roster()&1u) || oso_player_actor(1)!=g_stEngineStructure.g_hMainActor) return;
++        !oso_active_roster()) return;
++    if (!(oso_active_roster()&1u)) {
++#ifdef OSO_HAS_CHECKPOINT_HEALTH
++        if (status!=oso_cp_glob_status || limit!=360 || _stricmp(level,"GLob_10") ||
++            !oso_cp_host() || !oso_glob_identity(1)) return;
++        oso_cp_opening.guests=1;
++#else
++        return;
++#endif
++    } else if (oso_player_actor(1)!=g_stEngineStructure.g_hMainActor) return;
+     oso_cp_opening.stage=OSO_CP_OPEN_ARMED;
+     oso_cp_opening.level=level;
+     oso_cp_opening.status=status;
+@@ -218,6 +236,15 @@
+ 
+ static int oso_cp_open_same(void)
+ {
++#ifdef OSO_HAS_CHECKPOINT_HEALTH
++    if (oso_cp_opening.guests) {
++        if (oso_cp_opening.lost || !oso_glob_identity(0)) {
++            oso_cp_opening.lost=1;
++            return 0;
++        }
++        return 1;
++    }
++#endif
+     return !_stricmp(g_stEngineStructure.szLevelName,oso_cp_opening.level) &&
+            (oso_active_roster()&1u) && oso_player_actor(1) &&
+            oso_player_actor(1)==g_stEngineStructure.g_hMainActor &&
+@@ -297,6 +324,7 @@
+     if (id==1) {
+         if (!reflex || actor!=g_stEngineStructure.g_hMainActor) return;
+     } else if (reflex || (id!=37 && id!=22)) return;
++    if (oso_cp_opening.guests && !oso_cp_open_same()) return;
+     if (!actor || i>=sizeof sequence/sizeof *sequence ||
+         id!=sequence[i].id || family!=sequence[i].family || model!=sequence[i].model ||
+         from!=sequence[i].from || to!=sequence[i].to ||

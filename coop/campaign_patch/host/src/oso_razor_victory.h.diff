@@ -1,0 +1,13 @@
+--- a/src/oso_razor_victory.h
++++ b/src/oso_razor_victory.h
+@@ -335,8 +335,8 @@
+             if ((before&7) || st->ucMiscFlags!=(unsigned)(before|6)) goto bad;
+             r->outro_flags=st->ucMiscFlags;
+         } else if (target!=r->controller || t!=r->outro_seen+1 ||
+-                   r->control!=r->activate || before!=(int)r->outro_flags ||
+-                   st->ucMiscFlags!=r->outro_flags ||
++                   r->control!=r->activate || (((unsigned)before^r->outro_flags)&~(unsigned)GAM_C_UselessCulling) ||
++                   st->ucMiscFlags!=(unsigned)before || /* the culling bit may change between draws: shared/play/razorflag.py */
+                    !(t==r->activate+1 ? !r->play :
+                      t==r->activate+2 && r->play==t-1 && r->token &&
+                      oso_movie_actor==55 && oso_scene_id()==r->token && oso_cut==r->token))

@@ -130,12 +130,81 @@ static unsigned long oso_cp_publish_key(void)
 }
 
 extern int oso_rhop_second_arena(void);
-static int oso_cp_publish(MTH3D_tdstVector *pos, const char *source)
+extern int oso_world_cell_value(unsigned index,unsigned *value);
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+static int oso_replay_capture(const OsoSaved *,unsigned);
+
+/* Archived P2 contact, all other stored seats on the same outside
+ * support. CP1 only serializes the first pair. Never manufacture poses. */
+static int oso_escort_ordinary(const MTH3D_tdstVector *p,int cp2)
+{
+    MTH3D_tdstVector plant,bridge;
+    unsigned i;
+    plant.xX=16730.6211f; plant.xY=-3356.79907f; plant.xZ=-18582.457f;
+    bridge.xX=16807.25f; bridge.xY=-3390.75195f; bridge.xZ=-18568.5234f;
+    for (i=0;i<(cp2 ? 4u : 2u);i++)
+        if (oso_cp_distance(plant,p[i])<=3.5*3.5 ||
+            oso_cp_distance(bridge,p[i])<=3.5*3.5) return 0;
+    return 1;
+}
+
+static int oso_replay_shape(unsigned uid,const MTH3D_tdstVector *p,int cp2)
+{
+    MTH3D_tdstVector a;
+    double prior;
+    if (uid==56) {
+        a.xX=16730.6211f; a.xY=-3356.79907f; a.xZ=-18582.457f;
+    } else if (uid==76) {
+        a.xX=16807.25f; a.xY=-3390.75195f; a.xZ=-18568.5234f;
+    } else return 0;
+    if (cp2 && (oso_cp_distance(p[0],p[2])!=0 || oso_cp_distance(p[0],p[3])!=0)) return 0;
+    prior=oso_cp_distance(a,p[0]);
+    return prior>2.25 && prior<=3.5*3.5 && oso_cp_distance(a,p[1])<=2.25 &&
+           oso_cp_distance(p[0],p[1])<=4.0;
+}
+
+static int oso_replay_contact(HIE_tdstSuperObject *so,MTH3D_tdstVector a,
+                              unsigned active,int owner,MTH3D_tdstVector *p)
+{
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    if (!st || st->h_SuperObject!=so || so->hFatherDyn!=gp_stDynamicWorld ||
+        st->otObjectFamilyType!=29 || st->otObjectModelType!=41 || owner!=1 ||
+        !oso_health_requested() || active!=oso_active_roster() || (active&3)!=3) return 0;
+    if (st->otObjectPersonalType==55 && a.xX==16730.6211f &&
+        a.xY==-3356.79907f && a.xZ==-18582.457f && oso_replay_shape(56,p,active&12)) return 56;
+    if (st->otObjectPersonalType==75 && a.xX==16807.25f &&
+        a.xY==-3390.75195f && a.xZ==-18568.5234f && oso_replay_shape(76,p,active&12)) return 76;
+    return 0;
+}
+#endif
+
+static int oso_cp_publish_marker(MTH3D_tdstVector *pos, const char *source, unsigned marker)
 {
     char tmp[4096], final[4096], row[512];
     unsigned long key = oso_cp_publish_key();
     int ok;
     FILE *out;
+    if (!_stricmp(g_stEngineStructure.szLevelName,"GLob_10")) {
+        unsigned word;
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+        if (oso_health_requested() &&
+            (!oso_world_cell_value(35,&word) || (word & (1u<<22)))) return 0;
+#endif
+        if (!oso_world_cell_value(29,&word)) return 0;
+        if (word & (1u<<29)) {
+            int closed=oso_glob_capture==OSO_GLOB_CLOSED;
+            oso_glob_capture=OSO_GLOB_CLOSED;
+            if (!closed || !marker || strcmp(source,"OVERLAP")) return 0;
+        } else {
+            if (oso_glob_capture!=OSO_GLOB_IDLE) return 0;
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+            if (oso_health_requested() && !oso_escort_ordinary(pos,oso_active_roster()&12)) return 0;
+#endif
+            marker=0;
+        }
+    } else {
+        marker=0;
+    }
     /* Keep the pre-arena restore pair intact while the vehicle and its
      * script state cannot be represented by this checkpoint format. */
     if (oso_rhop_second_arena() || oso_razor_recovery_active() ||
@@ -154,20 +223,31 @@ static int oso_cp_publish(MTH3D_tdstVector *pos, const char *source)
             pos[1].xX,pos[1].xY,pos[1].xZ);
     }
     if (ok <= 0 || (size_t)ok >= sizeof row) return 0;
-    out = fopen(tmp,"wb");
-    if (!out) return 0;
-    ok = fprintf(out,"%s\n",row)==(int)strlen(row)+1;
+    if (!_stricmp(g_stEngineStructure.szLevelName,"GLob_10")) {
+        strcpy(oso_glob_row,row);
+    } else {
+        out = fopen(tmp,"wb");
+        if (!out) return 0;
+        ok = fprintf(out,"%s\n",row)==(int)strlen(row)+1;
 #ifdef OSO_WIPE_RUNTIME_H
-    oso_wipe_row_size=strlen(row)+1;
-    memcpy(oso_wipe_row,row,oso_wipe_row_size);
-    oso_wipe_row[oso_wipe_row_size-1]='\n';
+        oso_wipe_row_size=strlen(row)+1;
+        memcpy(oso_wipe_row,row,oso_wipe_row_size);
+        oso_wipe_row[oso_wipe_row_size-1]='\n';
 #endif
-    if (fclose(out) || !ok || !OSO_CP_SAVE(key)) return 0;
+        if (fclose(out) || !ok) return 0;
+    }
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+    if (marker) {
+        if (!oso_checkpoint_capture_checked(key,marker,oso_replay_capture)) return 0;
+    } else
+#endif
+    if (!OSO_CP_SAVE(key)) return 0;
 #ifdef OSO_WIPE_RUNTIME_H
     oso_wipe_charge_reset();
     oso_wipe_trace.valid=0;
 #endif
-    if (!MoveFileExA(tmp,final,MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 0;
+    if (_stricmp(g_stEngineStructure.szLevelName,"GLob_10") &&
+        !MoveFileExA(tmp,final,MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 0;
 #ifdef OSO_WIPE_RUNTIME_H
     oso_wipe_commit();
 #endif
@@ -203,6 +283,11 @@ static int oso_cp_publish(MTH3D_tdstVector *pos, const char *source)
     }
 #endif
     return 1;
+}
+
+static int oso_cp_publish(MTH3D_tdstVector *pos, const char *source)
+{
+    return oso_cp_publish_marker(pos,source,0);
 }
 
 static int oso_cp_check_failure(int preview,int seat,const char *reason)
@@ -257,6 +342,14 @@ static void oso_cp_health_receipts(HIE_tdstSuperObject **heroes,unsigned long ke
 }
 #endif
 
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+struct OsoEscortPlan {
+    HIE_tdstSuperObject **heroes;
+    MTH3D_tdstVector *pos,origin;
+    int cp2,replay;
+};
+static int oso_escort_plan(const OsoSaved *,OsoEscortPlan *);
+#endif
 static int oso_cp_restore(HIE_tdstSuperObject **heroes, const char *row, int previous, int preview,
                           const OsoStand *landing)
 {
@@ -315,7 +408,18 @@ static int oso_cp_restore(HIE_tdstSuperObject **heroes, const char *row, int pre
     }
 #endif
 #ifdef OSO_HAS_CHECKPOINT_HEALTH
-    if (!oso_checkpoint_restore_pair(key,previous ? "previous" : "bin",NULL,&placed_health)) return 0;
+    {
+        OsoEscortPlan plan={0};
+        plan.heroes=heroes;
+        plan.pos=p;
+        plan.cp2=!strncmp(row,"CP2 ",4);
+        if (!oso_checkpoint_restore_pair(key,previous ? "previous" : "bin",NULL,&placed_health,
+                                         oso_escort_plan,&plan)) return 0;
+        if (plan.replay) {
+            for (i=0;i<4;i++) p[i]=plan.origin;
+            oso_cp_log("REPLAY","GLob_10","ESCORT_FROM_HAND_BACK");
+        }
+    }
 #else
     if (previous) {
 #ifdef OSO_HAS_ENTRY
@@ -467,6 +571,7 @@ static void oso_cp_first_update(void)
         oso_cp_open_arm("Ski_10",oso_cp_flight_status,300);
         oso_cp_open_arm("Learn_30",oso_cp_flight_status,300);
         oso_cp_open_arm("Learn_10",oso_cp_learn_release,1800);
+        oso_cp_open_arm("GLob_10",oso_cp_glob_status,360);
         if (oso_cp_opening.stage || !oso_cp_absent("collectibles.entry")) return;
         if (!active || (!(active & 1u) && _stricmp(level,"Rhop_10"))) return;
         for (i=0;i<4;++i) if (active & (1u<<i)) {
@@ -585,6 +690,17 @@ static int oso_cp_sai(HIE_tdstSuperObject *hero, int slot, MTH3D_tdstVector *pos
 
 static int oso_cp_read_restore;
 
+/* A full Globox save can own awards absent from the previous checkpoint
+ * and from map entry. No default frame may escape if both placements fail. */
+static void oso_cp_require_escort(void)
+{
+    const char *required=getenv("OSO_ESCORT_REQUIRED");
+    if (required && !strcmp(required,"1")) {
+        oso_cp_log("REJECT",g_stEngineStructure.szLevelName,"ESCORT_AWARDS");
+        exit(EXIT_FAILURE);
+    }
+}
+
 unsigned oso_arrival_input_hold(void)
 {
 #ifdef OSO_LANDING_H
@@ -601,6 +717,27 @@ static int oso_cp_world_pending(void)
 {
     FILE *result;
     if (!oso_cp_opening.stage) {
+        if (!oso_cp_read_restore) {
+            /* The launcher visits Menu before the requested map. No
+             * placement was attempted there. Keep publication suppressed
+             * without touching the map's opening clock or restore files. */
+            const char *level=g_stEngineStructure.szLevelName;
+            const char *required=getenv("OSO_ESCORT_REQUIRED");
+            if (required && !strcmp(required,"1") && (!*level || !_stricmp(level,"Menu"))) {
+                const char *expected=getenv("OSO_EXPECT_MAP");
+                const char *campaign=getenv("OSO_CAMPAIGN");
+                const char *restart=getenv("OSO_RESTART");
+                if (expected && !_stricmp(expected,"GLob_10") && campaign && !strcmp(campaign,"1") &&
+                    restart && !strcmp(restart,"1")) {
+#ifdef OSO_WIPE_RUNTIME_H
+                    if (getenv("OSO_WIPE_DELTA") && !oso_wipe_applied &&
+                        (oso_sim>60 || oso_life_wiped())) exit(EXIT_FAILURE);
+#endif
+                    return 1;
+                }
+            }
+            oso_cp_require_escort();
+        }
 #ifdef OSO_WIPE_RUNTIME_H
         if (getenv("OSO_WIPE_DELTA") && !oso_wipe_applied) {
             if (oso_sim>60 || oso_life_wiped()) exit(EXIT_FAILURE);
@@ -613,6 +750,7 @@ static int oso_cp_world_pending(void)
     oso_cp_opening.stage=OSO_CP_OPEN_OFF;
     oso_cp_read_restore=1;
     oso_cp_log("REJECT",oso_cp_opening.level,"OPENING");
+    oso_cp_require_escort();
 #ifdef OSO_WIPE_RUNTIME_H
     if (getenv("OSO_WIPE_DELTA")) exit(EXIT_FAILURE);
 #endif
@@ -695,6 +833,7 @@ static void oso_cp_tick(void)
         }
         in = oso_cp_file("restore.txt","rb");
         oso_cp_read_restore = 1;
+        if (!in) oso_cp_require_escort();
         if (in) {
             int ok = oso_cp_try_restore(in,heroes,0,0,&landing);
             int previous = 0;
@@ -708,11 +847,16 @@ static void oso_cp_tick(void)
 #endif
             if (!ok && (in = oso_cp_file("restore-previous.txt","rb")) != NULL)
                 previous = oso_cp_try_restore(in,heroes,1,0,NULL);
-            if (!ok && !previous) oso_cp_entry();
+            if (!ok && !previous) {
+                oso_cp_require_escort();
+                oso_cp_entry();
+            }
             in = oso_cp_file("restore-result.txt","wb");
             if (in) {
                 int written=fputs(ok ? "OK\n" : previous ? "PREVIOUS\n" : "FAIL\n",in)>=0;
                 if (fclose(in) || !written) exit(EXIT_FAILURE);
+            } else {
+                oso_cp_require_escort();
             }
 #ifdef OSO_WIPE_RUNTIME_H
             if (!in && getenv("OSO_WIPE_DELTA")) exit(EXIT_FAILURE);
@@ -787,7 +931,12 @@ static void oso_cp_tick(void)
             }
             owner=oso_cp_overlap_positions(p,active,anchor,floor,eligible,marker_ticks[id]);
             if (owner<0) continue;
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+            if (oso_cp_publish_marker(p,"OVERLAP",!_stricmp(g_stEngineStructure.szLevelName,"GLob_10") ?
+                    oso_replay_contact(so,anchor,active,owner,p) : 0)) {
+#else
             if (oso_cp_publish(p,"OVERLAP")) {
+#endif
                 last_id=id;
                 marker_ticks[id]=oso_sim;
                 if (oso_life_log) {

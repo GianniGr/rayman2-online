@@ -20,6 +20,52 @@ static OsoPlumKey oso_plum_keys[OSO_KEY_COUNT];
 static OsoPlumKey *oso_plum_retry_binding;
 static int oso_plum_retry_copied;
 
+/* A rollback can bridge exactly one guarded hierarchy walk. Nothing in
+ * this witness is a binding. Only the original life cancellation may
+ * unpublish the held key without destroying the witness. */
+typedef struct {
+    OsoPlumKey *key,expected;
+    HIE_tdstSuperObject *socket;
+    int allow_cancel,canceled,dropping;
+    unsigned long published;
+} OsoPlumWatch;
+static OsoPlumWatch oso_plum_watch;
+
+/* Authorization exists only around the P1 drop in life_sync_roster. */
+static void oso_plum_life_scope(void *hero)
+{
+    OsoPlumWatch *w=&oso_plum_watch;
+    if (!w->key) return;
+    if (hero) {
+        if (!w->allow_cancel || w->dropping || w->canceled || hero!=w->expected.hero)
+            w->key=NULL;
+        else w->dropping=1;
+    } else {
+        if (!w->dropping || !w->canceled) w->key=NULL;
+        w->dropping=0;
+    }
+}
+
+static int oso_plum_expected_cancel(const OsoPlumKey *k)
+{
+    const OsoPlumKey *a=&oso_plum_watch.expected;
+    return oso_plum_watch.key==k && oso_plum_watch.allow_cancel &&
+        oso_plum_watch.dropping && oso_modules[0].tick==oso_plum_watch.published &&
+        k->seat==1 && k->phase==OSO_KEY_HELD && k->world==a->world &&
+        k->ball==a->ball && k->hero==a->hero && k->object==a->object &&
+        k->owner==a->owner && k->lease==a->lease && k->request==a->request &&
+        oso_module_item_at(oso_modules,GAM_g_ulEngineTrameNumber,k->lease,1)==
+            (unsigned long)oso_plum_key_profiles[k-oso_plum_keys].ball;
+}
+
+static unsigned oso_plum_watched_actor(HIE_tdstSuperObject *so)
+{
+    if (!oso_plum_watch.key || !so) return 0;
+    if (so==oso_plum_watch.expected.hero) return 1;
+    if (so==oso_plum_watch.expected.ball) return 2;
+    return so==oso_plum_watch.socket ? 4 : 0;
+}
+
 /* Stack-scoped to a single native reaction. R2's Wait resumes with the
  * original interpreter cursor, never a pointer into a copied tree. */
 typedef struct {
@@ -152,6 +198,7 @@ static void oso_key_unpublish(OsoPlumKey *k)
 {
     unsigned id=oso_plum_key_profiles[k-oso_plum_keys].ball;
     if (oso_plum_retry_binding==k) oso_plum_retry_binding=NULL;
+    if (oso_plum_watch.key==k) oso_plum_watch.key=NULL;
     if (k->seat && oso_modules[k->seat-1].id==id)
         oso_modules[k->seat-1]=(OsoModuleHold){0};
 }
@@ -168,9 +215,20 @@ static void oso_plum_key_forget(void *hero)
 {
     int i;
     if (!hero) oso_plum_retry_binding=NULL;
+    if (!hero || (oso_plum_watch.key && hero==oso_plum_watch.expected.hero &&
+        (!oso_plum_watch.dropping || oso_plum_watch.canceled))) oso_plum_watch.key=NULL;
     for (i=0;i<OSO_KEY_COUNT;++i)
         if (!hero) oso_plum_keys[i]=(OsoPlumKey){0};
-        else if (oso_plum_keys[i].hero==hero) oso_key_cancel(oso_plum_keys+i);
+        else if (oso_plum_keys[i].hero==hero) {
+            OsoPlumKey *k=oso_plum_keys+i;
+            int expected=oso_plum_expected_cancel(k);
+            oso_key_cancel(k);
+            if (expected) {
+                oso_plum_watch.key=k;
+                oso_plum_watch.allow_cancel=0;
+                oso_plum_watch.canceled=1;
+            }
+        }
 }
 
 /* Validate the current slot before inspecting a cached hero. A reserved
@@ -338,6 +396,7 @@ int oso_plum_key_zde(void *actor,void *tree,void *one,void *two,unsigned a,unsig
             oso_owner_id(seat-1),oso_actor_generation(seat),seat,OSO_KEY_CONTACT,3-b};
         if (!fn_bThisZdeFromOneVsThisZdeFromTwo(t->actor,0,1,hero,0,(unsigned char)b)) continue;
         if (!oso_key_bound(&contact)) break;
+        if (oso_plum_watch.key==k) oso_plum_watch.key=NULL;
         *k=contact;
         t->write=(AI_tdstNodeInterpret *)tree+1;
         *result=1;
@@ -496,6 +555,7 @@ static void oso_plum_key_react(HIE_tdstSuperObject *so)
     OsoPlumKey *k;
     AI_tdstMind *m;
     int i,gate;
+    if (oso_plum_watched_actor(so)) oso_plum_watch.key=NULL;
     if (!oso_key_level() ||
         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) goto ordinary;
     i=oso_key_index(so,&turn.socket);

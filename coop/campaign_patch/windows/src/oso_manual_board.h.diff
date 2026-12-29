@@ -1,0 +1,11 @@
+--- a/src/oso_manual_board.h
++++ b/src/oso_manual_board.h
+@@ -15,7 +15,7 @@
+ {
+     const OsoShellProfile *p=oso_ride.profile;
+     MS_tdxHandleToStandardGame st;
+-    return p && !p->automatic && (p->id==19 || p->id==34 || p->id==15 || p->id==23 || p->id==17) &&
++    return p && !p->automatic && (p->id==19 || p->id==34 || p->id==15 || p->id==23 || p->id==17 || p->id==110) &&
+         so && (st=oso_std(so)) && st->otObjectPersonalType==p->id-1 &&
+         oso_shell_bound() && oso_director_host();
+ }

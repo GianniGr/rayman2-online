@@ -427,7 +427,7 @@ def razor_outro(visit, token, *, exiting=False):
 
 
 def jail_playback(visit, token):
-    """Fixed Ray is still sliding at the exit movie, not in reflex 14."""
+    """Clone edges are filtered by the director. Require their own paired sample."""
     rows = [edge[1:] for _, _, edge in visit["rows"]]
     source, family, model, channel, old, new = rows[-1]
     controller = [edge for edge in rows if edge[0]==18 and not edge[3]]
@@ -436,8 +436,9 @@ def jail_playback(visit, token):
     return ((source,family,model,channel,new)==(18,13,14,0,4) and old in (3,9)
             and controller[-2:]==[(18,13,14,0,1,old), rows[-1]]
             and receiver[-1:]==[(13,2,12,0,3,2)]
-            and [edge for edge in ray if not edge[3]][-1:]==[(1,0,0,0,41,39)]
-            and [edge for edge in ray if edge[3]][-1:]==[(1,0,0,1,1,15)]
+            and (visit.get("jail_slider", {}).get("line")==visit["rows"][-1][0] or
+                 ([edge for edge in ray if not edge[3]][-1:]==[(1,0,0,0,41,39)]
+                  and [edge for edge in ray if edge[3]][-1:]==[(1,0,0,1,1,15)]))
             and all(value!=token for _,_,value in visit["automatic"].values()))
 
 
@@ -487,8 +488,12 @@ def parse_trace(raw):
     visit_frame = None
     movie = entry = guide = None
     g20 = None
+    slide = False
     for line, row in enumerate(raw.decode("ascii").splitlines(), 1):
         p = row.split()
+        require(not slide or p[:4]==["AUTO",str(previous),"SCENE","18"],
+                "interrupted Jail slide")
+        slide = False
         require(not g20 or p == ["AUTO", str(previous), "END_SCENE", "63", str(movie[1])],
                 "interrupted GLob_20 handback")
         require(phase is None or p[:1] == ["APPLIED"], "unconfirmed phase diagnostics")
@@ -709,6 +714,18 @@ def parse_trace(raw):
                     "wrong GLob_20 track or control")
             pending, previous = line, frame
             continue
+        if p[:1] == ["JAIL_SLIDE"]:
+            require(len(p)==6 and pending==line-1 and visit and visit["level"].lower()=="jail_20"
+                    and not (entry or movie or guide or visit.get("jail_slider"))
+                    and visit["rows"][-1][2][1:] in ((18,13,14,0,3,4),(18,13,14,0,9,4))
+                    and number(p[1],0xffffffff,1)==previous and
+                    previous-number(p[2],previous,1)<=1, "invalid Jail slide edge or wait")
+            require(re.fullmatch(r"[1-9][0-9]{0,19}",p[5]) and int(p[5])<2**64,
+                    "invalid Jail slider lease")
+            visit["jail_slider"] = dict(line=pending, frame=int(p[2]), seat=number(p[3],4,2),
+                                        owner=number(p[4],0xffffffff,1), lease=int(p[5]))
+            slide = True
+            continue
         if p[:1] == ["AUTO"]:
             require(len(p)==5 and pending and number(p[1],0xffffffff)==previous,
                     "orphan or invalid automatic scene")
@@ -820,6 +837,7 @@ def parse_trace(raw):
         visit["rows"].append((line, frame, (name, actor, family, model, channel, old, new)))
     require(phase is None, "unfinished phase diagnostic")
     require(not g20, "unfinished GLob_20 handback")
+    require(not slide, "unfinished Jail slide")
     require(visits, "empty trace")
     require(not visit["credits"] or visit["boundary"],"unfinished credits dismissal")
     for visit in visits:

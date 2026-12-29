@@ -1,0 +1,10 @@
+--- a/src/oso_clark_switch.h
++++ b/src/oso_clark_switch.h
+@@ -236,6 +236,7 @@
+                 !fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(so,0,1,hero)) continue;
+         } else if (!obj->h_3dData || !(state=fn_h3dDataGetCurrentState(obj->h_3dData)) ||
+                    (fn_ucGetStateCustomBits(state)&1)) continue;
++        { extern void oso_own_film_begun(void *); oso_own_film_begun(so); } /* shared/play/clarkfilm.py */
+         oso_cs_running=so;
+         oso_cs_tree=tree;
+         oso_cs_visitor=obj;

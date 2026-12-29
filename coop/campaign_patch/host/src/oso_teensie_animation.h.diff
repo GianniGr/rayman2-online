@@ -1,0 +1,23 @@
+--- a/src/oso_teensie_animation.h
++++ b/src/oso_teensie_animation.h
+@@ -22,7 +22,9 @@
+     {"Nave_20",161,28,37,400},
+     {"Seat_11",30,23,26,339},
+     {"Earth_30",78,27,40,349},
+-    {"Morb_20",36,24,26,383}
++    {"Morb_20",36,24,26,383},
++    {"Ly_10",48,19,25,361}, /* shared/play/escortpose.py */
++    {"Ly_20",62,21,28,371}
+ };
+ 
+ static const OsoTeensieCast *oso_teensie_cast_site(HIE_tdstSuperObject *so)
+@@ -65,7 +67,8 @@
+         !d->h_CurrentState || !d->stFrame3d.p_stArrayOfElts3d ||
+         d->ulNumberOfChannels!=(cine ? 55u : 13u) ||
+         d->wSizeOfArrayOfElts3d!=(cine ? 45 : 12) ||
+-        !d->h_CurrentObjectsTable || d->h_CurrentObjectsTable!=d->h_InitialObjectsTable ||
++        /* The creature's script gives it a second set of parts at once. */
++        !d->h_CurrentObjectsTable || (cine && d->h_CurrentObjectsTable!=d->h_InitialObjectsTable) ||
+         !d->h_CurrentObjectsTable->d_stObjectsTable ||
+         d->h_CurrentObjectsTable->wNumberOfElement!=(cine ? 40 : 16)) return NULL;
+     elements=cine ? sizes[n] : (n==7 ? 1 : 12);

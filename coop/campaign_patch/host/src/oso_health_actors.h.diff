@@ -1,0 +1,101 @@
+--- a/src/oso_health_actors.h
++++ b/src/oso_health_actors.h
+@@ -163,6 +163,13 @@
+             fixed=st;
+         }
+     }
++    /* Player 1 on something that moves is under neither. borne.py */
++    if (!fixed && (so=g_stEngineStructure.g_hMainActor)!=NULL && so->hFatherDyn!=gp_stDynamicWorld &&
++        oso_borne(so)==gp_stDynamicWorld) {
++        fixed=oso_std(so);
++        if (fixed && (fixed->otObjectPersonalType || (fixed->ucMiscFlags&GAM_C_Always) ||
++            !oso_health_shape(so,fixed))) return NULL;
++    }
+     if (!fixed) return NULL;
+     live[0]=&fixed->ucHitPoints;
+     live[1]=&fixed->ucHitPointsMax;
+@@ -199,7 +206,7 @@
+     MS_tdxHandleToStandardGame st=oso_std(so),source;
+     unsigned long rank;
+     if (!st || !oso_actor_generation(i+1) || oso_life_slot(so)!=(1u<<i) ||
+-        so->hFatherDyn!=gp_stDynamicWorld || st->otObjectPersonalType<C_AlwaysObjectType ||
++        oso_borne(so)!=gp_stDynamicWorld || st->otObjectPersonalType<C_AlwaysObjectType ||
+         !(st->ucMiscFlags&GAM_C_Always) || !(st->ucMiscFlags&GAM_C_Active) ||
+         (st->ucMiscFlags&GAM_C_DesactivateAtAll) || !oso_health_shape(so,st)) return NULL;
+     rank=(unsigned long)st->otObjectPersonalType-C_AlwaysObjectType;
+@@ -209,7 +216,7 @@
+         !(source=oso_std(generator)) || source->h_SuperObject!=generator ||
+         source->otObjectPersonalType || source->otObjectFamilyType || source->otObjectModelType ||
+         (source->ucMiscFlags&GAM_C_Always) ||
+-        (generator!=rider && generator->hFatherDyn!=gp_stDynamicWorld &&
++        (generator!=rider && oso_borne(generator)!=gp_stDynamicWorld &&
+          generator->hFatherDyn!=gp_stInactiveDynamicWorld))
+         return NULL;
+     return st;
+@@ -366,6 +373,28 @@
+     }
+ }
+ 
++/* After a wipe everybody starts with the same, as oso_start_party does it.
++ * Whoever has no row here gets it from oso_start_tick, which looks again. */
++static void oso_health_restart(OsoHealthPlan *plan)
++{
++    unsigned i,best=0,least=255;
++    OsoHealth *hp;
++    for (i=0;i<4;++i) {
++        hp=i ? &plan->next.guest[i].row.health : &plan->fixed;
++        if (!hp->c) continue;
++        if (hp->c/2u>best) best=hp->c/2u;
++        if (hp->b>best) best=hp->b;
++        if (hp->c<least) least=hp->c;
++    }
++    if (best>least) best=least;
++    if (!best) best=1;
++    for (i=0;i<4;++i) {
++        hp=i ? &plan->next.guest[i].row.health : &plan->fixed;
++        if (hp->c) hp->h=(unsigned char)best;
++    }
++    oso_start_again();
++}
++
+ /* Called immediately after the validated World writes, with no simulation,
+  * allocation, callbacks or failure points between prepare and commit. */
+ static void oso_health_commit(void)
+@@ -399,6 +428,7 @@
+     MS_tdxHandleToStandardGame target[4]={NULL},fixed=NULL;
+     unsigned char *table[3];
+     unsigned i,fresh;
++    HIE_tdstSuperObject *hung=NULL;
+     if (!next.epoch) return 1;
+     if (!oso_health_context(0)) return 0;
+     fresh=oso_fresh_clones();
+@@ -420,8 +450,16 @@
+         }
+         if (guest->lease && !guest->observed && !oso_health_bonus()) return 0;
+         if (!fixed) fixed=oso_health_fixed(table);
+-        if (!fixed || !(target[i]=oso_health_clone(i,fixed->h_SuperObject,
+-                                                   guest->observed ? &guest->row.health : NULL)))
++        /* Player 1 is out: still the same Rayman. See shared/play/newcomer.py. */
++        if (!fixed && (fixed=oso_health_registered(table))!=NULL &&
++            fixed->ucHitPoints && !oso_hero_terminal(fixed->h_SuperObject)) fixed=NULL;
++        /* Player 1 hangs on a chair, or on whatever else: the same Rayman, asked
++         * for by name as oso_leaving_fixed does. The game ended here. borne.py */
++        if (!fixed && g_stEngineStructure.g_hMainActor && g_stEngineStructure.g_hMainActor->hFatherDyn &&
++            g_stEngineStructure.g_hMainActor->hFatherDyn!=gp_stDynamicWorld &&
++            (fixed=oso_health_registered_for(table,g_stEngineStructure.g_hMainActor))!=NULL) hung=fixed->h_SuperObject;
++        if (!fixed || !(target[i]=oso_health_clone_for(i,fixed->h_SuperObject,hung)) ||
++            !oso_health_adult(target[i]->h_SuperObject,target[i],guest->observed ? &guest->row.health : NULL))
+             return 0;
+         guest->lease=lease;
+         guest->bound=oso_sim;
+@@ -452,6 +490,10 @@
+      * row here would leave the landing clone with the rider's restart HP. */
+     rider=oso_chair_health_rider();
+ #endif
++    /* Player 1 on another locked link: the guests keep their rows. borne.py */
++    if (!rider && g_stEngineStructure.g_hMainActor && gp_stDynamicWorld &&
++        oso_borne(g_stEngineStructure.g_hMainActor)!=gp_stDynamicWorld &&
++        oso_borne_by(g_stEngineStructure.g_hMainActor,1)==gp_stDynamicWorld) rider=g_stEngineStructure.g_hMainActor;
+     for (i=1;i<4;i++) {
+         OsoHealthGuest *guest=&oso_health_visit.guest[i];
+         MS_tdxHandleToStandardGame st;

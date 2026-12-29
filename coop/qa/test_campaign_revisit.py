@@ -148,7 +148,7 @@ class GuestReturn(unittest.IsolatedAsyncioTestCase):
             return sessions.Process(process(env, index))
 
         self.args.on_ready = ready
-        with patch.object(host, "ROOT", self.root), patch.object(host.subprocess, "Popen", launch), \
+        with patch.object(host, "ROOT", self.root), patch.object(host, "start_engine", launch), \
                 patch.object(asyncio.get_running_loop(), "create_server", memory_server):
             await asyncio.wait_for(host.session(self.box, self.args, self.closed), 8)
 

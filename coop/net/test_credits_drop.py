@@ -119,7 +119,7 @@ class CreditsDrop(IsolatedAsyncioTestCase):
             if self.banner:
                 await self.banner(sleep)
 
-        with patch.object(host, "ROOT", self.root), patch.object(host.subprocess, "Popen", fake_child), \
+        with patch.object(host, "ROOT", self.root), patch.object(host, "start_engine", fake_child), \
                 patch.object(asyncio.get_running_loop(), "create_server", memory), \
                 patch.object(asyncio, "sleep", presentation), patch.dict(os.environ, OSO_INPUT_AUDIT=""):
             return await asyncio.wait_for(host.session(self.box, self.args, self.closed), 5)

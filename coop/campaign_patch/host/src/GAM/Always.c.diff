@@ -1,0 +1,45 @@
+--- a/src/GAM/Always.c
++++ b/src/GAM/Always.c
+@@ -118,6 +118,18 @@
+         return 0;
+     return 1;
+ }
++/* Never reread drivers.txt to assign an event to a later occupant. */
++int oso_cp_driver(unsigned seat,unsigned long *connection,uint64_t *session,
++                  uint64_t *revision,uint64_t *tick)
++{
++    OsoChargePilot p;
++    if (!oso_cp_batch || !oso_marker786_charge_binding(seat,&p)) return 0;
++    *connection=p.generation;
++    *session=p.session;
++    *revision=p.revision;
++    *tick=p.tick;
++    return 1;
++}
+ #endif
+ 
+ #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
+@@ -323,6 +335,11 @@
+             oso_charge_forget(i);
+             oso_record_generator(i, h_stSuperObject, _hGenerator);
+ #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_free(unsigned long);
++      oso_cpb_free(i); }
++#endif
++
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
+             oso_fire_allocated(i,h_stSuperObject,_hGenerator,h_AlwaysModelChild->p_stAlwaysObject);
+ #endif
+ 
+@@ -407,6 +424,11 @@
+     ulRank = otPersonalType - C_AlwaysObjectType;
+     h_SuperObject = HIE_fn_hGetElementFromSuperObjectTab(g_stAlways.d_stAlwaysSuperObject,ulRank);
+     oso_pool_retired(ulRank);
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_free(unsigned long);
++      oso_cpb_free(ulRank); }
++#endif
++
+ #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
+     oso_fire_forget(ulRank);
+ #endif

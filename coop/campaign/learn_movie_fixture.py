@@ -245,7 +245,7 @@ def fixture():
     wire += net[net.index("typedef struct { uint32_t tick,token,actor,start,driver,row;"):
                 net.index("static void clear_movies(")]
     wire += net[net.index("static int read_movie("):net.index("static int movie_source(")]
-    wire += net[net.index("int oso_write_movie("):net.index("unsigned oso_movie_pose(")]
+    wire += net[net.index("int oso_write_movie("):net.index("unsigned long oso_upper_movie_candidate(")]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         hooks()

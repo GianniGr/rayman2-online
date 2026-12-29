@@ -77,6 +77,8 @@ static unsigned long oso_owner_id(unsigned i) { return (roster|reserved)&(1u<<i)
 static int oso_reconnecting(void) { return reconnecting; }
 static int oso_party_paused(void) { return paused; }
 static int oso_life_wiped(void) { return roster && !(roster&~dead); }
+static unsigned long prompt;
+static unsigned long oso_vulca_prompt(void) { return prompt; }
 #include "oso_cinematic_hold.h"
 
 static void *spawn(void *ctx,unsigned seat,uint64_t lease)
@@ -292,6 +294,60 @@ static void recap(void)
     oso_recap_edge(&other,&start);
     assert(!run(p) && !oso_recap_button(&other,&space,0));
 }
+static void jano(void)
+{
+    const OsoRule start={"Vulca_20","SCENE","",61,19,24,0,3,4,0};
+    OsoRule bad;
+    HIE_tdstSuperObject *p=pool+3;
+
+    join(15,100);
+    locked=0;
+    hero.st.ulCustomBits=0x12000;
+    prompt=101;
+    begin(&start,759,101);
+    for (unsigned t=759;t<1267;t++) {
+        g_stEngineStructure.stEngineTimer.ulTrameNumber=t;
+        assert(!run(&hero));
+        for (int i=1;i<=3;i++) assert(run(pool+i));
+    }
+    oso_cinematic_step(p);
+    published=oso_cut=0;
+    oso_cinematic_scene(NULL);
+    assert(!oso_cinematic_hold(p) && !run(p));
+#define BAD(field,value) bad=start; bad.field=value; begin(&bad,3011,101); assert(!oso_cinematic.profile && !run(p))
+    BAD(actor,65); BAD(actor,70); BAD(family,20); BAD(model,25);
+    BAD(group,61); BAD(reflex,1); BAD(from,6); BAD(to,8);
+    BAD(level[6],'1'); BAD(event[0],'X'); BAD(destination[0],'X');
+#undef BAD
+    begin(&start,3011,101);
+    assert(run(p));
+#define DROP(field,value,restore) oso_cinematic_step(p); assert(oso_cinematic_hold(p)); field=value; assert(!oso_cinematic_hold(p)); field=restore
+    DROP(host,0,1); DROP(prompt,0,101); DROP(oso_movie_actor,65,61);
+    DROP(oso_cut_group,61,0); DROP(oso_scene_destination,"other",NULL);
+    DROP(oso_visit_started,0,1); DROP(oso_final_group,1,0); DROP(oso_outer,1,0);
+    DROP(oso_entry_actor,1,0); DROP(published,102,101); DROP(oso_cut,102,101);
+    DROP(hero.st.ulCustomBits,0x10000,0x12000);
+    DROP(hero.st.ulCustomBits,0x2000,0x12000);
+    DROP(gp_stDynamicWorld,&other,&world); DROP(p->hFatherDyn,&other,&world);
+    DROP(g_stEngineStructure.g_hMainActor,pool+1,&hero);
+    DROP(g_stEngineStructure.szLevelName[6],'1','2');
+    DROP(p->st.ucHitPoints,0,12); DROP(p->st.ucHitPointsMax,0,12);
+    DROP(dead,8,0); DROP(pending,8,0); DROP(terminal,8,0);
+    DROP(fighters,7,15); DROP(roster,7,15);
+    DROP(p->st.ucMiscFlags,GAM_C_Active,GAM_C_Active|GAM_C_Always);
+    DROP(p->st.ucMiscFlags,GAM_C_Always,GAM_C_Active|GAM_C_Always);
+#undef DROP
+    oso_cinematic_step(p);
+    join(15,UINT64_C(0x100000064));
+    assert(!oso_cinematic_hold(p) && run(p));
+    oso_cinematic_step(p);
+    join(3,0);
+    assert(!oso_cinematic_hold(p) && run(pool+1));
+    oso_cinematic_scene(NULL);
+    assert(!run(pool+1));
+    puts("Vulca_20 #61: 508 ticks x 3 guests, dynamic start, release, adverse cases passed");
+}
+
 int main(void)
 {
     OsoSeatOps ops={&hero,spawn,drop};
@@ -311,6 +367,7 @@ int main(void)
     assert(!oso_cinematic_hold(pool+3));
     oso_cinematic_step(NULL);
     assert(!run(pool+3));
+    jano();
     oso_seats_close(&seats);
     puts("P12 cinematic hold: profiles, sparse joins, lease reuse, damage, release and falls passed");
     return 0;

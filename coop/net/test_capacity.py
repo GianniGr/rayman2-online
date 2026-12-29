@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import suppress
 from pathlib import Path
+import time
 import tempfile
 import unittest
 from unittest.mock import Mock
@@ -21,7 +22,8 @@ class RelayCapacity(unittest.IsolatedAsyncioTestCase):
             clients = []
 
             async def expect(name, value):
-                for _ in range(150):
+                deadline = time.perf_counter() + 1.5
+                while time.perf_counter() < deadline:
                     if task.done():
                         task.result()
                     with suppress(PermissionError):
@@ -97,7 +99,8 @@ class RelayCapacity(unittest.IsolatedAsyncioTestCase):
             async def expect_files(count, controls):
                 expected = {"party.txt": str(count)}
                 expected.update({f"input{i}.txt": value for i, value in controls.items()})
-                for _ in range(150):
+                deadline = time.perf_counter() + 1.5
+                while time.perf_counter() < deadline:
                     if task.done():
                         task.result()
                         self.fail("Relay exited early")

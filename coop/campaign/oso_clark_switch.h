@@ -198,14 +198,15 @@ int oso_cs_movie_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
     HIE_tdstSuperObject *primary,*boss,*proxy;
     AI_tdstMind *m;
     unsigned live;
-    int p;
+    int p,main_live;
     if (!so || !(st=oso_std(so)) || st->otObjectPersonalType!=16 ||
         st->otObjectFamilyType!=14 || st->otObjectModelType!=16 ||
         strcmp(g_stEngineStructure.szLevelName,"Morb_20") || !oso_director_host() ||
         !(primary=oso_clark_ray()) || !(p=oso_barrel_rule(ai)) || (p!=2 && p!=24) ||
         so!=oso_ly_find(17,14,16,"SUN_Cine_Ray_Clark") || !oso_cs_active(so)) return 0;
     /* A movie can temporarily hide a healthy P1. That alone is not loss. */
-    if ((oso_campaign_live(0)&1u) && oso_player_actor(1)==primary) return 0;
+    main_live=(oso_campaign_live(0)&1u) && oso_player_actor(1)==primary;
+    if (main_live && p!=2) return 0;
     live=oso_campaign_live(1)&~oso_fresh_clones();
     m=oso_ly_mind(so,27,28,122,p==2 ? 1 : 18,p);
     if (!m && p==24) m=oso_ly_mind(so,27,28,122,2,24);
@@ -217,7 +218,13 @@ int oso_cs_movie_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
     if (p==2 && (!(proxy=oso_ly_find(31,22,24,"SUN_RayDummy_Clark")) ||
         (oso_std(proxy)->ucMiscFlags&GAM_C_DesactivateAtAll) || !oso_ly_link(m,12,44,proxy))) return 0;
     if (oso_cs_running || oso_scene_active() || oso_party_paused() || oso_team_wipe() ||
-        g_stEngineStructure.g_hNextMainActor || oso_reconnecting()) return -1;
+        g_stEngineStructure.g_hNextMainActor || oso_reconnecting()) return main_live ? 0 : -1;
+    /* I2 entrance only. Keep the native P1 rule for a hidden or unbound
+     * template and whenever P1 qualifies. Otherwise use the same guest
+     * for the contact, floor and both walking-double operands below. */
+    if (main_live && (oso_morb_hero(1,live)!=primary || HIE_fn_SO_bIsSuperimposed(primary) ||
+        (oso_g20_supported(primary) &&
+         fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(so,0,1,primary)))) return 0;
     for (unsigned seat=2;seat<=4;seat++) {
         HIE_tdstSuperObject *hero=oso_morb_hero(seat,live);
         tdstEngineObject *obj;
@@ -238,7 +245,7 @@ int oso_cs_movie_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
         oso_cs_visitor=NULL;
         return 1;
     }
-    return -1;
+    return main_live ? 0 : -1;
 }
 
 /* I2r3 and I6r1 test literal Ray in zone 2 before the grab. The native
@@ -476,9 +483,290 @@ static int oso_cs_kill_guard(HIE_tdstSuperObject *so)
     return (role==CS_BEAM || role==CS_AND) && oso_cs_graph(&g) && g.so[role]==so;
 }
 
+/* Only the four timed OLD switches with an existing checked action call.
+ * The host supplies the current signal. The guest may play the
+ * stroke only across consecutive samples of this same active instance. */
+#ifdef OSO_OLD_TIMERS
+static struct {
+    OsoGuestSwitch stamp;
+    uintptr_t world,inactive,actor,data;
+    unsigned long pass,visit;
+    int on;
+} oso_old_history[4];
+static unsigned long oso_old_pass;
+
+static void oso_old_reset(void)
+{
+    memset(oso_old_history,0,sizeof oso_old_history);
+    oso_old_pass=0;
+}
+
+/* Count even rejected WORLD passes. A missing row on a repeated tick
+ * also breaks continuity. Never retain a pointer for dereferencing. */
+static void oso_old_begin(void)
+{
+    if (!++oso_old_pass) {
+        oso_old_reset();
+        oso_old_pass=1;
+    }
+}
+
+/* Return the authored family slot, or -1 to reject a contradictory row.
+ * A repeated sample must never launch a second transition. */
+static int oso_old_slot(int same,int consecutive,unsigned long before,unsigned long now,
+                        int previous,int on,int current)
+{
+    if (!now || (same && (now<before || (now==before && previous!=on)))) return -1;
+    if (same && consecutive && before && now-before<=1) {
+        if (previous==on && current==(on ? 11 : 12)) return current;
+        if (previous!=on && current==(on ? 6 : 7)) return on ? 11 : 12;
+    }
+    return on ? 7 : 6;
+}
+
+static int oso_old_timer(HIE_tdstSuperObject *so,tdxHandleToState action)
+{
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    MS_tdxHandleTo3dData d;
+    tdxHandleToState slot[13],s;
+    tdxHandleToTransition release;
+    int i,base,on,same,current=-1,target,seat=oso_seat();
+    unsigned long epoch=oso_snapshot_epoch(),tick=oso_snapshot_tick();
+    if (!st) return 0;
+    if (st->otObjectPersonalType>=24 && st->otObjectPersonalType<=26 &&
+        st->otObjectFamilyType==20 && st->otObjectModelType==22 &&
+        !strcmp(g_stEngineStructure.szLevelName,"Morb_20")) {
+        i=st->otObjectPersonalType-24;
+        base=358;
+    } else if (st->otObjectPersonalType==85 && st->otObjectFamilyType==26 &&
+               st->otObjectModelType==36 && !_stricmp(g_stEngineStructure.szLevelName,"Chase_22")) {
+        i=3;
+        base=424;
+    } else return 0;
+    if (!action || !oso_old_pass || !tick || !epoch || seat<1 || seat>4 || !oso_level() ||
+        _stricmp(oso_level(),g_stEngineStructure.szLevelName) || oso_reconnecting() ||
+        oso_link_stalled() || oso_world_transition_pending() ||
+        !gp_stDynamicWorld || !gp_stDynamicWorld->hGlobalMatrix || !oso_cs_active(so) ||
+        (st->ucMiscFlags&GAM_C_Always) || !so->hGlobalMatrix || !so->hLocalMatrix ||
+        !(d=M_GetMSHandle(so,3dData)) || !d->h_Family || !d->h_WantedState ||
+        d->h_CurrentState!=d->h_WantedState || d->h_Family->otObjectFamilyType!=st->otObjectFamilyType ||
+        d->ulNumberOfChannels!=10 || d->h_Family->ulNumberOfChannels!=10 ||
+        !d->h_CurrentObjectsTable || d->h_CurrentObjectsTable->wNumberOfElement!=6 ||
+        d->h_CurrentObjectsTable!=d->h_Family->h_DefaultObjectsTable ||
+        d->h_CurrentObjectsTable!=d->h_InitialObjectsTable ||
+        LST2_M_StaticGetNumberOfElements(&d->h_Family->hForStateArray)!=13) return 1;
+    s=LST2_M_StaticGetFirstElement(&d->h_Family->hForStateArray);
+    for (int j=0;j<13;j++) {
+        if (!s || !s->p_stAnim || s->p_stAnim->ucNumberOfEvents || s->p_stAnim->d_stAnimEvent ||
+            s->p_stAnim->d_stMorphDataArray || s->p_stAnim->stOffsetMatrix.xX ||
+            s->p_stAnim->stOffsetMatrix.xY || s->p_stAnim->stOffsetMatrix.xZ) return 1;
+        if (s==d->h_CurrentState) current=j;
+        slot[j]=s;
+        s=LST2_M_StaticGetNextElement(s);
+    }
+    if (s || current<0 || slot[12]!=LST2_M_StaticGetLastElement(&d->h_Family->hForStateArray) ||
+        d->h_InitialState!=slot[i==3 ? 6 : 4] ||
+        slot[11]->h_NextState!=slot[7] || slot[12]->h_NextState!=slot[6] ||
+        slot[6]->h_NextState || slot[7]->h_NextState ||
+        LST2_M_StaticGetNumberOfElements(&slot[6]->hForTransitionArray) ||
+        LST2_M_StaticGetNumberOfElements(&slot[7]->hForTransitionArray)!=1 ||
+        !(release=LST2_M_StaticGetFirstElement(&slot[7]->hForTransitionArray)) ||
+        release->h_TargetState!=slot[6] || release->h_StateToGo!=slot[12] ||
+        release->ucLinkingType!=C_ucStandardLink ||
+        (action!=slot[11] && action!=slot[6])) return 1;
+    for (int j=0;j<4;j++) {
+        int k=j<2 ? j+6 : j+9;
+        if (slot[k]->p_stAnim->uwNumOfA3dGENERAL!=base+j ||
+            slot[k]->p_stAnim->ucMaxNumberOfElements!=(j ? 3 : 2) ||
+            slot[k]->p_stAnim->ucFrameRate!=(j==3 ? 30 : 60) ||
+            slot[k]->p_stAnim->uwNumberOfFrames!=(j<2 ? 1 : j+5)) return 1;
+    }
+    on=action==slot[11];
+    same=oso_old_history[i].stamp.seat==seat && oso_old_history[i].stamp.epoch==epoch &&
+        oso_old_history[i].visit==oso_scene_visit() &&
+        oso_old_history[i].world==(uintptr_t)gp_stDynamicWorld &&
+        oso_old_history[i].inactive==(uintptr_t)gp_stInactiveDynamicWorld &&
+        oso_old_history[i].actor==(uintptr_t)so && oso_old_history[i].data==(uintptr_t)d;
+    target=oso_old_slot(same,oso_old_history[i].pass+1==oso_old_pass,
+                        oso_old_history[i].stamp.tick,tick,oso_old_history[i].on,on,current);
+    if (target<0) return 1;
+    /* A cold OFF also bypasses the 7 -> 6 transition (slot 12). On a
+     * witnessed release the engine resolves that transition itself. */
+    if (current!=target) {
+        tdxHandleToState next=target==12 ? slot[6] : slot[target];
+        if (!PLA_fn_bSetNewState(so,next,TRUE,FALSE,target<11)) return 1;
+    }
+    oso_old_history[i].stamp=(OsoGuestSwitch){tick,epoch,seat};
+    oso_old_history[i].pass=oso_old_pass;
+    oso_old_history[i].visit=oso_scene_visit();
+    oso_old_history[i].world=(uintptr_t)gp_stDynamicWorld;
+    oso_old_history[i].inactive=(uintptr_t)gp_stInactiveDynamicWorld;
+    oso_old_history[i].actor=(uintptr_t)so;
+    oso_old_history[i].data=(uintptr_t)d;
+    oso_old_history[i].on=on;
+    return 1;
+}
+#endif
+
+/* Active untimed OLD displays. Nine existing P1 profiles, two existing
+ * checked Boolean receipts. No new interaction or activation tags. */
+#ifdef OSO_OLD_PLATES
+typedef struct {
+    const char *map,*name;
+    int id,family,model,zone,reset,platform,off,linked,mode;
+} OsoOldSite;
+static const OsoOldSite oso_old_sites[]={
+    {"Bast_20","OLP_Swithc_Porte_Trampoline",116,25,35,0,2,1,391,0,0},
+    {"Learn_30","JCP_OLD_interrupteur_I1",32,19,25,5,3,0,348,1,0},
+    {"Morb_00","ARG_Interrupteur_Grille",50,15,31,5,0,1,342,0,0},
+    {"Morb_20","DS1_OLD_interrupteur_I5",28,20,22,5,0,1,356,1,0},
+    {"Nave_10","DS1_OLD_interrupteur_I1",175,29,38,5,3,1,339,0,4},
+    {"Nave_15","DS1_OLD_interrupteur_I1",123,30,41,5,3,1,402,0,4},
+    {"Nave_15","DS1_OLD_interrupteur_I2",124,30,41,5,3,1,402,0,4},
+    {"Rodeo_40","OLP_Switch_Porte",117,42,55,5,3,1,507,0,4},
+    {"Rodeo_40","OLP_Switch_PorteMetal",119,42,55,5,3,1,507,0,4},
+    {"Whale_00","XAP_Inter_Aqua",94,33,52,5,3,1,405,0,4},
+    {"Whale_00","XAP_Inter_Sbire",95,33,52,5,0,1,405,0,0}
+};
+
+static const OsoOldSite *oso_old_site(long id,int linked)
+{
+    for (unsigned i=0;i<sizeof oso_old_sites/sizeof *oso_old_sites;i++) {
+        const OsoOldSite *p=oso_old_sites+i;
+        if (p->id==id && p->linked==linked &&
+            !_stricmp(p->map,g_stEngineStructure.szLevelName)) return p;
+    }
+    return NULL;
+}
+
+static HIE_tdstSuperObject *oso_old_find(const OsoOldSite *p)
+{
+    HIE_tdstSuperObject *so;
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *m;
+    char name[16];
+    if (!p || !(so=oso_ly_find(p->id,p->family,p->model,p->name)) || !(st=oso_std(so)) ||
+        !oso_world_actor(so,oso_actor2()) || !oso_cs_active(so) ||
+        st->ucHitPoints || st->ucHitPointsMax || st->ucPlatFormType!=p->platform ||
+        st->eInitFlagWhenOutOfZone!=p->zone || st->eInitFlagWhenDeadOrTaken!=p->reset ||
+        !(m=oso_key_mind(so)) || !oso_ly_value(m,0,0,eDsgVarType_Integer,p->mode) ||
+        !oso_ly_value(m,1,4,eDsgVarType_Integer,0) ||
+        oso_bast10_bool(m,7,6)<0) return NULL;
+    oso_type_label(name,p->family,0);
+    if (strcmp(name,"interrupteur")) return NULL;
+    oso_type_label(name,p->model,1);
+    return !strcmp(name,"OLD_interrupteu") ? so : NULL;
+}
+
+/* Only the existing nine platform sites. For these models slots 3 and
+ * 9 share an animation pointer; the P1 registry uses its first slot. */
+static const OsoOldSite *oso_old_profile(const OsoEntity *e,const OsoPoseSite *site)
+{
+    const OsoOldSite *p;
+    if (site->kind!=OSO_AP_PLATFORM || e->interaction || e->hp || e->maximum ||
+        !(p=oso_old_site(e->id,0)) || strcmp(p->map,site->level) ||
+        p->id!=site->uid || p->family!=site->fid || p->model!=site->mid ||
+        !oso_pose_row(site,e)) return NULL;
+    return p;
+}
+
+static void oso_old_sample(HIE_tdstSuperObject *so,OsoEntity *e)
+{
+    if (e->pose_site || oso_seat() || strcmp(e->family,"interrupteur")) return;
+    for (unsigned i=0;i<OSO_POSE_SITES;i++) {
+        const OsoPoseSite *site=oso_pose_sites+i;
+        const OsoOldSite *p;
+        MS_tdxHandleTo3dData d;
+        tdstAnim3d *a;
+        tdxHandleToState s;
+        unsigned on,number,id;
+        if (site->uid!=e->id || !(p=oso_old_profile(e,site))) continue;
+        if (!oso_pose_identity(so,e,site) || oso_old_find(p)!=so ||
+            !(d=M_GetMSHandle(so,3dData)) || !d->stFrame3d.p_stAnim) return;
+        on=oso_bast10_bit(so);
+        id=p->off-on;
+        number=d->stFrame3d.uwFrameNumber+1u;
+        a=oso_pose_local(so,site,oso_pose_clip(site,id,number),d);
+        if (!a || a!=d->stFrame3d.p_stAnim || !oso_pose_layout(site,a,number-1) ||
+            oso_bast10_bool(oso_key_mind(so),7,6)!=(int)on) return;
+        s=LST2_M_StaticGetFirstElement(&d->h_Family->hForStateArray);
+        for (unsigned j=0;j<9+on;j++) s=LST2_M_StaticGetNextElement(s);
+        if (s!=d->h_CurrentState || s->p_stAnim!=a) return;
+        e->pose_site=i+1;
+        e->pose_clip=id;
+        e->pose_number=number;
+        return;
+    }
+}
+
+static void oso_old_draw(const OsoOldSite *p,HIE_tdstSuperObject *so,int on,unsigned frame)
+{
+    MS_tdxHandleTo3dData d;
+    OsoPoseSite site={0};
+    OsoPoseClip c={0};
+    tdstAnim3d *anim;
+    if (!so || (on!=0 && on!=1) || frame>=(on ? 3u : 1u) || oso_seat()<1 || oso_seat()>4 ||
+        !oso_snapshot_tick() || !oso_snapshot_epoch() || !oso_level() ||
+        _stricmp(oso_level(),p->map) || oso_world_transition_pending() || oso_reconnecting() ||
+        oso_link_stalled() || oso_completed() || oso_encounter_held() || oso_scene_active() ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() || oso_team_wipe() ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.xDemoMode ||
+        !so->hGlobalMatrix || !so->hLocalMatrix || HIE_fn_SO_bIsHidden(so) ||
+        !(d=M_GetMSHandle(so,3dData)) || !d->h_CurrentObjectsTable ||
+        (oso_std(so)->ucMiscFlags&GAM_C_TooFar) ||
+        (oso_std(so)->ulCustomBits&(GAM_C_CustBitNoAnimPlayer|GAM_C_CustBitOutOfVisibility))) return;
+    site.fid=p->family;
+    site.family="interrupteur";
+    site.kind=OSO_AP_PLATFORM;
+    site.channels=10; site.capacity=3; site.objects=6;
+    site.initial=4; site.states=13;
+    c.slot=(unsigned short)(9+on);
+    c.id=(unsigned short)(p->off-on);
+    c.frames=(unsigned short)(on ? 3 : 1);
+    c.rate=60; c.elements=(unsigned short)(2+on);
+    anim=oso_pose_local(so,&site,&c,d);
+    if (!anim || (anim==d->stFrame3d.p_stAnim && (p->linked || frame==d->stFrame3d.uwFrameNumber)) ||
+        !oso_pose_layout(&site,anim,frame)) return;
+    for (unsigned j=0;j<site.objects;j++) {
+        const tdstObjectsTableElement *e=d->h_CurrentObjectsTable->d_stObjectsTable+j;
+        if (e->p_stCustomZoom || e->wTypeOfTarget!=C_wTdO_PhysicalObject ||
+            !e->h_Target || !oso_pose_visual(e->h_Target)) return;
+    }
+    PLA_fn_vInitAllChildInHeapNewAnim(so,anim,(unsigned short)frame);
+    PLA_fn_vDoFrame(anim,(unsigned short)frame,so);
+}
+
+static void oso_old_linked(HIE_tdstSuperObject *so,int on)
+{
+    const OsoOldSite *p=oso_old_site(oso_std(so)->otObjectPersonalType+1,1);
+    if (p && oso_old_find(p)==so && oso_bast10_bool(oso_key_mind(so),7,6)==on)
+        oso_old_draw(p,so,on,0);
+}
+
+static void oso_old_apply(const char *line,const OsoEntity *rows,long count,unsigned long tick)
+{
+    if (!line || line!=oso_world_line() || tick!=oso_snapshot_tick()) return;
+    for (long i=0;i<count;i++) {
+        const OsoEntity *e=rows+i;
+        const OsoOldSite *p;
+        HIE_tdstSuperObject *so;
+        const OsoPoseSite *site;
+        if (!e->pose_site || e->pose_site>OSO_POSE_SITES || !e->pose_number) continue;
+        site=oso_pose_sites+e->pose_site-1;
+        if (!(p=oso_old_profile(e,site)) ||
+            (e->pose_clip!=(unsigned)p->off && e->pose_clip!=(unsigned)p->off-1) ||
+            !(so=oso_old_find(p)) || !oso_pose_identity(so,e,site)) continue;
+        oso_old_draw(p,so,e->pose_clip!=(unsigned)p->off,e->pose_number-1);
+    }
+}
+#endif
+
 static void oso_cs_display(HIE_tdstSuperObject *so,tdxHandleToState action)
 {
     tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+#ifdef OSO_OLD_TIMERS
+    if (oso_old_timer(so,action)) return;
+#endif
     if (action && obj->h_3dData && fn_h3dDataGetWantedState(obj->h_3dData) &&
         fn_h3dDataGetFirstStateOfAction(obj->h_3dData)!=action)
         PLA_fn_bSetNewState(so,action,FALSE,FALSE,FALSE);

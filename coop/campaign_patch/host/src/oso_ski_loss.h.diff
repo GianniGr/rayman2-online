@@ -1,0 +1,33 @@
+--- a/src/oso_ski_loss.h
++++ b/src/oso_ski_loss.h
+@@ -129,12 +129,21 @@
+  * every absence. A disconnected pilot can outlast the 8s reservation
+  * before the 10s callback. Never follow a retired clone. Life queues the
+  * whole active party: require ALL of it to be continuous staged guests. */
++/* Guests who have no part in the crash: recorded out, or not aboard when
++ * the ride began. They don't stop it. shared/play/skiloss.py */
++static unsigned oso_ski_loss_absent(void)
++{
++    unsigned out=oso_campaign_deaths();
++    for (unsigned j=1;j<4;j++) if (!oso_ski.owner[j]) out|=1u<<j;
++    return out&14u;
++}
++
+ static int oso_ski_loss_vacant(unsigned i)
+ {
+     OsoSkiLoss *p=&oso_ski_loss;
+     OsoSkiRide *s=&oso_ski;
+     OsoSeats *n=s->native;
+-    unsigned active=oso_active_roster(),live=oso_campaign_live(0);
++    unsigned away=oso_ski_loss_absent(),active=oso_active_roster()&~away,live=oso_campaign_live(0)&~away;
+     unsigned long owner=oso_owner_id(i);
+     if (!active || (active&~14u) || active!=live || (active&s->vacant) ||
+         !(s->vacant&(1u<<i)) || s->return_rule!=11 || s->authorized || s->ticket ||
+@@ -317,6 +326,7 @@
+      * already terminal here, so check his binding without a live-HP test. */
+     for (i=0;i<4;i++) if (active&(1u<<i)) {
+         void *bound=i+1==p->seat ? p->holder : i ? p->passenger[i] : p->hero;
++        if (i+1!=p->seat && (oso_ski_loss_absent()&(1u<<i))) continue;
+         if (!bound || bound!=oso_ski_loss_holder(i+1) ||
+             !oso_ski_alive(i,i ? live : active)) return 0;
+     }

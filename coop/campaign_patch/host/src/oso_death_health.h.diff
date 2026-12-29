@@ -1,0 +1,76 @@
+--- a/src/oso_death_health.h
++++ b/src/oso_death_health.h
+@@ -36,6 +36,19 @@
+     oso_retry_death_reset();
+ #endif
+ 
++}
++
++/* Set down in a room that sleeps, fixed #1 is off the active list for the
++ * rest of that tick (SectInfo.c). Still the marked body: shared/play/outproof.py. */
++static int oso_death_asleep(unsigned i,HIE_tdstSuperObject *so)
++{
++    const OsoDeathProof *p=oso_deaths;
++    MS_tdxHandleToStandardGame st=oso_std(so);
++    return !i && so && so==g_stEngineStructure.g_hMainActor && st && gp_stInactiveDynamicWorld &&
++        so->hFatherDyn==gp_stInactiveDynamicWorld &&
++        (st->ucMiscFlags&(GAM_C_Activable|GAM_C_Active|GAM_C_DesactivateAtAll|GAM_C_Always))==GAM_C_Activable &&
++        ((oso_life.dead|oso_new_deaths)&1u) && p->epoch && p->actor==so && p->world==gp_stDynamicWorld &&
++        (p->captured || oso_sim==p->marked+1ul);
+ }
+ 
+ /* P78's live-adult lookup deliberately rejects terminal AI and H=0.
+@@ -57,14 +70,14 @@
+         oso_health_hub() || oso_health_bonus() || oso_bonus_shared_runner() ||
+         oso_shell_active() || oso_ski_active() || oso_mine_active() ||
+         oso_shell_staged(so) || oso_ski_staged(so) || oso_mine_staged(so) ||
+-        oso_bonus_stage(so) || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
++        oso_bonus_stage(so) || !gp_stDynamicWorld || (oso_borne(so)!=gp_stDynamicWorld && !oso_death_asleep(i,so)) ||
+         HIE_fn_SO_bIsSuperimposed(so) || !(base=oso_std(main)) || base->h_SuperObject!=main ||
+         base->otObjectPersonalType || base->otObjectFamilyType || base->otObjectModelType ||
+         !(base->ulCustomBits&GAM_C_CustBitRayman) || (base->ucMiscFlags&GAM_C_Always) ||
+         base->ucSaveHitPointsMax!=30 ||
+         !(st=oso_std(so)) || st->h_SuperObject!=so || st->otObjectFamilyType ||
+         st->otObjectModelType || !(st->ulCustomBits&GAM_C_CustBitRayman) ||
+-        !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
++        (!(st->ucMiscFlags&GAM_C_Active) && !oso_death_asleep(i,so)) || (st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
+         st->ucSaveHitPointsMax!=30) return NULL;
+     if (!i) return so==main ? st : NULL;
+     if ((oso_active_roster()&1u) && oso_player_actor(1)!=main) return NULL;
+@@ -211,6 +224,27 @@
+     return p->st==oso_death_target(i,p->actor);
+ }
+ 
++/* Lost with health left (oso_spare_mark): no row, no zero, nothing to read
++ * here. The mark waits aside and counts only if the health goes after all;
++ * then the next life zero takes it like any other. */
++static OsoDeathProof oso_spare_proof[4];
++static void oso_spare_proof_keep(unsigned i)
++{
++    oso_spare_proof[i]=oso_deaths[i];
++    oso_deaths[i]=(OsoDeathProof){0};
++}
++static void oso_spare_proof_drop(unsigned i)
++{
++    oso_spare_proof[i]=(OsoDeathProof){0};
++}
++static void oso_spare_proof_give(unsigned i)
++{
++    if (!oso_spare_proof[i].epoch) return;
++    oso_deaths[i]=oso_spare_proof[i];
++    oso_deaths[i].marked=oso_sim-1ul;
++    oso_spare_proof[i]=(OsoDeathProof){0};
++}
++
+ /* Clear even on a short absence. A replacement in the same pool slot is
+  * not the dead actor; a spectator admitted during a fight has no proof. */
+ static void oso_death_sync(void)
+@@ -300,7 +334,7 @@
+ {
+     OsoHealthRow row;
+     int zero;
+-    return i>0 && i<4 && !_stricmp(g_stEngineStructure.szLevelName,"Cask_30") &&
++    return i<4 &&
+            oso_deaths[i].from_i24 && oso_deaths[i].actor==actor &&
+            oso_death_row(i,&row,&zero) && !zero;
+ }

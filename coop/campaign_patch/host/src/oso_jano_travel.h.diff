@@ -1,0 +1,588 @@
+--- a/src/oso_jano_travel.h
++++ b/src/oso_jano_travel.h
+@@ -3,24 +3,49 @@
+ #ifndef OSO_JANO_TRAVEL_H
+ #define OSO_JANO_TRAVEL_H
+ 
+-/* Collect eligible guests in menu seat order. No cached loans. */
+-static unsigned oso_jano_runners(void *ray,HIE_tdstSuperObject **heroes,unsigned limit)
+-{
+-    unsigned live,count=0;
++/* Player 1 in this world: under it, or on something that is (a skull).
++ * oso_mine_movie_find knows the first kind only. shared/play/underfoot.py */
++static int oso_jano_carried(HIE_tdstSuperObject *ray)
++{
++    HIE_tdstSuperObject *on=ray->hFatherDyn;
++    return on && on->ulTypeOfLinkedObject==HIE_C_ulActor && gp_stDynamicWorld && on->hFatherDyn==gp_stDynamicWorld;
++}
++
++/* Everybody alive and settled, player 1 like the others: by seat, no cached
++ * loans. See shared/play/skulls.py. */
++/* hindmost.py. fallen: alive with health, but in the lava or on the way back.
++ * side: the landing they last stood on, firm: for how many ticks. */
++enum { OSO_JANO_LAIN=3600, OSO_JANO_STOOD=30, OSO_JANO_HOLD=600 };
++static struct {
++    void *world;
++    void *hero[4];
++    uint64_t lease[4];
++    unsigned fallen,back;
++    unsigned side[4],firm[4],away[4],hold;
++} oso_jano_last;
++
++static unsigned oso_jano_runners(void *ray,HIE_tdstSuperObject *heroes[4])
++{
++    unsigned live,mask=0;
++    oso_jano_last.fallen=0;
++    memset(heroes,0,4*sizeof *heroes);
+     if (!ray || ray!=g_stEngineStructure.g_hMainActor ||
+         !oso_director_map_equal(g_stEngineStructure.szLevelName,"Vulca_20") ||
+         !oso_vulca_free() || g_stEngineStructure.xDemoMode || oso_jano.token ||
+-        ray!=oso_clark_ray() || ray!=oso_mine_movie_find(1,0,0,0)) return 0;
++        ray!=oso_clark_ray() || (ray!=oso_mine_movie_find(1,0,0,0) && !oso_jano_carried((HIE_tdstSuperObject *)ray))) return 0;
+     live=oso_campaign_live(1)&~oso_fresh_clones();
+-    if (live&1u) return 0;
+-    for (unsigned seat=2;seat<=4 && count<limit;seat++) {
++    for (unsigned seat=1;seat<=4;seat++) {
+         HIE_tdstSuperObject *hero=oso_morb_hero(seat,live);
+-        if (!hero || (oso_std(hero)->ulCustomBits&0x12000ul) || !oso_jano_seat(seat,ray)) continue;
+-        /* One binding validates every active socket against this roster. */
+-        if (!count && !oso_jano_connection(seat)) return 0;
+-        heroes[count++]=hero;
+-    }
+-    return count;
++        if (!hero || (oso_std(hero)->ulCustomBits&0x12000ul)) continue;
++        heroes[seat-1]=hero;
++        mask|=1u<<(seat-1);
++    }
++    /* hindmost.py: who has health and doesn't stand yet. */
++    for (unsigned i=0;i<4;i++) if (oso_active_roster() & ~oso_fresh_clones() & ~mask & 1u<<i) {
++        HIE_tdstSuperObject *hero=(HIE_tdstSuperObject *)oso_player_actor((int)i+1);
++        if (hero && oso_std(hero) && !oso_life_down(i) && oso_jano_last.away[i]<OSO_JANO_LAIN) oso_jano_last.fallen|=1u<<i;
++    }
++    return mask;
+ }
+ 
+ /* Exact static vertices, radius and null parent. The last point belongs
+@@ -108,42 +133,498 @@
+     return oso_jano_resolve(&cast,1);
+ }
+ 
++/* One stage of the chase. over: who has been at the next place since it
++ * began. aim: for whom the next skull is. */
++static struct {
++    void *jano,*world;
++    unsigned stage,over,aim;
++    unsigned long frame;
++    float near_;
++    unsigned long asked;        /* crossing.py */
++} oso_jano_trip;
++
++static void oso_jano_trip_note(unsigned who,float far_)
++{
++    static unsigned was=~0u;
++    unsigned now=oso_jano_trip.stage<<16|oso_jano_trip.over<<8|who;
++    const char *path;
++    FILE *f;
++    if (now==was) return;
++    was=now;
++    path=getenv("OSO_SKULL_LOG");
++    if (!path || !*path || !(f=fopen(path,"ab"))) return;
++    fprintf(f,"CHASE %lu %u %x %u %.1f\n",(unsigned long)GAM_g_ulEngineTrameNumber,oso_jano_trip.stage,oso_jano_trip.over,who,far_);
++    fclose(f);
++}
++
++enum { OSO_JANO_NOT_YET=1000 };
++/* The ways that can only be gone over skulls: there, near isn't enough.
++ * Whoever falls short is put back to where they came from. */
++static int oso_jano_bridge(unsigned stage)
++{
++    return stage==2 || stage==3 || (stage>=6 && stage<=8);
++}
++
++/* On the level's own floor: not in the air, not swimming or hanging, and
++ * not on a skull (as oso_movement_flags in oso_actors.h, compiled elsewhere). */
++static int oso_jano_firm(HIE_tdstSuperObject *hero)
++{
++    DNM_tdstDynamics *dyn=oso_life_dyn(hero);
++    return dyn && DNM_M_bDynamicsIsOnGround(dyn) && !DNM_M_bDynamicsIsSwim(dyn) && !DNM_M_bDynamicsIsHanging(dyn) &&
++           !(DNM_M_bDynamicsIsComplexSize(dyn) && DNM_M_hDynamicsGetPlatformSO(dyn)) &&
++           !(hero->hFatherDyn && hero->hFatherDyn->ulTypeOfLinkedObject==HIE_C_ulActor);
++}
++
++/* The landings by their number: 1 A, 2 E, 3 F, 4 G, 5 H, 6 the islet's front,
++ * 7 J, 8 where the end film is. 0: none of them. See shared/play/hindmost.py. */
++static unsigned oso_jano_landing(const float at[3])
++{
++    static const struct { float x,y; unsigned side; } places[]={
++        {-339.7f,297.4f,1}, {-324.1f,306.6f,1}, {-332.1f,293.4f,1}, {-348.6f,280.6f,1}, {-364.2f,273.9f,1},
++        {-375.1f,336.4f,2}, {-404.1f,376.4f,3}, {-470.5f,427.8f,4}, {-518.1f,438.1f,5},
++        {-558.9f,430.6f,6}, {-568.6f,416.0f,6}, {-581.0f,366.4f,7}, {-594.1f,260.9f,8}
++    };
++    unsigned side=0;
++    float best=3600.f;
++    if (at[2]<-552.f || at[2]>-521.f) return 0;
++    for (unsigned i=0;i<sizeof places/sizeof *places;i++) {
++        float x=at[0]-places[i].x,y=at[1]-places[i].y,d=x*x+y*y;
++        if (d<best) { best=d; side=places[i].side; }
++    }
++    return side;
++}
++
++/* The stages in their order: which one, his waiting step, and the landing
++ * that ends it. */
++static const struct { unsigned char stage,step,to; } oso_jano_ways[]={
++    {0,12,0}, {2,13,2}, {3,14,3}, {4,15,4}, {5,16,5}, {6,17,5}, {67,24,6}, {7,18,7}, {8,19,8}
++};
++enum { OSO_JANO_WAYS=sizeof oso_jano_ways/sizeof *oso_jano_ways };
++static unsigned oso_jano_way(unsigned stage)
++{
++    unsigned i;
++    for (i=0;i<OSO_JANO_WAYS && oso_jano_ways[i].stage!=stage;i++) {}
++    return i;
++}
++
++/* Who is past this stage's landing already, or has stood on it for a while,
++ * wherever on it. Alone the script's own distance is all there is. */
++static unsigned oso_jano_ahead(unsigned stage,unsigned mask)
++{
++    unsigned way=oso_jano_way(stage),over=0,roster=oso_active_roster() & 15u;
++    if (!(roster & (roster-1u)) || !way || way>=OSO_JANO_WAYS || oso_jano_last.world!=gp_stDynamicWorld) return 0;
++    for (unsigned i=0;i<4;i++) if ((mask>>i&1u) && (oso_jano_last.side[i]>oso_jano_ways[way].to ||
++        (oso_jano_last.side[i]==oso_jano_ways[way].to && oso_jano_last.firm[i]>=OSO_JANO_STOOD))) over|=1u<<i;
++    return over;
++}
++
++/* The stage for somebody on this landing: the original's own table. 255:
++ * nothing to change. */
++static unsigned oso_jano_table(unsigned stage,unsigned side,int alone)
++{
++    unsigned way=oso_jano_way(stage);
++    if (way>=OSO_JANO_WAYS || !side || side>7) return 255u;
++    if (alone) {
++        if (side==1) return 2u;
++        if (side==2 && way<=2) return stage==3 ? 3u : 0u;
++        if (side==3 && way>=3) return 4u;
++        if (side==7 && stage==8) return 7u;
++    }
++    if (side==1 && way>1) return 2u;
++    if (side==2 && way>2) return 3u;
++    if ((side==3 || side==4) && way>5) return 4u;
++    if ((side==5 || side==6) && way>7) return 7u;
++    return 255u;
++}
++
++static int oso_jano_again(HIE_tdstSuperObject *jano,AI_tdstMind *m,unsigned stage,unsigned mask,HIE_tdstSuperObject *const heroes[4])
++{
++    unsigned way=oso_jano_way(stage),point=stage==0 ? 1 : stage==2 ? 4 : stage==3 ? 5 : stage==4 ? 6 : 9;
++    AI_tdstIntelligence *ai=m->p_stIntelligence;
++    char *since=(char *)oso_poloc_field(m,23,eDsgVarType_Integer,sizeof(long));
++    long now=(long)g_stEngineStructure.stEngineTimer.ulCurrentTimerCount;
++    float at[3],put[3],near_=25.f;
++    if (!since) return 0;
++    memcpy(at,oso_jano_wp[point],sizeof at);
++    memcpy(put,at,sizeof at);
++    for (unsigned i=0;i<4;i++) if ((mask>>i&1u) && heroes[i]->hGlobalMatrix) {
++        MTH3D_tdstVector *p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(heroes[i]));
++        float x=at[0]-p->xX,y=at[1]-p->xY,d=x*x+y*y;
++        if (d>=near_) continue;
++        near_=d;
++        d=(float)sqrt(d);
++        if (d<.1f) { x=1.f; y=0; d=1.f; }
++        put[0]=p->xX+x*5.f/d;
++        put[1]=p->xY+y*5.f/d;
++    }
++    if (!oso_view_place(jano,put)) return 0;
++    m->p_stDsgMem->p_cDsgMemBuffer[174]=(char)stage;
++    memcpy(since,&now,sizeof now);
++    fn_vStandardGameSetCustomBits(oso_std(jano),oso_std(jano)->ulCustomBits&~(1ul<<27));
++    (void)fn_ucChangeComportIntell(ai,(AI_tdstComport *)(*ai->p_p_stScriptAI)->p_stComport+oso_jano_ways[way].step-1);
++    return 1;
++}
++
++/* Once a tick, before the scripts. */
++static void oso_jano_last_tick(void)
++{
++    HIE_tdstSuperObject *heroes[4],*jano;
++    AI_tdstMind *m;
++    unsigned mask,roster=oso_active_roster() & 15u,i,stage,way,now,who=4;
++    unsigned long step;
++    int alone=!(roster & (roster-1u)),loose=0;
++    const char *path;
++    FILE *f;
++    if (oso_seat() || strcmp(g_stEngineStructure.szLevelName,"Vulca_20")) return;
++    if (oso_jano_last.world!=gp_stDynamicWorld) {
++        memset(&oso_jano_last,0,sizeof oso_jano_last);
++        oso_jano_last.world=gp_stDynamicWorld;
++    }
++    if (oso_life_wiped() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu) return;
++    mask=oso_jano_runners(g_stEngineStructure.g_hMainActor,heroes);
++    if (!mask && !oso_jano_last.fallen) return;
++    for (i=0;i<4;i++) {
++        void *hero=oso_player_actor((int)i+1);
++        uint64_t lease=oso_actor_generation((int)i+1);
++        if (oso_jano_last.hero[i]!=hero || oso_jano_last.lease[i]!=lease) {
++            oso_jano_last.hero[i]=hero;
++            oso_jano_last.lease[i]=lease;
++            oso_jano_last.side[i]=oso_jano_last.firm[i]=oso_jano_last.away[i]=0;
++            oso_jano_last.back&=~(1u<<i);
++        }
++        if (!(mask>>i&1u)) {
++            /* The minute runs on while they are away, counted or not. */
++            if (hero && !oso_life_down(i) && (roster>>i&1u)) {
++                if (oso_jano_last.away[i]<OSO_JANO_LAIN) oso_jano_last.away[i]++;
++                oso_jano_last.back|=1u<<i;
++            } else {
++                oso_jano_last.away[i]=0;
++                oso_jano_last.back&=~(1u<<i);
++            }
++            oso_jano_last.side[i]=oso_jano_last.firm[i]=0;
++            continue;
++        }
++        oso_jano_last.away[i]=0;
++        if (oso_jano_firm(heroes[i])) {
++            MTH3D_tdstVector *p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(heroes[i]));
++            const float at[3]={p->xX,p->xY,p->xZ};
++            unsigned side=oso_jano_landing(at);
++            if (side!=oso_jano_last.side[i]) oso_jano_last.firm[i]=0;
++            oso_jano_last.side[i]=side;
++            oso_jano_last.firm[i]++;
++        } else loose=1;
++        if (oso_jano_last.side[i] && (who>3 || oso_jano_last.side[i]<oso_jano_last.side[who])) who=i;
++    }
++    if (oso_jano_last.fallen || who>3 || oso_jano_last.firm[who]<OSO_JANO_STOOD) return;
++    jano=oso_ly_find(41,15,18,"OLD_jano_boss_I1");
++    if (!jano || jano!=oso_mine_movie_find(41,15,18,1) || !(m=oso_mine_movie_mind(jano,24,0,0,30,179)) ||
++        m->p_stIntelligence->p_stCurrentSchedule ||
++        !oso_comport_id(*m->p_stIntelligence->p_p_stScriptAI,m->p_stIntelligence->p_stCurrentComport,&step)) return;
++    stage=(unsigned)(unsigned char)m->p_stDsgMem->p_cDsgMemBuffer[174];
++    way=oso_jano_way(stage);
++    if (way>=OSO_JANO_WAYS) { oso_jano_last.back=0; return; }
++    if (oso_jano_ways[way].step!=step) return;
++    now=oso_jano_table(stage,oso_jano_last.side[who],alone && (oso_jano_last.back & mask));
++    if (now==255u) { oso_jano_last.hold=0; oso_jano_last.back&=~mask; return; }
++    if (loose && ++oso_jano_last.hold<OSO_JANO_HOLD) return;
++    if (!oso_jano_again(jano,m,now,mask,heroes)) return;
++    oso_jano_last.hold=0;
++    oso_jano_last.back&=~mask;
++    path=getenv("OSO_SKULL_LOG");
++    if (!path || !*path || !(f=fopen(path,"ab"))) return;
++    fprintf(f,"AGAIN %lu %u %u %u %u %d\n",(unsigned long)GAM_g_ulEngineTrameNumber,stage,now,who+1,oso_jano_last.side[who],alone);
++    fclose(f);
++}
++
++/* What the script hears instead of player 1's distance. far_ by seat,
++ * negative: unknown. A gate opens when nobody alive is still behind. */
++static int oso_jano_trip_read(void *actor,unsigned stage,unsigned mask,HIE_tdstSuperObject *const heroes[4],const float far_[4],float gate,
++                              unsigned *who,float *out)
++{
++    unsigned i,behind,pick=4;
++    if (oso_jano_trip.jano!=actor || oso_jano_trip.world!=gp_stDynamicWorld || oso_jano_trip.stage!=stage) {
++        memset(&oso_jano_trip,0,sizeof oso_jano_trip);
++        oso_jano_trip.jano=actor;
++        oso_jano_trip.world=gp_stDynamicWorld;
++        oso_jano_trip.stage=stage;
++        oso_jano_trip.frame=~0ul;
++    }
++    oso_jano_trip.asked=GAM_g_ulEngineTrameNumber;
++    oso_jano_trip.over&=mask;
++    oso_jano_trip.over|=oso_jano_ahead(stage,mask); /* hindmost.py */
++    if (gate>0) for (i=0;i<4;i++) if ((mask>>i&1u) && far_[i]>=0 && far_[i]<gate &&
++        (!oso_jano_bridge(stage) || oso_jano_firm(heroes[i]))) oso_jano_trip.over|=1u<<i;
++    behind=mask&~oso_jano_trip.over;
++    for (i=0;i<4;i++) if (((behind ? behind : mask)>>i&1u) && far_[i]>=0 && (pick>3 || far_[i]<far_[pick])) pick=i;
++    if (pick>3) return 0;
++    *who=pick;
++    *out=far_[pick];
++    oso_jano_trip_note(pick+1,far_[pick]);
++    if (gate>0) {
++        if (!behind && !oso_jano_last.fallen && *out>=gate) *out=gate*.5f; /* was there; may have gone on */
++        if ((behind || oso_jano_last.fallen) && *out<gate) *out=gate+OSO_JANO_NOT_YET; /* near, but not on firm ground yet */
++        return 1;
++    }
++    if (oso_jano_trip.frame!=GAM_g_ulEngineTrameNumber || far_[pick]<oso_jano_trip.near_) {
++        oso_jano_trip.frame=GAM_g_ulEngineTrameNumber;
++        oso_jano_trip.near_=far_[pick];
++        oso_jano_trip.aim=pick+1;
++    }
++    return 1;
++}
++
++static unsigned oso_jano_stage(void *actor)
++{
++    AI_tdstMind *m=oso_mine_movie_mind(actor,24,0,0,30,179);
++    return m ? (unsigned)(unsigned char)m->p_stDsgMem->p_cDsgMemBuffer[174] : 255u;
++}
++
++static float oso_jano_away(HIE_tdstSuperObject *a,HIE_tdstSuperObject *b,int flat)
++{
++    MTH3D_tdstVector *p,*q;
++    double x,y,z;
++    if (!a || !b || !a->hGlobalMatrix || !b->hGlobalMatrix) return -1.f;
++    p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(a));
++    q=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(b));
++    x=p->xX-q->xX;
++    y=p->xY-q->xY;
++    z=flat ? 0 : p->xZ-q->xZ;
++    return (float)sqrt(x*x+y*y+z*z);
++}
++
++/* facing.py: does this step of his turn him to Rayman? place: by asking
++ * where Rayman is (I12), otherwise by the angle (I7, M2). 2: for the shot
++ * that isn't a skull. step: the one he is in, 0 unknown. */
++static int oso_jano_looks(HIE_tdstSuperObject *jano,int place,int *throws,unsigned long *step)
++{
++    AI_tdstMind *m=oso_mine_movie_mind(jano,24,0,0,30,179);
++    *throws=0;
++    *step=0;
++    if (!m || !oso_comport_id(*m->p_stIntelligence->p_p_stScriptAI,m->p_stIntelligence->p_stCurrentComport,step)) return 0;
++    if (place) return *step==12;
++    if (*step==7) return (*throws=oso_mine_movie_byte(m,22,eDsgVarType_0To255,175,1)) ? 1 : 2;
++    return (*step>=13 && *step<=19) || *step==24;
++}
++
++int oso_jano_turns(void *actor)
++{
++    MS_tdxHandleToStandardGame s;
++    return actor && !strcmp(g_stEngineStructure.szLevelName,"Vulca_20") && (s=oso_std((HIE_tdstSuperObject *)actor)) &&
++        s->otObjectPersonalType==40 && s->otObjectFamilyType==15 && s->otObjectModelType==18 &&
++        !s->ucHitPoints && !s->ucHitPointsMax && !oso_scene_active();
++}
++
++enum { OSO_JANO_FLOWN=200, OSO_JANO_LOOK=60 };
++static struct {
++    void *jano,*world;
++    unsigned who;               /* a seat; 0: nobody yet */
++    int thrown;
++    unsigned long turned,since; /* last tick of the turn before a throw; since when it is this player */
++} oso_jano_face;
++
++/* Who still needs a skull. Nobody: then everybody. */
++static unsigned oso_jano_needy(void *jano,unsigned mask,unsigned *aim)
++{
++    unsigned stage=oso_jano_stage(jano),behind=mask&~oso_jano_ahead(stage,mask);
++    *aim=0;
++    if (oso_jano_trip.jano==jano && oso_jano_trip.world==gp_stDynamicWorld && oso_jano_trip.stage==stage) {
++        behind&=~oso_jano_trip.over;
++        *aim=oso_jano_trip.aim;
++    }
++    return behind ? behind : mask;
++}
++
++/* The one he threw at, while the skull is still on its way. */
++static unsigned oso_jano_thrown(void *jano,unsigned mask)
++{
++    unsigned aim;
++    if (!oso_jano_face.thrown || !oso_jano_face.who || oso_jano_face.world!=gp_stDynamicWorld || (jano && oso_jano_face.jano!=jano) ||
++        GAM_g_ulEngineTrameNumber-oso_jano_face.turned>=OSO_JANO_FLOWN) return 0;
++    return oso_jano_needy(oso_jano_face.jano,mask,&aim)>>(oso_jano_face.who-1)&1u ? oso_jano_face.who : 0;
++}
++
++void *oso_jano_facing(void *actor,void *query,int place)
++{
++    HIE_tdstSuperObject *heroes[4];
++    unsigned mask,behind,want,i;
++    unsigned long now=GAM_g_ulEngineTrameNumber,step;
++    int throws,kept;
++    float d,best=0;
++    if (oso_seat() || !query || query==actor || !oso_jano_turns(actor) || !oso_is_player_actor((HIE_tdstSuperObject *)query) ||
++        oso_jano_looks((HIE_tdstSuperObject *)actor,place,&throws,&step)!=1 ||
++        !(mask=oso_jano_runners(g_stEngineStructure.g_hMainActor,heroes))) return query;
++    if (oso_jano_face.jano!=actor || oso_jano_face.world!=gp_stDynamicWorld) {
++        memset(&oso_jano_face,0,sizeof oso_jano_face);
++        oso_jano_face.jano=actor;
++        oso_jano_face.world=gp_stDynamicWorld;
++    }
++    behind=oso_jano_needy(actor,mask,&want);
++    if (!want || !(behind>>(want-1)&1u)) for (want=0,i=0;i<4;i++)
++        if ((behind>>i&1u) && (d=oso_jano_away(heroes[i],(HIE_tdstSuperObject *)actor,1))>=0 && (!want || d<best)) { want=i+1; best=d; }
++    if (!want) return query;
++    kept=oso_jano_face.who && (behind>>(oso_jano_face.who-1)&1u);
++    if (throws) {
++        /* A new throw takes whom the skull is for; the rest of the turn stays with them. */
++        if (!kept || !oso_jano_face.thrown || now-oso_jano_face.turned>4) kept=0;
++        oso_jano_face.thrown=1;
++        oso_jano_face.turned=now;
++    } else if (kept && oso_jano_thrown(actor,mask)!=oso_jano_face.who && now-oso_jano_face.since>=OSO_JANO_LOOK) kept=0;
++    if (!kept && oso_jano_face.who!=want) {
++        if (!throws) oso_jano_face.thrown=0;
++        oso_jano_face.who=want;
++        oso_jano_face.since=now;
++    }
++    return heroes[oso_jano_face.who-1];
++}
++
++/* The skull's two questions about Rayman: at whom (where), and is he near
++ * enough for a shot to stop it. */
++void *oso_skull_hero(void *actor,int where)
++{
++    HIE_tdstSuperObject *heroes[4];
++    MS_tdxHandleToStandardGame s;
++    char model[16];
++    unsigned mask,i,pick=4;
++    float d,best=0;
++    if (oso_seat() || !actor || strcmp(g_stEngineStructure.szLevelName,"Vulca_20") || !(s=oso_std(actor)) ||
++        !(s->ucMiscFlags&GAM_C_Always) || s->otObjectModelType<0) return NULL;
++    oso_type_label(model,s->otObjectModelType,1);
++    if (strcmp(model,"OLD_crane_shoot") || !(mask=oso_jano_runners(g_stEngineStructure.g_hMainActor,heroes))) return NULL;
++    if (where && (i=oso_jano_thrown(NULL,mask))!=0) return heroes[i-1]; /* facing.py: at whom he turned */
++    if (where && oso_jano_trip.world==gp_stDynamicWorld && oso_jano_trip.aim &&
++        (mask>>(oso_jano_trip.aim-1)&1u)) return heroes[oso_jano_trip.aim-1];
++    for (i=0;i<4;i++) if ((mask>>i&1u) && (d=oso_jano_away(heroes[i],actor,0))>=0 && (pick>3 || d<best)) { pick=i; best=d; }
++    return pick<4 ? heroes[pick] : NULL;
++}
++
++/* beyond.py: on which landing each of them last stood, 0 unknown; and which
++ * landing a place is on. */
++int oso_jano_sides(unsigned side[4])
++{
++    unsigned stage,over;
++    int oso_jano_crossing(unsigned *,unsigned *);
++    int on=oso_jano_last.world==gp_stDynamicWorld && oso_jano_crossing(&stage,&over);
++    for (unsigned i=0;i<4;i++) side[i]=on ? oso_jano_last.side[i] : 0u;
++    return on;
++}
++unsigned oso_jano_spot(const float *at)
++{
++    unsigned side[4];
++    return oso_jano_sides(side) ? oso_jano_landing(at) : 0u;
++}
++
++/* crossing.py: is the chase on, his stage, who has been at the next place. */
++int oso_jano_crossing(unsigned *stage,unsigned *over)
++{
++    if (oso_seat() || !oso_jano_trip.jano || oso_jano_trip.world!=gp_stDynamicWorld ||
++        GAM_g_ulEngineTrameNumber-oso_jano_trip.asked>900) return 0;
++    *stage=oso_jano_trip.stage;
++    *over=oso_jano_trip.over;
++    return 1;
++}
++
++/* chaseback.py: the map was loaded again (a wipe, a reopened save), so the
++ * stage Jano's first step wants to know is gone. It follows from the place. */
++static unsigned oso_jano_back_stage(const float at[3])
++{
++    static const struct { float x,y,z,near_; unsigned stage; } places[]={
++        {-404.0902f,376.3836f,-536.6761f,10.f,4},   /* F: oso_jano_wp[5] */
++        {-581.0015f,366.3748f,-536.5216f,5.f,8}     /* J: oso_jano_wp[9] */
++    };
++    for (unsigned i=0;i<sizeof places/sizeof *places;i++) {
++        float x=at[0]-places[i].x,y=at[1]-places[i].y,z=at[2]-places[i].z;
++        if (x*x+y*y+z*z<places[i].near_*places[i].near_) return places[i].stage;
++    }
++    return 0;
++}
++
++/* Only bodies in the lava: the place is far for now. Nobody goes on while
++ * whoever would be meant is falling. hindmost.py */
++static HIE_tdstSuperObject *oso_jano_nobody(HIE_tdstSuperObject *from)
++{
++    static POS_tdstCompletePosition place;
++    static HIE_tdstSuperObject nobody;
++    place=*HIE_fn_hGetSuperObjectGlobalMatrix(from);
++    POS_fn_p_stGetTranslationVector(&place)->xX+=OSO_JANO_NOT_YET;
++    nobody.hGlobalMatrix=&place;
++    return &nobody;
++}
++
++static void oso_jano_back(HIE_tdstSuperObject *jano,HIE_tdstSuperObject *ray)
++{
++    AI_tdstMind *m;
++    MTH3D_tdstVector *p;
++    unsigned long behavior;
++    unsigned stage;
++    float at[3];
++    const char *path;
++    FILE *f;
++    if (oso_seat() || !jano || !ray || ray!=g_stEngineStructure.g_hMainActor || !ray->hGlobalMatrix ||
++        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Vulca_20") ||
++        jano!=oso_mine_movie_find(41,15,18,1) || !(m=oso_mine_movie_mind(jano,24,0,0,30,179)) ||
++        m->p_stIntelligence!=g_p_stIntelligence ||
++        !oso_comport_id(*g_p_stIntelligence->p_p_stScriptAI,g_p_stIntelligence->p_stCurrentComport,&behavior) ||
++        behavior!=1 || !oso_mine_movie_byte(m,24,eDsgVarType_0To255,174,0)) return;
++    p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(ray));
++    at[0]=p->xX; at[1]=p->xY; at[2]=p->xZ;
++    if (!(stage=oso_jano_back_stage(at))) return;
++    m->p_stDsgMem->p_cDsgMemBuffer[174]=(char)stage;
++    path=getenv("OSO_SKULL_LOG");
++    if (!path || !*path || !(f=fopen(path,"ab"))) return;
++    fprintf(f,"BACK %lu %u %.1f %.1f\n",(unsigned long)GAM_g_ulEngineTrameNumber,stage,at[0],at[1]);
++    fclose(f);
++}
++
+ int oso_jano_travel_wp(void *actor,void *origin,void *wp,void *next,float *out)
+ {
+-    HIE_tdstSuperObject *heroes[3];
+-    unsigned count;
+-    float best=-1.f,gate=0;
++    HIE_tdstSuperObject *heroes[4];
++    float far_[4]={-1.f,-1.f,-1.f,-1.f},best=-1.f,gate=0;
++    unsigned mask,i,who;
+     MS_tdxHandleToStandardGame st;
++    oso_jano_back(actor,origin);
+     if (!actor || !wp || !next || !out || !(st=oso_std(actor)) ||
+         (st->otObjectPersonalType!=40 && st->otObjectPersonalType!=64) ||
+-        !(count=oso_jano_runners(origin,heroes,3))) return 0;
+-    if (st->otObjectPersonalType==40) {
+-        if (!oso_jano_chase_site(actor,origin,wp,next,&gate)) return 0;
+-        /* A lagging or rebound lower seat cannot mask a crossing. Keep
+-         * its exact distance if nobody crosses or this is a pressure read. */
+-        best=fn_xDistanceBetweenPersoAndWP(heroes[0],wp);
+-        for (unsigned i=1;i<count && gate>0 && best>=gate;i++) {
+-            float d=fn_xDistanceBetweenPersoAndWP(heroes[i],wp);
+-            if (d>=0 && d<gate) best=d;
+-        }
+-    } else {
+-        if (!oso_jano_reward_site(actor,origin,wp,next)) return 0;
+-        for (unsigned i=0;i<count;i++) {
+-            float d=fn_xDistanceBetweenPersoAndWP(heroes[i],wp);
+-            if (d>=0 && (best<0 || d<best)) best=d;
+-        }
+-    }
++        (!(mask=oso_jano_runners(origin,heroes)) && !oso_jano_last.fallen)) return 0;
++    if (!mask) {
++        if (st->otObjectPersonalType!=40 || !oso_jano_chase_site(actor,origin,wp,next,&gate) || !(gate>0)) return 0;
++        *out=gate+OSO_JANO_NOT_YET;
++        return 1;
++    }
++    if (st->otObjectPersonalType==40 ? !oso_jano_chase_site(actor,origin,wp,next,&gate) :
++        !oso_jano_reward_site(actor,origin,wp,next)) return 0;
++    for (i=0;i<4;i++) if (mask>>i&1u) far_[i]=fn_xDistanceBetweenPersoAndWP(heroes[i],wp);
++    if (st->otObjectPersonalType==40) return oso_jano_trip_read(actor,oso_jano_stage(actor),mask,heroes,far_,gate,&who,out);
++    for (i=0;i<4;i++) if (far_[i]>=0 && (best<0 || far_[i]<best)) best=far_[i];
+     if (!(best>=0)) return 0;
+     *out=best;
+     return 1;
+ }
+ 
++/* His last place is measured flat, from Rayman to himself: 30 opens the
++ * end, over 40 brings a skull. */
+ void *oso_jano_travel_xy(void *actor,void *origin,void *target,void *next)
+ {
+-    HIE_tdstSuperObject *hero;
++    HIE_tdstSuperObject *heroes[4];
++    float far_[4]={-1.f,-1.f,-1.f,-1.f},gate,out;
++    unsigned mask,i,who;
+     MS_tdxHandleToStandardGame st;
+-    if (actor && origin==actor && next && (st=oso_std(actor)) && st->otObjectPersonalType==40 &&
+-        oso_jano_runners(target,&hero,1) && oso_jano_chase_site(actor,target,NULL,next,NULL)) return hero;
+-    return target;
++    if (!actor || origin!=actor || !next || !(st=oso_std(actor)) || st->otObjectPersonalType!=40 ||
++        (!(mask=oso_jano_runners(target,heroes)) && !oso_jano_last.fallen) || !oso_jano_chase_site(actor,target,NULL,next,NULL)) return target;
++    if (!mask) return ((AI_tdstNodeInterpret *)next)->uParam.xValue<35.f && ((HIE_tdstSuperObject *)target)->hGlobalMatrix ?
++                      oso_jano_nobody((HIE_tdstSuperObject *)target) : target;
++    for (i=0;i<4;i++) if (mask>>i&1u) far_[i]=oso_jano_away(heroes[i],actor,1);
++    gate=((AI_tdstNodeInterpret *)next)->uParam.xValue;
++    if (!oso_jano_trip_read(actor,oso_jano_stage(actor),mask,heroes,far_,gate<35.f ? gate : 0.f,&who,&out)) return target;
++    if (gate<35.f && out>=gate+OSO_JANO_NOT_YET) {
++        /* This question takes a body, not a number: one that is only a
++         * place, far away. The distance reads nothing else of it. */
++        static POS_tdstCompletePosition place;
++        static HIE_tdstSuperObject nobody;
++        place=*HIE_fn_hGetSuperObjectGlobalMatrix(heroes[who]);
++        POS_fn_p_stGetTranslationVector(&place)->xX+=OSO_JANO_NOT_YET;
++        nobody.hGlobalMatrix=&place;
++        return &nobody;
++    }
++    return heroes[who];
+ }
+ #endif

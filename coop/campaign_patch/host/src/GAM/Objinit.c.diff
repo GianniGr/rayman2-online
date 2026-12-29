@@ -1,0 +1,10 @@
+--- a/src/GAM/Objinit.c
++++ b/src/GAM/Objinit.c
+@@ -236,6 +236,7 @@
+         fn_vStandardGameSetIsActivable(p_stObject->h_StandardGame, 0);
+         fn_vStandardGameSetIsDesactivateAtAll(p_stObject->h_StandardGame, 0);
+         M_UnactivateObject(p_stObject);
++        { extern void oso_shot_off(void *); oso_shot_off(M_GetSuperObject(p_stObject)); }
+ #ifdef RAYMAN2_REGRESS
+         oso_ri_event("FORCED_OFF",NULL,p_stObject && p_stObject->h_StandardGame ? M_GetSuperObject(p_stObject) : NULL,NULL,ri_before,0);
+ #endif

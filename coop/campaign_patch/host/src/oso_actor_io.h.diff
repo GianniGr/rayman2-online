@@ -1,0 +1,233 @@
+--- a/src/oso_actor_io.h
++++ b/src/oso_actor_io.h
+@@ -75,6 +75,7 @@
+     unsigned age, seen, sampled;
+     unsigned valid, raw, heading;
+     unsigned probe_release; /* One unused Windows handoff, never input authority. */
++    unsigned long top; /* The newest row in the file; seq can be an earlier one of its list. */
+ } OsoInputAge;
+ 
+ /* A confirmed return ends the previous life’s input history. Retain the
+@@ -94,6 +95,72 @@
+     input->sampled=input->valid=input->raw=input->heading=0;
+     *applied=(OsoInputAge){0};
+     return 1;
++}
++
++/* Somebody else drives a shared ride from now on. See shared/play/newdriver.py.
++ * wait: 0 no. 1 until they have let go of everything. 2 one step more for
++ * player 1, whose own key table can lag. step: the frame of the change. */
++typedef struct {
++    unsigned last,wait;
++    unsigned long step;
++} OsoNewDriver;
++/* Whether this row came in after that frame. In oso_actors.h. */
++int oso_driver_newer(unsigned seat,const OsoInputAge *a,unsigned long connection,unsigned long step);
++static inline void oso_driver_change(OsoNewDriver *d,unsigned pilot,unsigned long frame)
++{
++    if (!pilot || pilot==d->last) return;
++    if (d->last) { /* never the first driver of a ride */
++        d->wait=1;
++        d->step=frame;
++    }
++    d->last=pilot;
++}
++/* a: this step's reading, which the caller has found usable. 1: steer as
++ * always. 2: they have let go now. 0: not yet. In 0 and 2 nothing steers. */
++static inline int oso_driver_released(OsoNewDriver *d,const OsoInputAge *a,unsigned long connection,unsigned keys)
++{
++    if (!d->wait) return 1;
++    if (!a || !connection) return 0;
++    if (d->wait==2) {
++        d->wait=0;
++        return 0;
++    }
++    if (!a->seen || !a->valid || !a->sampled || a->generation!=connection || a->age>=15 || (a->raw&keys) ||
++        !oso_driver_newer(d->last,a,connection,d->step)) return 0;
++    d->wait=d->last==1 ? 2 : 0;
++    return 2;
++}
++
++/* Who steers a shared ride, and from which published picture on. A row of
++ * keys read before that picture isn't the driver's. shared/play/rolekeys.py */
++typedef struct {
++    const void *ride;
++    unsigned pilot,shown;
++    unsigned long owner,from;
++} OsoRole;
++#if defined(_MSC_VER)
++__declspec(selectany) OsoRole oso_role;
++#else
++__attribute__((weak)) OsoRole oso_role;
++#endif
++static inline void oso_role_show(const void *ride,unsigned pilot,unsigned long owner,unsigned long tick)
++{
++    oso_role.shown=1;
++    if (pilot==oso_role.pilot && tick>=oso_role.from &&
++        (!pilot || (ride==oso_role.ride && owner==oso_role.owner))) return;
++    oso_role.ride=pilot ? ride : NULL;
++    oso_role.pilot=pilot;
++    oso_role.owner=owner;
++    oso_role.from=tick;
++}
++static inline int oso_role_early(unsigned seat,unsigned long tick)
++{
++    return tick && seat && seat==oso_role.pilot && tick<oso_role.from;
++}
++/* Everybody has been told that this seat drives now. */
++static inline int oso_role_told(unsigned seat)
++{
++    return !oso_role.shown || seat==oso_role.pilot;
+ }
+ 
+ /* Observe only seats present during a lock. Existing players can be
+@@ -262,10 +329,110 @@
+ }
+ #endif
+ 
++#define OSO_TAPS 16u
+ typedef struct {
+     unsigned long fields[4];
+     uint64_t receipt;
++    unsigned long top; /* the row that counts now, while an earlier one is played */
++    unsigned taps;
++    struct { unsigned long seq; unsigned mask, heading; uint64_t receipt; } tap[OSO_TAPS];
++    unsigned long at[OSO_TAPS+1]; /* the picture each was read at: this row, then tap[] */
++    unsigned dated;
+ } OsoMailboxRecord;
++
++/* Earlier changes of the same keys, one a step and in their order, before the
++ * row that counts now. See shared/play/taps.py. A state that is already held
++ * is passed over, and nothing older than 15 steps is played. */
++static inline int oso_tap_number(FILE *file, int *c, uint64_t limit, uint64_t *value)
++{
++    unsigned digits=0;
++    for (*value=0;*c>='0' && *c<='9';*c=fgetc(file)) {
++        unsigned d=(unsigned)(*c-'0');
++        if (++digits>20 || *value>(limit-d)/10u) return 0;
++        *value=*value*10u+d;
++    }
++    return digits!=0;
++}
++
++static inline int oso_tap_rows(FILE *file, OsoMailboxRecord *r, int *c)
++{
++    while (*c>='0' && *c<='9') {
++        uint64_t v[4];
++        const uint64_t limit[4]={0x7fffffffu,OSO_BUTTONS,65536u,UINT64_MAX};
++        if (!r->fields[2] || r->taps==OSO_TAPS) return 0;
++        for (unsigned i=0;i<4;++i) {
++            if (!oso_tap_number(file,c,limit[i],v+i) || *c!=(i<3 ? ' ' : '\n')) return 0;
++            *c=fgetc(file);
++        }
++        if (!v[0] || v[0]>=r->fields[0] || (r->taps && v[0]<=r->tap[r->taps-1].seq)) return 0;
++        r->tap[r->taps].seq=(unsigned long)v[0];
++        r->tap[r->taps].mask=(unsigned)v[1];
++        r->tap[r->taps].heading=(unsigned)v[2];
++        r->tap[r->taps++].receipt=v[3];
++    }
++    return 1;
++}
++
++static inline void oso_tap_turn(const OsoInputAge *a, OsoMailboxRecord *r)
++{
++    unsigned i;
++    uint64_t now=0;
++    if (!r->taps || !a->seen || !a->seq || a->generation!=r->fields[2]) return;
++#if defined(_WIN32) && defined(_MSC_VER)
++    now=oso_mailbox_ns();
++#endif
++    for (i=0;i<r->taps;++i)
++        if (r->tap[i].seq>a->seq && r->tap[i].mask!=a->raw &&
++            !(now && r->tap[i].receipt && (now<r->tap[i].receipt || now-r->tap[i].receipt>=250000000ull))) break;
++    if (i==r->taps) return;
++    while (i+1<r->taps && r->tap[i+1].mask==r->tap[i].mask) ++i;
++    if (i+1==r->taps && r->fields[1]==r->tap[i].mask) return;
++    r->top=r->fields[0];
++    r->fields[0]=r->tap[i].seq;
++    r->fields[1]=r->tap[i].mask;
++    r->fields[3]=r->tap[i].heading;
++    r->receipt=r->tap[i].receipt;
++}
++
++/* The last line: S and the picture each row was read at, the top row first. */
++static inline int oso_role_rows(FILE *file, OsoMailboxRecord *r, int *c)
++{
++    uint64_t v;
++    if (*c!='S') return 1;
++    if (!r->fields[2]) return 0;
++    *c=fgetc(file);
++    for (unsigned i=0;i<=r->taps;++i) {
++        if (*c!=' ') return 0;
++        *c=fgetc(file);
++        if (!oso_tap_number(file,c,UINT32_MAX,&v)) return 0;
++        r->at[i]=(unsigned long)v;
++    }
++    if (*c!='\n') return 0;
++    *c=fgetc(file);
++    r->dated=1;
++    return 1;
++}
++
++/* 1: the row that counts is from before this seat drove. */
++static inline int oso_role_trim(unsigned seat, OsoMailboxRecord *r)
++{
++    unsigned n=0;
++    if (!r->dated) return 0;
++    if (oso_role_early(seat,r->at[0])) {
++        /* What the relay writes for it when it has heard of the change. */
++        r->fields[1]=r->fields[2]=r->fields[3]=0;
++        r->receipt=0;
++        r->taps=0;
++        return 1;
++    }
++    while (n<r->taps && oso_role_early(seat,r->at[n+1])) ++n;
++    if (n) {
++        r->taps-=n;
++        memmove(r->tap,r->tap+n,r->taps*sizeof r->tap[0]);
++        memmove(r->at+1,r->at+1+n,r->taps*sizeof r->at[0]);
++    }
++    return 0;
++}
+ 
+ static inline int oso_mailbox_read(FILE *file, OsoMailboxRecord *record)
+ {
+@@ -307,6 +474,7 @@
+ #endif
+     if (c == '\r') c = fgetc(file);
+     if (c == '\n') c = fgetc(file);
++    if (!oso_tap_rows(file,record,&c) || !oso_role_rows(file,record,&c)) return 0;
+     return c==EOF && !ferror(file);
+ }
+ 
+@@ -321,6 +489,7 @@
+     if (!record) return 0;
+     seq=record->fields[0];
+     generation=record->fields[2];
++    a->top = record->top ? record->top : seq;
+     a->valid = 1;
+     a->raw = (unsigned)record->fields[1];
+     if (!a->seen || seq != a->seq || generation != a->generation) {
+@@ -404,7 +573,7 @@
+             if (lock!=INVALID_HANDLE_VALUE) {
+                 DWORD written;
+                 if (SetFilePointer(lock,16,NULL,FILE_BEGIN)==16)
+-                    WriteFile(lock,"QPC1",4,&written,NULL);
++                    WriteFile(lock,"QPC1TAP1ROL1",12,&written,NULL);
+             } else {
+                 lock=CreateFileA(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                  NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+@@ -471,10 +640,12 @@
+         error=errno;
+ #endif
+     }
++    int early=valid && oso_role_trim(seat,&record);
++    if (valid) oso_tap_turn(a,&record);
+     unsigned mask=oso_mailbox_finish(a,valid ? &record : NULL);
+     if (receipt && valid) *receipt=record.receipt;
+ #ifdef RAYMAN2_REGRESS
+-    if (!status) status=oso_sample_status(a);
++    if (!status) status=early ? "ROLE" : oso_sample_status(a);
+     oso_audit_input(seat, a, status, error);
+ #if defined(_WIN32) && defined(_MSC_VER)
+     if (fence!=INVALID_HANDLE_VALUE) UnlockFile(fence,seat,0,1,0);

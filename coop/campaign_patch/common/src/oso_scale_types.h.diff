@@ -1,0 +1,11 @@
+--- a/src/oso_scale_types.h
++++ b/src/oso_scale_types.h
+@@ -41,6 +41,8 @@
+         {"Whale_05","piranha","MIC_PiranhaGobe"},
+         {"Whale_10","piranha","MIC_PiranhaGobe"},
+         {"Ski_10","piranha","MIC_PiranhaHain"},
++        {"Ski_60","piranha","MIC_PiranhaHain"},
++        {"Earth_10","piranha","MIC_PiranhaHain"},
+         {"Ski_10","piranhapeti","MIC_PtiPiranhaS"}
+     };
+     unsigned i;

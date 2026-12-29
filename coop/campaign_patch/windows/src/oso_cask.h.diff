@@ -1,0 +1,18 @@
+--- a/src/oso_cask.h
++++ b/src/oso_cask.h
+@@ -566,6 +566,7 @@
+     return -1;
+ }
+ 
++static int oso_fruit_other(HIE_tdstSuperObject *so);
+ static void oso_cask_react(HIE_tdstSuperObject *so)
+ {
+     OsoCaskTurn turn={0},*previous=oso_cask_turn;
+@@ -573,6 +574,7 @@
+     AI_tdstMind *m;
+     OsoCask *b;
+     int map=oso_cask_map(),id,i,r;
++    if (oso_hand_other(so) || oso_fruit_other(so)) return; /* Its script would take this window's own hero for the carrier. */
+     if (!map || !(s=oso_std(so)) ||
+         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) goto ordinary;
+     if ((i=oso_interaction_seat(so)) || so==g_stEngineStructure.g_hMainActor) {

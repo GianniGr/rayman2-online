@@ -1,0 +1,18 @@
+--- a/src/app/regress.c
++++ b/src/app/regress.c
+@@ -907,6 +907,15 @@
+     }
+ }
+ 
++/* The same stop as before a frame, for who waits inside one: shared/play/awaited.py */
++void oso_finish_if_stopped(void)
++{
++    if (REGRESS_fn_bActive() && getenv("OSO_DIR") && getenv("OSO_STOP")) {
++        FILE *stop = fopen(getenv("OSO_STOP"),"rb");
++        if (stop) { fclose(stop); fn_vFinish(); }
++    }
++}
++
+ void __cdecl REGRESS_fn_vBeforeFrame(void)
+ {
+     if (!REGRESS_fn_bActive()) {

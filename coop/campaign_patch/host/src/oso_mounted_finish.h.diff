@@ -1,0 +1,15 @@
+--- a/src/oso_mounted_finish.h
++++ b/src/oso_mounted_finish.h
+@@ -40,6 +40,12 @@
+ {
+     memset(&oso_finish,0,sizeof oso_finish);
+     oso_finish_controller=oso_finish_proxy=NULL;
++}
++
++/* The end of a shell's level is tied to the one who steers. */
++int oso_finish_busy(void)
++{
++    return oso_finish.phase!=MF_IDLE && oso_finish.phase!=MF_SPENT;
+ }
+ 
+ static int oso_finish_reject(void)

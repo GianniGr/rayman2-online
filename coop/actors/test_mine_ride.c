@@ -276,6 +276,10 @@ static void flight(void)
     connections[0]=110;
     assert(tick(&ship) && route(&ship)==1);
     sample(1,110,1,4);
+    assert(tick(&ship) && route(&ship)==1);
+    sample(1,110,2,0);
+    assert(tick(&ship) && route(&ship)==1);
+    sample(1,110,3,4);
     assert(tick(&ship) && route(&ship)==0);
     ship.st.ucHitPoints=54;
     ship.bytes[86]=6;
@@ -289,7 +293,10 @@ static void flight(void)
         assert(tick(&ship) && !oso_mine.authorized && oso_mine_vehicle()==&ship);
         ++ship.bytes[85];
         edge(4,2);
-        assert(route(&ship)==1 && tick(&ship) && route(&ship)==0);
+        sample(1,110,4+i*4,0);
+        assert(route(&ship)==1 && tick(&ship) && route(&ship)==1);
+        sample(1,110,5+i*4,4);
+        assert(tick(&ship) && route(&ship)==0);
         if (!i) {
             ship.st.ulCustomBits=1ul<<28;
             assert(route(&ship)==1);
@@ -297,6 +304,9 @@ static void flight(void)
             assert(tick(&ship) && !oso_mine_pilot() && oso_mine_snapshot_pilot()==1);
             ship.st.ulCustomBits=0;
             edge(7,2);
+            sample(1,110,6,0);
+            assert(tick(&ship) && route(&ship)==1);
+            sample(1,110,7,4);
             assert(tick(&ship) && route(&ship)==0);
         }
     }

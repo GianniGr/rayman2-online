@@ -1,67 +1,90 @@
-/* Offline x86 Windows GDI fixture. No driver, game, profile, or network.
- * cl /std:c11 test_guide_hud.c user32.lib gdi32.lib */
+/* Keep the legacy fixture path. Guide text is now engine-owned; this
+ * offline test checks every submitted pixel of the remaining WGL HUD. */
 #include <assert.h>
+#include <limits.h>
+#include <math.h>
 #include <windows.h>
-#include <string.h>
-static int gs_xScreenWidth,gs_xScreenHeight,oso_blend_text,calls;
-static unsigned int digest;
+
+static float gs_xScreenWidth,gs_xScreenHeight;
+static int calls;
+static long want_x,want_y,want_w,want_h,want_fill;
+static unsigned int want_color;
 
 static void GLI_fn_vDrawBitmap(const unsigned int *pixels,long w,long h,
                                long left,long top,long right,long bottom)
 {
-    long i;
+    long x,y;
+    assert(left==want_x && top==want_y && w==want_w && h==want_h);
+    assert(right==left+w-1 && bottom==top+h-1);
     assert(left>=0 && top>=0 && right<gs_xScreenWidth && bottom<gs_xScreenHeight);
-    assert(left<right && top<bottom);
-    if (!calls) assert(w==1 && h==1);
-    else {
-        unsigned changed=0;
-        assert(right-left+1==w && bottom-top+1==h);
-        for (i=0;i<w*h;++i) {
-            changed+=pixels[i]!=0xff26160cu;
-            digest=digest*33u+pixels[i];
-        }
-        assert(changed>5);
+    for (y=0;y<h;++y) for (x=0;x<w;++x) {
+        unsigned int expected=x<=want_fill ? want_color : 0xff524336u;
+        if (!x || x==w-1 || !y || y==h-1) expected=0xff15100au;
+        assert(pixels[y*w+x]==expected);
     }
     ++calls;
 }
 
 #include "oso_hud.inc"
 
-static unsigned int frame(int w,int h,const char *text)
+static void viewport(int width,int height,int x,int y,int w,int h)
 {
-    gs_xScreenWidth=w;
-    gs_xScreenHeight=h;
+    unsigned long frame=oso_capture_hud_frame();
+    gs_xScreenWidth=(float)width;
+    gs_xScreenHeight=(float)height;
+    want_x=x; want_y=y; want_w=w; want_h=h;
     oso_hud_begin();
-    calls=0;
-    digest=0;
-    assert(oso_hud_guide(text,"123456789 12345678 12345678"));
-    assert(calls==3 && !oso_blend_text);
-    return digest;
+    assert(oso_capture_hud_frame()==frame+1);
+}
+
+static void bar(const char *unused,float x,float y,int slot,int hp,int limit,
+                int fill,unsigned int color)
+{
+    int before=calls;
+    unsigned long frame=oso_capture_hud_frame();
+    want_fill=fill;
+    want_color=color;
+    assert(oso_hud_entry(unused,x,y,.035f,slot,hp,limit)==1);
+    assert(calls==before+1 && oso_capture_hud_frame()==frame);
 }
 
 int main(void)
 {
-    unsigned int one,two;
-    _putenv("OSO_HUD_LOG=");
-    frame(320,240,"ABCDEFGHIJK 0123456 ABCDEFG");
-    frame(640,480,"ABCDEFGHIJK 0123456 ABCDEFG");
-    frame(1280,720,"\xa1" "ABCD" "\xe9\xfc\xed");
-    one=frame(1920,1080,"part ONE");
-    two=frame(1920,1080,"part TWO");
-    assert(one!=two && one==frame(1920,1080,"part ONE"));
-    frame(3840,2160,"ABCDEFGHIJK 0123456 ABCDEFG");
-    oso_hud_begin();
-    calls=0;
-    assert(!oso_hud_guide("", "B"));
-    assert(!oso_hud_guide("A", NULL));
-    assert(!oso_hud_guide("A","01234567890123456789012345678901"));
-    assert(!oso_hud_guide3("A","B",""));
-    assert(!oso_hud_guide3("A","B",NULL));
+    gs_xScreenWidth=640;
+    gs_xScreenHeight=480;
+    assert(!oso_capture_hud_frame());
+    assert(!oso_hud_entry(NULL,.5f,.5f,.035f,1,1,1));
+    viewport(640,480,295,237,50,6);
+    assert(!oso_hud_entry("WAITING FOR HOST",.5f,.5f,.035f,0,-1,0));
+    assert(!oso_hud_entry(NULL,.5f,.5f,.035f,0,1,1));
+    assert(!oso_hud_entry(NULL,.5f,.5f,.035f,5,1,1));
+    assert(!oso_hud_entry(NULL,.5f,.5f,.035f,2,-1,1));
+    assert(!oso_hud_entry(NULL,.5f,.5f,.035f,2,2,1));
+    assert(!oso_hud_entry(NULL,.5f,.5f,.035f,2,0,0));
+    assert(!oso_hud_entry(NULL,.5f,.5f,0,2,1,1));
+    assert(!oso_hud_entry(NULL,.5f,.5f,NAN,2,1,1));
+    assert(!oso_hud_entry(NULL,-.1f,.5f,.035f,2,1,1));
+    assert(!oso_hud_entry(NULL,.5f,1.1f,.035f,2,1,1));
     assert(!calls);
-    gs_xScreenWidth=320;
-    gs_xScreenHeight=240;
-    oso_hud_begin();
-    assert(oso_hud_guide3("ABCDEFGHIJK 0123456 ABCDEFG","row 2","row 3"));
-    assert(calls==4 && !oso_blend_text);
+    bar(NULL,.5f,.5f,1,0,100,0,0);
+    bar(NULL,.5f,.5f,2,1,INT_MAX,1,0xff5863ffu);
+    bar(NULL,.5f,.5f,3,25,100,12,0xff5863ffu);
+    bar(NULL,.5f,.5f,4,26,100,12,0xff4acbffu);
+    bar(NULL,.5f,.5f,1,50,100,24,0xff4acbffu);
+    bar("Legacy name",.5f,.5f,2,51,100,24,0xffaae559u);
+    bar(NULL,.5f,.5f,3,INT_MAX,INT_MAX,48,0xffaae559u);
+    viewport(320,240,0,0,25,6);
+    bar(NULL,0,0,1,2,3,15,0xffaae559u);
+    viewport(1280,720,1204,714,76,6);
+    bar(NULL,1,1,4,1,2,37,0xff4acbffu);
+    viewport(1920,1080,904,536,113,8);
+    bar(NULL,.5f,.5f,2,1,2,56,0xff4acbffu);
+    viewport(3840,2160,1807,1073,227,15);
+    bar(NULL,.5f,.5f,3,1,4,56,0xff5863ffu);
+    viewport(7680,4320,3648,2147,384,26);
+    bar(NULL,.5f,.5f,4,1,1,382,0xffaae559u);
+    viewport(20,5,0,0,0,0);
+    assert(!oso_hud_entry(NULL,.5f,.5f,.035f,2,1,1));
+    assert(calls==12 && oso_capture_hud_frame()==7);
     return 0;
 }

@@ -1,0 +1,52 @@
+--- a/src/oso_vehicle_publish.h
++++ b/src/oso_vehicle_publish.h
+@@ -12,6 +12,7 @@
+     const OsoShellProfile *shell=oso_shell_map();
+     int mine=oso_mine_map();
+     int razor=!strcmp(map,"Rhop_10");
++    int race=!_stricmp(map,"Bonux");
+     unsigned ski=oso_ski_map();
+     MS_tdxHandleToStandardGame st;
+     POS_tdstCompletePosition *m;
+@@ -19,9 +20,10 @@
+     short axes[6];
+     unsigned roster;
+     if (!out || !tick || !oso_director_host() ||
+-        (!razor && !mine && !ski && !shell)) return 0;
++        (!razor && !mine && !ski && !shell && !race)) return 0;
+     if (!phase) {
+         if (so || pilot || owner || passengers || (razor && !oso_razor_recovery_physical())) return 0;
++        oso_role_show(NULL,0,0,tick);
+         return fprintf(out,"VEHICLE %lu 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n",tick)>0;
+     }
+     if (phase>3 || !so || !(st=oso_std(so))) return 0;
+@@ -37,6 +39,9 @@
+     } else if (ski) {
+         if (phase!=2 || so!=oso_ski.skier ||
+             !oso_ski_fixed(so,ski==10 ? 27 : 36,ski==10 ? 14 : 20,ski==10 ? 18 : 26)) return 0;
++    } else if (race) {
++        if (phase!=2 || st->otObjectPersonalType!=12 || st->otObjectFamilyType!=10 ||
++            st->otObjectModelType!=12) return 0;
+     } else if (!oso_shell_behavior(so,shell,0) ||
+                (phase!=1 && so!=oso_shell_vehicle())) return 0;
+     if (
+@@ -57,6 +62,7 @@
+         }
+     } else if (owner || passengers || phase==2) return 0;
+     if (phase==2 && (so!=g_stEngineStructure.g_hMainActor || (!mine && !ski && !st->ucHitPoints))) return 0;
++    oso_role_show(so,pilot,owner,tick); /* shared/play/rolekeys.py */
+     return fprintf(out,"VEHICLE %lu %ld %ld %ld %u %u %lu %u %.9g %.9g %.9g"
+                     " %d %d %d %d %d %d %u %u %u\n",tick,
+                     (long)st->otObjectPersonalType+1,(long)st->otObjectFamilyType,
+@@ -78,6 +84,11 @@
+     if (!strcmp(g_stEngineStructure.szLevelName,"Rhop_10")) {
+         if (oso_razor_recovery_active()) oso_razor_publish_vehicle(out,tick);
+         else oso_vehicle_publish(out,tick,NULL,0,0,0,0);
++        return;
++    }
++    if (!_stricmp(g_stEngineStructure.szLevelName,"Bonux")) {
++        extern void oso_bonus_publish(FILE *,unsigned long);
++        oso_bonus_publish(out,tick);
+         return;
+     }
+     if (oso_mine_map()) {

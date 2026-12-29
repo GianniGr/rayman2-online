@@ -1,0 +1,16 @@
+--- a/src/HIE/HieDraw.c
++++ b/src/HIE/HieDraw.c
+@@ -1273,7 +1273,12 @@
+         HIE_M_ForEachChildOf(p671_parts, hChild, i)
+         if (HIE_fn_ulGetSuperObjectType(hChild)!=HIE_C_ulActor)
+             HIE_fn_vSendCharacterModulesToViewPort(_hVpt, hChild, _DrawMask );
+-        if (oso_pose_submitting) oso_pose_submitting=0;
++        if (oso_pose_submitting) {
++            extern HIE_tdstSuperObject *oso_pose_extra(void);
++            HIE_tdstSuperObject *extra=oso_pose_extra();
++            if (extra) HIE_fn_vSendCharacterModulesToViewPort(_hVpt,extra,_DrawMask);
++            oso_pose_submitting=0;
++        }
+ #ifdef RAYMAN2_REGRESS
+         if (camera) *camera=saved;
+ #endif

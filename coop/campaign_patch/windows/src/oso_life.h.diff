@@ -1,0 +1,332 @@
+--- a/src/oso_life.h
++++ b/src/oso_life.h
+@@ -75,6 +75,11 @@
+             fprintf(oso_life_log,"OLD_HIT %lu %u\n",oso_sim,
+                     (unsigned)fn_ucCollSetGetColliderPriority(obj->h_CollSet));
+         fn_vCollSetSetColliderPriority(obj->h_CollSet,0);
++    }
++    /* Crushed is worked out by the mechanics, and those come after the script. */
++    if (dyn && DNM_M_bDynamicsIsCrash(dyn)) {
++        if (oso_life_log) fprintf(oso_life_log,"OLD_CRUSH %lu\n",oso_sim);
++        DNM_M_vDynamicsSetCrash(dyn,FALSE);
+     }
+     if (dyn && DNM_M_bDynamicsIsCollisionReport(dyn) &&
+         (report=DNM_M_p_stDynamicsGetReport(dyn))) {
+@@ -149,7 +154,8 @@
+         DNM_M_bDynamicsIsChangeScale(dyn) || !so->hLocalMatrix ||
+         !(global=HIE_fn_hGetSuperObjectGlobalMatrix(so))) return;
+     x=DNM_M_p_stDynamicsGetScaleX(dyn);
+-    if (!(x>=0.069999f && x<=0.070001f) ||
++    /* (D36+100)/1600: a fall cut short by a contact leaves a larger size. */
++    if (!(x>=0.0624f && x<1.f) ||
+         x!=DNM_M_p_stDynamicsGetScaleY(dyn) || x!=DNM_M_p_stDynamicsGetScaleZ(dyn)) return;
+     now=DNM_M_p_stDynamicsGetCurrentMatrix(dyn);
+     prev=DNM_M_p_stDynamicsGetPreviousMatrix(dyn);
+@@ -479,6 +485,147 @@
+     if (oso_life_log) fprintf(oso_life_log,"DEATH %lu %u\n",oso_sim,party);
+ }
+ #endif
++#ifndef OSO_ENCOUNTER_FIXTURE
++/* Fix M7 locks Ray's mechanics on the way to a final death (I45/R1 at
++ * 0 HP). Bast_22 #45 may then hand the dead Ray back as I10/R14. That
++ * clears his other bits, never this one. Follow one death of one lease
++ * and give back only what it took. Never a reason to refuse a return. */
++typedef struct {
++    void *actor,*mind,*world;
++    unsigned long owner,token;
++    uint64_t lease;
++    int clear,phase; /* 1 final death, 2 #45 is ending, 3 handed back */
++} OsoHandback;
++typedef struct {
++    void *actor,*mind,*world;
++    unsigned long owner,token;
++    uint64_t lease;
++    unsigned pair,movie,hp; /* pair: behavior*100+reflex; movie: #45's behavior */
++    int dead,lock;
++} OsoHandbackView;
++
++static int oso_handback_same(const OsoHandback *h,const OsoHandbackView *v)
++{
++    return v->actor && v->owner && v->lease && h->actor==v->actor && h->mind==v->mind &&
++           h->world==v->world && h->owner==v->owner && h->lease==v->lease;
++}
++
++/* At the native loss, before the dead seat's HP is emptied. */
++static void oso_handback_loss(OsoHandback *h,const OsoHandbackView *v)
++{
++    h->phase=0;
++    if (oso_handback_same(h,v) && h->clear && v->lock && !v->hp && v->pair==4501) h->phase=1;
++}
++
++/* Once per tick. The bit was clear while he last had health. */
++static void oso_handback_watch(OsoHandback *h,const OsoHandbackView *v)
++{
++    if (!oso_handback_same(h,v)) {
++        h->phase=0;
++        h->clear=0;
++        h->actor=v->actor;
++        h->mind=v->mind;
++        h->world=v->world;
++        h->owner=v->owner;
++        h->lease=v->lease;
++    }
++    if (!v->dead) {
++        h->phase=0;
++        if (v->hp) h->clear=!v->lock;
++        return;
++    }
++    if (h->phase==1 && v->token && v->pair==4501 && (v->movie==4 || v->movie==8)) {
++        h->phase=2;
++        h->token=v->token;
++        return;
++    }
++    if (h->phase==2) {
++        if (v->pair==1014 && v->movie && v->movie!=4 && v->movie!=8 &&
++            (!v->token || v->token==h->token)) h->phase=3;
++        else if (v->pair!=4501 || v->token!=h->token) h->phase=0;
++        return;
++    }
++    if (h->phase==3 && v->pair!=1014) h->phase=0;
++}
++
++/* Once per committed return. */
++static int oso_handback_release(OsoHandback *h,const OsoHandbackView *v)
++{
++    int owned;
++    owned=h->phase==3 && oso_handback_same(h,v) && !v->dead && v->lock && v->pair==1014;
++    h->phase=0;
++    return owned;
++}
++
++static OsoHandback oso_handback;
++/* What Ray had while he last had health. M7 also hides him and stops his
++ * clips. Off the maps in oso_razor_recovery.h nobody takes that back when
++ * he returns as I2/R4 without a scene in between. */
++static unsigned long oso_handback_bits,oso_handback_flags;
++static unsigned oso_ly_behavior(void);
++
++static OsoHandbackView oso_handback_view(void)
++{
++    OsoHandbackView v={0};
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)oso_player_actor(1);
++    MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
++    tdstEngineObject *obj;
++    AI_tdstMind *mind;
++    AI_tdstIntelligence *intel,*reflex;
++    AI_tdstScriptAI *scripts,*reactions;
++    ptrdiff_t i,r;
++    if (!st || so!=g_stEngineStructure.g_hMainActor || st->h_SuperObject!=so ||
++        st->otObjectPersonalType || st->otObjectFamilyType || st->otObjectModelType ||
++        !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
++        !(intel=mind->p_stIntelligence) || !(reflex=mind->p_stReflex) ||
++        !intel->p_p_stScriptAI || !(scripts=*intel->p_p_stScriptAI) ||
++        !reflex->p_p_stScriptAI || !(reactions=*reflex->p_p_stScriptAI) ||
++        scripts->ulNbComport!=46 || reactions->ulNbComport!=16 ||
++        !scripts->p_stComport || !reactions->p_stComport ||
++        !intel->p_stCurrentComport || !reflex->p_stCurrentComport) return v;
++    i=(AI_tdstComport *)intel->p_stCurrentComport-(AI_tdstComport *)scripts->p_stComport;
++    r=(AI_tdstComport *)reflex->p_stCurrentComport-(AI_tdstComport *)reactions->p_stComport;
++    if (i<0 || i>=46 || r<0 || r>=16) return v;
++    v.actor=so;
++    v.mind=mind;
++    v.world=gp_stDynamicWorld;
++    v.owner=oso_owner_id(0);
++    v.lease=oso_actor_generation(1);
++    v.token=oso_life.token;
++    v.pair=(unsigned)(i+1)*100u+(unsigned)(r+1);
++    v.movie=oso_ly_behavior();
++    v.hp=st->ucHitPoints;
++    v.dead=((oso_life.dead|oso_new_deaths)&1u)!=0;
++    v.lock=(st->ulCustomBits&GAM_C_CustBitNoMechanic)!=0;
++    return v;
++}
++
++static void oso_handback_return(void)
++{
++    OsoHandbackView v=oso_handback_view();
++    unsigned long before;
++    if (oso_handback.phase==1 && oso_handback_same(&oso_handback,&v) && !v.dead && v.lock && v.hp && v.pair==204) {
++        HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)v.actor;
++        MS_tdxHandleToStandardGame own=oso_std(so);
++        unsigned long flags=so->ulFlags;
++        oso_handback.phase=0;
++        before=own->ulCustomBits;
++        own->ulCustomBits&=~((GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAnimPlayer)&~oso_handback_bits);
++        so->ulFlags&=~(HIE_C_Flag_ulHidden&~oso_handback_flags);
++        if (oso_life_log)
++            fprintf(oso_life_log,"UNLOCK %lu %lu %llu %lu %lu %lu %lu\n",oso_sim,v.owner,(unsigned long long)v.lease,
++                    before,(unsigned long)own->ulCustomBits,flags,(unsigned long)so->ulFlags);
++        return;
++    }
++    if (!oso_handback_release(&oso_handback,&v)) return;
++    MS_tdxHandleToStandardGame st=oso_std((HIE_tdstSuperObject *)v.actor);
++    before=st->ulCustomBits;
++    st->ulCustomBits&=~GAM_C_CustBitNoMechanic;
++    if (oso_life_log)
++        fprintf(oso_life_log,"HANDBACK %lu %lu %llu %lu %lu %lu\n",oso_sim,v.owner,
++                (unsigned long long)v.lease,oso_handback.token,before,(unsigned long)st->ulCustomBits);
++}
++#endif
+ int oso_life_mark(void *actor)
+ {
+     unsigned slot;
+@@ -511,6 +658,7 @@
+             }
+ #endif
+             oso_death_pose[i]=oso_death_clip(oso_player_actor(i+1));
++            if (!i) { OsoHandbackView v=oso_handback_view(); oso_handback_loss(&oso_handback,&v); }
+ #endif
+ #ifdef OSO_PLUM_RECOVERY_ENABLED
+             oso_plum_recovery_capture(0,NULL,actor ? actor : oso_dying);
+@@ -556,6 +704,12 @@
+ #endif
+ }
+ #endif
++/* More than one player in the session. */
++static int oso_curtain_party(unsigned seats)
++{
++    seats&=15u;
++    return (seats & (seats-1u))!=0;
++}
+ static int oso_life_stopped(void *actor)
+ {
+     unsigned slot = oso_life_slot(actor);
+@@ -564,7 +718,11 @@
+     if (!slot && oso_main_held(actor) && !oso_seat() && !(oso_active_roster()&1u)) return 1;
+ #endif
+     if (!slot || !oso_life_enabled()) return 0;
++    { extern int oso_relief_fade(void *); if (oso_relief_fade(actor)) return 1; }
+     seat = oso_seat();
++    /* Somebody else's copy is hidden by now. The words, the black screen and
++       the sounds of these two steps are for the one who died. */
++    if (seat && (slot!=1u<<(seat-1) || oso_curtain_party(oso_roster())) && oso_hero_terminal(actor)>=44) return 1;
+     return ((seat ? (unsigned)oso_dead() : (oso_life.dead | oso_new_deaths)) & slot) != 0;
+ }
+ int oso_life_wiped(void)
+@@ -1063,6 +1221,101 @@
+ }
+ #endif
+ 
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_ENCOUNTER_FIXTURE)
++#include "AI/WP_Handl.h"
++void WP_fnv_WayPoint_ComputeLocation(WP_tdhWayPoint,MTH3D_tdstVector *);
++/* A film beside a level's own carrier, when somebody is across already: the
++ * host leaves it out, so no window plays it alone. See shared/play/ferry.py. */
++extern unsigned oso_roster(void);
++extern int oso_dead(void);
++extern int oso_player_position(int,double *,double *,double *);
++static float oso_ferry_far(const float *a,const float *b)
++{
++    float x=a[0]-b[0],y=a[1]-b[1],z=a[2]-b[2];
++    return x*x+y*y+z*z;
++}
++/* Its script: 4 rules, 22 variables of these kinds. Gives its present rule. */
++static int oso_ferry_rule(HIE_tdstSuperObject *so,const char **memory,AI_tdstDsgVar **vars)
++{
++    static const unsigned char kinds[22]={eDsgVarType_WayPoint,eDsgVarType_0To255,eDsgVarType_Boolean,
++        eDsgVarType_Boolean,eDsgVarType_Perso,eDsgVarType_Perso,eDsgVarType_Boolean,eDsgVarType_Perso,
++        eDsgVarType_Float,eDsgVarType_0To255,eDsgVarType_0To255,eDsgVarType_0To255,eDsgVarType_0To65535,
++        eDsgVarType_0To65535,eDsgVarType_0To65535,eDsgVarType_0To65535,eDsgVarType_0To65535,
++        eDsgVarType_0To255,eDsgVarType_0To255,eDsgVarType_0To255,eDsgVarType_Perso,eDsgVarType_Boolean};
++    tdstEngineObject *obj;
++    AI_tdstMind *m;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *v;
++    int i,n;
++    if (!so || !oso_std(so) || !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_Brain ||
++        !(m=obj->h_Brain->p_stMind) || !(ai=m->p_stIntelligence) || !ai->p_p_stScriptAI ||
++        !(table=*ai->p_p_stScriptAI) || table->ulNbComport!=4 || !table->p_stComport || !ai->p_stCurrentComport ||
++        !(mem=m->p_stDsgMem) || !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar || !(v=*mem->p_p_stDsgVar) ||
++        v->ucNbDsgVar!=22 || !v->p_stDsgVarInfo) return -1;
++    for (i=0;i<22;++i)
++        if ((unsigned char)v->p_stDsgVarInfo[i].eDsgVarTypeId!=kinds[i] ||
++            v->p_stDsgVarInfo[i].ulOffsetInDsgMem+(i==0 ? sizeof(void *) : 1)>v->ulSize) return -1;
++    n=(int)((AI_tdstComport *)ai->p_stCurrentComport-(AI_tdstComport *)table->p_stComport);
++    if (n<0 || n>3) return -1;
++    *memory=mem->p_cDsgMemBuffer;
++    *vars=v;
++    return n;
++}
++/* The ordinary scene script in its waiting step. */
++static int oso_ferry_asks(HIE_tdstSuperObject *so)
++{
++    static const unsigned char rules[]={4,6,1,6,2,1,0,5,1};
++    tdstEngineObject *obj;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    AI_tdstComport *steps;
++    unsigned i;
++    if (!so || !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_Brain || !obj->h_Brain->p_stMind ||
++        !(ai=obj->h_Brain->p_stMind->p_stIntelligence) || !ai->p_p_stScriptAI || !(table=*ai->p_p_stScriptAI) ||
++        table->ulNbComport!=sizeof rules || !(steps=(AI_tdstComport *)table->p_stComport)) return 0;
++    for (i=0;i<sizeof rules;++i) if (steps[i].ucNbRules!=rules[i]) return 0;
++    return (AI_tdstComport *)ai->p_stCurrentComport==steps+2;
++}
++float oso_ferry_range(void *actor,void *hero,void *place,float native)
++{
++    HIE_tdstSuperObject *roots[2],*so;
++    MTH3D_tdstVector v;
++    float film[3],to[3],at[3];
++    double x,y,z;
++    int r,seat;
++    if (oso_seat()<2 || !place || hero!=(void *)g_stEngineStructure.g_hMainActor || !(native>=0.f && native<120.f) ||
++        !oso_ferry_asks((HIE_tdstSuperObject *)actor)) return native;
++    WP_fnv_WayPoint_ComputeLocation(place,&v);
++    film[0]=v.xX; film[1]=v.xY; film[2]=v.xZ;
++    roots[0]=gp_stDynamicWorld;
++    roots[1]=gp_stInactiveDynamicWorld;
++    for (r=0;r<2;++r) for (so=roots[r] ? roots[r]->hFirstElementDyn : NULL;so;so=so->hNextBrotherDyn) {
++        const char *mem;
++        AI_tdstDsgVar *vars;
++        void *wp;
++        float gap;
++        if (oso_ferry_rule(so,&mem,&vars)<0) continue;
++        memcpy(&wp,mem+vars->p_stDsgVarInfo[0].ulOffsetInDsgMem,sizeof wp);
++        if (!wp) continue;
++        WP_fnv_WayPoint_ComputeLocation(wp,&v);
++        to[0]=v.xX; to[1]=v.xY; to[2]=v.xZ;
++        gap=oso_ferry_far(film,to);
++        if (!(gap>60.f*60.f && gap<200.f*200.f)) continue;
++        for (seat=1;seat<=4;++seat) {
++            if (seat==oso_seat() || !(oso_roster()&~(unsigned)oso_dead()&(1u<<(seat-1))) ||
++                !oso_player_position(seat,&x,&y,&z)) continue;
++            at[0]=(float)x; at[1]=(float)y; at[2]=(float)z;
++            gap=oso_ferry_far(at,to);
++            if (gap<120.f*120.f && gap<oso_ferry_far(at,film)) return MTH_C_InfinitPlus;
++        }
++    }
++    return native;
++}
++
++#endif
++
+ static void oso_life_tick(void)
+ {
+     HIE_tdstSuperObject *heroes[4];
+@@ -1115,6 +1368,16 @@
+         oso_life.clock_paused = pause;
+         f.gates_known = !pause;
+     }
++#ifndef OSO_ENCOUNTER_FIXTURE
++    {
++        OsoHandbackView v=oso_handback_view();
++        oso_handback_watch(&oso_handback,&v);
++        if (v.actor && !v.dead && v.hp) {
++            oso_handback_bits=oso_std((HIE_tdstSuperObject *)v.actor)->ulCustomBits;
++            oso_handback_flags=((HIE_tdstSuperObject *)v.actor)->ulFlags;
++        }
++    }
++#endif
+     for (i = 0; i < 4; ++i) {
+         MS_tdxHandleToStandardGame st;
+         OsoStand *now = &oso_stands[i][oso_sim % 90];
+@@ -1202,6 +1465,7 @@
+ #ifndef OSO_ENCOUNTER_FIXTURE
+             extern void oso_razor_death_return(unsigned,void *);
+             oso_razor_death_return((unsigned)idx,so);
++            if (!idx) oso_handback_return();
+ #endif
+         }
+     }

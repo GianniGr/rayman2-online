@@ -574,3 +574,185 @@ int oso_chase_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,AI_tdstNodeIn
 }
 #endif
 #endif
+
+#if defined(RAYMAN2_REGRESS) && (defined(OSO_BAST_FALL_VIEW) || defined(OSO_BAST_FALL_RANGE))
+/* GameEng.c after oso_chase.h. Both experiments default off.
+ * The fixed wrappers also occur in carry puzzles; d0 selects the DK path. */
+#ifndef OSO_BAST_FALL_H
+#define OSO_BAST_FALL_H
+
+static int oso_fall_play(void)
+{
+    return !strcmp(g_stEngineStructure.szLevelName,"Bast_20") && oso_impact_online() &&
+        gp_stDynamicWorld && gp_stInactiveDynamicWorld && !g_stEngineStructure.xDemoMode &&
+        !g_stEngineStructure.g_hNextMainActor && !oso_party_paused() && !oso_reconnecting() &&
+        !oso_life_wiped() && !oso_scene_active() && !oso_encounter_waiting() &&
+        oso_encounter_kind()!=OSO_SCRIPTED_PART && !GAM_g_bEngineFrozen && !GAM_g_bInGameMenu;
+}
+
+static HIE_tdstSuperObject *oso_fall_local(long id)
+{
+    HIE_tdstSuperObject *so;
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *m;
+    const unsigned char *p;
+    int fuel;
+    if ((id!=50 && id!=55) ||
+        !(so=oso_ly_find(id,11,24,id==50 ? "OLP_Tonneau_DK" : "OLP_Tonneau_DK_2")) ||
+        !(st=oso_std(so)) || st->ucPlatFormType || st->ucHitPoints || st->ucHitPointsMax ||
+        st->ulSaveCustomBits!=0x04200280ul || (st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
+        st->eInitFlagWhenOutOfZone!=OI_WhenPlayerGoOutOfActionZone ||
+        st->eInitFlagWhenDeadOrTaken!=OI_WhenPlayerGoOutOfActionZone ||
+        !oso_world_actor(so,oso_actor2()) || oso_bound_interaction(so) ||
+        !(m=oso_key_mind(so)) || !m->p_stAIModel || oso_key_byte(m,9,0)!=1 ||
+        !(p=oso_key_field(m,9,1,eDsgVarType_Integer,4)) ||
+        !oso_mushroom_table(m->p_stIntelligence,9) || !oso_mushroom_table(m->p_stReflex,6) ||
+        (*m->p_stIntelligence->p_p_stScriptAI)->ulNbComport!=9 ||
+        (*m->p_stReflex->p_p_stScriptAI)->ulNbComport!=6) return NULL;
+    memcpy(&fuel,p,4);
+    return fuel==3000 ? so : NULL;
+}
+
+#ifdef OSO_BAST_FALL_RANGE
+/* Only these two read operands can change. In particular I9 uses Ray
+ * as the ORIGIN of a local-axis query. Never change the Me operand. */
+static int oso_bast_fall_site(AI_tdstMind *m,void *next,int aim)
+{
+    AI_tdstIntelligence *ai=m->p_stIntelligence;
+    AI_tdstComport *t=oso_mushroom_table(ai,9),*c;
+    AI_tdstNodeInterpret *n;
+    AI_tdstListOfMacro *mac=m->p_stAIModel->p_stListOfMacro;
+    if (!t || !mac || !mac->p_stMacro || mac->ucNbMacro!=7 ||
+        ai!=g_p_stIntelligence || g_ucNRule!=(aim ? 1 : 2) ||
+        g_ucIsInMacro || ucIsInSchedule || oso_barrel_rule(m->p_stReflex)!=4) return 0;
+    c=t+(aim ? 8 : 7);
+    if (ai->p_stCurrentComport!=c || c->p_stSchedule ||
+        c->ucNbRules!=(aim ? 1 : 2) || !c->p_stRules ||
+        !(n=AI_M_GetNodeInterpret(c->p_stRules+!aim))) return 0;
+    for (int j=0;j<(aim ? 29 : 7);++j) if (!n[j].ucDepth) return 0;
+#define FALL_OP(i,d,k,v) (n[i].ucDepth==(d) && n[i].eType==(k) && n[i].uParam.lValue==(v))
+    if (!aim) return next==n+4 && FALL_OP(0,1,0,0) && FALL_OP(1,2,1,6) &&
+        FALL_OP(2,3,3,3) && FALL_OP(3,4,0,12) && n[4].ucDepth==3 &&
+        n[4].eType==13 && n[4].uParam.xValue==2.f && FALL_OP(5,1,0,8) &&
+        n[6].ucDepth==2 && n[6].eType==39 && n[6].uParam.p_stMacro==mac->p_stMacro+6 &&
+        n[7].eType==8 && !n[7].ucDepth;
+    return next==n+21 && FALL_OP(13,2,4,179) && n[14].eType==13 &&
+        n[14].uParam.xValue==-40.f && FALL_OP(15,2,4,177) && FALL_OP(16,3,3,32) &&
+        FALL_OP(17,4,2,24) && n[18].eType==23 && n[18].ucDepth==5 &&
+        n[18].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(g_stEngineStructure.g_hMainActor) &&
+        FALL_OP(19,5,3,4) && FALL_OP(20,6,0,11) && FALL_OP(21,4,12,-2) &&
+        FALL_OP(22,4,12,2) && FALL_OP(27,2,4,69) && n[28].eType==28 &&
+        n[28].uParam.pComport==t+7 && n[29].eType==8 && !n[29].ucDepth;
+#undef FALL_OP
+}
+
+void *oso_fall_read(void *actor,void *origin,void *target,void *next,int aim)
+{
+    HIE_tdstSuperObject *main=g_stEngineStructure.g_hMainActor,*so=actor,*pick=main;
+    MS_tdxHandleToStandardGame st;
+    unsigned long sockets[4];
+    float best;
+    if (!main || oso_seat() || (aim ? (origin!=main || target!=so) : (origin!=so || target!=main)) ||
+        !(st=oso_std(so)) || (st->otObjectPersonalType!=49 && st->otObjectPersonalType!=54) ||
+        !oso_fall_play() || so!=oso_fall_local(st->otObjectPersonalType+1) ||
+        so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix || !main->hGlobalMatrix ||
+        (st->ucMiscFlags&7)!=6 || st->ulLastTrame!=GAM_g_ulEngineTrameNumber ||
+        !oso_bast_fall_site(oso_key_mind(so),next,aim)) return aim ? origin : target;
+    /* A passing native contact wins. Do no file I/O for distant probes. */
+    best=oso_morb_square(so,main);
+    if (!(best>=0.f && best<MTH_C_InfinitPlus) || (!aim && best<4.f)) return main;
+    if (!aim) best=4.f;
+    else if (!oso_chase_hero(1)) best=MTH_C_InfinitPlus;
+    int checked=0;
+    for (unsigned seat=2;seat<=4;++seat) {
+        HIE_tdstSuperObject *h=oso_chase_hero(seat);
+        float square;
+        if (!h || !((square=oso_morb_square(so,h))>=0.f && square<best)) continue;
+        if (!checked && !oso_direct_drivers(sockets)) return main;
+        checked=1;
+        if (!sockets[seat-1] || h!=oso_chase_hero(seat)) continue;
+        best=square;
+        pick=h;
+    }
+    return pick;
+}
+#endif
+
+#ifdef OSO_BAST_FALL_VIEW
+/* A stored object can move to the inactive list. Publish its explicit
+ * non-activable row there too; a missing row never means "destroy". */
+static int oso_fall_stored(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st)
+{
+    return (st->otObjectPersonalType==49 || st->otObjectPersonalType==54) &&
+        !oso_seat() && !(st->ucMiscFlags&7) && oso_fall_play() &&
+        so==oso_fall_local(st->otObjectPersonalType+1);
+}
+
+/* Only valid between begin and end of this dynamic traversal. */
+static HIE_tdstSuperObject *oso_fall_owned[4];
+
+static int oso_fall_skip(HIE_tdstSuperObject *so)
+{
+    return so && (so==oso_fall_owned[0] || so==oso_fall_owned[1] ||
+                  so==oso_fall_owned[2] || so==oso_fall_owned[3]);
+}
+
+static void oso_fall_row(const OsoEntity *e)
+{
+    HIE_tdstSuperObject *so,*gen,*linked;
+    MS_tdxHandleToStandardGame st;
+    tdstEngineObject *obj;
+    tdxHandleToState action;
+    const unsigned char *link;
+    int side=e->id==50 ? 0 : 2;
+    float xyz[]={e->pos.xX,e->pos.xY,e->pos.xZ};
+    if (strcmp(e->family,"tonneau_boum") || strcmp(e->model,"BNT_TonneauFuse") ||
+        e->hp || e->maximum || e->interaction || e->cast_pose ||
+        (e->flags!=14 && e->flags!=8) ||
+        !(xyz[0]>=43 && xyz[0]<=58 && xyz[1]>=-43 && xyz[1]<=-31 &&
+          xyz[2]>=-86 && xyz[2]<=6) || !(so=oso_fall_local(e->id)) ||
+        !(gen=oso_ly_find(side ? 49 : 51,17,23,side ? "OLP_Generateur_DK_2" : "OLP_Generateur_DK_1")) ||
+        !(link=oso_key_field(oso_key_mind(gen),2,0,eDsgVarType_Perso,sizeof linked))) return;
+    memcpy(&linked,link,sizeof linked);
+    if (linked!=so || !(st=oso_std(so)) || !so->hGlobalMatrix || !so->hLocalMatrix ||
+        !gp_stDynamicWorld->hGlobalMatrix || !(obj=HIE_fn_hGetSuperObjectObject(so)) ||
+        !obj->h_3dData || !obj->h_SectInfo || !obj->h_Dynam ||
+        !fn_p_st3dDataGetCurrentFrame(obj->h_3dData) ||
+        !(action=oso_cs_clip(oso_key_mind(so),9,1,10,72)) || !action->p_stAnim) return;
+    unsigned state=st->ucMiscFlags&7;
+    if (state!=0 && state!=2 && state!=6) return;
+    if (state==6 && so->hFatherDyn!=gp_stDynamicWorld) return;
+    if (e->flags==8) {
+        if (state==6) fn_vDesactiveAnObject(obj);
+        else if (state==2) fn_vStandardGameSetIsActivable(st,0);
+    } else {
+        if (!fn_h3dDataGetWantedState(obj->h_3dData)) return;
+        if (state!=6) fn_vForceActiveAnObject(obj);
+        if (so->hFatherDyn!=gp_stDynamicWorld || (st->ucMiscFlags&7)!=6 ||
+            !oso_view_place(so,xyz)) return;
+        oso_cs_display(so,action);
+    }
+    oso_fall_owned[side]=so;
+    oso_fall_owned[side+1]=gen;
+}
+
+static void oso_fall_begin(void)
+{
+    static OsoEntity rows[OSO_ENTITY_CAP];
+    const char *line;
+    long hp[2],n,partial;
+    unsigned long tick;
+    float position[3];
+    int seat=oso_seat();
+    memset(oso_fall_owned,0,sizeof oso_fall_owned);
+    if (seat<1 || seat>4 || !oso_fall_play() || !oso_snapshot_epoch() ||
+        oso_link_stalled() || !oso_position(seat,position) ||
+        !oso_level() || strcmp(oso_level(),"Bast_20") || !(line=oso_world_line()) ||
+        !oso_decode_world(line,rows,hp,&tick,&n,&partial) || partial ||
+        tick!=oso_snapshot_tick()) return;
+    for (long i=0;i<n;++i)
+        if (rows[i].id==50 || rows[i].id==55) oso_fall_row(rows+i);
+}
+#endif
+#endif
+#endif

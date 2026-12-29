@@ -14,7 +14,7 @@ static FILE *oso_open(const char *suffix, const char *mode)
         return NULL;
     strcat(path, suffix);
     if (!strcmp(mode,"rb") && (!strcmp(suffix,"/input1.txt") ||
-        !strcmp(suffix,"/skip.txt") || !strcmp(suffix,"/ski-vote.txt")))
+        !strcmp(suffix,"/skip.txt") || !strcmp(suffix,"/ski-vote.txt") || !strcmp(suffix,"/water-ack.txt")))
         return oso_read_snapshot(path);
     return fopen(path, mode);
 }
@@ -26,7 +26,7 @@ extern void oso_take_clone_sample(int seat, unsigned long *generation, unsigned 
 static OsoInputAge oso_primary_input;
 extern unsigned oso_actor_keys(int seat);
 extern unsigned oso_actor_yaw(int seat);
-extern unsigned oso_actor_anim(int seat);
+extern unsigned oso_actor_wire_anim(int seat);
 extern unsigned long oso_owner_id(unsigned index);
 static unsigned oso_primary_held;
 const OsoInputAge *oso_primary_axis(void)
@@ -322,7 +322,7 @@ void oso_world(double x, double y, double z)
                 fprintf(out," %u",held & 32767u);
             }
             for (i=1;i<=4;++i) fprintf(out," %u",oso_actor_yaw(i));
-            for (i=1;i<=4;++i) fprintf(out," %u",oso_actor_anim(i));
+            for (i=1;i<=4;++i) fprintf(out," %u",oso_actor_wire_anim(i));
             fputc('\n',out);
         }
         if (!oso_life_wiped()) wiped=0;

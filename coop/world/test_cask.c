@@ -1044,9 +1044,11 @@ static void entrance(int tomb) {
         strcpy(engine.szLevelName,"Cask_30");oso_sync_puzzle(&wood,401,0);
         strcpy(engine.szLevelName,tomb?"Morb_10":"Cask_10");
         assert(!kills);
-        /* Either actor can retire first. A partial frame may carry just
-         * one explicit retirement; the sibling's absence means nothing. */
+        /* Even an explicit row must wait for a complete WORLD. Each
+         * actor then retires independently of the missing sibling. */
         oso_sync_puzzle(culled?&metal:&wood,401,1);
+        assert(!kills);
+        oso_sync_puzzle(culled?&metal:&wood,401,0);
         assert(kills==1 && (culled?panel:door)->st.ucMiscFlags==11);
         assert((culled?door:panel)->st.ucMiscFlags==(culled?10:14));
         oso_sync_puzzle(&wood,401,0);oso_sync_puzzle(&metal,401,0);

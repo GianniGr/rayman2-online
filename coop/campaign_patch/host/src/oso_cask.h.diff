@@ -1,0 +1,2660 @@
+--- a/src/oso_cask.h
++++ b/src/oso_cask.h
+@@ -36,6 +36,13 @@
+ static OsoCask *oso_cask_spray;
+ static int oso_cask_spray_exit;
+ void *oso_cask_running;
++/* A copy of a keg (OSO_OWN_KEG, a test) runs its own script, for its rider. */
++enum { CASK_OWN=CASK_STALE+1, CASK_TORCH };
++static void oso_ownkeg_tick(void);
++static void oso_ownkeg_forget(void);
++static int oso_fly_wait(OsoCask *);
++static int oso_fly_torch(void *);
++static unsigned oso_torch_ask;             /* whose barrel this flame looks at */
+ 
+ static int oso_cask_map(void)
+ {
+@@ -52,34 +59,93 @@
+ }
+ 
+ /* A new guest gets a deep copy of P1's current AI, including its action
+- * tables. Use the existing spawn interlock only for that unsafe interval. */
++ * tables. See shared/play/emptyhands.py. Carrying (I29, I30, or asked to):
++ * the copy lets go before it is used. Flying on a keg: no new body yet. */
++enum { OSO_EMPTY_CARRY=1, OSO_EMPTY_FLY=2, OSO_EMPTY_WAIT=3600 };
++static int oso_empty_state(AI_tdstMind *m)
++{
++    int i;
++    if (!m) return 0;
++    i=oso_barrel_rule(m->p_stIntelligence);
++    if (i==20 || oso_barrel_rule(m->p_stReflex)==11 || oso_key_byte(m,115,9)==19) return OSO_EMPTY_FLY;
++    return i==29 || i==30 || oso_key_byte(m,115,80)>0 ? OSO_EMPTY_CARRY : 0;
++}
++
++/* The unpublished copy of one seat's mind. Never player 1's own. */
++int oso_empty_hands(unsigned seat,void *copy)
++{
++    AI_tdstMind *m=copy,*own=oso_key_mind(g_stEngineStructure.g_hMainActor);
++    AI_tdstComport *actions,*responses;
++    HIE_tdstSuperObject *nobody=NULL,*item;
++    unsigned char *thing,*ask,*mode,*clock,*grab,bit;
++    unsigned cell=0;
++    int state,zero=0,asked;
++    if (oso_seat() || seat<2 || seat>4 || !m || m==own || !own || !m->p_stDsgMem || !own->p_stDsgMem ||
++        m->p_stDsgMem->p_cDsgMemBuffer==own->p_stDsgMem->p_cDsgMemBuffer ||
++        m->p_stIntelligence==own->p_stIntelligence || m->p_stReflex==own->p_stReflex ||
++        !(state=oso_empty_state(m)) ||
++        !(actions=oso_mushroom_table(m->p_stIntelligence,46)) ||
++        !(responses=oso_mushroom_table(m->p_stReflex,16)) ||
++        !m->p_stIntelligence->p_stActionTable || !m->p_stReflex->p_stActionTable ||
++        !(thing=(unsigned char *)oso_key_field(m,115,59,eDsgVarType_Perso,sizeof nobody)) ||
++        !(ask=(unsigned char *)oso_key_field(m,115,80,eDsgVarType_0To255,1)) ||
++        !(mode=(unsigned char *)oso_key_field(m,115,9,eDsgVarType_0To255,1)) ||
++        !(clock=(unsigned char *)oso_key_field(m,115,24,eDsgVarType_Integer,sizeof zero)) ||
++        !(grab=(unsigned char *)oso_key_field(m,115,99,eDsgVarType_Boolean,1))) return 0;
++    item=oso_key_item(m);
++    asked=*ask;
++    memcpy(thing,&nobody,sizeof nobody);
++    memcpy(clock,&zero,sizeof zero);
++    *ask=*mode=0;
++    if (oso_world_cell_value(34,&cell)) {
++        bit=(cell & (1u<<6))!=0;
++        memcpy(grab,&bit,1);
++    }
++    fn_ucChangeComportIntell(m->p_stIntelligence,actions+1);
++    fn_ucChangeComportIntell(m->p_stReflex,responses+3);
++    if (oso_life_log)
++        fprintf(oso_life_log,"EMPTYHANDS %lu %u %d %lu %d\n",oso_sim,seat,state,
++                item && oso_std(item) ? (unsigned long)oso_std(item)->otObjectPersonalType+1ul : 0ul,asked);
++    return state;
++}
++
+ int oso_cask_template_busy(void)
+ {
+-    AI_tdstMind *m;
+-    int i;
+-    if (!oso_cask_host() || !(m=oso_key_mind(g_stEngineStructure.g_hMainActor))) return 0;
+-    i=oso_barrel_rule(m->p_stIntelligence);
+-    return i==20 || i==29 || (i==30 && oso_cask_map()==CASK_MORB) ||
+-           oso_barrel_rule(m->p_stReflex)==11 ||
+-           oso_key_byte(m,115,9)==19 || oso_key_byte(m,115,80)>0;
++    static unsigned flown;
++    const char *dir;
++    if (oso_seat() || !gp_stDynamicWorld || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
++        !(dir=getenv("OSO_DIR")) || !*dir || !(oso_active_roster()&1u) ||
++        ((oso_life.dead|oso_new_deaths)&1u) ||
++        oso_empty_state(oso_key_mind(g_stEngineStructure.g_hMainActor))!=OSO_EMPTY_FLY) { flown=0; return 0; }
++    if (flown<OSO_EMPTY_WAIT) ++flown;
++    return flown<OSO_EMPTY_WAIT;
+ }
+ 
+ static void oso_cask_clear(OsoCask *b)
+ {
+     if (b==oso_cask_spray) oso_cask_spray=NULL;
+     if (b->seat && oso_modules[b->seat-1].id==b->id) oso_modules[b->seat-1]=(OsoModuleHold){0};
++#ifdef oso_cpb_enabled
++    if (b->item) oso_cpb_drop(b->item,0);
++#endif
++
+     *b=(OsoCask){0};
+ }
+ 
+ static void oso_cask_forget(void *hero)
+ {
+     if (!hero) oso_cask_spray_exit=0;
++    if (!hero) oso_ownkeg_forget();
+     for (int i=0;i<3;i++) {
+         OsoCask *b=oso_casks+i;
+         if (!hero) oso_cask_clear(b);
+         else if (b->hero==hero) {
+             /* Do not unlink a fixed actor from a clone retirement callback. */
+             b->lease=0;
++#ifdef oso_cpb_enabled
++            oso_cpb_drop(b->item,0);
++#endif
++
+             if (oso_modules[b->seat-1].id==b->id) oso_modules[b->seat-1]=(OsoModuleHold){0};
+         }
+     }
+@@ -199,6 +265,7 @@
+ static void oso_cask_tick(void)
+ {
+     for (int i=0;i<3;i++) oso_cask_check(oso_casks+i);
++    oso_ownkeg_tick();
+ }
+ 
+ /* A reserved seat can reappear with the same actor and stale mailboxes.
+@@ -231,6 +298,34 @@
+         }
+     }
+     return 1;
++}
++
++/* A keg in the air (I2/R1) asks only the main actor whether it falls on
++ * him. Find whose zone 2 it touches. Its own rule still wants it falling. */
++static int oso_barrel_catches(HIE_tdstSuperObject *so,unsigned seat,int zone)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor(seat);
++    AI_tdstMind *m=hero ? oso_key_player(seat,hero) : NULL;
++    int rule,asked;
++    if (!m || (oso_dead_mask()&(1u<<(seat-1)))) return 0;
++    rule=oso_barrel_rule(m->p_stIntelligence);
++    asked=oso_key_item(m)==so && oso_key_byte(m,115,80)==1;
++    /* Asked, or already playing the catch that takes it. */
++    if (!zone) return asked || (oso_key_item(m)==so && rule==29 && oso_key_byte(m,115,9)!=8);
++    if ((oso_key_byte(m,115,80) && !asked) || oso_key_byte(m,115,9)==8 || oso_barrel_rule(m->p_stReflex)==13 ||
++        (rule!=2 && rule!=43 && rule!=7 && rule!=19 && rule!=37) || oso_has_interaction(hero) ||
++        (seat>1 && oso_skip_character_collision(so,hero))) return 0;
++    return fn_bThisZdeFromOneVsThisZdeFromTwo(so,0,1,hero,0,2)!=0;
++}
++static int oso_barrel_catcher(HIE_tdstSuperObject *so,unsigned long id)
++{
++    unsigned seat=oso_barrel_contact.seat;
++    if (seat && (!oso_player_actor(seat) || !oso_barrel_pin(&oso_barrel_contact,GAM_g_ulEngineTrameNumber,
++            oso_actor_generation(seat),oso_dead_mask(),id))) seat=0;
++    if (seat && oso_barrel_catches(so,seat,0)) return (int)seat;
++    if (seat && oso_barrel_catches(so,seat,1)) return (int)seat;
++    for (unsigned s=1;s<=4;++s) if (s!=seat && oso_barrel_catches(so,s,1)) return (int)s;
++    return (int)seat;
+ }
+ 
+ static int oso_cask_candidate(OsoCaskTurn *t,unsigned seat,unsigned zone)
+@@ -314,6 +409,10 @@
+         if (!fn_bThisZdeFromOneVsThisZdeFromTwo(one,0,1,h,0,(unsigned char)zone)) continue;
+         if (!oso_cask_owner(&pin)) break;
+         *b=pin;
++#ifdef oso_cpb_enabled
++        oso_cpb_drop(pin.item,1);
++#endif
++
+         t->recipient=pin.player;
+         t->write=n+(zone==1 ? 17 : 12);
+         *result=1;
+@@ -357,6 +456,10 @@
+     if (b->phase==CASK_REQUEST) b->phase=CASK_HELD;
+     b->copy=GAM_g_ulEngineTrameNumber;
+     oso_modules[b->seat-1]=(OsoModuleHold){b->copy,b->id,b->lease};
++#ifdef oso_cpb_enabled
++    oso_cpb_copy(child,owner,b->seat);
++#endif
++
+     oso_carry_status(&oso_carried,b->id,b->seat);
+ }
+ 
+@@ -376,6 +479,7 @@
+     OsoCask *b=t->barrel;
+     AI_tdstNodeInterpret *root;
+     static const int end[]={38,47,53};
++    if (t->role==CASK_TORCH) return !oso_fly_torch(target);
+     if (t->role!=CASK_FIRE) return 1;
+     if (!b) return 0;
+     root=oso_key_root(t->mind->p_stIntelligence);
+@@ -446,6 +550,7 @@
+     AI_tdstMind *m=t->mind,*h;
+     OsoCask *b=t->barrel;
+     int i=oso_barrel_rule(m->p_stIntelligence),r=oso_barrel_rule(m->p_stReflex);
++    if (t->role==CASK_OWN || t->role==CASK_TORCH) return 0;
+     if (t->role==CASK_STALE) {
+         /* Fix accept macro compares d80 to d37. A stale I29 / M51 must
+          * neither flip bits nor move or throw another carrier's item. */
+@@ -533,7 +638,7 @@
+         /* Native hit, d9 and collider tests already passed. A residual
+          * type-3 hit without this use's flame and current copy is stale. */
+         if (!t->copied || b->phase!=CASK_HELD || !b->lit ||
+-            GAM_g_ulEngineTrameNumber-b->fire>1 || oso_key_byte(h,115,9)==8) return -1;
++            GAM_g_ulEngineTrameNumber-b->fire>1 || oso_key_byte(h,115,9)==8 || oso_fly_wait(b)) return -1;
+         b->lit=0;
+         b->phase=CASK_TURN;
+     }
+@@ -566,6 +671,2442 @@
+     return -1;
+ }
+ 
++/* One rule for every BNT_TonneauFuse keg without a profile of its own. Its
++ * script names the main actor throughout. For one turn, the player whom the
++ * keg really touches, or who carries it, stands in (oso_barrel_target). */
++typedef struct {
++    HIE_tdstSuperObject *world,*item;
++    AI_tdstMind *mind;
++    unsigned long id;
++    uint64_t lease;
++    unsigned seat;
++} OsoLift;
++static OsoLift oso_lifts[4];
++
++static OsoLift *oso_lift_keg(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s;
++    AI_tdstMind *m;
++    OsoLift *free=NULL;
++    char record[256],family[16],model[16];
++    const char *dir;
++    unsigned long id;
++    if (oso_seat() || !so || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !(s=oso_std(so)) ||
++        s->otObjectFamilyType<0 || s->otObjectModelType<0 || !(dir=getenv("OSO_DIR")) || !*dir) return NULL;
++    oso_type_label(family,s->otObjectFamilyType,0);
++    if (strcmp(family,"tonneau_boum")) return NULL;
++    oso_type_label(model,s->otObjectModelType,1);
++    id=(unsigned long)s->otObjectPersonalType+1;
++    if (!oso_module_item(family,model) || !oso_interaction_record(so,record) || oso_fixed_barrel(record,1) ||
++        oso_cask_id(g_stEngineStructure.szLevelName,id) || (s->ucMiscFlags&7u)!=6u || !so->hGlobalMatrix ||
++        !(m=oso_key_mind(so)) || !oso_mushroom_table(m->p_stIntelligence,9) ||
++        !oso_mushroom_table(m->p_stReflex,6) || oso_key_byte(m,9,0)!=0) return NULL;
++    for (int i=0;i<4;i++) {
++        OsoLift *l=oso_lifts+i;
++        if (l->world!=gp_stDynamicWorld) *l=(OsoLift){0};
++        if (l->item==so && l->id==id && l->mind==m) return l;
++        if (!free && !l->seat) free=l;
++    }
++    if (free) *free=(OsoLift){gp_stDynamicWorld,so,m,id,0,0};
++    return free;
++}
++
++/* Still the same living player who was asked, or who carries it. */
++static int oso_lift_there(OsoLift *l)
++{
++    HIE_tdstSuperObject *hero=l->seat ? oso_player_actor(l->seat) : NULL;
++    MS_tdxHandleToStandardGame h=hero ? oso_std(hero) : NULL;
++    return h && l->lease && oso_actor_generation(l->seat)==l->lease && h->ucHitPoints &&
++        (h->ucMiscFlags&GAM_C_Active) && !(h->ucMiscFlags&GAM_C_DesactivateAtAll) &&
++        !(oso_dead_mask()&(1u<<(l->seat-1)));
++}
++
++/* Zone 1 lifts from the ground, zone 2 catches, 0 only asks who could. */
++static int oso_lift_can(HIE_tdstSuperObject *so,unsigned seat,int zone)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor(seat);
++    AI_tdstMind *m=hero ? oso_key_player(seat,hero) : NULL;
++    int rule;
++    if (!m || (oso_dead_mask()&(1u<<(seat-1))) || hero->hFatherDyn==so || oso_key_byte(m,115,80) ||
++        oso_key_byte(m,115,9)==8 || oso_barrel_rule(m->p_stReflex)==13 || oso_has_interaction(hero) ||
++        (seat>1 && oso_skip_character_collision(so,hero))) return 0;
++    if (!zone) return 1;
++    rule=oso_barrel_rule(m->p_stIntelligence);
++    if (rule!=2 && rule!=43 && (zone!=2 || (rule!=7 && rule!=19 && rule!=37))) return 0;
++    return fn_bThisZdeFromOneVsThisZdeFromTwo(so,0,1,hero,0,(unsigned char)zone)!=0;
++}
++
++static void oso_lift_let(OsoLift *l,const char *why)
++{
++    if (l->seat && why) oso_dispenser_log(why,l->id,l->seat);
++    l->seat=0;
++    l->lease=0;
++}
++
++/* The request (d80 1 or 2) stands until he takes the keg (rule 29) or it is
++ * withdrawn. A keg almost at rest in the air can turn a 1 into a 2. */
++static int oso_lift_asked(OsoLift *l)
++{
++    AI_tdstMind *m;
++    int ask;
++    if (!oso_lift_there(l) || !(m=oso_key_mind(oso_player_actor(l->seat))) || oso_key_item(m)!=l->item) return 0;
++    ask=oso_key_byte(m,115,80);
++    return ask==1 || ask==2 || oso_barrel_rule(m->p_stIntelligence)==29;
++}
++
++/* The ground rule may still have asked while he bent down for it. In flight
++ * the script takes that back from the main actor; do it for the thrower. */
++static void oso_lift_thrown(OsoLift *l)
++{
++    AI_tdstMind *m=oso_key_mind(oso_player_actor(l->seat));
++    unsigned char *ask=(unsigned char *)oso_key_field(m,115,80,eDsgVarType_0To255,1);
++    if (ask && oso_key_item(m)==l->item && (*ask==1 || *ask==2)) *ask=0;
++    oso_lift_let(l,"THROW");
++}
++
++/* The carrier died or left. The dispenser alone decides on the next one. */
++static void oso_lift_lost(OsoLift *l)
++{
++    MS_tdxHandleToStandardGame s=oso_std(l->item);
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(l->item);
++    if (oso_modules[l->seat-1].id==l->id) oso_modules[l->seat-1]=(OsoModuleHold){0};
++    oso_carry_status(&oso_carried,l->id,l->seat);
++    oso_lift_let(l,"LOST");
++    if (obj && obj->h_3dData && (s->ucMiscFlags&GAM_C_Active)) fn_vDesactiveAnObject(obj);
++}
++
++/* Nobody is touched. The script says so to the main actor and would wipe a
++ * request that another keg or fruit made to him. Give that back. */
++static void oso_lift_idle(HIE_tdstSuperObject *so)
++{
++    HIE_tdstSuperObject *hero=g_stEngineStructure.g_hMainActor,*item=NULL;
++    AI_tdstMind *m=oso_key_mind(hero);
++    unsigned char *ask=(unsigned char *)oso_key_field(m,115,80,eDsgVarType_0To255,1);
++    unsigned char *keep=(unsigned char *)oso_key_field(m,115,59,eDsgVarType_Perso,sizeof item),was=0;
++    if (ask) was=*ask;
++    if (keep) memcpy(&item,keep,sizeof item);
++    oso_observe_reaction(so,0);
++    if (hero!=g_stEngineStructure.g_hMainActor || oso_key_mind(hero)!=m) return;
++    if (ask) *ask=was;
++    if (keep) memcpy(keep,&item,sizeof item);
++}
++
++static int oso_lift_react(HIE_tdstSuperObject *so)
++{
++    OsoLift *l=oso_lift_keg(so);
++    HIE_tdstSuperObject *running=oso_running_pickup,*owner=oso_pickup_owner,*hero;
++    void *lift=oso_lift_running;
++    unsigned reads=oso_pickup_reads,seat=0;
++    int kind=oso_reaction_kind,rule,reflex,whole,hold,air;
++    MS_tdxHandleToStandardGame s;
++    AI_tdstMind *m;
++    if (!l) return 0;
++    s=oso_std(so);
++    /* It sleeps when player 1 is far off. Any player close by wakes it. */
++    if (s->ucMiscFlags&GAM_C_TooFar) for (unsigned i=2;i<=4;i++) {
++        MTH3D_tdstVector v;
++        if (!(hero=oso_player_actor(i)) || !hero->hGlobalMatrix) continue;
++        MTH3D_M_vSubVector(&v,POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),
++            POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero)));
++        if (MTH_M_bLess(MTH3D_M_xNorm1Vector(&v),MTH_M_xLongToReal(fn_ucStandardGameGetTooFarLimit(s)))) {
++            fn_vStandardGameSetTooFar(s,FALSE);
++            break;
++        }
++    }
++    rule=oso_barrel_rule(l->mind->p_stIntelligence);
++    reflex=oso_barrel_rule(l->mind->p_stReflex);
++    whole=!!(s->ulCustomBits&GAM_C_CustBitCollectable);
++    air=rule==2 && reflex==1;
++    hold=(rule==4 && reflex==2) || (rule==3 && reflex==3);
++    if (hold || (!whole && (air || (rule==6 && reflex==6)))) {
++        /* His own script has cleared bit 8: taken, carried, or being thrown. */
++        if (!l->seat) return 0;
++        if (oso_lift_there(l)) seat=l->seat;
++        else if (!whole) { oso_lift_lost(l); return 1; }
++        else { oso_lift_let(l,"LEFT"); return 0; }
++    } else if (rule==6 && reflex==5) {
++        float best=0;
++        oso_lift_let(l,NULL);
++        for (unsigned i=1;i<=4;i++) if (oso_lift_can(so,i,0)) {
++            float d=fn_xExtendedDistanceBetweenPerso(so,oso_player_actor(i),C_DISTANCE_XYZ);
++            if (d>=0 && (!seat || d<best)) { best=d; seat=i; }
++        }
++        if (!seat) return 0;
++    } else if (air || (rule==6 && reflex==6)) {
++        if (l->seat && !oso_lift_asked(l)) oso_lift_let(l,"BACK");
++        seat=l->seat;
++        for (int zone=air ? 2 : 1;zone && !seat;zone--)
++            for (unsigned i=1;i<=4 && !seat;i++) if (oso_lift_can(so,i,zone)) seat=i;
++        if (!seat) { oso_lift_idle(so); return 1; }
++    } else {
++        oso_lift_let(l,NULL);
++        return 0;
++    }
++    hero=oso_player_actor(seat);
++    oso_reaction_kind=3;
++    oso_running_pickup=so;
++    oso_pickup_owner=hero;
++    oso_lift_running=so;
++    oso_pickup_reads=0;
++    oso_observe_reaction(so,seat);
++    oso_lift_running=lift;
++    oso_reaction_kind=kind;
++    oso_running_pickup=running;
++    oso_pickup_owner=owner;
++    oso_pickup_reads=reads;
++    if (oso_std(so)!=s || oso_key_mind(so)!=l->mind) return 1;
++    if (rule==6 && reflex==5) return 1;
++    if (hold || !whole) {
++        int now=oso_barrel_rule(l->mind->p_stIntelligence);
++        if (!hold && now==4) oso_dispenser_log("HOLD",l->id,seat);
++        if (hold && now==2) oso_lift_thrown(l);
++        else if (hold && now!=4 && now!=3) oso_lift_let(l,"GONE");
++        return 1;
++    }
++    m=oso_key_mind(hero);
++    if (!l->seat && m && oso_key_item(m)==so && (oso_key_byte(m,115,80)==1 || oso_key_byte(m,115,80)==2)) {
++        l->seat=seat;
++        l->lease=oso_actor_generation(seat);
++        oso_dispenser_log(oso_key_byte(m,115,80)==1 ? "CATCH" : "ASK",l->id,seat);
++    }
++    return 1;
++}
++
++/* A flame asks for what the main actor carries. For its turn, the player
++ * whose carried keg is nearest stands in (oso_barrel_target). */
++#define OSO_TORCH_REACH 10.0f
++static HIE_tdstSuperObject *oso_torch_lit;     /* the flame whose turn it is */
++typedef struct {
++    HIE_tdstSuperObject *world,*item;
++    unsigned long id;
++    uint64_t lease;
++    unsigned seat;
++} OsoTorchRide;
++static OsoTorchRide oso_torch_ride;
++
++/* The flame may sleep, as player 1's camera doesn't see it. */
++static int oso_torch_due(HIE_tdstSuperObject *so) { return so && so==oso_torch_lit; }
++
++/* The walking bush, its gate and Globox, each for the player it is about. See
++ * shared/play/thicket.py. Steps of the bush: 2 and 8 wait for somebody to step
++ * in, 3 waits for Globox and somebody near, 5 carries, 9 puts down, 10 begins
++ * again at 2. Steps of the gate: 12 waits for the bush, 10 7 8 9 11 4 talk. */
++#define OSO_THICKET_MARK 0x08000000ul
++static struct { HIE_tdstSuperObject *world,*globox; uint64_t lease; unsigned seat; } oso_thicket_lead;
++static void oso_thicket_log(const char *what,unsigned seat,unsigned step)
++{
++    const char *path=getenv("OSO_INTERACTION_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    if (!f) return;
++    fprintf(f,"THICKET %lu %s %u %u\n",(unsigned long)GAM_g_ulEngineTrameNumber,what,seat,step);
++    fclose(f);
++}
++static HIE_tdstSuperObject *oso_thicket_living(unsigned seat)
++{
++    HIE_tdstSuperObject *hero;
++    MS_tdxHandleToStandardGame s;
++    if (seat<1 || seat>4 || !(oso_active_roster()&(1u<<(seat-1))) || (oso_dead_mask()&(1u<<(seat-1))) ||
++        !(hero=(HIE_tdstSuperObject *)oso_player_actor((int)seat)) || !hero->hGlobalMatrix || !(s=oso_std(hero)) || !s->ucHitPoints) return NULL;
++    return hero;
++}
++static unsigned oso_thicket_near(HIE_tdstSuperObject *so,float *how)
++{
++    unsigned seat,best=0;
++    float d,least=0;
++    for (seat=1;seat<=4;++seat) {
++        HIE_tdstSuperObject *hero=oso_thicket_living(seat);
++        if (!hero || (d=fn_xExtendedDistanceBetweenPerso(so,hero,C_DISTANCE_XYZ))<0 || (best && d>=least)) continue;
++        best=seat;
++        least=d;
++    }
++    if (how) *how=least;
++    return best;
++}
++/* It slept because player 1 is far off or looks elsewhere. */
++static void oso_thicket_wake(HIE_tdstSuperObject *so,unsigned seat)
++{
++    MS_tdxHandleToStandardGame s=oso_std(so);
++    if (seat<2) return;
++    s->ulCustomBits&=~(unsigned long)(GAM_C_CustBitUnseenFrozen|GAM_C_CustBitUnseenFrozenAnimPlayer);
++    fn_vStandardGameSetTooFar(s,FALSE);
++}
++/* keys: 0 it reads none, 1 the player's own, 2 nobody's (a scene). */
++static void oso_thicket_turn(HIE_tdstSuperObject *so,unsigned seat,int keys)
++{
++    extern void *oso_thicket_running;
++    extern unsigned oso_thicket_seat;
++    extern int oso_thicket_enter(void *,unsigned,int);
++    extern void oso_pad_leave(void);
++    HIE_tdstSuperObject *running=oso_running_pickup,*owner=oso_pickup_owner,*camera=g_stEngineStructure.h_StdCamCaracter;
++    MS_tdxHandleToStandardGame c=camera ? oso_std(camera) : NULL;
++    AI_tdstMind *m=camera ? oso_act_mind(camera) : NULL;
++    void *lift=oso_lift_running;
++    unsigned reads=oso_pickup_reads;
++    unsigned long marks=c ? c->ulCustomBits : 0;
++    long told=m ? oso_thicket_get(m,0,0) : 0;
++    int kind=oso_reaction_kind,borrowed=0;
++    if (keys && (seat>1 || keys==2) && !(borrowed=oso_thicket_enter(so,seat,keys==2))) return;
++    oso_thicket_wake(so,seat);
++    oso_thicket_running=keys ? so : NULL;
++    oso_thicket_seat=seat;
++    oso_reaction_kind=3;
++    oso_running_pickup=so;
++    oso_pickup_owner=(HIE_tdstSuperObject *)oso_player_actor((int)seat);
++    oso_lift_running=so;
++    oso_pickup_reads=0;
++    oso_observe_reaction(so,(int)seat);
++    oso_lift_running=lift;
++    oso_reaction_kind=kind;
++    oso_running_pickup=running;
++    oso_pickup_owner=owner;
++    oso_pickup_reads=reads;
++    oso_thicket_running=NULL;
++    oso_thicket_seat=0;
++    if (borrowed) oso_pad_leave();
++    if (seat!=1) {
++        if (c) c->ulCustomBits=(c->ulCustomBits&~0x20000000ul)|(marks&0x20000000ul);
++        if (m) oso_thicket_set(m,0,told);
++    }
++}
++static int oso_thicket_step(HIE_tdstSuperObject *so)
++{
++    AI_tdstMind *m=oso_act_mind(so);
++    return m ? (int)oso_act_step(m->p_stIntelligence) : 0;
++}
++static int oso_thicket_put(HIE_tdstSuperObject *so,unsigned step)
++{
++    AI_tdstMind *m=oso_act_mind(so);
++    unsigned n=0;
++    AI_tdstComport *steps=m ? oso_act_steps(m->p_stIntelligence,&n) : NULL;
++    return n==10 && step>=1 && step<=n && fn_ucChangeComportIntell(m->p_stIntelligence,steps+step-1);
++}
++/* Whoever it carries, in the same life and place as when he stepped in. */
++static unsigned oso_thicket_rider(HIE_tdstSuperObject *bush)
++{
++    if (!oso_thicket.seat || oso_thicket.bush!=bush || oso_thicket.world!=gp_stDynamicWorld ||
++        !(oso_active_roster()&(1u<<(oso_thicket.seat-1))) || !oso_player_actor((int)oso_thicket.seat) ||
++        oso_thicket.lease!=oso_actor_generation((int)oso_thicket.seat)) return 0;
++    return oso_thicket.seat;
++}
++static int oso_thicket_bush(HIE_tdstSuperObject *so,int scene)
++{
++    int step=oso_thicket_step(so),now;
++    unsigned seat;
++    void *was;
++    AI_tdstMind *m;
++    if (oso_thicket.bush==so && oso_thicket.world!=gp_stDynamicWorld) oso_thicket=(OsoThicket){0};
++    if (step==5 || step==9) {
++        if (!(seat=oso_thicket_rider(so))) {
++            /* Its script would put down player 1. Nobody is touched. */
++            if (oso_thicket_put(so,10)) {
++                oso_std(so)->ulCustomBits=(oso_std(so)->ulCustomBits&~OSO_THICKET_MARK)|GAM_C_CustBitNoMechanic;
++                oso_thicket_log("FREE",oso_thicket.seat,(unsigned)step);
++                oso_thicket=(OsoThicket){0};
++            }
++            return 1;
++        }
++        if (step==5 && !oso_thicket_living(seat) && oso_thicket_put(so,9)) oso_thicket_log("DIED",seat,9);
++        oso_thicket_turn(so,seat,scene ? 2 : 1);
++        now=oso_thicket_step(so);
++        if (now!=5 && now!=9) {
++            oso_thicket_log("OUT",seat,(unsigned)now);
++            oso_thicket=(OsoThicket){0};
++        }
++        return 1;
++    }
++    if (step==2 || step==8) {
++        /* Taking him lasts longer than one tick. */
++        seat=oso_thicket_rider(so);
++        if (!seat) {
++            if (oso_thicket.bush==so) oso_thicket=(OsoThicket){0};
++            if (scene) return 1;
++            seat=oso_thicket_near(so,NULL);
++        }
++        if (!seat) return 1;
++        m=oso_act_mind((HIE_tdstSuperObject *)oso_player_actor((int)seat));
++        was=m && m->p_stIntelligence ? m->p_stIntelligence->p_stCurrentComport : NULL;
++        oso_thicket_turn(so,seat,scene ? 2 : 1);
++        now=oso_thicket_step(so);
++        if (!oso_thicket.seat && (now==5 || (m && m->p_stIntelligence && (void *)m->p_stIntelligence->p_stCurrentComport!=was))) {
++            oso_thicket.world=gp_stDynamicWorld;
++            oso_thicket.bush=so;
++            oso_thicket.seat=seat;
++            oso_thicket.lease=oso_actor_generation((int)seat);
++            oso_thicket_log("TAKE",seat,(unsigned)now);
++        }
++        return 1;
++    }
++    if (oso_thicket.bush==so) oso_thicket=(OsoThicket){0};
++    if (step!=3) return 0;
++    if ((seat=oso_thicket_near(so,NULL))) oso_thicket_turn(so,seat,0);
++    return 1;
++}
++static int oso_thicket_globox(HIE_tdstSuperObject *so)
++{
++    HIE_tdstSuperObject *other,*hero;
++    unsigned seat=0,close;
++    float d=0,with;
++    for (other=gp_stDynamicWorld->hFirstElementDyn;other && !seat;other=other->hNextBrotherDyn) {
++        void **who;
++        if (!oso_thicket_is(other,"CHR_BuissonCach") || oso_thicket_step(other)!=3) continue;
++        who=(void **)oso_act_var(oso_act_mind(other),0,eDsgVarType_Perso,sizeof(void *));
++        if (who && *who==(void *)so && (close=oso_thicket_near(other,&d)) && d<4.0f) seat=close;
++    }
++    if (!seat) {
++        if (!(seat=oso_thicket_near(so,&d))) return 0;
++        close=oso_thicket_lead.seat;
++        if (close && close!=seat && oso_thicket_lead.globox==so && oso_thicket_lead.world==gp_stDynamicWorld &&
++            (hero=oso_thicket_living(close)) && oso_thicket_lead.lease==oso_actor_generation((int)close) &&
++            (with=fn_xExtendedDistanceBetweenPerso(so,hero,C_DISTANCE_XYZ))>=0 && with<d+3.0f) seat=close;
++    }
++    if (seat!=oso_thicket_lead.seat || so!=oso_thicket_lead.globox) oso_thicket_log("LEAD",seat,(unsigned)oso_thicket_step(so));
++    oso_thicket_lead.world=gp_stDynamicWorld;
++    oso_thicket_lead.globox=so;
++    oso_thicket_lead.seat=seat;
++    oso_thicket_lead.lease=oso_actor_generation((int)seat);
++    oso_thicket_turn(so,seat,0);
++    return 1;
++}
++static int oso_thicket_door(HIE_tdstSuperObject *so,int scene)
++{
++    void **who=(void **)oso_act_var(oso_act_mind(so),1,eDsgVarType_Perso,sizeof(void *));
++    HIE_tdstSuperObject *bush=who ? (HIE_tdstSuperObject *)*who : NULL;
++    int step=oso_thicket_step(so);
++    unsigned seat,page;
++    if (!oso_thicket_is(bush,"CHR_BuissonCach")) return 0;
++    seat=oso_thicket_rider(bush);
++    if (step==12 ? !seat : step!=4 && (step<7 || step>11)) return 0;
++    if (!seat && !(seat=oso_thicket_near(so,NULL))) return 1;
++    page=oso_thicket_page(so);
++    oso_thicket_turn(so,seat,scene ? 2 : 1);
++    if (oso_thicket_page(so)!=page) oso_thicket_log("PAGE",seat,oso_thicket_page(so));
++    return 1;
++}
++/* The bush sleeps when it is out of player 1's sight. Then it gets no turn at
++ * all, so nobody else could wake it from inside one. */
++int oso_thicket_due(void *actor)
++{
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)actor;
++    unsigned seat;
++    float d;
++    if (oso_seat() || !so || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld || !oso_thicket_is(so,"CHR_BuissonCach")) return 0;
++    if (oso_thicket_rider(so)>1) return 1;
++    seat=oso_thicket_near(so,&d);
++    return seat>1 && d<20.0f;
++}
++static int oso_thicket_react(HIE_tdstSuperObject *so)
++{
++    extern int oso_scene_active(void);
++    MS_tdxHandleToStandardGame s;
++    const char *dir;
++    int scene;
++    if (oso_seat() || !so || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !(s=oso_std(so)) || (s->ulCustomBits&GAM_C_CustBitNoAI) ||
++        !(dir=getenv("OSO_DIR")) || !*dir) return 0;
++    scene=oso_scene_active();
++    if (oso_thicket_is(so,"ARG_Fast_Globox")) return scene ? 0 : oso_thicket_globox(so);
++    if (oso_thicket_is(so,"CHR_BuissonCach")) return oso_thicket_bush(so,scene);
++    if (oso_thicket_is(so,"CHR_Porte")) return oso_thicket_door(so,scene);
++    return 0;
++}
++
++static int oso_torch_is(HIE_tdstSuperObject *so,const char *what)
++{
++    MS_tdxHandleToStandardGame s=oso_std(so);
++    char model[16];
++    if (!s || s->otObjectModelType<0 || (s->ucMiscFlags&GAM_C_Always) || (s->ucMiscFlags&7u)!=6u || !so->hGlobalMatrix) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    return !strcmp(model,what);
++}
++
++/* What this living player has in his hands, if it is a keg without a place in
++ * oso_cask.h. His d59 can be old, so it has to be found in the level. */
++static HIE_tdstSuperObject *oso_torch_keg(unsigned seat,int lit)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor(seat),*item,*so;
++    AI_tdstMind *m=hero ? oso_key_player(seat,hero) : NULL,*k;
++    int i,r;
++    if (!m || (oso_dead_mask()&(1u<<(seat-1))) || !(item=oso_key_item(m))) return NULL;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so && so!=item;so=so->hNextBrotherDyn) {}
++    if (!so || !oso_torch_is(so,"BNT_TonneauFuse") || !(k=oso_key_mind(so)) ||
++        oso_cask_id(g_stEngineStructure.szLevelName,(unsigned long)oso_std(so)->otObjectPersonalType+1) ||
++        (oso_std(so)->ulCustomBits&GAM_C_CustBitCollectable)) return NULL;
++    i=oso_barrel_rule(k->p_stIntelligence);
++    r=oso_barrel_rule(k->p_stReflex);
++    if (lit) return i==3 && r==3 && oso_barrel_rule(m->p_stIntelligence)==20 ? so : NULL;
++    return i==4 && r==2 ? so : NULL;
++}
++
++static void oso_torch_turn(HIE_tdstSuperObject *so,unsigned seat,int flame)
++{
++    HIE_tdstSuperObject *running=oso_running_pickup,*owner=oso_pickup_owner,*lit=oso_torch_lit;
++    void *lift=oso_lift_running;
++    unsigned reads=oso_pickup_reads,ask=oso_torch_ask;
++    int kind=oso_reaction_kind;
++    OsoCaskTurn turn={0},*before=oso_cask_turn;
++    void *was=oso_cask_running;
++    if (flame) {
++        turn.actor=so;
++        turn.role=CASK_TORCH;
++        turn.mind=oso_key_mind(so);
++        oso_cask_turn=&turn;
++        oso_cask_running=so;
++        oso_torch_ask=seat;
++    }
++    oso_reaction_kind=3;
++    oso_running_pickup=so;
++    oso_pickup_owner=oso_player_actor(seat);
++    oso_lift_running=so;
++    oso_torch_lit=flame ? so : NULL;
++    oso_pickup_reads=0;
++    oso_observe_reaction(so,(int)seat);
++    if (flame) {
++        oso_cask_turn=before;
++        oso_cask_running=was;
++        oso_torch_ask=ask;
++    }
++    oso_torch_lit=lit;
++    oso_lift_running=lift;
++    oso_reaction_kind=kind;
++    oso_running_pickup=running;
++    oso_pickup_owner=owner;
++    oso_pickup_reads=reads;
++}
++
++static int oso_torch_react(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s;
++    AI_tdstMind *m;
++    const char *dir;
++    unsigned seat,best=0;
++    float least=OSO_TORCH_REACH;
++    if (oso_seat() || !so || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !(s=oso_std(so)) || !(dir=getenv("OSO_DIR")) || !*dir) return 0;
++    if (oso_torch_is(so,"BNT_EnferDeDant")) {
++        for (seat=1;seat<=4;++seat) {
++            HIE_tdstSuperObject *keg=oso_torch_keg(seat,0);
++            float d=keg ? fn_xExtendedDistanceBetweenPerso(so,keg,C_DISTANCE_XYZ) : -1.0f;
++            if (d>=0 && d<least) { least=d; best=seat; }
++        }
++        if (!best) return 0;
++        if (s->ucMiscFlags&GAM_C_TooFar) fn_vStandardGameSetTooFar(s,FALSE);
++        oso_torch_turn(so,best,1);
++        return 1;
++    }
++    /* A lit keg that oso_lift_react left alone. */
++    if (!oso_torch_is(so,"BNT_TonneauFuse") || !(m=oso_key_mind(so))) return 0;
++#define R oso_torch_ride
++    if (oso_barrel_rule(m->p_stIntelligence)!=3 || oso_barrel_rule(m->p_stReflex)!=3) {
++        if (R.item==so) R=(OsoTorchRide){0};
++        return 0;
++    }
++    if (R.world!=gp_stDynamicWorld || R.item!=so || R.id!=(unsigned long)s->otObjectPersonalType+1) {
++        for (seat=1;seat<=4 && !best;++seat) if (oso_torch_keg(seat,1)==so) best=seat;
++        if (!best) return 0;
++        R=(OsoTorchRide){gp_stDynamicWorld,so,(unsigned long)s->otObjectPersonalType+1,oso_actor_generation(best),best};
++    }
++    if (oso_player_actor(R.seat) && R.lease && oso_actor_generation(R.seat)==R.lease && !(oso_dead_mask()&(1u<<(R.seat-1))) &&
++        oso_std(oso_player_actor(R.seat))->ucHitPoints) {
++        /* oso_barrel_return_abandoned forgets the owner of anything not held
++         * in I4/R2. It is still in his hands, and the windows should know. */
++        if (oso_local_puzzle(so)==OSO_PUZZLE_BARREL)
++            oso_barrel_owner=(OsoBarrelContact){GAM_g_ulEngineTrameNumber,R.seat,R.lease,R.id};
++        oso_torch_turn(so,R.seat,0);
++        return 1;
++    }
++    /* He died or left on it. */
++    if (!(s->ulCustomBits&GAM_C_CustBitCollectable)) {
++        tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++        if (oso_modules[R.seat-1].id==R.id) oso_modules[R.seat-1]=(OsoModuleHold){0};
++        oso_carry_status(&oso_carried,R.id,R.seat);
++        if (obj && obj->h_3dData && (s->ucMiscFlags&GAM_C_Active)) fn_vDesactiveAnObject(obj);
++        R=(OsoTorchRide){0};
++        return 1;
++    }
++    R=(OsoTorchRide){0};
++#undef R
++    return 0;
++}
++
++/* The pit under the keg flights is one actor with one state, and it asks for
++ * Ray. Run its own script once for each player, each with their own state. */
++enum { OSO_PIT_WAIT=2, OSO_PIT_HOLD=3, OSO_PIT_VARS=5, OSO_PIT_WAKE=4, OSO_PIT_MEMORY=128 };
++typedef struct {
++    HIE_tdstSuperObject *actor,*world,*hero;
++    void *schedule,*step,*before;
++    uint64_t lease;
++    int dead,out;
++    unsigned char memory[OSO_PIT_MEMORY];
++} OsoPit;
++static OsoPit oso_pits[4];
++/* Player i has just been put somewhere else (oso_held_return): the pit must
++ * not write its remembered place on them any more. */
++void oso_pit_let_go(int i)
++{
++    if (i>=0 && i<4) oso_pits[i].out=1;
++}
++
++/* The spray behind a flyer belongs to the state that made it. */
++static void oso_pit_drop(OsoPit *p,unsigned wake)
++{
++    HIE_tdstSuperObject *spray=NULL;
++    if (p->actor && p->world==gp_stDynamicWorld) {
++        memcpy(&spray,p->memory+wake,sizeof spray);
++        if (spray && fn_ucIsAlwaysGeneratedByMe(spray,p->actor))
++            fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(spray));
++    }
++    *p=(OsoPit){0};
++}
++
++/* The fuel is taken from what a flyer holds. It has to be a keg. */
++static int oso_pit_fuel(HIE_tdstSuperObject *item)
++{
++    MS_tdxHandleToStandardGame s=item ? oso_std(item) : NULL;
++    char model[16];
++    if (!s || s->otObjectModelType<0) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    return !strcmp(model,"BNT_TonneauFuse");
++}
++
++static int oso_pit_react(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s;
++    AI_tdstMind *m;
++    AI_tdstIntelligence *ai;
++    AI_tdstComport *steps;
++    const unsigned char *wake,*behind;
++    unsigned char *memory,rest[OSO_PIT_MEMORY];
++    void *schedule,*step,*before;
++    unsigned long size;
++    unsigned seat;
++    char model[16];
++    const char *dir;
++    int rule;
++    if (oso_seat() || !so || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !(s=oso_std(so)) || s->otObjectModelType<0 || !so->hGlobalMatrix ||
++        (s->ucMiscFlags&GAM_C_Always) || (s->ucMiscFlags&7u)!=6u || (s->ulCustomBits&GAM_C_CustBitNoAI)) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    if (strcmp(model,"MIC_GerbeTonnea") || !(dir=getenv("OSO_DIR")) || !*dir ||
++        !(m=oso_key_mind(so)) || m->p_stReflex || !(ai=m->p_stIntelligence) || !(steps=oso_mushroom_table(ai,3)) ||
++        !(wake=oso_key_field(m,OSO_PIT_VARS,OSO_PIT_WAKE,eDsgVarType_Perso,sizeof so)) ||
++        !(behind=oso_key_field(m,OSO_PIT_VARS,2,eDsgVarType_Perso,sizeof so)) ||
++        (size=(*m->p_stDsgMem->p_p_stDsgVar)->ulSize)>sizeof rest) return 0;
++    rule=oso_barrel_rule(ai);
++    if (rule==1) {
++        memset(oso_pits,0,sizeof oso_pits);         /* a new level: it sets itself up */
++        return 0;
++    }
++    if (rule==OSO_PIT_HOLD) (void)fn_ucChangeComportIntell(ai,steps+OSO_PIT_WAIT-1);
++    else if (rule!=OSO_PIT_WAIT) return 0;
++    fn_v3dDataUpdateBrainCounter(so);
++    if (!fn_b3dDataCanComputeBrain(so)) return 1;
++    fn_v3dDataUpdateMainBrainCounter(M_GetMSHandle(so,3dData));
++    gcGlobAleat=(char)fn_uw3dDataGetMainBrainCounter(M_GetMSHandle(so,3dData));
++    memory=(unsigned char *)m->p_stDsgMem->p_cDsgMemBuffer;
++    memcpy(rest,memory,size);
++    schedule=ai->p_stCurrentSchedule;
++    step=ai->p_stCurrentComport;
++    before=ai->p_stPrevComport;
++    for (seat=1;seat<=4;++seat) {
++        OsoPit *p=oso_pits+seat-1;
++        HIE_tdstSuperObject *hero=oso_active_roster()&(1u<<(seat-1)) ? oso_player_actor(seat) : NULL;
++        HIE_tdstSuperObject *running=oso_running_pickup,*owner=oso_pickup_owner;
++        void *lift=oso_lift_running;
++        AI_tdstMind *h=hero ? oso_key_mind(hero) : NULL;
++        int dead=!!(oso_dead_mask()&(1u<<(seat-1))),kind=oso_reaction_kind;
++        if (!h || !hero->hGlobalMatrix) {
++            oso_pit_drop(p,(unsigned)(wake-memory));
++            continue;
++        }
++        if (p->actor!=so || p->world!=gp_stDynamicWorld || p->hero!=hero ||
++            p->lease!=oso_actor_generation(seat) || (p->dead && !dead) || p->out) {
++            oso_pit_drop(p,(unsigned)(wake-memory));
++            p->actor=so;
++            p->world=gp_stDynamicWorld;
++            p->hero=hero;
++            p->lease=oso_actor_generation(seat);
++            p->schedule=schedule;
++            p->step=step;
++            p->before=before;
++            memcpy(p->memory,rest,size);
++            memset(p->memory+(wake-memory),0,sizeof so);
++            memset(p->memory+(behind-memory),0,sizeof so);
++        }
++        p->dead=dead;
++        /* Above the water the script only takes a flyer's fuel. Someone whose
++         * keg has blown up is still "flying", but has none to take. */
++        if (p->step==step && (dead || (oso_key_byte(h,115,9)==19 &&
++            HIE_fn_hGetSuperObjectGlobalMatrix(hero)->stTranslationVector.xZ>
++                HIE_fn_hGetSuperObjectGlobalMatrix(so)->stTranslationVector.xZ &&
++            !oso_pit_fuel(oso_key_item(h))))) {
++            oso_pit_drop(p,(unsigned)(wake-memory));
++            continue;
++        }
++        ai->p_stCurrentSchedule=p->schedule;
++        ai->p_stCurrentComport=p->step;
++        ai->p_stPrevComport=p->before;
++        memcpy(memory,p->memory,size);
++        oso_reaction_kind=3;
++        oso_running_pickup=so;
++        oso_pickup_owner=hero;
++        oso_lift_running=so;
++        fn_bDoIntelligencePerso(so);
++        oso_lift_running=lift;
++        oso_reaction_kind=kind;
++        oso_running_pickup=running;
++        oso_pickup_owner=owner;
++        if (p->step==step && ai->p_stCurrentComport!=step)
++            oso_dispenser_log("PIT",(unsigned long)s->otObjectPersonalType+1,seat);
++        p->schedule=ai->p_stCurrentSchedule;
++        p->step=ai->p_stCurrentComport;
++        p->before=ai->p_stPrevComport;
++        memcpy(p->memory,memory,size);
++    }
++    memcpy(memory,rest,size);
++    ai->p_stCurrentSchedule=schedule;
++    ai->p_stCurrentComport=step;
++    ai->p_stPrevComport=before;
++    return 1;
++}
++
++/* The purple fruit and its bush. Both scripts name one fixed Rayman. For one
++ * turn the player it is about stands in (oso_barrel_target). See fruit.py. */
++enum { OSO_FRUITS=24, OSO_FRUIT_VARS=34, OSO_FRUIT_RIDDEN=22 };
++typedef struct {
++    HIE_tdstSuperObject *world,*item;
++    AI_tdstMind *mind;
++    uint64_t lease;
++    unsigned long frame;
++    unsigned seat,held;
++} OsoFruit;
++static OsoFruit oso_fruits[OSO_FRUITS];
++
++/* 1 a fruit, 2 a bush that drops them. */
++static int oso_fruit_kind(MS_tdxHandleToStandardGame s)
++{
++    char model[16];
++    if (!s || s->otObjectModelType<0 || !(s->ucMiscFlags&GAM_C_Active) || (s->ucMiscFlags&GAM_C_DesactivateAtAll)) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    return !strcmp(model,"BNT_ThePrune") ? 1 : !strcmp(model,"VCT_GenPrune") ? 2 : 0;
++}
++
++static int oso_fruit_player(unsigned seat)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor(seat);
++    MS_tdxHandleToStandardGame h=hero ? oso_std(hero) : NULL;
++    return h && hero->hGlobalMatrix && h->ucHitPoints && (h->ucMiscFlags&GAM_C_Active) &&
++        !(h->ucMiscFlags&GAM_C_DesactivateAtAll) && !(oso_dead_mask()&(1u<<(seat-1)));
++}
++
++static int oso_fruit_rides(unsigned seat,HIE_tdstSuperObject *so)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor(seat);
++    return oso_fruit_player(seat) && hero->hFatherDyn==so;
++}
++
++/* The same body as when it began, alive or not: the script still has to
++ * give it back what it took (d10). */
++static int oso_fruit_same(const OsoFruit *f)
++{
++    return f->seat && f->lease && oso_player_actor(f->seat) && oso_actor_generation(f->seat)==f->lease;
++}
++
++static OsoFruit *oso_fruit_slot(HIE_tdstSuperObject *so,AI_tdstMind *m)
++{
++    OsoFruit *old=oso_fruits;
++    for (int i=0;i<OSO_FRUITS;i++) {
++        OsoFruit *f=oso_fruits+i;
++        if (f->world!=gp_stDynamicWorld) *f=(OsoFruit){0};
++        if (f->item==so && f->mind==m && GAM_g_ulEngineTrameNumber-f->frame<=2) return f;
++        if (f->frame<old->frame) old=f;
++    }
++    *old=(OsoFruit){gp_stDynamicWorld,so,m};
++    return old;
++}
++
++/* It sleeps when player 1 is far off. Any player close by wakes it. */
++static void oso_fruit_wake(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame s)
++{
++    if (s->ucMiscFlags&GAM_C_TooFar) for (unsigned i=2;i<=4;i++) {
++        float d=oso_fruit_player(i) ? fn_xExtendedDistanceBetweenPerso(so,oso_player_actor(i),C_DISTANCE_XYZ) : -1.0f;
++        if (d>=0 && d<(float)fn_ucStandardGameGetTooFarLimit(s)) {
++            fn_vStandardGameSetTooFar(s,FALSE);
++            return;
++        }
++    }
++}
++
++static unsigned char *oso_fruit_camera(void)
++{
++    static const unsigned kind[]={eDsgVarType_Boolean,eDsgVarType_0To255,eDsgVarType__128To127};
++    AI_tdstMind *m=oso_key_mind(g_stEngineStructure.h_StdCamCaracter);
++    for (int i=0;i<3;i++) {
++        const void *v=oso_poloc_field_at(m,0,kind[i],1);
++        if (v) return (unsigned char *)v;
++    }
++    return NULL;
++}
++
++static void oso_fruit_turn(HIE_tdstSuperObject *so,unsigned seat)
++{
++    HIE_tdstSuperObject *running=oso_running_pickup,*owner=oso_pickup_owner;
++    void *lift=oso_lift_running;
++    unsigned reads=oso_pickup_reads;
++    int kind=oso_reaction_kind;
++    unsigned char *camera=oso_fruit_camera(),was=camera ? *camera : 0;
++    oso_reaction_kind=3;
++    oso_running_pickup=so;
++    oso_pickup_owner=oso_player_actor(seat);
++    oso_lift_running=so;
++    oso_pickup_reads=0;
++    oso_observe_reaction(so,(int)seat);
++    oso_lift_running=lift;
++    oso_reaction_kind=kind;
++    oso_running_pickup=running;
++    oso_pickup_owner=owner;
++    oso_pickup_reads=reads;
++    /* The camera here is player 1's. */
++    if (camera && camera==oso_fruit_camera()) *camera=was;
++}
++
++/* Who took it: the one whose script holds on to this very thing. */
++static unsigned oso_fruit_taker(HIE_tdstSuperObject *so)
++{
++    for (unsigned i=1;i<=4;i++) {
++        AI_tdstMind *m=oso_fruit_player(i) ? oso_key_mind(oso_player_actor(i)) : NULL;
++        int rule=m ? oso_barrel_rule(m->p_stIntelligence) : 0;
++        if ((rule==29 || rule==30) && oso_key_item(m)==so) return i;
++    }
++    return 0;
++}
++
++static unsigned oso_fruit_nearest(HIE_tdstSuperObject *so,int bush)
++{
++    unsigned best=0;
++    int touched=0;
++    float least=0;
++    for (unsigned i=1;i<=4;i++) {
++        HIE_tdstSuperObject *hero=oso_player_actor(i);
++        float d;
++        int touch;
++        if (!oso_fruit_player(i) || (d=fn_xExtendedDistanceBetweenPerso(so,hero,C_DISTANCE_XYZ))<0) continue;
++        /* Rayman's script takes it the moment it is offered (rules 2 and 43).
++         * One who has his hands full must not stand in the way of another. */
++        touch=!bush && (oso_lift_can(so,i,2) || oso_lift_can(so,i,1));
++        if (best && (touch<touched || (touch==touched && d>=least))) continue;
++        best=i;
++        touched=touch;
++        least=d;
++    }
++    return best;
++}
++
++static int oso_fruit_react(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s;
++    AI_tdstMind *m;
++    tdstEngineObject *obj;
++    OsoFruit *f;
++    const char *dir;
++    unsigned seat=0,i;
++    int kind,held,ridden;
++    if (oso_seat() || !so || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !(s=oso_std(so)) || !(dir=getenv("OSO_DIR")) || !*dir ||
++        !so->hGlobalMatrix || !(kind=oso_fruit_kind(s)) || !(m=oso_key_mind(so))) return 0;
++    if (kind==2) {
++        if (!oso_mushroom_table(m->p_stIntelligence,2)) return 0;
++        oso_fruit_wake(so,s);
++        if ((seat=oso_fruit_nearest(so,1))<2) return 0;
++        oso_fruit_turn(so,seat);
++        return 1;
++    }
++    if (!oso_mushroom_table(m->p_stIntelligence,10) || !oso_mushroom_table(m->p_stReflex,8) ||
++        (ridden=oso_key_bool(m,OSO_FRUIT_VARS,OSO_FRUIT_RIDDEN))<0) return 0;
++    oso_fruit_wake(so,s);
++    f=oso_fruit_slot(so,m);
++    f->frame=GAM_g_ulEngineTrameNumber;
++    /* Rayman's script takes bit 8 away when he has it, and gives it back
++     * when he throws; reflex 3 needs him once more for that. */
++    held=!(s->ulCustomBits&GAM_C_CustBitCollectable);
++    if (f->held && !held) oso_dispenser_log("FRUIT_THROW",(unsigned long)s->otObjectPersonalType+1,f->seat);
++    if (held || oso_barrel_rule(m->p_stReflex)==3) {
++        if ((f->held || !held) && oso_fruit_same(f) && (!held || oso_fruit_player(f->seat))) seat=f->seat;
++        else if (held) seat=oso_fruit_taker(so);
++        if (held && !seat) {
++            /* He is gone. Let it fall. */
++            MTH3D_tdstVector none;
++            MTH3D_M_vSetVectorElements(&none,0.0f,0.0f,0.0f);
++            if ((obj=HIE_fn_hGetSuperObjectObject(so))->h_CollSet) fn_vCollSetSetColliderVector(obj->h_CollSet,0,&none);
++            fn_vStandardGameSetCustomBits(s,s->ulCustomBits|GAM_C_CustBitCollectable);
++            oso_dispenser_log("FRUIT_LOST",(unsigned long)s->otObjectPersonalType+1,f->seat);
++            held=0;
++            seat=oso_fruit_nearest(so,1);
++        } else if (seat && !f->held) oso_dispenser_log("FRUIT_HOLD",(unsigned long)s->otObjectPersonalType+1,seat);
++        f->held=held;
++    } else {
++        f->held=0;
++        /* Its rider, and once more in the turn that lets him go. */
++        if (ridden && oso_fruit_same(f)) seat=f->seat;
++        else for (i=1;i<=4 && !seat;i++) if (oso_fruit_rides(i,so)) seat=i;
++        /* He bends down for it. Bit 8 goes only later in the lift: until
++         * then it must not be offered to a second one. */
++        if (!seat) seat=oso_fruit_taker(so);
++    }
++    if (!seat) seat=oso_fruit_nearest(so,0);
++    if (!seat) return 0;
++    f->seat=seat;
++    f->lease=oso_actor_generation(seat);
++    if (seat<2) return 0;       /* the script as it is */
++    /* He asked for another thing (a key ball) or bends down for it: the
++     * script looks only at full hands and would put this one in its place. */
++    {
++        AI_tdstMind *his=oso_key_mind(oso_player_actor(seat));
++        unsigned char *ask=(unsigned char *)oso_key_field(his,115,80,eDsgVarType_0To255,1);
++        unsigned char *item=(unsigned char *)oso_key_field(his,115,59,eDsgVarType_Perso,sizeof so);
++        HIE_tdstSuperObject *other=ask && item ? oso_key_item(his) : NULL;
++        int rule=other ? oso_barrel_rule(his->p_stIntelligence) : 0;
++        unsigned char was=ask ? *ask : 0;
++        int busy=other && other!=so && (was || rule==29 || rule==30);
++        oso_fruit_turn(so,seat);
++        if (busy && oso_key_item(his)==so) {
++            memcpy(item,&other,sizeof other);
++            *ask=was;
++        }
++    }
++    /* Asked again while he was already lifting it: left alone, that would
++     * make him lift it once more right after his throw. */
++    {
++        AI_tdstMind *his=oso_key_mind(oso_player_actor(seat));
++        unsigned char *ask=(unsigned char *)oso_key_field(his,115,80,eDsgVarType_0To255,1);
++        if (ask && *ask==1 && oso_fruit_taker(so)==seat) *ask=0;
++    }
++    return 1;
++}
++
++/* For the windows: does this barrel of the spear pirate smoke? See shared/play/hunted.py. */
++unsigned oso_hunted_smokes(void *so)
++{
++    const unsigned char *smokes=oso_poloc_field_at(oso_key_mind((HIE_tdstSuperObject *)so),1,eDsgVarType_Boolean,1);
++    return smokes && *smokes;
++}
++
++/* For the windows: whose hands it is in. */
++unsigned oso_fruit_holder(void *so)
++{
++    for (int i=0;i<OSO_FRUITS;i++)
++        if (oso_fruits[i].item==so && oso_fruits[i].held && oso_fruits[i].world==gp_stDynamicWorld &&
++            GAM_g_ulEngineTrameNumber-oso_fruits[i].frame<=1) return oso_fruits[i].seat;
++    return 0;
++}
++
++/* A copy of the flying keg for every other player. OSO_OWN_KEG=0: none. */
++enum { OWNKEG_APART=12, OWNKEG_WAIT=60, OWNKEG_OLD=1200, OWNKEG_ROWS=1800 };
++typedef struct {
++    HIE_tdstSuperObject *world,*actor,*hero;
++    tdstEngineObject *object,*player;
++    AI_tdstMind *carrier;
++    uint64_t lease;
++    unsigned long born;
++    unsigned seat,loose,drop;
++} OsoOwnKeg;
++static OsoOwnKeg oso_ownkegs[4];
++/* GAM/Always.c */
++extern void *oso_own_copy(unsigned,void *,void *);
++extern void *oso_own_brain(unsigned);
++static struct {
++    HIE_tdstSuperObject *world,*item;
++    unsigned long frame,seen;
++    unsigned seat,yaw,done;
++    float at[3];
++    POS_tdstCompletePosition keg;
++} oso_ownkeg_start;
++
++static int oso_ownkeg_on(void)
++{
++    static int on=-1;
++    if (on<0) { const char *s=getenv("OSO_OWN_KEG"); on=!s || strcmp(s,"0"); }
++    return on;
++}
++
++static void oso_ownkeg_say(const char *what,unsigned seat,const char *more)
++{
++    const char *path=getenv("OSO_OWN_KEG_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    if (!f) return;
++    fprintf(f,"%s %lu %lu %u %s\n",what,oso_cp_previous+1,(unsigned long)GAM_g_ulEngineTrameNumber,seat,more);
++    fclose(f);
++}
++
++static HIE_tdstSuperObject *oso_ownkeg_actor(long id)
++{
++    for (HIE_tdstSuperObject *p=gp_stDynamicWorld->hFirstElementDyn;p;p=p->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame s=oso_std(p);
++        if (s && s->otObjectPersonalType+1==id) return p;
++    }
++    return NULL;
++}
++
++/* place, active, bit 8, health, I, R, fuel */
++static int oso_ownkeg_one(char *out,HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL;
++    AI_tdstMind *m=s ? oso_key_mind(so) : NULL;
++    MTH3D_tdstVector *v;
++    const unsigned char *p;
++    long fuel=-1;
++    if (!m || !so->hGlobalMatrix) return sprintf(out," 0 0 0 -1 0 0 0 0 -1");
++    v=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    if ((p=oso_key_field(m,9,6,eDsgVarType_Integer,4))!=NULL) memcpy(&fuel,p,4);
++    return sprintf(out," %.3f %.3f %.3f %d %d %d %d %d %ld",v->xX,v->xY,v->xZ,!!(s->ucMiscFlags&GAM_C_Active),
++        !!(s->ulCustomBits&GAM_C_CustBitCollectable),(int)s->ucHitPoints,
++        oso_barrel_rule(m->p_stIntelligence),oso_barrel_rule(m->p_stReflex),fuel);
++}
++
++static void oso_ownkeg_row(void)
++{
++    const char *path=getenv("OSO_OWN_KEG_LOG");
++    HIE_tdstSuperObject *pit,*door,*copy=NULL;
++    AI_tdstMind *a,*b;
++    char row[900];
++    int n=0,used=0;
++    if (!path || !*path) return;
++    for (int i=0;i<4;i++) if (oso_ownkegs[i].actor && !copy) copy=oso_ownkegs[i].actor;
++    n+=oso_ownkeg_one(row+n,oso_player_actor(1));
++    n+=oso_ownkeg_one(row+n,oso_player_actor(2));
++    n+=oso_ownkeg_one(row+n,oso_ownkeg_actor(23));
++    n+=oso_ownkeg_one(row+n,copy);
++    for (unsigned long i=0;i<g_stAlways.ulMaxNumberOfAlways;i++) used+=g_stAlways.d_hAlwaysGenerator[i]!=NULL;
++    a=(pit=oso_ownkeg_actor(28))!=NULL ? oso_key_mind(pit) : NULL;
++    b=(door=oso_ownkeg_actor(32))!=NULL ? oso_key_mind(door) : NULL;
++    sprintf(row+n," %d %d %d %d",a ? oso_barrel_rule(a->p_stIntelligence) : 0,b ? oso_barrel_rule(b->p_stIntelligence) : 0,used,oso_dead_mask());
++    oso_ownkeg_say("ROW",0,row+1);
++}
++
++/* The slot can have been freed, and used again, behind our back. */
++static int oso_ownkeg_mine(const OsoOwnKeg *k)
++{
++    tdstEngineObject *o;
++    unsigned long n;
++    if (!k->actor || k->world!=gp_stDynamicWorld || !g_stAlways.d_stAlwaysSuperObject ||
++        !(o=HIE_fn_hGetSuperObjectObject(k->actor)) || o!=k->object || !o->h_StandardGame ||
++        (void *)o->h_Brain!=oso_own_brain(k->seat-1)) return 0;
++    n=(unsigned long)(M_ObjectGetPersonalType(o)-C_AlwaysObjectType);
++    return n<g_stAlways.ulMaxNumberOfAlways && k->actor==&g_stAlways.d_stAlwaysSuperObject[n];
++}
++
++static void oso_ownkeg_put(AI_tdstMind *m,unsigned count,unsigned i,unsigned type,const void *v,unsigned n)
++{
++    const unsigned char *p=oso_key_field(m,count,i,type,n);
++    if (p) memcpy(m->p_stDsgMem->p_cDsgMemBuffer+(p-(const unsigned char *)m->p_stDsgMem->p_cDsgMemBuffer),v,n);
++}
++
++/* Its rider's mind, while this rider still flies on it. */
++static AI_tdstMind *oso_ownkeg_rider(const OsoOwnKeg *k)
++{
++    AI_tdstMind *m;
++    if (oso_player_actor(k->seat)!=k->hero || !k->lease || oso_actor_generation(k->seat)!=k->lease ||
++        !(m=oso_key_player(k->seat,k->hero)) || m!=k->carrier || HIE_fn_hGetSuperObjectObject(k->hero)!=k->player ||
++        oso_key_item(m)!=k->actor || oso_barrel_rule(m->p_stIntelligence)!=20 || oso_barrel_rule(m->p_stReflex)!=11) return NULL;
++    return m;
++}
++
++/* Only between two walks over the actors (oso_ownkeg_tick), never from a script. */
++static void oso_ownkeg_gone(OsoOwnKeg *k,const char *why)
++{
++    static HIE_tdstSuperObject *const none=NULL;
++    int mine=oso_ownkeg_mine(k);
++    oso_ownkeg_say("GONE",k->seat,mine ? why : "freed by the engine");
++    for (unsigned s=1;s<=4;s++) {
++        HIE_tdstSuperObject *h=oso_player_actor(s);
++        AI_tdstMind *m=h ? oso_key_mind(h) : NULL;
++        if (m && oso_key_item(m)==k->actor) oso_ownkeg_put(m,115,59,eDsgVarType_Perso,&none,sizeof none);
++    }
++    if (mine) fn_vKillAlwaysByPersonalType(M_ObjectGetPersonalType(k->object));
++    *k=(OsoOwnKeg){0};
++}
++
++/* The action that the keg's own script gives Ray when it goes over to flying:
++ * I4 [127] Ultra [128] Ray [129] ChangeAction [130] the action. */
++static tdxHandleToState oso_ownkeg_pose(AI_tdstMind *keg,void *ray)
++{
++    AI_tdstComport *c=oso_mushroom_table(keg->p_stIntelligence,9);
++    AI_tdstNodeInterpret *n;
++    if (!c || c[3].ucNbRules!=1 || !c[3].p_stRules || !(n=AI_M_GetNodeInterpret(c[3].p_stRules))) return NULL;
++    for (int i=0;i<=130;i++) if (!n[i].ucDepth) return NULL;
++    if (n[127].eType!=2 || n[128].eType!=23 || n[128].uParam.p_stEngObjValue!=ray || n[129].eType!=4 ||
++        n[129].uParam.lValue!=eProc_ChangeAction || n[130].eType!=24) return NULL;
++    return (tdxHandleToState)M_ActionInterpret(n+130);
++}
++
++static int oso_ownkeg_show(HIE_tdstSuperObject *so,tdxHandleToState s)
++{
++    DNM_tdstDynamics *dyn=oso_life_dyn(so);
++    void *card=s ? fn_hGetStateMechanicsIdCard(s) : NULL;
++    if (!s || !PLA_fn_bSetNewState(so,s,TRUE,FALSE,TRUE)) return 0;
++    if (dyn && DNM_M_pDynamicsGetCurrentIdCard(dyn)!=card) DNM_fn_vChangeIdCard(dyn,card);
++    return 1;
++}
++
++/* NULL if it worked, else why not. Nothing of the player's is touched before the copy exists. */
++static const char *oso_ownkeg_make(OsoCask *b,unsigned seat)
++{
++    OsoOwnKeg *k=oso_ownkegs+seat-1,made={0};
++    HIE_tdstSuperObject *hero=oso_player_actor(seat),*actor;
++    MS_tdxHandleToStandardGame s;
++    MS_tdxHandleTo3dData look;
++    DNM_tdstDynamics *dyn;
++    AI_tdstMind *h=hero ? oso_key_player(seat,hero) : NULL,*m;
++    AI_tdstComport *i,*r;
++    tdxHandleToState pose;
++    const unsigned char *full;
++    long fuel;
++    float zero=0;
++    unsigned char seven=7;
++    int rule;
++    if (!h) return "player";
++    rule=oso_barrel_rule(h->p_stReflex);
++    if (oso_barrel_rule(h->p_stIntelligence)!=2 || rule==13 || rule==7) return "busy";
++    if (oso_key_byte(h,115,80) || oso_key_byte(h,115,9)==8 || oso_key_byte(h,115,9)==19 || oso_has_interaction(hero)) return "hands";
++    if (oso_borne(hero)!=gp_stDynamicWorld || !(dyn=oso_life_dyn(hero))) return "platform";
++    if (!(pose=oso_ownkeg_pose(b->mind,HIE_fn_hGetSuperObjectObject(g_stEngineStructure.g_hMainActor)))) return "pose";
++    if (!(look=b->object->h_3dData)) return "look";
++    if (k->actor) return "one already";
++    if (!(actor=oso_own_copy(seat-1,b->item,&oso_ownkeg_start.keg))) return "copy";
++    made.world=gp_stDynamicWorld; made.actor=actor; made.hero=hero;
++    made.object=HIE_fn_hGetSuperObjectObject(actor); made.player=HIE_fn_hGetSuperObjectObject(hero);
++    made.carrier=h; made.lease=oso_actor_generation(seat); made.born=GAM_g_ulEngineTrameNumber; made.seat=seat;
++    *k=made;
++    if (!(m=oso_key_mind(actor)) || !(i=oso_mushroom_table(m->p_stIntelligence,9)) || !(r=oso_mushroom_table(m->p_stReflex,6)) ||
++        !(full=oso_key_field(m,9,1,eDsgVarType_Integer,4))) { oso_ownkeg_gone(k,"no mind"); return "mind"; }
++    memcpy(&fuel,full,4);
++    s=oso_std(actor);
++    s->ulCustomBits=oso_std(b->item)->ulCustomBits & ~(unsigned long)GAM_C_CustBitCollectable;
++    oso_ownkeg_put(m,9,6,eDsgVarType_Integer,&fuel,4);
++    fn_ucChangeComportIntell(m->p_stIntelligence,i+2);
++    fn_ucChangeComportIntell(m->p_stReflex,r+2);
++    if (!oso_ownkeg_show(actor,fn_h3dDataGetCurrentState(look))) { oso_ownkeg_gone(k,"no look"); return "look"; }
++    if (!oso_release_rider(hero,dyn) || !oso_view_place(hero,oso_ownkeg_start.at)) { oso_ownkeg_gone(k,"no place"); return "place"; }
++    oso_view_pose(hero,oso_ownkeg_start.yaw,0);
++    /* as I4 [121] to [135], and full hands instead of a throw */
++    oso_ownkeg_put(h,115,59,eDsgVarType_Perso,&actor,sizeof actor);
++    oso_ownkeg_put(h,115,9,eDsgVarType_0To255,&seven,1);
++    fn_ucChangeComportIntell(h->p_stReflex,oso_mushroom_table(h->p_stReflex,11)+10);
++    fn_ucChangeComportIntell(h->p_stIntelligence,oso_mushroom_table(h->p_stIntelligence,20)+19);
++    oso_ownkeg_show(hero,pose);
++    oso_ownkeg_put(h,115,26,eDsgVarType_Float,&zero,4);
++    return NULL;
++}
++
++#include "IPO/IPOProto.h"
++#include "PO/POProto.h"
++#include "PCS/PCS_Prt.h"
++/* Flying together: the count, who is brought, who still flies.
++ * See shared/play/flystart.py. */
++enum { FLY_COUNT=180, FLY_OPEN=120, FLY_LAND=600, FLY_CRASH=40, FLY_FIRM=120, FLY_FALL=30, FLY_BACK=25, FLY_STAND=60, FLY_HANG=1800, FLY_DRY=100, FLY_STARTS=16 };
++enum { FLY_IDLE, FLY_COUNTING, FLY_GO };
++static struct {
++    HIE_tdstSuperObject *world,*item,*hero;
++    unsigned seat,phase,left,party,brought,yaw,from;
++    unsigned slide,skip,firm,sent,gone;         /* slidestart.py */
++    void *sector,*edge;
++    float at[3],slip[3];
++    OsoStand place[3];
++} oso_fly;
++static struct {
++    HIE_tdstSuperObject *hero;
++    uint64_t lease;
++    HIE_tdstSuperObject *item;
++    unsigned up,flying,free,off,crash,firm,late,fall,sure,hp,hung;
++} oso_flyers[4];
++/* Every place a flight began at in this visit, and where somebody first stood
++ * safely after it. done: this player is past it. part: they set out from it.
++ * Both end when they stand at the start again. last: their latest one, +1. */
++static struct {
++    HIE_tdstSuperObject *world;
++    unsigned n,part[4],done[4],last[4],fresh[4];
++    uint64_t lease[4];
++    struct { float at[3],land[3]; int ok,slide; } start[FLY_STARTS];
++} oso_fly_far;
++
++/* The slides of this map, from its own ground. See shared/play/slidestart.py. */
++enum { SLIDE_LONG=80, SLIDE_DEEP=25, SLIDE_MAX=2048, SLIDE_PIECES=16, SLIDE_CALM=300, SLIDE_GONE=90, SLIDE_REST=600 };
++typedef struct { float v[3][3]; short piece; } OsoSlideFace;
++static struct {
++    HIE_tdstSuperObject *world;
++    char level[32];
++    unsigned faces,pieces;
++    float top[SLIDE_PIECES][3];
++    OsoSlideFace face[SLIDE_MAX];
++} oso_slides;
++static struct {
++    HIE_tdstSuperObject *hero;
++    uint64_t lease;
++    unsigned go,rode,hp,rest;
++    unsigned long hurt;
++    float at[3];
++} oso_sliders[4];
++
++static void oso_slide_face(const float v[3][3])
++{
++    float a[3],b[3],n[3],l;
++    if (oso_slides.faces>=SLIDE_MAX) return;
++    for (int i=0;i<3;i++) { a[i]=v[1][i]-v[0][i]; b[i]=v[2][i]-v[0][i]; }
++    n[0]=a[1]*b[2]-a[2]*b[1]; n[1]=a[2]*b[0]-a[0]*b[2]; n[2]=a[0]*b[1]-a[1]*b[0];
++    l=n[0]*n[0]+n[1]*n[1]+n[2]*n[2];
++    if (n[2]<=0.f || n[2]*n[2]<=.04f*l) return;         /* walls and ceilings */
++    memcpy(oso_slides.face[oso_slides.faces].v,v,sizeof oso_slides.face[0].v);
++    oso_slides.face[oso_slides.faces++].piece=-1;
++}
++
++static int oso_slide_joined(const OsoSlideFace *a,const OsoSlideFace *b)
++{
++    for (int i=0;i<3;i++) for (int j=0;j<3;j++)
++        if (fabs(a->v[i][0]-b->v[j][0])<.45f && fabs(a->v[i][1]-b->v[j][1])<.45f && fabs(a->v[i][2]-b->v[j][2])<.45f) return 1;
++    return 0;
++}
++
++/* Connected faces are one piece. Only real slides keep a number. */
++static void oso_slide_sort(void)
++{
++    static short list[SLIDE_MAX];
++    unsigned n=oso_slides.faces;
++    for (unsigned first=0;first<n;first++) {
++        unsigned head=0,tail=0;
++        double area=0,slope=0;
++        const float *top=NULL,*low=NULL;
++        float x,y;
++        int real;
++        if (oso_slides.face[first].piece!=-1) continue;
++        list[tail++]=(short)first;
++        oso_slides.face[first].piece=-2;
++        while (head<tail) {
++            const OsoSlideFace *t=oso_slides.face+list[head++];
++            double a[3],b[3],m[3],l;
++            for (unsigned i=0;i<n;i++) if (oso_slides.face[i].piece==-1 && oso_slide_joined(t,oso_slides.face+i)) {
++                oso_slides.face[i].piece=-2;
++                list[tail++]=(short)i;
++            }
++            for (int i=0;i<3;i++) {
++                a[i]=t->v[1][i]-t->v[0][i]; b[i]=t->v[2][i]-t->v[0][i];
++                if (!top || t->v[i][2]>top[2]) top=t->v[i];
++                if (!low || t->v[i][2]<low[2]) low=t->v[i];
++            }
++            m[0]=a[1]*b[2]-a[2]*b[1]; m[1]=a[2]*b[0]-a[0]*b[2]; m[2]=a[0]*b[1]-a[1]*b[0];
++            l=sqrt(m[0]*m[0]+m[1]*m[1]+m[2]*m[2]);
++            area+=l;
++            slope+=l*acos(m[2]/l);
++        }
++        x=top[0]-low[0]; y=top[1]-low[1];
++        real=oso_slides.pieces<SLIDE_PIECES && top[2]-low[2]>=(float)SLIDE_DEEP &&
++             x*x+y*y>=(float)SLIDE_LONG*SLIDE_LONG && slope<=area*0.785398;
++        if (real) memcpy(oso_slides.top[oso_slides.pieces],top,sizeof oso_slides.top[0]);
++        for (head=0;head<tail;head++) oso_slides.face[list[head]].piece=(short)(real ? (int)oso_slides.pieces : -3);
++        if (real) oso_slides.pieces++;
++    }
++}
++
++/* A short stretch that leads onto a real slide is its beginning. See
++ * shared/play/slidein.py. */
++enum { SLIDE_LEAD=6, SLIDE_LEAD_TOP=5, SLIDE_LEAD_DEEP=10 };
++static void oso_slide_lead(void)
++{
++    static short list[SLIDE_MAX];
++    unsigned n=oso_slides.faces;
++    float top[SLIDE_PIECES];
++    for (unsigned i=0;i<SLIDE_PIECES;i++) top[i]=oso_slides.top[i][2];
++    for (unsigned first=0;first<n;first++) {
++        unsigned head=0,tail=0;
++        double area=0,slope=0;
++        float high=-1e9f,contact=0,near_=(float)SLIDE_LEAD*SLIDE_LEAD;
++        int onto=-1;
++        if (oso_slides.face[first].piece!=-3) continue;
++        list[tail++]=(short)first;
++        oso_slides.face[first].piece=-4;
++        while (head<tail) {
++            const OsoSlideFace *t=oso_slides.face+list[head++];
++            double a[3],b[3],m[3],l;
++            for (unsigned i=0;i<n;i++) if (oso_slides.face[i].piece==-3 && oso_slide_joined(t,oso_slides.face+i)) {
++                oso_slides.face[i].piece=-4;
++                list[tail++]=(short)i;
++            }
++            for (int i=0;i<3;i++) {
++                a[i]=t->v[1][i]-t->v[0][i]; b[i]=t->v[2][i]-t->v[0][i];
++                if (t->v[i][2]>high) high=t->v[i][2];
++                for (unsigned j=0;j<n;j++) if (oso_slides.face[j].piece>=0) for (int k=0;k<3;k++) {
++                    const float *p=oso_slides.face[j].v[k];
++                    float x=p[0]-t->v[i][0],y=p[1]-t->v[i][1],z=p[2]-t->v[i][2],d=x*x+y*y+z*z;
++                    if (d>near_ || p[2]<top[oso_slides.face[j].piece]-(float)SLIDE_LEAD_TOP) continue;
++                    near_=d;
++                    contact=p[2];
++                    onto=oso_slides.face[j].piece;
++                }
++            }
++            m[0]=a[1]*b[2]-a[2]*b[1]; m[1]=a[2]*b[0]-a[0]*b[2]; m[2]=a[0]*b[1]-a[1]*b[0];
++            l=sqrt(m[0]*m[0]+m[1]*m[1]+m[2]*m[2]);
++            area+=l;
++            slope+=l*acos(m[2]/l);
++        }
++        if (onto<0 || high<contact+(float)SLIDE_LEAD_DEEP || slope>area*0.785398) continue;
++        while (tail) oso_slides.face[list[--tail]].piece=(short)(-10-onto);     /* a lead of a lead is none */
++    }
++    for (unsigned i=0;i<n;i++) if (oso_slides.face[i].piece<=-10) oso_slides.face[i].piece=(short)(-10-oso_slides.face[i].piece);
++}
++
++/* Which slide is under this place: its number from 1, or 0. */
++static unsigned oso_slide_under(const float *p)
++{
++    float best=4.f;
++    unsigned piece=0;
++    for (unsigned i=0;i<oso_slides.faces;i++) {
++        const OsoSlideFace *t=oso_slides.face+i;
++        const float *a=t->v[0],*b=t->v[1],*c=t->v[2];
++        float d,u,v,z;
++        if (t->piece<0) continue;
++        d=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
++        if (d<1e-6f) continue;
++        u=((p[0]-a[0])*(c[1]-a[1])-(p[1]-a[1])*(c[0]-a[0]))/d;
++        v=((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))/d;
++        if (u<-.02f || v<-.02f || u+v>1.02f) continue;
++        z=p[2]-(a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]));
++        if (z<-1.5f) continue;
++        if (z<0.f) z=-z;
++        if (z<best) { best=z; piece=(unsigned)t->piece+1; }
++    }
++    return piece;
++}
++
++/* Across a stretch of Jano's chase, see shared/play/crossing.py. at: where they
++ * last stood on firm ground. */
++enum { HOP_KEY=1000, HOP_FAR=12, HOP_DEEP=4 };
++static struct {
++    HIE_tdstSuperObject *hero;
++    uint64_t lease;
++    unsigned go,firm,have,tired,spent,side;
++    float at[3];
++} oso_hops[4];
++
++static int oso_fly_host(void)
++{
++    const char *dir;
++    return !oso_seat() && gp_stDynamicWorld && g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
++           (dir=getenv("OSO_DIR")) && *dir;
++}
++
++static unsigned oso_fly_bit(unsigned seat) { return seat>=1 && seat<=4 ? 1u<<(seat-1) : 0u; }
++static int oso_fly_here(void) { return oso_fly.phase && oso_fly.world==gp_stDynamicWorld; }
++
++static float oso_fly_gap(const float *a,const float *b)
++{
++    float x=a[0]-b[0],y=a[1]-b[1],z=a[2]-b[2];
++    return x*x+y*y+z*z;
++}
++
++static int oso_fly_at(unsigned seat,float *p)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor((int)seat);
++    MTH3D_tdstVector *v;
++    if (!hero || !hero->hGlobalMatrix) return 0;
++    v=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++    p[0]=v->xX; p[1]=v->xY; p[2]=v->xZ;
++    return 1;
++}
++
++/* Somebody else alive who is past this start, or past any. */
++static int oso_fly_across(unsigned seat,unsigned bits)
++{
++    unsigned live=oso_campaign_live(1) & ~oso_fly_bit(seat);
++    if (oso_fly_far.world!=gp_stDynamicWorld) return 0;
++    for (unsigned s=1;s<=4;s++) if ((live & oso_fly_bit(s)) && (oso_fly_far.done[s-1] & bits)) return 1;
++    return 0;
++}
++
++/* The number of this start: the same one as before, or a new one. */
++static unsigned oso_fly_number(const float *at,unsigned slide,int move)
++{
++    unsigned i;
++    if (oso_fly_far.world!=gp_stDynamicWorld) {
++        memset(&oso_fly_far,0,sizeof oso_fly_far);
++        oso_fly_far.world=gp_stDynamicWorld;
++    }
++    for (i=0;i<oso_fly_far.n && (slide ? oso_fly_far.start[i].slide!=(int)slide : oso_fly_far.start[i].slide || oso_fly_gap(at,oso_fly_far.start[i].at)>225.f);i++) {}
++    if (i==FLY_STARTS) {
++        i=0;
++        oso_fly_far.start[0].ok=0;
++        for (unsigned s=0;s<4;s++) { oso_fly_far.part[s]&=~1u; oso_fly_far.done[s]&=~1u; }
++    }
++    if (i==oso_fly_far.n && i<FLY_STARTS) { oso_fly_far.n++; move=1; }
++    /* Nobody is over there any more: the old landing place is no longer theirs. */
++    if (!oso_fly_across(0,1u<<i)) oso_fly_far.start[i].ok=0;
++    oso_fly_far.start[i].slide=(int)slide;
++    if (move) memcpy(oso_fly_far.start[i].at,at,sizeof oso_fly_far.start[i].at);
++    return i+1;
++}
++
++static unsigned oso_fly_start(const float *at) { return oso_fly_number(at,0,1); }
++
++static unsigned oso_fly_last(unsigned seat)
++{
++    return seat>=1 && seat<=4 && oso_fly_far.world==gp_stDynamicWorld && oso_fly_far.last[seat-1] ?
++        1u<<(oso_fly_far.last[seat-1]-1) : 0u;
++}
++
++/* spared.py: has anybody got over since this player set out? */
++int oso_flight_made(int seat)
++{
++    unsigned bit=oso_seat() ? 0u : oso_fly_last((unsigned)seat);
++    return bit && (oso_fly_far.start[oso_fly_far.last[seat-1]-1].ok || oso_fly_across((unsigned)seat,bit));
++}
++
++/* spared.py: who is over there now, past this player's flight. */
++unsigned oso_flight_side(int seat)
++{
++    unsigned bit=oso_seat() ? 0u : oso_fly_last((unsigned)seat),side=0;
++    for (unsigned s=1;bit && s<=4;s++) if (s!=(unsigned)seat && (oso_fly_far.done[s-1] & bit)) side|=oso_fly_bit(s);
++    return side ? side & oso_campaign_live(1) : 0u;
++}
++
++/* spared.py: the ground this player goes back to (have: there is one in pos).
++ * On the starting side of a flight that somebody has finished it isn't the
++ * team's last any more: the landing place is. */
++int oso_flight_far(int seat,MTH3D_tdstVector *pos,int have)
++{
++    unsigned bit=oso_seat() ? 0u : oso_fly_last((unsigned)seat),i;
++    float p[3];
++    if (!bit) return 0;
++    i=oso_fly_far.last[seat-1]-1;
++    if (!oso_fly_far.start[i].ok || !((oso_fly_far.part[seat-1]|oso_fly_far.done[seat-1]) & bit)) return 0;
++    if (have) {
++        p[0]=pos->xX; p[1]=pos->xY; p[2]=pos->xZ;
++        if (oso_fly_gap(p,oso_fly_far.start[i].land)<=oso_fly_gap(p,oso_fly_far.start[i].at)) return 0;
++    }
++    pos->xX=oso_fly_far.start[i].land[0]; pos->xY=oso_fly_far.start[i].land[1]; pos->xZ=oso_fly_far.start[i].land[2];
++    return 1;
++}
++
++/* On a barrel, the level's own or a copy: Ray in I20 with R11. */
++static int oso_fly_on(unsigned seat)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor((int)seat);
++    AI_tdstMind *m=hero ? oso_key_player(seat,hero) : NULL;
++    if (m && oso_hops[seat-1].go && !oso_hops[seat-1].firm) return 1;
++    if (m && oso_sliders[seat-1].go && oso_barrel_rule(m->p_stIntelligence)==39 && oso_barrel_rule(m->p_stReflex)==15) return 1;
++    return m && oso_barrel_rule(m->p_stIntelligence)==20 && oso_barrel_rule(m->p_stReflex)==11;
++}
++
++/* Down a slide on the ground's own terms: Ray in I39 with R15. */
++static int oso_slide_sliding(unsigned seat)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor((int)seat);
++    AI_tdstMind *m=hero ? oso_key_player(seat,hero) : NULL;
++    return m && oso_barrel_rule(m->p_stIntelligence)==39 && oso_barrel_rule(m->p_stReflex)==15;
++}
++
++/* The level's barrel in this player's hands or under them: the one with a
++ * place in oso_cask.h, or any other as the same kind of row, made up afresh. */
++static OsoCask *oso_fly_keg(unsigned seat)
++{
++    static OsoCask other;
++    HIE_tdstSuperObject *hero=oso_player_actor((int)seat),*item;
++    int lit;
++    if (!hero) return NULL;
++    for (int i=0;i<3;i++) {
++        OsoCask *b=oso_casks+i;
++        if (b->seat==seat && b->hero==hero && (b->phase==CASK_HELD || b->phase==CASK_TURN || b->phase==CASK_FLIGHT))
++            return oso_cask_bound(b) ? b : NULL;
++    }
++    item=oso_torch_keg(seat,0);
++    lit=!item;
++    if (lit && !(item=oso_torch_keg(seat,1))) return NULL;
++    other=(OsoCask){0};
++    other.world=gp_stDynamicWorld; other.item=item; other.hero=hero;
++    other.object=HIE_fn_hGetSuperObjectObject(item); other.player=HIE_fn_hGetSuperObjectObject(hero);
++    other.mind=oso_key_mind(item); other.carrier=oso_key_player(seat,hero);
++    other.id=(unsigned long)oso_std(item)->otObjectPersonalType+1;
++    other.lease=oso_actor_generation((int)seat);
++    other.seat=seat; other.phase=lit ? CASK_FLIGHT : CASK_HELD;
++    return other.mind && other.carrier && other.object ? &other : NULL;
++}
++
++/* The others: alive, here, not in the air on a barrel already, not just down
++ * from one, and not past this flight: nobody is fetched back. */
++static unsigned oso_fly_party(unsigned seat,unsigned past)
++{
++    unsigned live=oso_campaign_live(1) & ~oso_fly_bit(seat);
++    for (unsigned s=1;s<=4;s++) if ((live & oso_fly_bit(s)) && (oso_fly_on(s) || oso_flyers[s-1].up || oso_flyers[s-1].late || (oso_fly_far.done[s-1] & past))) live&=~oso_fly_bit(s);
++    return live;
++}
++
++/* Waits for the count, or for the barrel after it. */
++static int oso_fly_due(unsigned seat)
++{
++    unsigned bit=oso_fly_bit(seat);
++    if (oso_fly_here()) return ((oso_fly.party | oso_fly_bit(oso_fly.seat)) & bit)!=0;
++    return oso_ownkeg_start.world && oso_ownkeg_start.world==gp_stDynamicWorld && (oso_fly.party & bit) &&
++        !(oso_ownkeg_start.done & bit) && GAM_g_ulEngineTrameNumber-oso_ownkeg_start.frame<=3*OWNKEG_APART+OWNKEG_WAIT;
++}
++
++/* Their keys don't count meanwhile. */
++int oso_fly_hold(int seat)
++{
++    return !oso_seat() && seat>=1 && seat<=4 && !oso_fly_on((unsigned)seat) && oso_fly_due((unsigned)seat);
++}
++
++int oso_flight_others(int seat)
++{
++    unsigned live;
++    if (oso_seat() || !gp_stDynamicWorld) return 0;
++    live=oso_campaign_live(1) & ~oso_fly_bit((unsigned)seat);
++    /* A slide is over for the watchers when the first one is safely down. */
++    { unsigned bit=oso_fly_last((unsigned)seat);
++      if (bit && oso_fly_far.start[oso_fly_far.last[seat-1]-1].slide && oso_fly_across((unsigned)seat,bit)) live=0; }
++    for (unsigned s=1;s<=4;s++)
++        if ((live & oso_fly_bit(s)) && ((oso_flyers[s-1].up && (!oso_flyers[s-1].crash || oso_flyers[s-1].crash>FLY_CRASH-3)) || oso_fly_due(s))) return 1;
++    /* The last one falls, but somebody is over there already: out for a
++     * moment, so that they come back beside them and not at the start. */
++    return seat>=1 && seat<=4 && (oso_flyers[seat-1].up || oso_flyers[seat-1].fall) && oso_fly_across((unsigned)seat,oso_fly_last((unsigned)seat));
++}
++
++/* 93, 92, 91 for the LIFE row: 3, 2, 1. */
++unsigned oso_fly_shown(void)
++{
++    return !oso_seat() && oso_fly_here() && oso_fly.phase==FLY_COUNTING && oso_fly.left ?
++        (oso_fly.slide ? 93u : 90u)+(oso_fly.left+FLY_COUNT/3-1)/(FLY_COUNT/3) : 0u;
++}
++
++/* 90: the others count, but not you. Your keys and your picture stay yours. */
++unsigned oso_fly_shown_to(unsigned seat)
++{
++    unsigned n=oso_fly_shown(),bit=oso_fly_bit(seat);
++    return n && (oso_campaign_live(1) & bit) && !((oso_fly.party | oso_fly_bit(oso_fly.seat)) & bit) ? 90u : n;
++}
++
++/* Ground the starter has just walked with the barrel: 1.3 behind, 2.6, 3.9. */
++static void oso_fly_places(void)
++{
++    const OsoStand *ring=oso_loaded[oso_fly.seat-1],*last=NULL;
++    float x=oso_fly.at[0],y=oso_fly.at[1];
++    unsigned n=0;
++    memset(oso_fly.place,0,sizeof oso_fly.place);
++    for (unsigned long i=0;i<90 && i<oso_sim && n<3;i++) {
++        const OsoStand *s=ring+(oso_sim-i)%90;
++        float dx,dy;
++        if (s->tick!=oso_sim-i || !s->sector || !s->hp || !oso_stand_valid(&s->pos)) {
++            /* The first row can be this tick's, which isn't written yet. */
++            if (i<=oso_fly.skip) continue;
++            break;
++        }
++        dx=s->pos.xX-x; dy=s->pos.xY-y;
++        if (last && (last->sector!=s->sector || oso_cp_distance(last->pos,s->pos)>1.)) break;
++        last=s;
++        if (dx*dx+dy*dy<1.69f) continue;
++        oso_fly.place[n++]=*s;
++        x=s->pos.xX; y=s->pos.xY;
++    }
++}
++
++/* Free hands and on foot, as oso_ownkeg_make wants it. */
++static int oso_fly_free(unsigned seat,HIE_tdstSuperObject *hero)
++{
++    AI_tdstMind *m=oso_key_player(seat,hero);
++    int r=m ? oso_barrel_rule(m->p_stReflex) : 0;
++    return m && oso_borne(hero)==gp_stDynamicWorld && oso_barrel_rule(m->p_stIntelligence)==2 && r!=13 && r!=7 &&
++        !oso_key_byte(m,115,80) && oso_key_byte(m,115,9)!=8 && oso_key_byte(m,115,9)!=19 && !oso_has_interaction(hero);
++}
++
++static void oso_fly_bring(void)
++{
++    OsoStand here={0};
++    char text[60];
++    unsigned n=0;
++    for (unsigned s=1;s<=4;s++) {
++        unsigned bit=oso_fly_bit(s);
++        HIE_tdstSuperObject *hero=oso_player_actor((int)s);
++        const OsoStand *to;
++        OsoStand now;
++        if (!(oso_fly.party & bit)) continue;
++        n++;
++        if ((oso_fly.brought & bit) || !hero || !oso_fly_free(s,hero)) continue;
++        to=n<=3 ? oso_fly.place+n-1 : NULL;
++        if (!to || !to->tick) {
++            if (!here.tick && !oso_support_at(oso_fly.hero,&here,oso_std(oso_fly.hero)->ucHitPoints,1)) continue;
++            to=&here;
++        }
++        now=*to;
++        now.tick=oso_sim;
++        if (!now.tick || !oso_return_to_support(hero,&now)) continue;
++        oso_view_pose(hero,oso_fly.yaw,0);
++        oso_fly.brought|=bit;
++        sprintf(text,"%.3f %.3f %.3f %s",now.pos.xX,now.pos.xY,now.pos.xZ,to==&here ? "same place" : "behind");
++        oso_ownkeg_say("BROUGHT",s,text);
++    }
++}
++
++static void oso_fly_cancel(const char *why)
++{
++    oso_ownkeg_say("CANCEL",oso_fly.seat,why);
++    memset(&oso_fly,0,sizeof oso_fly);
++}
++
++/* The flame has touched this barrel. 1: not yet. */
++static int oso_fly_wait(OsoCask *b)
++{
++    MTH3D_tdstVector *v;
++    unsigned party,from;
++    float at[3];
++    char text[90];
++    if (!oso_ownkeg_on()) return 0;
++    if (oso_fly_here()) {
++        if (oso_fly.item==b->item && oso_fly.seat==b->seat) return oso_fly.phase==FLY_COUNTING;
++        return 1;                       /* somebody else's count comes first */
++    }
++    if (!b->hero->hGlobalMatrix) return 0;
++    v=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(b->hero));
++    at[0]=v->xX; at[1]=v->xY; at[2]=v->xZ;
++    from=oso_fly_start(at);
++    party=oso_fly_party(b->seat,1u<<(from-1));
++    if (party && (oso_scene_active() || oso_control_sequence() || oso_life_wiped())) return 1;
++    memset(&oso_fly,0,sizeof oso_fly);
++    oso_fly.from=from;
++    for (unsigned s=1;s<=4;s++) if ((party | oso_fly_bit(b->seat)) & oso_fly_bit(s)) oso_fly_far.last[s-1]=from;
++    if (!party) {
++        /* Nobody to wait for. The row still names whose flight this is. */
++        oso_fly.world=gp_stDynamicWorld; oso_fly.item=b->item; oso_fly.hero=b->hero; oso_fly.seat=b->seat;
++        return 0;
++    }
++    oso_fly.world=gp_stDynamicWorld; oso_fly.item=b->item; oso_fly.hero=b->hero;
++    oso_fly.seat=b->seat; oso_fly.phase=FLY_COUNTING; oso_fly.left=FLY_COUNT;
++    oso_fly.party=party; oso_fly.yaw=oso_actor_yaw(b->seat);
++    memcpy(oso_fly.at,at,sizeof at);
++    oso_fly_places();
++    sprintf(text,"%lu %.3f %.3f %.3f party %u places %d",b->id,v->xX,v->xY,v->xZ,party,
++        !!oso_fly.place[0].tick+!!oso_fly.place[1].tick+!!oso_fly.place[2].tick);
++    oso_ownkeg_say("COUNT",b->seat,text);
++    return 1;
++}
++
++/* torch.py's flame writes to a barrel three times: type, vector, real. */
++static int oso_fly_torch(void *target)
++{
++    OsoCask *b=oso_torch_ask ? oso_fly_keg(oso_torch_ask) : NULL;
++    return b && b->phase==CASK_HELD && target==b->item && oso_fly_wait(b);
++}
++
++/* ferry.py: the level's own carrier still has to take them on. */
++static int oso_slide_carry(unsigned seat)
++{
++    extern int oso_carry_pending(int);
++    return oso_carry_pending((int)seat);
++}
++
++static int oso_slide_flag(GMT_tdxHandleToGameMaterial material)
++{
++    GMT_tdxHandleToCollideMaterial c;
++    unsigned id;
++    if (!material || !GMT_fn_b_ulIsValid(material)) return 0;
++    c=GMT_fn_hGetCollideMaterial(material);
++    if (!c || c==GMT_C_InvalidCollideMaterial || c->wTypeOfZone!=1) return 0;
++    id=(unsigned)GMT_fn_hGetCollideMaterialIdentifier(c);
++    return (id&C_xDNM_SLIDE_TYPE_GAME_MATERIAL) && !(id&0x1000u);
++}
++
++static void oso_slide_walk(HIE_tdstSuperObject *so,unsigned depth)
++{
++    unsigned count=0;
++    for (;so && ++count<=4096;so=so->hNextBrotherDyn) {
++        struct PO_tdstPhysicalObject_ *po;
++        GEO_tdstGeometricObject *mesh;
++        void *set;
++        if (so->hFirstElementDyn && depth<6) oso_slide_walk(so->hFirstElementDyn,depth+1);
++        if ((so->ulTypeOfLinkedObject!=HIE_C_ulIPO && so->ulTypeOfLinkedObject!=HIE_C_ulIPO_Mirror) ||
++            !HIE_fn_hGetSuperObjectObject(so) || !(po=IPO_fn_hGetPhysicalObject(HIE_fn_hGetSuperObjectObject(so))) ||
++            !(set=PO_fn_hGetCollideSet(po)) || !(mesh=PCS_fn_hGetZdrGeoObjOfPhysicalCollSet(set)) ||
++            !mesh->d_stListOfPoints || !mesh->d_xListOfElementsTypes || !mesh->d_stListOfElements) continue;
++        for (int e=0;e<mesh->xNbElements;e++) {
++            GEO_tdstElementIndexedTriangles *el=mesh->d_stListOfElements[e];
++            if (mesh->d_xListOfElementsTypes[e]!=GEO_C_xElementIndexedTriangles || !el || !el->d_stListOfFacesTripled ||
++                !oso_slide_flag(el->hMaterial)) continue;
++            for (int j=0;j<el->xNbFaces;j++) {
++                float v[3][3];
++                int k;
++                for (k=0;k<3;k++) {
++                    int index=el->d_stListOfFacesTripled[j].a3_xIndex[k];
++                    MTH3D_tdstVector p;
++                    if (index<0 || index>=mesh->xNbPoints) break;
++                    p=mesh->d_stListOfPoints[index];
++                    if (!(so->ulFlags&HIE_C_Flag_ulNoTransformationMatrix) && so->hGlobalMatrix) {
++                        MTH3D_tdstVector q=p;
++                        POS_fn_vMulMatrixVertex(&p,so->hGlobalMatrix,&q);
++                    }
++                    v[k][0]=p.xX; v[k][1]=p.xY; v[k][2]=p.xZ;
++                }
++                if (k==3) oso_slide_face(v);
++            }
++        }
++    }
++}
++
++/* Once per map, and only when somebody slides there. */
++static void oso_slide_load(void)
++{
++    if (oso_slides.world==gp_stDynamicWorld && !strncmp(oso_slides.level,g_stEngineStructure.szLevelName,sizeof oso_slides.level-1)) return;
++    memset(&oso_slides,0,sizeof oso_slides);
++    oso_slides.world=gp_stDynamicWorld;
++    strncpy(oso_slides.level,g_stEngineStructure.szLevelName,sizeof oso_slides.level-1);
++    if (SECT_hFatherSector) oso_slide_walk(SECT_hFatherSector->hFirstElementDyn,0);
++    oso_slide_sort();
++    oso_slide_lead(); /* shared/play/slidein.py */
++    if (oso_slides.pieces) {
++        char text[60];
++        sprintf(text,"%u of %u faces",oso_slides.pieces,oso_slides.faces);
++        oso_ownkeg_say("SLIDES",0,text);
++    }
++}
++
++static int oso_slide_place(HIE_tdstSuperObject *hero,const float *at,void *sector)
++{
++    OsoStand to={0};
++    MTH3D_tdstVector still={0};
++    DNM_tdstDynamics *dyn=oso_life_dyn(hero);
++    to.pos.xX=at[0]; to.pos.xY=at[1]; to.pos.xZ=at[2];
++    to.sector=sector; to.hp=1; to.tick=oso_sim;
++    if (!oso_return_to_support(hero,&to)) return 0;
++    if (dyn) DNM_M_vDynamicsSetPreviousSpeed(dyn,&still);
++    return 1;
++}
++
++/* Would it be all right to fetch them now? */
++static int oso_slide_ready(unsigned seat,HIE_tdstSuperObject *hero)
++{
++    extern int oso_lesson_reading(void *);
++    OsoStand now={0};
++    if (oso_slide_sliding(seat)) return 1;
++    if (oso_sliders[seat-1].hurt && oso_sim-oso_sliders[seat-1].hurt<SLIDE_CALM) return 0;
++    if (!oso_fly.firm && oso_fly_free(seat,hero) && !(oso_std(hero)->ulCustomBits&(GAM_C_CustBitNoAI|GAM_C_CustBitNoMechanic))) {
++        /* Put onto the slope with the first one, and free: shared/play/slidein.py. */
++        float p[3];
++        if (oso_fly_at(seat,p) && oso_fly_gap(p,oso_fly.at)<=9.f && !oso_lesson_reading(hero)) return 1;
++    }
++    return oso_fly_free(seat,hero) && oso_support_at(hero,&now,oso_std(hero)->ucHitPoints,0) && !oso_lesson_reading(hero);
++}
++
++/* Side by side at the top of a slide. See shared/play/lanes.py. */
++#define OSO_LANES_BEGIN 1
++typedef struct { float at[3]; void *sector; } OsoLane;
++static struct { unsigned n; OsoLane lane[3]; } oso_lanes;
++static int oso_lane_room(const float *from,void *sector,float *to); /* GameEng.c, with the reader of aside.py */
++/* Which way is down here? The face of this slide under p. */
++static int oso_lane_down(unsigned piece,const float *p,float *x,float *y)
++{
++    float best=1.5f;
++    int found=0;
++    for (unsigned i=0;i<oso_slides.faces;i++) {
++        const OsoSlideFace *t=oso_slides.face+i;
++        float a[3],b[3],n[3],d,u,v,z,l;
++        if (t->piece!=(int)piece-1) continue;
++        for (int k=0;k<3;k++) { a[k]=t->v[1][k]-t->v[0][k]; b[k]=t->v[2][k]-t->v[0][k]; }
++        if ((d=a[0]*b[1]-a[1]*b[0])<1e-6f) continue;
++        u=((p[0]-t->v[0][0])*b[1]-(p[1]-t->v[0][1])*b[0])/d;
++        v=(a[0]*(p[1]-t->v[0][1])-a[1]*(p[0]-t->v[0][0]))/d;
++        if (u<-.02f || v<-.02f || u+v>1.02f) continue;
++        z=p[2]-(t->v[0][2]+u*a[2]+v*b[2]);
++        if (z<0) z=-z;
++        if (z>=best) continue;
++        n[0]=a[1]*b[2]-a[2]*b[1];
++        n[1]=a[2]*b[0]-a[0]*b[2];
++        l=(float)sqrt(n[0]*n[0]+n[1]*n[1]);
++        if (l<.05f*d) continue;                 /* level: no way down */
++        best=z;
++        *x=n[0]/l;
++        *y=n[1]/l;
++        found=1;
++    }
++    return found;
++}
++/* The slide goes on there, under the middle and both shoulders. The height
++ * follows the slope as it was at p, oso_slide_under takes 4 off or on. */
++static int oso_lane_on(unsigned piece,const float *p,float x,float y,float ahead)
++{
++    for (int k=-1;k<=1;k++) {
++        float q[3];
++        q[0]=p[0]+x*ahead-y*.55f*(float)k;
++        q[1]=p[1]+y*ahead+x*.55f*(float)k;
++        q[2]=p[2];
++        for (int i=0;i<4;i++) {                 /* down the slope, at most 45 degrees */
++            if (oso_slide_under(q)==piece) break;
++            q[2]-=1.2f;
++            if (i==3) return 0;
++        }
++    }
++    return 1;
++}
++static void oso_lanes_find(void)
++{
++    static const float way[8][2]={{1.65f,0},{-1.65f,0},{3.3f,0},{-3.3f,0},{0,-1.65f},{1.65f,-1.65f},{-1.65f,-1.65f},{0,-3.3f}};
++    float x,y;
++    unsigned piece=oso_slide_under(oso_fly.slip);
++    const OsoLane *up=NULL;                    /* 1.65 up the slope: from there the reader sees 3.3 */
++    char text[120];
++    int used;
++    memset(&oso_lanes,0,sizeof oso_lanes);
++    if (piece && oso_lane_down(piece,oso_fly.slip,&x,&y)) for (int k=0;k<8 && oso_lanes.n<3;k++) {
++        OsoLane *l=oso_lanes.lane+oso_lanes.n;
++        MTH3D_tdstVector p;
++        l->at[0]=oso_fly.slip[0]-y*way[k][0]+x*way[k][1];
++        l->at[1]=oso_fly.slip[1]+x*way[k][0]+y*way[k][1];
++        l->at[2]=oso_fly.slip[2];              /* the reader finds the height */
++        if (k==7 && !up) continue;
++        if (!oso_lane_room(k==7 ? up->at : oso_fly.slip,k==7 ? up->sector : oso_fly.edge,l->at)) continue;
++        if (!oso_lane_on(piece,l->at,x,y,0) || !oso_lane_on(piece,l->at,x,y,2.f) || !oso_lane_on(piece,l->at,x,y,4.f)) continue;
++        p.xX=l->at[0]; p.xY=l->at[1]; p.xZ=l->at[2];
++        if (!(l->sector=oso_bring_area(&p,oso_fly.edge))) continue;
++        if (k==4) up=l;
++        oso_lanes.n++;
++    }
++    used=sprintf(text,"%u",oso_lanes.n);
++    for (unsigned i=0;i<oso_lanes.n;i++) used+=sprintf(text+used," %.2f %.2f %.2f",oso_lanes.lane[i].at[0],oso_lanes.lane[i].at[1],oso_lanes.lane[i].at[2]);
++    oso_ownkeg_say("LANES",oso_fly.seat,text);
++}
++/* Whose is which: by seat, whoever comes or goes. NULL: the first one's. */
++static const OsoLane *oso_lane_of(unsigned seat)
++{
++    unsigned k=0;
++    if (seat==oso_fly.seat) return NULL;
++    for (unsigned s=1;s<seat;s++) k+=s!=oso_fly.seat;
++    return k<oso_lanes.n ? oso_lanes.lane+k : NULL;
++}
++static void oso_slide_gather(void)
++{
++    unsigned want=oso_fly_party(oso_fly.seat,1u<<(oso_fly.from-1)) & ~oso_fly.party,n=0;
++    char text[60];
++    for (unsigned s=1;s<=4;s++) n+=(oso_fly.party & oso_fly_bit(s))!=0;
++    for (unsigned s=1;s<=4;s++) {
++        HIE_tdstSuperObject *hero=oso_player_actor((int)s);
++        const OsoStand *to=n<3 && oso_fly.place[n].tick ? oso_fly.place+n : NULL;
++        const OsoLane *lane;
++        float at[3];
++        if (!(want & oso_fly_bit(s)) || !hero || !oso_slide_ready(s,hero)) continue;
++        memcpy(at,oso_fly.at,sizeof at);
++        lane=oso_fly.firm ? NULL : oso_lane_of(s);
++        if (to) { at[0]=to->pos.xX; at[1]=to->pos.xY; at[2]=to->pos.xZ; }
++        else if (lane) memcpy(at,lane->at,sizeof at);
++        if (!oso_slide_place(hero,at,to ? to->sector : lane ? lane->sector : oso_fly.sector)) continue;
++        oso_view_pose(hero,oso_fly.yaw,0);
++        oso_fly.party|=oso_fly_bit(s);
++        oso_fly_far.last[s-1]=oso_fly.from;
++        oso_fly_far.done[s-1]|=oso_fly_far.done[oso_fly.seat-1];     /* what lies behind the starter lies behind them */
++        n++;
++        sprintf(text,"%.3f %.3f %.3f %s",at[0],at[1],at[2],to ? "behind" : lane ? "beside" : "same place");
++        oso_ownkeg_say("BROUGHT",s,text);
++    }
++}
++
++/* Where each slide of this map was begun. See shared/play/slidein.py. */
++static struct { void *world,*sector; float at[3]; } oso_slide_tops[FLY_STARTS];
++static void oso_slide_note(unsigned from,const float *at,void *sector)
++{
++    if (from<1 || from>FLY_STARTS || !sector) return;
++    oso_slide_tops[from-1].world=gp_stDynamicWorld;
++    oso_slide_tops[from-1].sector=sector;
++    memcpy(oso_slide_tops[from-1].at,at,sizeof oso_slide_tops[0].at);
++}
++/* spared.py's last place: the beginning of the slide this player was on. */
++int oso_slide_start(int seat,MTH3D_tdstVector *pos,void **sector)
++{
++    unsigned bit=oso_seat() ? 0u : oso_fly_last((unsigned)seat),i;
++    if (!bit) return 0;
++    i=oso_fly_far.last[seat-1]-1;
++    if (oso_fly_far.start[i].slide<1 || oso_fly_far.start[i].slide>=HOP_KEY || (oso_fly_far.done[seat-1] & bit) ||
++        oso_fly_across(0,bit) || oso_slide_tops[i].world!=gp_stDynamicWorld) return 0;
++    pos->xX=oso_slide_tops[i].at[0]; pos->xY=oso_slide_tops[i].at[1]; pos->xZ=oso_slide_tops[i].at[2];
++    *sector=oso_slide_tops[i].sector;
++    return 1;
++}
++
++/* Did these two last go down the same slide, and is neither over it? See
++ * shared/play/slidewait.py. */
++int oso_slide_same(int a,int b)
++{
++    unsigned bit=oso_seat() ? 0u : oso_fly_last((unsigned)a);
++    if (!bit || bit!=oso_fly_last((unsigned)b) || ((oso_fly_far.done[a-1]|oso_fly_far.done[b-1]) & bit)) return 0;
++    a=(int)oso_fly_far.start[oso_fly_far.last[a-1]-1].slide;
++    return a>=1 && a<HOP_KEY;
++}
++
++/* Alone, or as one of them: from now on this is a ride. */
++static void oso_slide_off(unsigned seat,unsigned from,const char *how)
++{
++    oso_sliders[seat-1].go=1;
++    oso_sliders[seat-1].rode=0;
++    oso_sliders[seat-1].rest=0;
++    if (!oso_fly_across(0,1u<<(from-1)) && (how[0]!='t' || seat==oso_fly.seat)) (void)oso_fly_at(seat,oso_fly_far.start[from-1].at);      /* where the first one of them began */
++    if (how[0]!='t' && !oso_fly_across(0,1u<<(from-1))) {
++        HIE_tdstSuperObject *hero=oso_player_actor((int)seat);
++        float p[3];
++        if (hero && oso_fly_at(seat,p)) oso_slide_note(from,p,GAM_fn_hGetCurrentSector(hero));
++    }
++    oso_fly_far.last[seat-1]=from;
++    oso_ownkeg_say("SLIDE",seat,how);
++}
++
++static void oso_slide_begin(unsigned seat,HIE_tdstSuperObject *hero,unsigned from)
++{
++    const OsoStand *ring=oso_loaded[seat-1];
++    char text[90];
++    memset(&oso_fly,0,sizeof oso_fly);
++    oso_fly.world=gp_stDynamicWorld; oso_fly.hero=hero; oso_fly.seat=seat; oso_fly.from=from;
++    oso_fly.slide=1; oso_fly.phase=FLY_COUNTING; oso_fly.left=FLY_COUNT; oso_fly.yaw=oso_actor_yaw(seat);
++    oso_fly_far.last[seat-1]=from;
++    (void)oso_fly_at(seat,oso_fly.slip);
++    oso_fly.sector=oso_fly.edge=GAM_fn_hGetCurrentSector(hero);
++    memcpy(oso_fly.at,oso_fly.slip,sizeof oso_fly.at);
++    oso_slide_note(from,oso_fly.slip,oso_fly.edge); /* shared/play/slidein.py */
++    for (unsigned i=0;i<30 && i<oso_sim;i++) {
++        const OsoStand *s=ring+(oso_sim-i)%90;
++        if (s->tick!=oso_sim-i || !s->sector || !s->hp || !oso_stand_valid(&s->pos)) continue;
++        oso_fly.at[0]=s->pos.xX; oso_fly.at[1]=s->pos.xY; oso_fly.at[2]=s->pos.xZ;
++        if (oso_fly_gap(oso_fly.at,oso_fly.slip)>100.f || !oso_slide_place(hero,oso_fly.at,s->sector)) {
++            memcpy(oso_fly.at,oso_fly.slip,sizeof oso_fly.at);
++            break;
++        }
++        oso_fly.sector=s->sector;
++        oso_fly.firm=1;
++        oso_fly.skip=i;
++        oso_fly_places();
++        break;
++    }
++    oso_lanes_find();
++    sprintf(text,"slide %u %.3f %.3f %.3f %s places %d",from,oso_fly.slip[0],oso_fly.slip[1],oso_fly.slip[2],oso_fly.firm ? "stands" : "held",
++        !!oso_fly.place[0].tick+!!oso_fly.place[1].tick+!!oso_fly.place[2].tick);
++    oso_ownkeg_say("COUNT",seat,text);
++}
++
++static void oso_slide_step(void)
++{
++    unsigned live=oso_campaign_live(1),all,k=0,open=0,age;
++    const OsoLane *lane;
++    HIE_tdstSuperObject *hero=oso_player_actor((int)oso_fly.seat);
++    float p[3];
++    if (!(oso_fly.sent & oso_fly_bit(oso_fly.seat)) && (hero!=oso_fly.hero || !(live & oso_fly_bit(oso_fly.seat)))) { oso_fly_cancel("starter lost it"); return; }
++    if (oso_scene_active() || oso_control_sequence() || oso_life_wiped()) { oso_fly_cancel("scene or wipe"); return; }
++    oso_fly.party&=live;
++    if (GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused()) return;
++    if (oso_fly.phase==FLY_COUNTING) oso_slide_gather();
++    all=oso_fly.party | oso_fly_bit(oso_fly.seat);
++    /* On the ground only whoever strays; on the slope everybody, every tick. */
++    for (unsigned s=1;s<=4;s++) {
++        if (!(all & ~oso_fly.sent & oso_fly_bit(s)) || !(hero=oso_player_actor((int)s)) || !oso_fly_at(s,p)) continue;
++        lane=oso_fly.firm ? NULL : oso_lane_of(s);
++        if (oso_fly.firm ? s==oso_fly.seat && oso_fly_gap(p,oso_fly.at)>.36f : oso_fly_gap(p,lane ? lane->at : oso_fly.at)>.0001f)
++            (void)oso_slide_place(hero,lane ? lane->at : oso_fly.at,lane ? lane->sector : oso_fly.sector);
++    }
++    if (oso_fly.phase==FLY_COUNTING) {
++        if (oso_fly.left && --oso_fly.left) return;
++        oso_fly.phase=FLY_GO;
++        oso_fly.left=0;
++        oso_ownkeg_say("GO",oso_fly.seat,"");
++        return;
++    }
++    /* From here on left counts up: the starter first, the others behind. */
++    age=oso_fly.left++;
++    for (unsigned i=0;i<=4;i++) {
++        unsigned s=i ? i : oso_fly.seat,bit=oso_fly_bit(s);
++        if ((i && s==oso_fly.seat) || !(all & bit)) continue;
++        if (!(oso_fly.sent & bit)) {
++            open=1;
++            if (age>=OWNKEG_APART*k && (hero=oso_player_actor((int)s))!=NULL) {
++                lane=OSO_LANES_BEGIN ? oso_lane_of(s) : NULL;
++                if (oso_slide_place(hero,lane ? lane->at : oso_fly.slip,lane ? lane->sector : oso_fly.edge)) {
++                    oso_view_pose(hero,oso_fly.yaw,0);
++                    oso_fly.sent|=bit;
++                    oso_slide_off(s,oso_fly.from,"together");
++                } else if (age>=OWNKEG_APART*k+SLIDE_GONE) {
++                    oso_fly.sent|=bit;
++                    oso_fly.gone|=bit;
++                    oso_ownkeg_say("NOSLIDE",s,"no place");
++                }
++            }
++        } else if (!(oso_fly.gone & bit)) {
++            if (oso_fly_on(s) || oso_flyers[s-1].up) oso_fly.gone|=bit;
++            else if (age>=OWNKEG_APART*k+SLIDE_GONE) {
++                oso_fly.gone|=bit;
++                oso_sliders[s-1].go=0;
++                oso_ownkeg_say("NOSLIDE",s,"stands");
++            } else open=1;
++        }
++        k++;
++    }
++    if (!open) memset(&oso_fly,0,sizeof oso_fly);
++}
++
++static void oso_slide_tick(void)
++{
++    unsigned live=oso_campaign_live(1);
++    for (unsigned s=1;s<=4;s++) {
++        HIE_tdstSuperObject *hero=oso_player_actor((int)s);
++        uint64_t lease=hero ? oso_actor_generation((int)s) : 0;
++        unsigned piece,from,bit;
++        float p[3];
++#define R oso_sliders[s-1]
++        if (!hero || R.hero!=hero || R.lease!=lease) {
++            memset(&R,0,sizeof R);
++            R.hero=hero;
++            R.lease=lease;
++            if (!hero) continue;
++        }
++        if (!(live & oso_fly_bit(s))) { R.go=R.hurt=R.hp=0; continue; }
++        if (oso_std(hero)->ucHitPoints<R.hp) R.hurt=oso_sim;
++        R.hp=oso_std(hero)->ucHitPoints;
++        if (R.go && !oso_flyers[s-1].up && !oso_fly_on(s) && !oso_fly_due(s)) R.go=0;
++        if (!oso_slide_sliding(s) || !oso_fly_at(s,p)) continue;
++        oso_slide_load();
++        piece=oso_slide_under(p);
++        if (R.go) {
++            /* Every slide of this ride is behind them when it is over. */
++            if (piece) {
++                from=oso_fly_number(p,piece,0);
++                R.rode|=1u<<(from-1);
++                oso_fly_far.part[s-1]|=1u<<(from-1);
++            }
++            /* Lies still on ground that never lets go: no ride any more. */
++            if (oso_fly_gap(p,R.at)>1.f) { memcpy(R.at,p,sizeof p); R.rest=0; }
++            else if (++R.rest>SLIDE_REST && !oso_slide_carry(s)) R.go=0;
++            continue;
++        }
++        if (!piece || oso_flyers[s-1].up || oso_flyers[s-1].late || !oso_ownkeg_on()) continue;
++        from=oso_fly_number(p,piece,0);
++        bit=1u<<(from-1);
++        if (oso_fly_far.done[s-1] & bit) continue;
++        if (oso_scene_active() || oso_control_sequence() || oso_life_wiped()) continue;
++        if (oso_fly_here()) {
++            if (oso_fly.slide && (oso_fly_due(s) || (oso_fly.phase==FLY_COUNTING && oso_fly.from==from))) continue;
++            oso_slide_off(s,from,"alone");
++        } else if (!oso_fly_party(s,bit)) oso_slide_off(s,from,"alone");
++        else oso_slide_begin(s,hero,from);
++#undef R
++    }
++}
++
++/* Who is on which side of a slide, a flight or a stretch of the chase. See
++ * shared/play/beyond.py. HOP_KEY+1 to 8: the landing somebody left. */
++enum { HOP_STAGE=HOP_KEY+100 };
++static int oso_beyond_before(const float *p,unsigned i)
++{
++    float near_=oso_fly_gap(p,oso_fly_far.start[i].at);
++    return oso_fly_far.start[i].ok && near_<oso_fly_gap(p,oso_fly_far.start[i].land) &&
++           near_<oso_fly_gap(oso_fly_far.start[i].at,oso_fly_far.start[i].land);
++}
++static int oso_beyond_landing(unsigned i)
++{
++    int key=oso_fly_far.start[i].slide-HOP_KEY;
++    return key>0 && key<=8 ? key : 0;
++}
++/* The chase: they stand firmly here. side: their landing, or 0. */
++static void oso_beyond_stands(unsigned s,const float *p,unsigned side)
++{
++    if (oso_fly_far.world!=gp_stDynamicWorld) return;
++    for (unsigned i=0;i<oso_fly_far.n;i++) {
++        unsigned bit=1u<<i;
++        int key=oso_beyond_landing(i);
++        if (!key || !side) continue;
++        if (side>(unsigned)key) {
++            oso_fly_far.done[s-1]|=bit;
++            if (!oso_fly_far.start[i].ok) {
++                memcpy(oso_fly_far.start[i].land,p,sizeof oso_fly_far.start[i].land);
++                oso_fly_far.start[i].ok=1;
++            }
++        } else if (oso_fly_far.done[s-1] & bit) {
++            /* Back on the near side: the next try counts again. */
++            oso_fly_far.done[s-1]&=~bit;
++            if (!oso_fly_across(0,bit)) oso_fly_far.start[i].ok=0;
++        }
++    }
++}
++/* The script has them, but hasn't let go of them yet. */
++static int oso_beyond_sinking(unsigned s,HIE_tdstSuperObject *hero)
++{
++    extern unsigned oso_hero_terminal(void *);
++    return oso_std(hero) && oso_std(hero)->ucHitPoints && !(oso_campaign_deaths() & oso_fly_bit(s)) && oso_hero_terminal(hero);
++}
++/* Living teammates across a stretch that this one has done, too, and that
++ * this place lies before. */
++unsigned oso_flight_beyond(int seat,const MTH3D_tdstVector *pos)
++{
++    extern unsigned oso_jano_spot(const float *);
++    unsigned side=0,spot;
++    float p[3];
++    if (oso_seat() || seat<1 || seat>4 || oso_fly_far.world!=gp_stDynamicWorld) return 0;
++    p[0]=pos->xX; p[1]=pos->xY; p[2]=pos->xZ;
++    spot=oso_jano_spot(p);
++    for (unsigned i=0;i<oso_fly_far.n;i++) {
++        int key=oso_beyond_landing(i);
++        if (!(oso_fly_far.done[seat-1]>>i & 1u)) continue;
++        if (key ? !spot || spot>(unsigned)key : (oso_fly_far.start[i].slide>=HOP_KEY || !oso_beyond_before(p,i))) continue;
++        for (unsigned s=1;s<=4;s++) if (oso_fly_far.done[s-1]>>i & 1u) side|=oso_fly_bit(s);
++    }
++    return side ? side & oso_campaign_live(1) & ~oso_fly_bit((unsigned)seat) : 0u;
++}
++
++/* Before the flights are looked at: who sets out, who has been over there. */
++static void oso_hop_tick(void)
++{
++    extern int oso_jano_sides(unsigned *);
++    unsigned side[4];
++    int known=oso_jano_sides(side);
++    extern int oso_jano_crossing(unsigned *,unsigned *);
++    unsigned live=oso_campaign_live(1),stage=0,over=0;
++    int on=oso_jano_crossing(&stage,&over),quiet=oso_scene_active() || oso_control_sequence() || oso_life_wiped() || !oso_ownkeg_on();
++    for (unsigned s=1;s<=4;s++) {
++        HIE_tdstSuperObject *hero=oso_player_actor((int)s);
++        DNM_tdstDynamics *dyn=hero ? oso_life_dyn(hero) : NULL;
++        uint64_t lease=hero ? oso_actor_generation((int)s) : 0;
++        OsoStand now={0};
++        unsigned from,bit;
++        float p[3],x,y;
++        char text[40];
++#define H oso_hops[s-1]
++        if (!hero || !dyn || H.hero!=hero || H.lease!=lease) {
++            memset(&H,0,sizeof H);
++            H.hero=hero;
++            H.lease=lease;
++            if (!hero || !dyn) continue;
++        }
++        if (!(live & oso_fly_bit(s)) || !oso_fly_at(s,p)) {
++            /* Lost on the way, though the crossing had ended or never began. */
++            if (known && H.have && H.side && !oso_flyers[s-1].up && oso_fly_at(s,p)) {
++                x=p[0]-H.at[0]; y=p[1]-H.at[1];
++                if (x*x+y*y>=(float)HOP_FAR*HOP_FAR || H.at[2]-p[2]>=(float)HOP_DEEP) {
++                    from=oso_fly_number(H.at,HOP_KEY+(int)H.side,0);
++                    oso_fly_far.last[s-1]=from;
++                    oso_fly_far.part[s-1]|=1u<<(from-1);
++                    oso_flyers[s-1].fall=FLY_FALL;
++                }
++            }
++            H.go=H.have=0;
++            continue;
++        }
++        H.firm=oso_support_at(hero,&now,oso_std(hero)->ucHitPoints,1)!=0;
++        if (H.firm) H.tired=H.spent=0;
++        if (H.go) {
++            if (!oso_flyers[s-1].up) H.go=0;
++            else if (!H.firm && ++H.spent>FLY_HANG) { H.go=0; H.tired=1; }
++        }
++        if (H.firm) {
++            if (!H.go) { memcpy(H.at,p,sizeof p); H.have=1; }
++            H.side=side[s-1];
++            oso_beyond_stands(s,p,side[s-1]);
++            /* At Jano's next place: across, with or without a way over just now. */
++            for (unsigned i=0;on && (over & oso_fly_bit(s)) && i<oso_fly_far.n;i++) {
++                if (oso_fly_far.world!=gp_stDynamicWorld || oso_fly_far.start[i].slide!=(int)(HOP_STAGE+stage) ||
++                    oso_fly_gap(p,oso_fly_far.start[i].at)<(float)FLY_BACK*FLY_BACK) continue;
++                oso_fly_far.done[s-1]|=1u<<i;
++                if (!oso_fly_far.start[i].ok) {
++                    memcpy(oso_fly_far.start[i].land,p,sizeof p);
++                    oso_fly_far.start[i].ok=1;
++                }
++            }
++            continue;
++        }
++        if (!on || quiet || H.go || !H.have || H.tired || oso_flyers[s-1].up || oso_flyers[s-1].late ||
++            oso_slide_sliding(s) || oso_slide_carry(s)) continue;       /* still on the way to the first pad */
++        x=p[0]-H.at[0]; y=p[1]-H.at[1];
++        if (x*x+y*y<(float)HOP_FAR*HOP_FAR && H.at[2]-p[2]<(float)HOP_DEEP &&
++            !DNM_M_bDynamicsIsOnGround(dyn) && !DNM_M_bDynamicsIsHanging(dyn)) continue;
++        from=oso_fly_number(H.at,known && H.side ? HOP_KEY+(int)H.side : (int)(HOP_STAGE+stage),0);
++        bit=1u<<(from-1);
++        if (oso_fly_far.done[s-1] & bit) continue;
++        oso_fly_far.last[s-1]=from;
++        H.go=1;
++        if (known && H.side) sprintf(text,"landing %u",H.side);
++        else sprintf(text,"stage %u",stage);
++        oso_ownkeg_say("CROSS",s,text);
++#undef H
++    }
++}
++
++static void oso_fly_step(void)
++{
++    OsoCask *b;
++    MTH3D_tdstVector *v;
++    float x,y,z,d;
++    if (!oso_fly.phase) return;
++    if (!oso_fly_here()) { memset(&oso_fly,0,sizeof oso_fly); return; }
++    if (oso_fly.slide) { oso_slide_step(); return; }
++    b=oso_fly_keg(oso_fly.seat);
++    if (!b || b->item!=oso_fly.item || b->hero!=oso_fly.hero || !(oso_campaign_live(1) & oso_fly_bit(oso_fly.seat))) { oso_fly_cancel("starter lost it"); return; }
++    if (oso_scene_active() || oso_control_sequence() || oso_life_wiped()) { oso_fly_cancel("scene or wipe"); return; }
++    oso_fly.party&=oso_campaign_live(1);
++    if (b->phase==CASK_FLIGHT) { oso_fly.phase=FLY_IDLE; return; }      /* from here on oso_ownkeg_start knows who is due */
++    if (GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused()) return;
++    if (b->phase==CASK_HELD && b->hero->hGlobalMatrix) {
++        v=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(b->hero));
++        x=v->xX-oso_fly.at[0]; y=v->xY-oso_fly.at[1]; z=v->xZ-oso_fly.at[2];
++        d=x*x+y*y+z*z;
++        /* Let go, he takes one more step. Never over the edge, and after the
++         * count never out of the flame's reach. */
++        if (d>.36f || (oso_fly.phase==FLY_GO && oso_fly.left==FLY_OPEN-20 && d>.0025f)) (void)oso_view_place(b->hero,oso_fly.at);
++    }
++    oso_fly_bring();
++    if (oso_fly.left && --oso_fly.left) return;
++    if (oso_fly.phase==FLY_COUNTING) {
++        oso_fly.phase=FLY_GO;
++        oso_fly.left=FLY_OPEN;
++        oso_ownkeg_say("GO",oso_fly.seat,"");
++    } else if (b->phase==CASK_HELD) oso_fly_cancel("not lit after the count");
++    else oso_fly.left=1;
++}
++
++/* They stand after a flight. sure: on ground that would take a return. */
++static void oso_fly_landed(unsigned seat,int sure)
++{
++    unsigned bit=oso_fly_last(seat),i;
++    float p[3];
++    oso_flyers[seat-1].up=oso_flyers[seat-1].late=oso_flyers[seat-1].sure=0;
++    if (!bit || !(oso_fly_far.part[seat-1] & bit) || !oso_fly_at(seat,p)) return;
++    i=oso_fly_far.last[seat-1]-1;
++    if (oso_fly_gap(p,oso_fly_far.start[i].at)<(float)FLY_BACK*FLY_BACK) return;
++    oso_fly_far.done[seat-1]|=bit | oso_sliders[seat-1].rode;
++    oso_sliders[seat-1].rode=0;
++    if (sure && (!oso_fly_far.start[i].ok || oso_fly_gap(p,oso_fly_far.start[i].at)>oso_fly_gap(oso_fly_far.start[i].land,oso_fly_far.start[i].at))) {
++        memcpy(oso_fly_far.start[i].land,p,sizeof p);
++        oso_fly_far.start[i].ok=1;
++    }
++    oso_ownkeg_say("ACROSS",seat,sure ? "landed" : "came down");
++}
++
++/* Who is past which flight: whoever comes back beside somebody is where they
++ * are; whoever stands at a start again hasn't flown it. */
++static void oso_fly_sides(void)
++{
++    unsigned live=oso_campaign_live(1);
++    if (oso_life_wiped() || oso_fly_far.world!=gp_stDynamicWorld) {
++        memset(&oso_fly_far,0,sizeof oso_fly_far);
++        oso_fly_far.world=gp_stDynamicWorld;
++        return;
++    }
++    for (unsigned s=1;s<=4;s++) {
++        HIE_tdstSuperObject *hero=oso_player_actor((int)s);
++        DNM_tdstDynamics *dyn=hero ? oso_life_dyn(hero) : NULL;
++        uint64_t lease=hero ? oso_actor_generation((int)s) : 0;
++        unsigned *done=oso_fly_far.done+s-1,*part=oso_fly_far.part+s-1,by=0;
++        float p[3],q[3],d,best=36.f;
++        if (!hero) { oso_fly_far.fresh[s-1]=1; continue; }     /* away; the same one may come back */
++        if (oso_fly_far.lease[s-1]!=lease) {
++            oso_fly_far.lease[s-1]=lease;
++            *done=*part=oso_fly_far.last[s-1]=0;
++            oso_fly_far.fresh[s-1]=1;
++        }
++        if (!(live & oso_fly_bit(s))) { oso_fly_far.fresh[s-1]=1; continue; }
++        if (!dyn || oso_fly_on(s) || oso_flyers[s-1].up || oso_flyers[s-1].fall || !oso_fly_at(s,p) ||
++            !(DNM_M_bDynamicsIsOnGround(dyn) || DNM_M_bDynamicsIsSwim(dyn))) continue;
++        if (oso_fly_far.fresh[s-1]) {
++            oso_fly_far.fresh[s-1]=0;
++            for (unsigned o=1;o<=4;o++)
++                if (o!=s && (live & oso_fly_bit(o)) && !oso_fly_far.fresh[o-1] && oso_fly_at(o,q) && (d=oso_fly_gap(p,q))<best) { best=d; by=o; }
++            if (by) *done=oso_fly_far.done[by-1];
++            else for (unsigned i=0;i<oso_fly_far.n;i++)
++                if (oso_fly_far.start[i].ok && oso_fly_gap(p,oso_fly_far.start[i].land)<oso_fly_gap(p,oso_fly_far.start[i].at)) *done|=1u<<i;
++        }
++        for (unsigned i=0;i<oso_fly_far.n;i++) if ((*done|*part)>>i & 1u) {
++            float r=(float)FLY_BACK*FLY_BACK,half=oso_fly_far.start[i].ok ? oso_fly_gap(oso_fly_far.start[i].at,oso_fly_far.start[i].land)/4.f : r;
++            if (oso_fly_gap(p,oso_fly_far.start[i].at)<(half<r ? half : r)) { *done&=~(1u<<i); *part&=~(1u<<i); }
++        }
++    }
++}
++
++/* Who flies, who has let go and not landed yet, who has crashed. */
++static void oso_fly_watch(void)
++{
++    for (unsigned s=1;s<=4;s++) {
++        HIE_tdstSuperObject *hero=oso_player_actor((int)s);
++        DNM_tdstDynamics *dyn=hero ? oso_life_dyn(hero) : NULL;
++        uint64_t lease=hero ? oso_actor_generation((int)s) : 0;
++        OsoOwnKeg *k=oso_ownkegs+s-1;
++#define F oso_flyers[s-1]
++        if (!hero || !dyn || F.hero!=hero || F.lease!=lease) {
++            memset(&F,0,sizeof F);
++            F.hero=hero;
++            F.lease=lease;
++            if (!hero || !dyn) continue;
++        }
++        if (F.fall && !oso_beyond_sinking(s,hero)) --F.fall; /* beyond.py */
++        if (!(oso_campaign_live(0) & oso_fly_bit(s))) {
++            if (F.up || F.late) F.fall=FLY_FALL;
++            F.up=F.flying=F.free=F.off=F.crash=F.firm=F.late=F.sure=0;
++            continue;
++        }
++        if (oso_fly_on(s)) {
++            const unsigned char *left;
++            long fuel=FLY_DRY+1;
++            if (!F.up && oso_fly_last(s)) {
++                oso_fly_far.part[s-1]|=oso_fly_last(s);
++                oso_fly_far.done[s-1]&=~oso_fly_last(s);
++            }
++            F.up=F.flying=1; F.free=F.off=F.crash=F.firm=F.late=F.fall=F.sure=F.hung=0; F.item=oso_key_item(oso_key_player(s,hero));
++            /* Out of fuel is no crash: whoever then lands is down. */
++            if (F.item && (left=oso_key_field(oso_key_mind(F.item),9,6,eDsgVarType_Integer,4))!=NULL) memcpy(&fuel,left,4);
++            if (fuel<=FLY_DRY || oso_sliders[s-1].go || oso_hops[s-1].go) F.free=1;       /* no slide ends in a crash */
++        }
++        /* Let go of: the copy says so, the level's own is a thrown one now (as oso_cask_check has it). */
++        if (F.up && k->actor && k->hero==hero && k->loose) F.free=1;
++        if (F.up && F.item && !oso_fly_on(s)) {
++            MS_tdxHandleToStandardGame st=NULL;
++            AI_tdstMind *m;
++            HIE_tdstSuperObject *so;
++            int r;
++            for (so=gp_stDynamicWorld->hFirstElementDyn;so && so!=F.item;so=so->hNextBrotherDyn) {}
++            if (so && (st=oso_std(so))!=NULL && !(st->ucMiscFlags&GAM_C_Always) && (st->ucMiscFlags&GAM_C_Active) &&
++                (st->ulCustomBits&GAM_C_CustBitCollectable) && (m=oso_key_mind(so))!=NULL &&
++                ((r=oso_barrel_rule(m->p_stReflex))==2 || r==3)) F.free=1;
++        }
++        if (F.late && DNM_M_bDynamicsIsOnGround(dyn)) oso_fly_landed(s,0);
++        if (oso_fly_on(s) || !F.up) continue;
++        if (F.flying) {
++            F.flying=0;
++            F.crash=F.free ? 0 : FLY_CRASH;
++            if (F.free) oso_ownkeg_say("DOWN",s,"");
++        }
++        if (F.free && F.crash) {        /* the barrel's turn can come after the rider's */
++            F.crash=0;
++            oso_ownkeg_say("DOWN",s,"");
++        }
++        if (F.crash) {
++            if (--F.crash) continue;
++            F.up=0;
++            F.fall=FLY_FALL;
++            oso_ownkeg_say("CRASH",s,"");
++            if (oso_flight_others((int)s)) oso_life_notify(hero);
++            continue;
++        }
++        /* Over when they have stood safely on land for a second. Not at
++         * letting go, not in the air, not hanging from an edge, and from the
++         * beginning when something hits them; in water or on something that
++         * moves, after two seconds. */
++        if (F.off>2 && F.hung<FLY_HANG && (DNM_M_bDynamicsIsHanging(dyn) || (oso_sliders[s-1].go && oso_slide_carry(s)))) {
++            F.firm=F.sure=0;
++            ++F.hung;
++        } else if (++F.off>FLY_LAND+FLY_FIRM || (F.off>FLY_LAND && !F.sure && !F.firm)) {
++            F.up=0;
++            F.late=1;
++        } else if (F.off>2 && (DNM_M_bDynamicsIsOnGround(dyn) || DNM_M_bDynamicsIsSwim(dyn))) {
++            OsoStand now={0};
++            unsigned hp=oso_std(hero)->ucHitPoints;
++            int safe=DNM_M_bDynamicsIsOnGround(dyn) && oso_support_at(hero,&now,hp,1);
++            if (hp<F.hp) F.firm=F.sure=0;
++            F.hp=hp;
++            F.firm=safe ? 0 : F.firm+1;
++            F.sure=safe ? F.sure+1 : 0;
++            if (F.sure>=FLY_STAND) oso_fly_landed(s,1);
++            else if (F.firm>=FLY_FIRM) oso_fly_landed(s,0);
++        } else F.firm=F.sure=0;
++#undef F
++    }
++}
++
++static void oso_ownkeg_tick(void)
++{
++    unsigned long now=GAM_g_ulEngineTrameNumber;
++    OsoCask *b=NULL;
++    char text[120];
++    unsigned turn=0;
++    if (!oso_ownkeg_on()) return;
++    for (int i=0;i<4;i++) {
++        OsoOwnKeg *k=oso_ownkegs+i;
++        if (!k->actor) continue;
++        if (!oso_ownkeg_mine(k)) oso_ownkeg_gone(k,"");
++        else if (!(oso_std(k->actor)->ucMiscFlags&GAM_C_Active)) oso_ownkeg_gone(k,"over");
++        else if (k->drop) oso_ownkeg_gone(k,"rider lost");
++        else if (now-k->born>OWNKEG_OLD) oso_ownkeg_gone(k,"old");
++    }
++    if (!oso_fly_host()) return;
++    oso_slide_tick();
++    oso_hop_tick();
++    oso_fly_watch();
++    oso_fly_sides();
++    oso_fly_step();
++    if (oso_ownkeg_start.world==gp_stDynamicWorld && now-oso_ownkeg_start.frame<OWNKEG_ROWS && !(now&1)) oso_ownkeg_row();
++    if (oso_fly.world!=gp_stDynamicWorld || !(b=oso_fly_keg(oso_fly.seat)) || b->item!=oso_fly.item || b->phase!=CASK_FLIGHT) return;
++    if (oso_ownkeg_start.world!=gp_stDynamicWorld || oso_ownkeg_start.item!=b->item || oso_ownkeg_start.seat!=b->seat ||
++        now-oso_ownkeg_start.seen>1) {
++        MTH3D_tdstVector *v=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(b->hero));
++        oso_ownkeg_start.world=gp_stDynamicWorld;
++        oso_ownkeg_start.item=b->item;
++        oso_ownkeg_start.frame=now;
++        oso_ownkeg_start.seat=b->seat;
++        oso_ownkeg_start.yaw=oso_actor_yaw(b->seat);
++        oso_ownkeg_start.done=1u<<(b->seat-1);
++        oso_ownkeg_start.at[0]=v->xX; oso_ownkeg_start.at[1]=v->xY; oso_ownkeg_start.at[2]=v->xZ;
++        oso_ownkeg_start.keg=*HIE_fn_hGetSuperObjectGlobalMatrix(b->item);
++        sprintf(text,"%lu %.3f %.3f %.3f %u",b->id,v->xX,v->xY,v->xZ,oso_ownkeg_start.yaw);
++        oso_ownkeg_say("START",b->seat,text);
++    }
++    oso_ownkeg_start.seen=now;
++    for (unsigned seat=1;seat<=4;seat++) {
++        unsigned bit=1u<<(seat-1);
++        const char *why;
++        unsigned long due;
++        if (seat==b->seat || !oso_player_actor(seat) || !(oso_fly.party&bit)) continue;
++        due=oso_ownkeg_start.frame+OWNKEG_APART*++turn;
++        if ((oso_ownkeg_start.done&bit) || now<due) continue;
++        why=oso_ownkeg_make(b,seat);
++        if (why && now<due+OWNKEG_WAIT) continue;
++        oso_ownkeg_start.done|=bit;
++        oso_ownkeg_say(why ? "REFUSED" : "MADE",seat,why ? why : "I3 R3");
++        if (why && oso_flight_others((int)seat)) {
++            oso_fly_far.part[seat-1]|=oso_fly_last(seat);
++            oso_life_notify(oso_player_actor((int)seat));
++        }
++    }
++}
++
++/* Its turn among the actors. 1: it is one of ours, and done. */
++static int oso_ownkeg_react(HIE_tdstSuperObject *so)
++{
++    OsoCaskTurn turn={0},*previous=oso_cask_turn;
++    OsoOwnKeg *k=NULL;
++    MS_tdxHandleToStandardGame s;
++    AI_tdstMind *m,*rider;
++    for (int i=0;i<4;i++) if (so && oso_ownkegs[i].actor==so) k=oso_ownkegs+i;
++    if (!k || !oso_ownkeg_mine(k)) return 0;
++    s=oso_std(so);
++    if (k->drop || !(s->ucMiscFlags&GAM_C_Active)) return 1;
++    m=oso_key_mind(so);
++    rider=oso_ownkeg_rider(k);
++    if (s->ulCustomBits&GAM_C_CustBitCollectable) {
++        if (!k->loose) { k->loose=1; oso_ownkeg_say("LOOSE",k->seat,"let go"); }
++    } else if (!rider) { k->drop=1; return 1; }
++    /* Let go, its script no longer speaks of Ray. */
++    turn.actor=so;
++    turn.mind=m;
++    turn.role=CASK_OWN;
++    turn.recipient=k->player;
++    oso_cask_turn=&turn;
++    oso_cask_running=so;
++    oso_observe_reaction(so,k->seat);
++    oso_cask_turn=previous;
++    oso_cask_running=previous ? previous->actor : NULL;
++    if (oso_ownkeg_mine(k) && !(s->ucMiscFlags&GAM_C_Active)) {
++        char text[90];
++        oso_ownkeg_one(text,so);
++        oso_ownkeg_say("BOOM",k->seat,text+1);
++    }
++    return 1;
++}
++
++/* The engine empties the whole pool itself when a level goes. */
++static void oso_ownkeg_forget(void)
++{
++    for (int i=0;i<4;i++) if (oso_ownkegs[i].actor) oso_ownkeg_say("LEVEL",oso_ownkegs[i].seat,"forgotten");
++    memset(oso_ownkegs,0,sizeof oso_ownkegs);
++    memset(&oso_ownkeg_start,0,sizeof oso_ownkeg_start);
++    memset(&oso_fly,0,sizeof oso_fly);
++    memset(oso_flyers,0,sizeof oso_flyers);
++    memset(&oso_fly_far,0,sizeof oso_fly_far);
++    memset(oso_sliders,0,sizeof oso_sliders);
++    memset(oso_slide_tops,0,sizeof oso_slide_tops);
++    memset(oso_hops,0,sizeof oso_hops);
++}
++
+ static void oso_cask_react(HIE_tdstSuperObject *so)
+ {
+     OsoCaskTurn turn={0},*previous=oso_cask_turn;
+@@ -573,6 +3114,8 @@
+     AI_tdstMind *m;
+     OsoCask *b;
+     int map=oso_cask_map(),id,i,r;
++    if (oso_pit_react(so)) return;
++    if (oso_ownkeg_react(so)) return;
+     if (!map || !(s=oso_std(so)) ||
+         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) goto ordinary;
+     if ((i=oso_interaction_seat(so)) || so==g_stEngineStructure.g_hMainActor) {

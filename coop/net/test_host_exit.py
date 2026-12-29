@@ -136,7 +136,7 @@ class HostExit(unittest.IsolatedAsyncioTestCase):
             return await publish(path, *args, **kwargs)
 
         loop = asyncio.get_running_loop()
-        with patch.object(host, "ROOT", self.root), patch.object(host.subprocess, "Popen", launch), \
+        with patch.object(host, "ROOT", self.root), patch.object(host, "start_engine", launch), \
                 patch.object(loop, "create_server", self.create_server), patch.object(server, "publish", write), \
                 patch.dict(os.environ, {"SDL_AUDIO_DRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"}, clear=True):
             await asyncio.wait_for(host.session(self.box, self.args, self.stop), 4)

@@ -1,0 +1,57 @@
+--- a/src/oso_bast_barrel.h
++++ b/src/oso_bast_barrel.h
+@@ -67,6 +67,23 @@
+     return vars->p_stDsgVarInfo;
+ }
+ 
++/* A placed keg thrower, and his keg, by name: their numbers differ per level.
++ * See shared/play/throw.py. */
++static int oso_bast_thrower(HIE_tdstSuperObject *so)
++{
++    char family[16],model[16];
++    return oso_fixed_combat_identity(so,family,model) && !strcmp(family,"pirate_sbire") &&
++        !strcmp(model,"FRH_sbire_gnak");
++}
++static int oso_bast_keg(MS_tdxHandleToStandardGame st)
++{
++    char family[16],model[16];
++    if (!st || st->otObjectFamilyType<0 || st->otObjectModelType<0) return 0;
++    oso_type_label(family,st->otObjectFamilyType,0);
++    oso_type_label(model,st->otObjectModelType,1);
++    return !strcmp(family,"tonneau_boum") && !strncmp(model,"OLD_alw_tonneau_model",15);
++}
++
+ static AI_tdstNodeInterpret *oso_bast_script(HIE_tdstSuperObject *pirate,AI_tdstIntelligence *ai)
+ {
+     MS_tdxHandleToStandardGame st;
+@@ -76,9 +93,9 @@
+     AI_tdstNodeInterpret *t;
+     unsigned i;
+     if (!pirate || pirate!=oso_enemy.actor || !oso_enemy.pirate || oso_enemy.spatial_only ||
+-        !(st=oso_std(pirate)) || st->h_SuperObject!=pirate || st->otObjectPersonalType!=52 ||
+-        st->otObjectFamilyType!=18 || st->otObjectModelType!=38 ||
+-        strcmp(g_stEngineStructure.szLevelName,"Bast_20") || !pirate->hGlobalMatrix ||
++        !(st=oso_std(pirate)) || st->h_SuperObject!=pirate ||
++        !oso_bast_thrower(pirate) ||
++        !pirate->hGlobalMatrix ||
+         !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) ||
+         HIE_fn_SO_bIsSuperimposed(pirate) || st->ucHitPoints>st->ucHitPointsMax ||
+         (!st->ucHitPoints && st->ucHitPointsMax) || oso_enemy_aim_mode(pirate)!=1 ||
+@@ -133,13 +150,14 @@
+     AI_tdstMind *model,*child;
+     AI_tdstDsgVarInfo *v;
+     if (!r->child || !r->model || r->model!=r->tree[23].uParam.p_stEngObjValue ||
+-        !(st=r->model->h_StandardGame) || st->otObjectPersonalType!=14 ||
+-        st->otObjectFamilyType!=11 || st->otObjectModelType!=14 || !(st->ucMiscFlags&GAM_C_Always) ||
++        !(st=r->model->h_StandardGame) || st->otObjectPersonalType!=st->otObjectModelType ||
++        !oso_bast_keg(st) || !(st->ucMiscFlags&GAM_C_Always) ||
+         !(model=oso_bast_mind(r->model)) || !model->p_stAIModel ||
+         r->tree[39].uParam.p_stModel!=model->p_stAIModel ||
+         r->tree[48].uParam.p_stModel!=model->p_stAIModel ||
+         !(st=oso_std(r->child)) || st->h_SuperObject!=r->child || !r->child->hGlobalMatrix ||
+-        st->otObjectFamilyType!=11 || st->otObjectModelType!=14 ||
++        st->otObjectFamilyType!=r->model->h_StandardGame->otObjectFamilyType ||
++        st->otObjectModelType!=r->model->h_StandardGame->otObjectModelType ||
+         st->otObjectPersonalType<C_AlwaysObjectType || !(st->ucMiscFlags&GAM_C_Always) ||
+         !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
+         !(child=oso_bast_mind(HIE_fn_hGetSuperObjectObject(r->child))) ||

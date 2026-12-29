@@ -19,12 +19,27 @@ typedef struct {
     HIE_tdstSuperObject *passenger[4];
     unsigned long socket[4];
     uint32_t clock;
-    unsigned state,seat,hp,inventory;
+    unsigned state,seat,hp,inventory,before_hp,before_word;
+    unsigned long p1_owner;
+    uint64_t p1_lease;
+    MS_tdxHandleToStandardGame p1_std;
+    unsigned p1_before,p1_max,p1_keys,p1_armed,p1_paid;
 } OsoMineLoss;
 static OsoMineLoss oso_mine_loss;
+#ifdef OSO_WIPE_RUNTIME_H
+static void oso_retry_impact(void);
+static void oso_retry_sub(void *,void *,void *,unsigned,unsigned);
+static void oso_retry_cancel_loss(void);
+static void oso_retry_callback(int);
+#endif
+
 
 static void oso_mine_loss_reset(void)
 {
+#ifdef OSO_WIPE_RUNTIME_H
+    oso_retry_cancel_loss();
+#endif
+
     oso_mine_loss=(OsoMineLoss){0};
 }
 
@@ -102,6 +117,27 @@ static HIE_tdstSuperObject *oso_mine_loss_checkpoint(void)
     return NULL;
 }
 
+/* Only the fixed, originally live P1 can supply the zero-HP witness.
+ * Preserve its impact binding even if the guest rotates during the wait.
+ * I11 is the frozen Ray, never a terminal behavior. */
+static int oso_mine_loss_primary(void)
+{
+    OsoMineLoss *p=&oso_mine_loss;
+    OsoMineRide *s=&oso_mine;
+    return p->seat>1 && p->seat<=4 && p->connection && p->passenger[0]==p->hero &&
+        p->socket[0] && p->socket[0]==s->connection[0] &&
+        (oso_active_roster()&oso_combat_roster()&1u) &&
+        !((oso_campaign_deaths()|s->vacant|s->loss_departures)&1u) &&
+        p->p1_owner && p->p1_owner==s->owner[0] && p->p1_owner==oso_owner_id(0) &&
+        p->p1_lease && p->p1_lease==s->lease[0] && p->p1_lease==oso_actor_generation(1) &&
+        s->native && s->native==p->native && s->native->localLease==p->p1_lease &&
+        s->native->slot[0].lease==p->p1_lease && s->native->slot[0].actor==p->hero &&
+        p->hero==s->hero && p->hero==oso_player_actor(1) && oso_mine_bound() &&
+        oso_mine_loss_member(p->hero) && oso_mine_behavior(p->hero,0)==11 &&
+        p->p1_std==oso_std(p->hero) && p->p1_max==p->p1_std->ucHitPointsMax &&
+        p->p1_before && p->p1_before<=3 && p->p1_before<=p->p1_max;
+}
+
 /* Only an original rider present at the verified impact can corroborate
  * the delayed callback. Never promote a passenger or follow a freed clone. */
 static int oso_mine_loss_witness(void)
@@ -114,13 +150,14 @@ static int oso_mine_loss_witness(void)
             !oso_mine_alive(j,live) || p->passenger[j]!=oso_player_actor(j+1)) continue;
         if (oso_mine_loss_member(p->passenger[j])) return 1;
     }
-    return 0;
+    return p->state>=OSO_ML_SWAP && p->p1_paid && !p->hp &&
+        oso_mine_loss_primary() && !p->p1_std->ucHitPoints;
 }
 
 /* P5 can legitimately take the fixed template to zero before P79, even
  * with no connected P1. Only a P1 pilot may use that exception to the
  * live-HP test. All pilots must own the live seat at impact. */
-static int oso_mine_loss_pilot(void)
+static int oso_mine_loss_pilot_check(int before)
 {
     OsoMineLoss *p=&oso_mine_loss;
     OsoMineRide *s=&oso_mine;
@@ -164,15 +201,20 @@ static int oso_mine_loss_pilot(void)
         p->holder!=s->native->slot[i].actor || !oso_mine_loss_member(p->holder)) return 0;
     if (oso_campaign_deaths()&bit)
         return i && p->state && p->connection && oso_mine_loss_witness();
-    if (!i && p->state>=OSO_ML_SWAP && !p->hp)
+    if (!before && !i && p->state>=OSO_ML_SWAP && !p->hp)
         return p->holder==p->hero && !oso_std(p->hero)->ucHitPoints;
     return oso_mine_alive(i,oso_campaign_live(0));
+}
+
+static int oso_mine_loss_pilot(void)
+{
+    return oso_mine_loss_pilot_check(0);
 }
 
 /* Called only at a synchronous ship interpreter event. The ride adapter
  * checks the fixed ship, its live mind/DSG layout, and HP == 60 - d10.
  * The old behavior's rule is still executing during a director edge. */
-static int oso_mine_loss_current(unsigned behavior,unsigned rule,unsigned macro)
+static int oso_mine_loss_check(unsigned behavior,unsigned rule,unsigned macro,int before)
 {
     OsoMineLoss *p=&oso_mine_loss;
     OsoMineRide *s=&oso_mine;
@@ -182,6 +224,8 @@ static int oso_mine_loss_current(unsigned behavior,unsigned rule,unsigned macro)
     AI_tdstMind *mind;
     AI_tdstIntelligence *ai;
     MS_tdxHandleToStandardGame st;
+    /* At P5, HP has changed but the key operations at I6r1 n6 have not. */
+    int penalty=behavior==6 && p->state==OSO_ML_SWAP && !macro;
     unsigned word;
     if (!map || !oso_director_map_equal(map,"Mine_10") || !oso_visit_started ||
         oso_stage==OSO_ENCOUNTER_DEFEATED || oso_life_wiped() || oso_encounter_waiting() ||
@@ -192,7 +236,7 @@ static int oso_mine_loss_current(unsigned behavior,unsigned rule,unsigned macro)
         p->root!=gp_stDynamicWorld || p->inactive!=gp_stInactiveDynamicWorld ||
         p->ship!=s->ship || p->hero!=s->hero || s->authorized || s->behavior!=behavior ||
         oso_mine_link()!=behavior || oso_mine_behavior(s->hero,0)!=11 ||
-        !oso_mine_loss_member(p->hero) || !oso_mine_loss_pilot() ||
+        !oso_mine_loss_member(p->hero) || !oso_mine_loss_pilot_check(before) ||
         p->global!=oso_credit_world() || !p->global || p->global->hFatherDyn!=p->root ||
         !(st=oso_std(p->global)) || st->otObjectPersonalType!=2 ||
         st->otObjectFamilyType!=2 || st->otObjectModelType!=2 ||
@@ -206,18 +250,23 @@ static int oso_mine_loss_current(unsigned behavior,unsigned rule,unsigned macro)
         (*ai->p_p_stScriptAI)->p_stComport!=p->table ||
         ai->p_stPrevComport!=p->table+(behavior==5 ? 1 : behavior==6 ? 4 : 5)) return 0;
     if (p->state>=OSO_ML_SWAP) {
-        if (p->swap!=s->swap || p->hp!=oso_std(p->hero)->ucHitPoints ||
-            p->inventory!=((word>>1)&3u)) return 0;
+        if (p->swap!=s->swap || (before ? p->before_hp : p->hp)!=oso_std(p->hero)->ucHitPoints ||
+            (penalty ? p->p1_keys : p->inventory)!=((word>>1)&3u)) return 0;
     }
     if (s->phase==OSO_MINE_LANDING)
         return behavior==8 && frame>s->swap && g_stEngineStructure.g_hMainActor==p->hero &&
             !g_stEngineStructure.g_hNextMainActor;
     if (g_stEngineStructure.g_hMainActor!=p->ship) return 0;
-    if (behavior==8 || (behavior==6 && macro))
+    if (behavior==8 || (behavior==6 && macro) || penalty)
         return s->phase==OSO_MINE_RETURN && s->swap==frame &&
             g_stEngineStructure.g_hNextMainActor==p->hero;
     return s->phase==OSO_MINE_RIDING && s->ticket && s->ticket==s->native->tick &&
         s->frame==frame && !g_stEngineStructure.g_hNextMainActor;
+}
+
+static int oso_mine_loss_current(unsigned behavior,unsigned rule,unsigned macro)
+{
+    return oso_mine_loss_check(behavior,rule,macro,0);
 }
 
 #define OSO_ML_NODE(n,t,d,v) ((n).eType==(t) && (n).ucDepth==(d) && (n).uParam.lValue==(v))
@@ -231,13 +280,14 @@ static AI_tdstNodeInterpret *oso_mine_loss_rule(unsigned behavior,unsigned rule)
     return c->p_stRules[rule-1].p_stNodeInterpret;
 }
 
-static AI_tdstNodeInterpret *oso_mine_loss_macro(unsigned index)
+static AI_tdstNodeInterpret *oso_mine_macro_tree(AI_tdstMind *mind,
+    AI_tdstNodeInterpret *n,unsigned index)
 {
     extern AI_tdstNodeInterpret *g_p_stTreeMacro;
-    AI_tdstAIModel *model=oso_mine_loss.mind->p_stAIModel;
+    AI_tdstAIModel *model=mind->p_stAIModel;
     AI_tdstListOfMacro *list=model ? model->p_stListOfMacro : NULL;
     AI_tdstMacro *m;
-    AI_tdstNodeInterpret *n=index==5 ? oso_mine_loss_rule(6,1) : oso_mine_loss_rule(2,2);
+    if (index!=5 && index!=10) return NULL;
     if (!n || !list || list->ucNbMacro!=12 || !list->p_stMacro) return NULL;
     n+=index==5 ? 2 : 1;
     m=list->p_stMacro+index;
@@ -245,6 +295,61 @@ static AI_tdstNodeInterpret *oso_mine_loss_macro(unsigned index)
         n->uParam.p_stMacro!=m || !m->p_stInitTree || !m->p_stCurrentTree ||
         m->p_stCurrentTree->p_stNodeInterpret!=m->p_stInitTree->p_stNodeInterpret) return NULL;
     return m->p_stInitTree->p_stNodeInterpret;
+}
+
+static AI_tdstNodeInterpret *oso_mine_loss_macro(unsigned index)
+{
+    return oso_mine_macro_tree(oso_mine_loss.mind,
+        index==5 ? oso_mine_loss_rule(6,1) : oso_mine_loss_rule(2,2),index);
+}
+
+/* The pilot remains bound to Rayman while the native ship is main.
+ * M10 adds six to d10 before evaluating SetHitPoints(Me,60-d10).
+ * Check that transient preimage only here. Publication and crash handling
+ * still require the completed write, including the 6 -> 0 transition. */
+int oso_mine_hull_permit(void *actor,void *target,void *next,unsigned value)
+{
+    OsoMineRide *s=&oso_mine;
+    AI_tdstMind *mind;
+    AI_tdstIntelligence *ai;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    MS_tdxHandleToStandardGame st;
+    uint32_t clock;
+    unsigned depth;
+    if (!actor || actor!=target || actor!=s->ship || value>54 || value%6 ||
+        actor!=g_stEngineStructure.g_hMainActor || g_stEngineStructure.g_hNextMainActor ||
+        s->phase!=OSO_MINE_RIDING || s->behavior!=2 || !oso_mine_bound() ||
+        !s->ticket || s->ticket!=s->native->tick ||
+        s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        !s->pilot || s->pilot>4 || !oso_mine_alive(s->pilot-1,oso_campaign_live(0)) ||
+        oso_life_wiped() || oso_party_paused() || oso_reconnecting() ||
+        oso_control_sequence() || oso_scene_active() || oso_world_preview.active ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || ucIsInSchedule ||
+        g_ucIsInMacro!=1 || g_ucNRule!=2 ||
+        oso_mine_link_check(1)!=2 || oso_mine_behavior(s->hero,0)!=11) return 0;
+    st=oso_std(s->ship);
+    if (!(st->ucMiscFlags&GAM_C_Active) || (st->ulCustomBits&GAM_C_CustBitNoAI) ||
+        st->ucHitPoints!=value+6 || !(mind=oso_mine_loss_mind(s->ship)) ||
+        !(ai=mind->p_stIntelligence) || ai!=g_p_stIntelligence ||
+        !(c=ai->p_stCurrentComport) || c->ucNbRules!=2 || !c->p_stRules ||
+        !(n=oso_mine_macro_tree(mind,c->p_stRules[1].p_stNodeInterpret,10))) return 0;
+    memcpy(&clock,mind->p_stDsgMem->p_cDsgMemBuffer+72,sizeof clock);
+    if (clock!=g_stEngineStructure.stEngineTimer.ulCurrentTimerCount) return 0;
+    if (next==n+49) { n+=38; depth=4; }       /* non-ground collision */
+    else if (next==n+92) { n+=81; depth=3; }  /* HitByCollider */
+    else return 0;
+    return OSO_ML_NODE(n[0],E_ti_Operator,depth,eOperator_Affect) &&
+        OSO_ML_NODE(n[1],E_ti_DsgVarRef,depth+1,17) &&
+        OSO_ML_NODE(n[2],E_ti_Function,depth+1,eFunc_GetTime) &&
+        OSO_ML_NODE(n[3],E_ti_Operator,depth,eOperator_PlusAffect) &&
+        OSO_ML_NODE(n[4],E_ti_DsgVarRef,depth+1,10) &&
+        OSO_ML_NODE(n[5],E_ti_Constant,depth+1,6) &&
+        OSO_ML_NODE(n[6],E_ti_Procedure,depth,eProc_SetHitPoints) &&
+        OSO_ML_NODE(n[7],E_ti_KeyWord,depth+1,eKeyWord_Me) &&
+        OSO_ML_NODE(n[8],E_ti_Operator,depth+1,eOperator_ScalarMinusScalar) &&
+        OSO_ML_NODE(n[9],E_ti_Constant,depth+2,60) &&
+        OSO_ML_NODE(n[10],E_ti_DsgVarRef,depth+2,10);
 }
 
 static void oso_mine_loss_advance(unsigned state)
@@ -291,9 +396,20 @@ static void oso_mine_loss_edge(void *actor,const OsoRule *r)
                 oso_mine_alive(j,live) && oso_mine_loss_member(oso_player_actor(j+1))) {
                 p->passenger[j]=oso_player_actor(j+1);
                 p->socket[j]=s->connection[j];
+                if (!j) {
+                    p->p1_owner=s->owner[0];
+                    p->p1_lease=s->lease[0];
+                    p->p1_std=oso_std(p->hero);
+                    p->p1_before=p->p1_std->ucHitPoints;
+                    p->p1_max=p->p1_std->ucHitPointsMax;
+                }
             }
         }
         oso_mine_loss_advance(OSO_ML_CRASH);
+#ifdef OSO_WIPE_RUNTIME_H
+        oso_retry_impact();
+#endif
+
         oso_ai_observe(actor,2,"MINE_LOSS_CRASH",(int)p->seat);
         return;
     }
@@ -354,6 +470,11 @@ void oso_mine_loss_swap(void *caller,void *next)
         !OSO_ML_NODE(n[3],E_ti_Procedure,1,eProc_SubHitPoints) || !OSO_ML_REF(n[4],2,p->hero) ||
         !OSO_ML_NODE(n[5],E_ti_Constant,2,3) || !oso_world_cell_value(30,&word)) goto invalid;
     hp=oso_std(p->hero)->ucHitPoints;
+    p->p1_armed=hp==p->p1_before && oso_mine_loss_primary() &&
+        oso_mine_alive(0,oso_campaign_live(0));
+    p->before_hp=hp;
+    p->before_word=word;
+    p->p1_keys=(word>>1)&3u;
     p->hp=hp>3 ? hp-3 : 0;
     p->inventory=remaining[(word>>1)&3u];
     if (p->hp && !(p->checkpoint=oso_mine_loss_checkpoint())) goto invalid;
@@ -363,6 +484,60 @@ void oso_mine_loss_swap(void *caller,void *next)
     return;
 invalid:
     oso_mine_loss_reset();
+}
+
+/* Only the evaluated SubHitPoints writer calls this, before operand_end.
+ * The native write changes HP, consuming the M5 preimage. */
+int oso_mine_loss_permit(void *actor,void *target,void *next,unsigned amount)
+{
+    OsoMineLoss *p=&oso_mine_loss;
+    OsoMineRide *s=&oso_mine;
+    AI_tdstNodeInterpret *n;
+    unsigned word;
+    if (p->state!=OSO_ML_SWAP || amount!=3 || actor!=p->ship || target!=p->hero ||
+        !p->before_hp || !oso_mine_bound() || !p->native || s->native!=p->native ||
+        s->phase!=OSO_MINE_RETURN || !s->ticket || s->ticket!=p->native->tick ||
+        s->frame!=p->swap || p->swap!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        p->clock!=g_stEngineStructure.stEngineTimer.ulCurrentTimerCount ||
+        target!=oso_player_actor(1) || !oso_mine_alive(0,oso_campaign_live(0)) ||
+        !oso_world_cell_value(30,&word) || word!=p->before_word ||
+        !oso_mine_loss_check(6,1,0,1) || !(n=oso_mine_loss_rule(6,1))) return 0;
+    if (n!=p->wait_rule || next!=n+6 ||
+        !OSO_ML_NODE(n[3],E_ti_Procedure,1,eProc_SubHitPoints) ||
+        !OSO_ML_REF(n[4],2,p->hero) || !OSO_ML_NODE(n[5],E_ti_Constant,2,3)) return 0;
+    p->before_hp=0; /* Spend once, even if a later operand check vetoes. */
+    return 1;
+}
+
+
+/* Called synchronously after the accepted native P5, before the first
+ * inventory write. No second subtraction can recreate this witness. */
+void oso_mine_loss_sub(void *actor,void *target,void *next,unsigned amount,unsigned prior)
+{
+    OsoMineLoss *p=&oso_mine_loss;
+    OsoMineRide *s=&oso_mine;
+    AI_tdstNodeInterpret *n;
+    unsigned armed;
+#ifdef OSO_WIPE_RUNTIME_H
+    oso_retry_sub(actor,target,next,amount,prior);
+#endif
+    if (!p->p1_before || target!=p->hero) return;
+    armed=p->p1_armed;
+    p->p1_armed=p->p1_paid=0;
+    if (!armed || p->state!=OSO_ML_SWAP || actor!=p->ship || amount!=3 ||
+        prior!=p->p1_before || p->hp || !oso_mine_loss_primary() ||
+        p->p1_std->ucHitPoints || s->phase!=OSO_MINE_RETURN ||
+        !s->ticket || s->ticket!=p->native->tick || s->frame!=p->swap ||
+        p->swap!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        p->clock!=g_stEngineStructure.stEngineTimer.ulCurrentTimerCount) return;
+    /* Recheck the guest and the entire native context. An interrupted
+     * pilot already needs this witness during that synchronous check. */
+    p->p1_paid=1;
+    if (!oso_mine_loss_current(6,1,0) || !(n=oso_mine_loss_rule(6,1)) ||
+        n!=p->wait_rule || next!=n+6 ||
+        !OSO_ML_NODE(n[3],E_ti_Procedure,1,eProc_SubHitPoints) ||
+        !OSO_ML_REF(n[4],2,p->hero) || !OSO_ML_NODE(n[5],E_ti_Constant,2,3))
+        p->p1_paid=0;
 }
 
 /* I8r1, post-evaluation only. A matching controller attempt consumes the
@@ -394,6 +569,10 @@ int oso_mine_native_loss(void *actor,void *next,int placement,void *a,void *b)
         a==HIE_fn_hGetSuperObjectObject(p->checkpoint) : !a && !b;
 done:
     oso_ai_observe(actor,1,"MINE_LOSS_CALLBACK",match ? (placement ? 92 : 79) : 0);
+#ifdef OSO_WIPE_RUNTIME_H
+    oso_retry_callback(match);
+#endif
+
     oso_mine_loss_reset();
     return match;
 }

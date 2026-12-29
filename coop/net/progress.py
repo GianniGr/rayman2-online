@@ -13,21 +13,22 @@ import re
 if __package__:
     from . import health_transfer
     from .fixed_lums import PROFILES as FIXED_LUMS
-    from .checkpoints import (HEADER, MAX_STATE, validate, valid_entry, retains_generation,
+    from .checkpoints import (HEADER, MAX_STATE, validate, valid_entry, retains_generation, escort_awards,
                               retains_progress, local_awards, weighted_items,
                               read_ledger, retains_ledger, registered_awards, registered_world,
-                              bounded as _read, replace_bytes as _replace)
+                              bounded as _read, replace_bytes as _replace, scratch_pair)
 else:
     import health_transfer
     from fixed_lums import PROFILES as FIXED_LUMS
-    from checkpoints import (HEADER, MAX_STATE, validate, valid_entry, retains_generation,
+    from checkpoints import (HEADER, MAX_STATE, validate, valid_entry, retains_generation, escort_awards,
                              retains_progress, local_awards, weighted_items,
                              read_ledger, retains_ledger, registered_awards, registered_world,
-                             bounded as _read, replace_bytes as _replace)
+                             bounded as _read, replace_bytes as _replace, scratch_pair)
 
 _MAX = 32 + 512 + MAX_STATE
 _CHARGE_KEYS = frozenset((962, 963))
 _CHARGE_TAG = b"CHG1"
+_CARRY_TAG = b"WLD1"
 
 
 def _validate(row, state, level):
@@ -209,6 +210,12 @@ class Progress:
                 record = _decode(raw, level) if len(raw) <= _MAX else None
                 # Only save() marks a verified transition. A generic OSC8
                 # without awards must not become eligible just for having W42.
+                if not record and raw.startswith(_CARRY_TAG):
+                    carry = _decode(raw[len(_CARRY_TAG):], level)
+                    if (carry and carry[2][:4] == b"OSC8" and escort_awards(level, carry[2])
+                            and not local_awards(level, carry[2]) and not weighted_items(carry[2])):
+                        return carry
+                    return None
                 if not record and raw.startswith(_CHARGE_TAG):
                     changed = _decode(raw[len(_CHARGE_TAG):], level)
                     return changed if changed and changed[2][:4] == b"OSC8" else None
@@ -218,18 +225,26 @@ class Progress:
                 return record
         return None
 
-    def choice(self, level, boundary, rejected=()):
+    def choice(self, level, boundary, rejected=(), *, pending_entry=None):
         """Rank only complete, consistent generations inside this host timeline."""
-        entry = self.entry_data(level) or self.entry
+        entry = pending_entry or self.entry_data(level) or self.entry
         candidates = []
+        required = set()
         for label, record in (("primary", _load(self.path, level)),
                               ("backup", _load(self.backup, level)),
                               ("earned", self._earned_record(level))):
-            if (record and record[0] <= boundary and record[3][:32] not in rejected
-                    and record[3][:32] not in self.rejected
+            if (record and record[0] <= boundary
                     and retains_progress(level, record[2], entry)
                     and retains_ledger(record[2], self.revisit)):
-                candidates.append((label, record))
+                # Placement rejection disqualifies this position, not its awards.
+                required.update(escort_awards(level, record[2]))
+                if record[3][:32] not in rejected and record[3][:32] not in self.rejected:
+                    candidates.append((label, record))
+        if required:
+            candidates = [(label, record) for label, record in candidates
+                          if required <= escort_awards(level, record[2])]
+            if not candidates:
+                raise ValueError("Conflicting Globox progress: no checkpoint retains all awards")
         if not candidates:
             return ("entry" if isinstance(entry, bytes) else "map start"), None
         # A stale but well-formed primary must not displace a newer backup.
@@ -271,7 +286,10 @@ class Progress:
     def save(self, scratch, level):
         """Return the committed tick or None if the native publication is incomplete."""
         scratch = Path(scratch)
-        incoming = self.entry_data(level, repair=True)
+        # Rank against the proposed entry without publishing it on refusal.
+        defer = level.casefold() == "glob_10"
+        incoming = self.entry_data(level, repair=not defer)
+        pending = None
         if incoming is None:
             try:
                 data = _read(scratch / "checkpoint-state.entry", MAX_STATE)
@@ -279,29 +297,63 @@ class Progress:
                 data = None
             if data and valid_entry(data, level):
                 incoming = data
-                self._store_entry(data)
+                if defer:
+                    pending = data
+                else:
+                    self._store_entry(data)
+
+        def publish_entry():
+            if pending:
+                self._store_entry(pending)
+            elif defer and incoming:
+                self.entry_data(level, repair=True)
+
         try:
-            row = _read(scratch / "checkpoint.txt", 512)
-            state = _read(scratch / "checkpoint-state.bin", _MAX - 32)
+            row, state = scratch_pair(scratch, level, _MAX - 32)
             tick = _validate(row, state, level)
         except (FileNotFoundError, ValueError):
+            # Entry-only publication also works before the first checkpoint.
+            publish_entry()
             return None
         body = row + state
         raw = hashlib.sha256(body).digest() + body
         if raw[:32] in self.rejected or not retains_ledger(state, self.revisit):
             return None
-        prior = self.candidate(level, 0xffffffff)
+        prior = (self.choice(level, 0xffffffff, pending_entry=pending)[1]
+                 if pending else self.candidate(level, 0xffffffff))
         if not retains_generation(prior, row, state, incoming or self.entry, level):
             return None
         changed = _charge_changed(state, tick, prior, incoming if self.entry_sha256 else None, self.cold_epoch)
-        if prior and not changed:
+        publish_entry()
+        protected = escort_awards(level, state)
+        if prior and not changed and not (protected and state[:4] == b"OSC8"):
             self._retry_charge_reserve(level, prior, incoming)
+        # Publish one sealed, complete covering record before advancing
+        # the primary. A failed reserve write leaves the old pair intact.
+        # WLD1 distinguishes carry-only records from local awards and CHG1.
+        if protected and state[:4] == b"OSC8":
+            reserve = self._earned_record(level)
+            if (not reserve or reserve[3][:32] in self.rejected
+                    or not retains_ledger(reserve[2], self.revisit)
+                    or not protected <= escort_awards(level, reserve[2])
+                    or (tick > reserve[0] and registered_awards(state, _CHARGE_KEYS)
+                        != registered_awards(reserve[2], _CHARGE_KEYS))):
+                payload = raw if local_awards(level, state) or _verified_lums(level, state) else _CARRY_TAG + raw
+                _replace(self.earned, self._seal(self.earned, payload))
         if not prior or prior[3] != raw:
             if prior:
                 _replace(self.backup, prior[3])
             _replace(self.path, raw)
-        elif not _load(self.path, level):
-            _replace(self.path, raw)
+        else:
+            # The sealed reserve may already be the newest generation
+            # after an interrupted backup or primary replacement.
+            current = _load(self.path, level)
+            if not current or (protected and current[3] != raw):
+                _replace(self.path, raw)
+        if protected and state[:4] == b"OSC8":
+            # This path already sealed the covering record before rotating.
+            # Do not publish a second, charge-only reserve after the primary.
+            return tick
         # A fixed yellow Lum can precede the first rescue or occur on a
         # map without cages. Seal the exact pair, including health and charges.
         earned = local_awards(level, state)

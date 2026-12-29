@@ -54,7 +54,7 @@ async def broken_endpoints(fixture, code):
         await probe(fixture, refused.getsockname()[1], code, "Refused - start server")
     await asyncio.gather(
         simulate(b"HTTP/1.1 400 Bad Request\r\n", "Wrong server - check port"),
-        simulate(b"ID 1\n", "Protocol - use same ZIP"),
+        simulate(b"ID 1\n", "Incompatible mod protocol"),
         simulate(b"COMPAT 1\n", "Join dropped - retry"),
         simulate(b"COMPAT 1\nID 2\nSTATE 1 1 2 3 1 4 5 6\nWORLD 1 3 3 0 0\n", "Join timed out - retry"),
         simulate(b"", "No reply - check IP and port"))
@@ -174,7 +174,7 @@ async def exercise(folder, fixture, unstable=False):
         port = await asyncio.wait_for(ready, 3)
         if code:
             other = lambda digit: "f" if digit != "f" else "0"
-            await probe(fixture, port, other(code[0])+code[1:], "Build differs - use same ZIP")
+            await probe(fixture, port, other(code[0])+code[1:], "Mod version mismatch")
             await probe(fixture, port, code[:-1]+other(code[-1]), "Game data differs - run Setup")
             await probe(fixture, port, code+"\n", "Invalid code - run Setup")
             reader, writer = await asyncio.open_connection("127.0.0.1", port)

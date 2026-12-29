@@ -1,0 +1,127 @@
+--- a/src/oso_fire_view.h
++++ b/src/oso_fire_view.h
+@@ -633,6 +633,115 @@
+     }
+ }
+ #endif
++#ifdef OSO_BAST_BODY
++/* E05: the parts drawn for standing guard #27 or #81 in place of his own, in the pose
++ * and frame kept by oso_guard_show. Private and rebuilt for each draw: never in the
++ * engine lists or the PLA heap. HieDraw.c has already culled, lit and placed the live
++ * actor, and only takes the children of this root. His own parts, hit zones, clock and
++ * events stay as they are. NULL leaves him to his own parts. */
++static struct {
++    HIE_tdstSuperObject root,part[20];
++    tdstEngineObject object;
++    struct tdstStandardGame_ st;
++    tdst3dData data;
++    tdstAChannel channel[33];
++    POS_tdstCompletePosition global,place[20][2];
++} oso_guard_body[2];
++
++static HIE_tdstSuperObject *oso_guard_modules(HIE_tdstSuperObject *so)
++{
++    const OsoPoseSite *p=oso_pose_sites;
++    unsigned k=0,frame,spare;
++    OsoGuardView *v;
++    MS_tdxHandleTo3dData d;
++    tdxHandleToObjectsTablesList objects;
++    tdstAnim3d *anim;
++    const tdstA3dGENERAL *g;
++    const tdstOnlyFrame *f;
++    const tdstA3dChannel *parts;
++    HIE_tdstSuperObject *root,*nodes;
++    while (k<2 && (oso_guard_view[k].so!=so || !so)) ++k;
++    if (k==2) return NULL;
++    v=oso_guard_view+k;
++    while (p<oso_pose_sites+OSO_POSE_SITES && (p->kind!=OSO_AP_GUARD || (p->uid==81)!=k)) ++p;
++    if (p==oso_pose_sites+OSO_POSE_SITES || v->world!=gp_stDynamicWorld ||
++        v->epoch!=oso_snapshot_epoch() || oso_seat()<1 || oso_seat()>4 || !oso_level() ||
++        _stricmp(oso_level(),p->level) || oso_world_transition_pending() ||
++        !(d=oso_guard_actor(so,p)) || !oso_guard_known(d,v) ||
++        /* Late rows leave him in the last pose the host named, not asleep. */
++        (!oso_std(so)->ucHitPoints && !oso_enemy_driven(so))) return NULL;
++    oso_guard_run(v);
++    anim=v->state->p_stAnim;
++    frame=v->frame;
++    objects=d->h_CurrentObjectsTable;
++    if (!objects || !objects->d_stObjectsTable || objects->wNumberOfElement!=p->objects ||
++        anim->d_stMorphDataArray || anim->ucMaxNumberOfElements>p->capacity ||
++        !oso_pose_layout(p,anim,frame)) return NULL;
++    g=fn_p_GetA3dGENERAL(anim->uwNumOfA3dGENERAL,frame);
++    f=p_stOnlyFrames+g->uwNumOfFirstOnlyFrame+frame;
++    parts=p_stChannels+g->uwNumOfFirstChannel;
++    memset(oso_guard_body+k,0,sizeof *oso_guard_body);
++    root=&oso_guard_body[k].root;
++    nodes=oso_guard_body[k].part;
++    oso_guard_body[k].global=*(POS_tdstCompletePosition *)so->hGlobalMatrix;
++    root->ulTypeOfLinkedObject=HIE_C_ulActor;
++    root->hLinkedObject.p_stCharacter=&oso_guard_body[k].object;
++    root->hGlobalMatrix=root->hLocalMatrix=&oso_guard_body[k].global;
++    oso_guard_body[k].object.h_3dData=&oso_guard_body[k].data;
++    oso_guard_body[k].object.h_StandardGame=&oso_guard_body[k].st;
++    oso_guard_body[k].st=*oso_std(so);
++    oso_guard_body[k].st.h_SuperObject=root;
++    /* The QA receipt reads the drawn clip and frame here. */
++    oso_guard_body[k].data.h_CurrentState=v->state;
++    oso_guard_body[k].data.uwCurrentFrame=(unsigned short)frame;
++    oso_guard_body[k].data.stFrame3d.p_stAnim=anim;
++    oso_guard_body[k].data.stFrame3d.uwFrameNumber=(unsigned short)frame;
++    for (unsigned i=0;i<20;i++) {
++        HIE_tdstSuperObject *node=nodes+i;
++        node->hLocalMatrix=oso_guard_body[k].place[i];
++        node->hGlobalMatrix=oso_guard_body[k].place[i]+1;
++        node->lLastComputeFrame=HIE_gs_lCurrentFrame ? 0 : 1;
++        node->lDrawModeMask=GLI_C_lAllIsEnable;
++        node->fTransparenceLevel=so->fTransparenceLevel;
++        node->ulTypeOfLinkedObject=HIE_C_ulSuperObject;
++        POS_fn_vSetIdentityMatrix(node->hLocalMatrix);
++    }
++    spare=g->uwNumberOfChannels;
++    for (unsigned i=0;i<g->uwNumberOfChannels;i++) {
++        HIE_tdstSuperObject *node=nodes+i;
++        unsigned index=p_stFrames[parts[i].uwNumOfFirstFrame+f->uwNumOfSavedFrame].uwNumOfNTTO;
++        const tdstNTTO *nt=index==SEB_Invalid ? NULL : p_stNTTO+index;
++        const tdstObjectsTableElement *entry;
++        if (!oso_pose_inputs(parts+i,frame,g->uwNumberOfFrames) || (nt && nt->ucTransparency!=255)) return NULL;
++        oso_guard_body[k].channel[parts[i].uwChannelNumber].hSupObject=node;
++        if (!nt || (nt->uwTypeOfObject&255)!=TE_GraphicObject) continue;
++        entry=objects->d_stObjectsTable+nt->ucNumberInTable;
++        if (entry->wTypeOfTarget!=C_wTdO_PhysicalObject || !entry->h_Target ||
++            !((PO_tdstPhysicalObject *)entry->h_Target)->_hVisualSet) return NULL;
++        if (entry->p_stCustomZoom) {
++            const MTH3D_tdstVector *z=entry->p_stCustomZoom;
++            MTH3D_tdstVector x={0},y={0},up={0};
++            if (spare==20) return NULL;
++            x.xX=z->xX; y.xY=z->xY; up.xZ=z->xZ;
++            oso_bast_child(node,nodes+spare);
++            node=nodes+spare++;
++            POS_fn_vSetScaleMatrix(node->hLocalMatrix,&x,&y,&up);
++            if (z->xX*z->xY*z->xZ<0) node->lDrawModeMask&=~GLI_C_lNotInvertBackfaces;
++        }
++        node->ulTypeOfLinkedObject=HIE_C_ulPO;
++        node->hLinkedObject.p_Void=entry->h_Target;
++    }
++    /* oso_pose_layout has checked channels, parents and cycles. */
++    for (unsigned i=0;i<f->uwHierarchyNbCouples;i++) {
++        const tdstCouple *edge=p_stHierarchies+f->uwNumOfFirstHierarchyCouple+i;
++        oso_bast_child(oso_guard_body[k].channel[edge->wFather].hSupObject,
++                       oso_guard_body[k].channel[edge->wChild].hSupObject);
++    }
++    for (unsigned i=0;i<g->uwNumberOfChannels;i++) if (!nodes[i].hFatherDyn) oso_bast_child(root,nodes+i);
++    fn_vUpdateFrameMatrix(NULL,&oso_guard_body[k].data.stFrame3d,anim,(unsigned short)frame,1,oso_guard_body[k].channel);
++    return oso_guard_body[k].data.stFrame3d.ucMatrixUpdated && root->lNumberOfElementsDyn>0 ? root : NULL;
++}
++#endif
+ #if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
+ /* Only substitute the child list after native culling of a positioned proxy. */
+ HIE_tdstSuperObject *oso_bast_modules(HIE_tdstSuperObject *so)
+@@ -640,6 +749,8 @@
+ #ifdef OSO_BAST_BODY
+     if (so && so==oso_bast_body.live && oso_bast_body_current() && oso_enemy_driven(so))
+         return &oso_bast_body.root;
++    HIE_tdstSuperObject *guard=oso_guard_modules(so);
++    if (guard) return guard;
+ #endif
+     return so;
+ }

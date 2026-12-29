@@ -1,0 +1,69 @@
+--- a/src/oso_jano_choice.h
++++ b/src/oso_jano_choice.h
+@@ -102,6 +102,33 @@
+ 
+ static int oso_jano_cast(void) { return oso_jano_cast_valid(&oso_jano,0); }
+ 
++/* #61 orders the shared receiver #62 away for good (99). #65 needs the same
++ * one: back to asleep but usable, once a runner is there and all else fits.
++ * See shared/play/reused.py. */
++static unsigned oso_jano_runners(void *,HIE_tdstSuperObject *[4]);
++static int oso_jano_receiver_back(OsoJanoChoice *s)
++{
++    HIE_tdstSuperObject *heroes[4],*first=oso_ly_find(61,19,24,"MOM_OLD_THX");
++    MS_tdxHandleToStandardGame st=s->receiver ? oso_std(s->receiver) : NULL;
++    AI_tdstMind *m,*proxy;
++    unsigned mask,i,word;
++    void *wp;
++    if (!st || (st->ucMiscFlags&(GAM_C_DesactivateAtAll|GAM_C_Active|GAM_C_Always))!=GAM_C_DesactivateAtAll ||
++        s->receiver->hFatherDyn!=gp_stInactiveDynamicWorld || st->ucHitPointsMax ||
++        s->token || oso_cut || oso_scene_id() || oso_movie_actor || !oso_jano_choice_host() ||
++        !(proxy=oso_mine_movie_mind(s->receiver,2,0,2,6,40)) || !oso_jano_int(proxy,0,99) ||
++        !first || !(m=oso_mine_movie_mind(first,9,0,2,120,4147)) || !oso_mine_movie_link(m,4,s->receiver) ||
++        !oso_world_cell_value(34,&word) || (word&0x80000000u) ||
++        !s->thx || !s->ray || !(mask=oso_jano_runners(s->ray,heroes))) return 0;
++    memcpy(&wp,s->thx->p_stDsgMem->p_cDsgMemBuffer+88,sizeof wp); /* the film's place, checked by the caller */
++    for (i=0;i<4 && !((mask>>i&1u) && fn_xDistanceBetweenPersoAndWP(heroes[i],wp)<10.f);i++) {}
++    if (i==4) return 0;
++    st->ucMiscFlags&=(unsigned char)~GAM_C_DesactivateAtAll;
++    if (!oso_jano_cast_valid(s,1)) { st->ucMiscFlags|=GAM_C_DesactivateAtAll; return 0; }
++    oso_jano_log("RECEIVER_BACK",62);
++    return 1;
++}
++
+ /* The approach check resolves into a local copy. Only the actual I3->I4
+  * edge binds the cast for the menu. */
+ static int oso_jano_resolve(OsoJanoChoice *s,int approach)
+@@ -111,6 +138,7 @@
+     s->partner=oso_ly_find(67,21,26,"MOM_JanoC_Vulca14");
+     s->speaker=oso_ly_find(75,19,27,"MOM_THX_BlaBla2");
+     s->menu=oso_ly_find(76,23,30,"MOM_Choix");
++    if (approach && oso_jano_receiver_back(s)) return 1; /* reused.py */
+     return oso_jano_cast_valid(s,approach);
+ }
+ 
+@@ -133,6 +161,7 @@
+     MS_tdxHandleToStandardGame st;
+     unsigned long flags=GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility|
+                         GAM_C_CustBitUsesTransparencyZone;
++    if (oso_vulca_due(actor)) return 1;
+     if (!actor || (actor!=s->menu && actor!=s->speaker) ||
+         !oso_jano_prompt() || !oso_jano_playing() || !oso_campaign_live(0) ||
+         !oso_jano_cast() || !(st=oso_std(actor)) || (st->ucMiscFlags&GAM_C_TooFar) ||
+@@ -190,6 +219,7 @@
+     return 1;
+ }
+ 
++extern unsigned oso_no_health; /* shared/play/voters.py */
+ static int oso_jano_seat(unsigned seat,void *ray)
+ {
+     const char *local,*expected;
+@@ -203,7 +233,7 @@
+      * answer even on a menu host. A hidden hero or a reserved socket
+      * alone is not proof of death. */
+     if (oso_active_roster()&1u)
+-        return (oso_dead_mask()&1) && oso_player_actor(1)==ray &&
++        return (((unsigned)oso_dead_mask()|oso_no_health)&1u) && oso_player_actor(1)==ray &&
+                oso_owner_id(0) && oso_actor_generation(1);
+     local=getenv("OSO_LOCAL_FIRST");
+     return (!local || strcmp(local,"1")) && !oso_owner_id(0) && !oso_player_actor(1);

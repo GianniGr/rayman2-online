@@ -1,6 +1,6 @@
 # Rayman 2 Online
 
-Play **Rayman 2: The Great Escape** with 2–4 players on Windows over a shared LAN or VPN. One host runs the campaign and saves the party’s progress. Each player needs their own copy of the GOG PC edition.
+Play **Rayman 2: The Great Escape** with **one to four players on Windows 10 or newer**. Start a Story alone or invite friends over a trusted LAN or private VPN. The host saves the party’s progress. Each player needs the GOG PC edition and the same co-op build.
 
 This project is a fork of **[Torisutan/rayman2-pc-sdl](https://github.com/Torisutan/rayman2-pc-sdl)**, the portable engine built on [Torisutan’s Rayman 2 PC decompilation](https://github.com/Torisutan/rayman2-pc-decomp). The co-op implementation lives in [`coop/`](coop/).
 
@@ -8,32 +8,35 @@ This project is a fork of **[Torisutan/rayman2-pc-sdl](https://github.com/Torisu
 
 ## Play together
 
-**[RayTogether](https://github.com/GianniGr/RayTogether-Launcher/releases/latest)** can install and update the mod for you. Select your installed `Rayman2.exe` and choose **Play**. Everyone should use the same build.
+**[RayTogether](https://github.com/GianniGr/RayTogether-Launcher/releases/latest)** can install and update the mod on 64-bit Windows 10 or newer with .NET Framework 4.8. Select your installed `Rayman2.exe` and choose **Play**. If the launcher bundle is still on an older build, everyone can use the same manual ZIP below.
 
-For a dedicated session, start Story or Quick Play from RayTogether. The host opens **Multiplayer → My Server** to preview the lobby, then chooses **Join**. Guests open **Join Game**, enter the host’s LAN or VPN address and port, and choose **Connect**. Once at least two people have joined and everyone is **Ready**, the host chooses **Start Game**. Keep the launcher server running to let friends continue if the host closes the game.
+1. **Host:** open **Multiplayer**. Press **Enter** on **Host IP** to select your LAN or VPN address. Choose **Host Game**, set **Max Players** to 2, 3 or 4 including yourself, and pick a Story slot. This opens the lobby.
+2. **Friends:** choose **Multiplayer → Join Game**, enter the host’s address and port (default `28772`), then select **Connect** and **Ready**.
+3. **Host:** when everyone is ready, choose **Start Game**. If you’re alone, the game asks “Are you sure you want to play alone?” **No** is selected first and keeps the lobby open. Choose **Yes** to start. Friends can fill empty places later.
+
+**Dedicated server:** in RayTogether, choose **Host server**, a Story or Quick Play, then **Start server**. After `READY`, open **Multiplayer → My Server → Join** on the host PC. Friends use **Join Game** as above. With RayTogether v0.1.6 and this game build, the host can also start alone here. Older launcher servers need two players. Closing the game leaves the dedicated server running. Use **Stop server** in RayTogether.
 
 ### Standalone setup
 
-1. Download the same `OpenSpace-Coop-4P-<build>.zip` release asset on each PC. Extract it to a writable folder **outside** the installed game. Leave the game’s original files in place.
-2. Run `Setup.cmd` and select your installed game folder or `Rayman2.exe`. Run `Play.cmd` to launch.
-3. **Host:** open **Multiplayer → Host Game**. Pick a shared LAN or VPN address, player capacity and story slot.
-4. **Friends:** choose **Multiplayer → Join Game** and enter the host’s address and TCP port (default `28772`). The session starts when two players join.
-
-For manual installation, use Python 3.8+ on PATH, the Microsoft Visual C++ x86 Redistributable and OpenGL 3.3. See [the setup and controller guide](coop/private_kit/START-HERE.txt) for remapping, compatibility checks and troubleshooting.
+1. Download the same `OpenSpace-Coop-4P-<build>.zip` on each PC. Extract it into a fresh, writable folder **outside** the installed game and any previous co-op folder.
+2. Check that you have OpenGL 3.3, the Microsoft Visual C++ **x86** Redistributable and Python 3.8 or later on PATH. Run `Setup.cmd` and select your GOG folder or `Rayman2.exe`.
+3. Run `Play.cmd` and follow the lobby steps above. See [the setup and controller guide](coop/private_kit/START-HERE.txt) for remapping, compatibility checks and troubleshooting.
 
 ### Hosting and saves
 
-**Host Game** starts a server tied to the host’s game. For a server that stays online when the host closes the game, run `Server.cmd --story --choose-ip` separately. Choose a shared interface and join through **Join Game** using that address. Keep the server process running.
+**Host Game** ends when the host leaves. To run a standalone dedicated server, use `Server.cmd --story --choose-ip`, select a shared address and join through **Join Game**. This option needs two players to start. Use one hosting method at a time. The server has no password. Keep the firewall on and never forward the port on your router.
 
-The host owns the story saves. Stop hosting before backing up or moving the **entire** `coop-saves` folder. Use a trusted LAN or VPN; the game protocol is not designed for public internet hosting.
+**Before updating**, stop hosting, close the game and back up the host’s **entire** `coop-saves` folder. Copy saves only into an empty destination. An older build may be unable to reopen a Story saved in v0.5.0. Original single-player saves stay separate. Share only the original ZIP; configured folders contain private information.
+
+**All three slots complete?** Close the game and stop the server. Move the host’s entire `coop-saves` folder somewhere safe outside the co-op folder. This gives you three empty slots the next time you host. Keep the old folder, since moving it also takes any unfinished Stories with it. Never merge save folders.
 
 ### Playtest status
 
-**v0.4.0** improves checkpoint saving, passenger recovery, guest movement and camera tracking. Join Game remembers your last address. Port Options is under **Options → Video**. For skippable scenes, each player can vote with Enter, Start or the bottom face button (Cross on PlayStation). Some scenes require a full first viewing.
+**v0.5.0** lets any living player activate a shared checkpoint. Swim through a bubble or collect a blue Lum to give air to the other swimmers. After an ordinary death, watch a teammate for ten seconds. If everyone reaches zero health, the party restarts together. The update also improves shared scenes, rides, menus and how the world responds to guests. See [release notes and known issues](https://github.com/GianniGr/rayman2-online/releases).
 
-With [RayTogether v0.1.4](https://github.com/GianniGr/RayTogether-Launcher/releases/tag/v0.1.4), choose **Download ZIP** after a game crash to save a local report. **Report game crash** opens a GitHub draft after you confirm. Standalone `Play.cmd` can also offer a draft. You decide what to submit.
+After a game crash, RayTogether’s **Download ZIP** saves a local report. **Report game crash** opens a GitHub draft after you confirm. Standalone `Play.cmd` can also offer a draft. You decide what to submit. Leave `*-link.txt` connection diagnostics, names, addresses and saves out of reports.
 
-Local parties have completed the Woods of Light, the Fairy Glade and the Marshes of Awakening and reached the Bayou. A full Story run through the ending and testing across multiple PCs are still pending. Some scripted sequences, guest animations and recovery after a fall need further testing.
+Testing took place on one PC. Nobody has played this version from New Game to the credits in one run. We checked the ending using prepared late-game saves, watched the full credits on an earlier test build and voted to leave early on the final build. We haven’t tested two PCs or a real internet connection.
 
 ## Development
 

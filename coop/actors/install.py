@@ -4,7 +4,29 @@ import sys
 
 
 def camera_controls(data):
-    """Keep the original joystick math and change only its horizontal basis."""
+    """Use the submitting viewport for ground steering and wall side motion."""
+    dot = b'        xDotX = MTH3D_M_xDotProductVector(pPersoV0, pCamV0);'
+    if data.count(dot)!=1 or b'Plane 2: the wire carries' in data:
+        raise SystemExit('Missing or repeated vertical joystick basis in Procedur.c')
+    data = data.replace(dot,b'''#ifdef RAYMAN2_REGRESS
+        /* Plane 2: the wire carries projected camera Y. Reconstruct
+           X = Y cross world up locally, keeping the native pitch for Z.
+           Never write through the camera's matrix pointers. */
+        {
+            extern int oso_control_heading(void *,float *,float *);
+            extern void oso_record_axis(float,float);
+            float down_x,down_y;
+            if (hCamera==g_stEngineStructure.h_StdCamCaracter &&
+                oso_control_heading(p_SuperObjPerso,&down_x,&down_y)>0) {
+                stI.xX=down_y;
+                stI.xY=-down_x;
+                stI.xZ=MTH_C_ZERO;
+                pCamV0=&stI;
+                oso_record_axis(down_x,down_y);
+            }
+        }
+#endif
+'''+dot)
     test = b'        if (bVectorToTargetIsNull || (iYValue < 0) ||'
     axis = b'            stJ = *pCamV1;\n            stJ.xZ = MTH_C_ZERO;'
     if data.count(test)!=1 or data.count(axis)!=1:

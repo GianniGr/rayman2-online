@@ -1,0 +1,45 @@
+--- a/src/oso_razor_recovery.h
++++ b/src/oso_razor_recovery.h
+@@ -345,7 +345,10 @@
+         s->step!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+         s->committed!=s->seats->tick || g_stEngineStructure.g_hNextMainActor ||
+         s->ray!=g_stEngineStructure.g_hMainActor || s->ray!=oso_mine_movie_find(1,0,0,1) ||
+-        (oso_std(s->ray)->ulCustomBits&0x12000ul) || oso_reflex(s->ray,14)) return 0;
++        /* A film's marks. At health 0 they are the death's: whoever still
++         * lives beside him goes on. shared/play/survivor.py */
++        (((oso_std(s->ray)->ulCustomBits&0x12000ul) || oso_reflex(s->ray,14)) &&
++         (oso_std(s->ray)->ucHitPoints || !(oso_campaign_live(0)&14u)))) return 0;
+     v=oso_mine_movie_find(24,17,22,0);
+     return v && (m=oso_mine_movie_mind(v,21,0,0,46,190)) &&
+            oso_mine_movie_byte(m,32,eDsgVarType_Boolean,183,0);
+@@ -1449,9 +1452,20 @@
+     unsigned char hp[4]={0},max[4]={0};
+     unsigned excluded=oso_campaign_deaths()|f->dead;
+     OsoStand now;
+-    if (oso_rr.stable!=12 || !oso_rr_support(&now) || now.tick!=oso_rr.floor.tick ||
++    int together=!(oso_std(oso_rr.ray)->ulCustomBits&0x12000ul) && oso_off_ready(oso_rr.ray); /* shared/play/offride.py */
++    OsoSeatFrame all=*f; /* the parked ones aren't "ready" in f */
++    for (unsigned i=1;i<4;i++) if (oso_razor_recovery_staged(n->slot[i].actor)) all.ready|=1u<<i;
++    if (oso_landing_lost(oso_rr.ray)) {
++        int left;
++        oso_rr.phase=OSO_RR_IDLE; /* nobody is parked any more, else no place takes them */
++        left=oso_off_lost(n,&all,oso_rr.ray,&oso_rr.floor);
++        oso_rr.phase=OSO_RR_GROUND;
++        return left;
++    }
++    if (!together) oso_off_wait(n,&all,oso_rr.ray);
++    if (!together && (oso_rr.stable!=12 || !oso_rr_support(&now) || now.tick!=oso_rr.floor.tick ||
+         now.sector!=oso_rr.floor.sector || now.hp!=oso_rr.floor.hp ||
+-        oso_cp_distance(now.pos,oso_rr.floor.pos)>.0025) return 0;
++        oso_cp_distance(now.pos,oso_rr.floor.pos)>.0025)) return 0;
+     for (unsigned i=1;i<4;i++) {
+         HIE_tdstSuperObject *so=n->slot[i].actor;
+         MS_tdxHandleToStandardGame st;
+@@ -1462,6 +1476,7 @@
+         max[i]=st->ucHitPointsMax;
+     }
+     for (unsigned i=1;i<4;i++) if (hp[i]) oso_seat_refresh(n,i,hp[i],max[i]);
++    if (together) oso_off_note(n,f,oso_rr.ray);
+     return 1;
+ }
+ 

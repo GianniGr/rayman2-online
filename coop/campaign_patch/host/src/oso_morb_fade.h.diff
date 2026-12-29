@@ -1,0 +1,55 @@
+--- a/src/oso_morb_fade.h
++++ b/src/oso_morb_fade.h
+@@ -229,6 +229,11 @@
+     return oso_party_paused() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu;
+ }
+ 
++#ifdef RAYMAN2_REGRESS
++static void oso_fadeback_door(OsoFade *); /* oso_fade_back.h, shared/play/lock/fadeback.py */
++static void oso_fadeback_door_used(OsoFade *);
++static int oso_fadeback_door_keeps(OsoFade *);
++#endif
+ #include "oso_fade_recovery.h"
+ 
+ /* Cancellation only revokes the proof; do not write
+@@ -257,6 +262,9 @@
+     oso_fr_poll();
+     for (i=0;i<2;i++) {
+         OsoFade *s=oso_fades+i;
++#ifdef RAYMAN2_REGRESS
++        if (oso_fadeback_door_keeps(s)) continue;
++#endif
+         if (s->seat && (!oso_fade_controller(s,0) || !oso_fr_watch(s,1) ||
+             s->ai->p_stCurrentComport!=s->table+2 || s->ai->p_stPrevComport!=s->table+1))
+             oso_fade_cancel(s);
+@@ -326,6 +334,9 @@
+         return 0;
+     }
+     oso_fr_forget(r->pin->index);
++#ifdef RAYMAN2_REGRESS
++    oso_fadeback_door_used(r->pin);
++#endif
+     r->saving=1;
+     return 1;
+ }
+@@ -468,6 +479,10 @@
+         s->submap=g_stEngineStructure.lSubMapNumber;
+         s->ai=ai;
+     }
++#ifdef RAYMAN2_REGRESS
++    if (!run.entering && actor==s->actor && ai==s->ai && tree==s->plane &&
++        oso_fadeback_door_keeps(s)) return -1;
++#endif
+     if (actor!=s->actor || ai!=s->ai || !oso_fade_controller(s,run.entering) ||
+         tree!=(run.entering ? s->entry : s->plane) ||
+         (run.entering ? !oso_fade_choose(s) : !oso_fr_watch(s,0))) goto reject;
+@@ -506,6 +521,9 @@
+         else if (run.previous==12 && ai->p_stPrevComport==c+1 && ai->p_stCurrentComport==c+2 &&
+                  oso_fade_live(s) && oso_fade_connected(s)) {
+             oso_fr_edge(s);
++#ifdef RAYMAN2_REGRESS
++            oso_fadeback_door(s);
++#endif
+             oso_ai_observe(actor,1,"MORB_FADE_OWNER_SEAT",(int)s->seat);
+         } else goto reject;
+     } else if ((run.previous!=20 && run.previous!=30) || !oso_fade_current(&run)) goto reject;

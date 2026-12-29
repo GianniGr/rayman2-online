@@ -332,6 +332,9 @@ int oso_encounter_waiting(void)
     return oso_life_waiting(&oso_life);
 }
 
+#ifdef OSO_PLUM_RECOVERY_ENABLED
+static void oso_plum_life_scope(void *hero);
+#endif
 static void oso_life_sync_roster(void)
 {
     unsigned active, changed, previous, i;
@@ -365,7 +368,15 @@ static void oso_life_sync_roster(void)
         && !oso_razor_recovery_active()
 #endif
        )
+    {
+#ifdef OSO_PLUM_RECOVERY_ENABLED
+        oso_plum_life_scope(g_stEngineStructure.g_hMainActor);
+#endif
         oso_drop_interactions(g_stEngineStructure.g_hMainActor);
+#ifdef OSO_PLUM_RECOVERY_ENABLED
+        oso_plum_life_scope(NULL);
+#endif
+    }
     oso_new_deaths &= ~changed;
 #ifdef OSO_DEATH_HEALTH
     /* A hold may begin on the first poll after life zeroed fixed #1.
@@ -859,6 +870,195 @@ static void oso_record_water(int seat,HIE_tdstSuperObject *so)
         fprintf(oso_life_log,"SWIM %lu %d %d %d %d\n",oso_sim,seat,reaction,mode,contact);
 }
 #endif
+#ifdef RAYMAN2_REGRESS
+/* Host GameEng.c: include just below oso_life_floor. The request reader
+ * calls oso_relocate before life_tick transfers oso_new_deaths to f. */
+#if !defined(OSO_RELOCATE_H) && !defined(OSO_ENCOUNTER_FIXTURE)
+#define OSO_RELOCATE_H
+
+/* These read-only campaign checks are defined later in GameEng.c. */
+static int oso_key_bool(AI_tdstMind *,unsigned,unsigned);
+static int oso_director_host(void);
+static int oso_director_map_equal(const char *,const char *);
+static int oso_fr_permitted(void);
+static int oso_chair_active(void);
+static unsigned oso_departure_seat(void);
+static int oso_pr_held(HIE_tdstSuperObject *);
+static unsigned oso_campaign_live(unsigned);
+static HIE_tdstSuperObject *oso_morb_hero(unsigned,unsigned);
+static HIE_tdstSuperObject *oso_cp_floor_sector(MTH3D_tdstVector,MTH3D_tdstVector *);
+extern unsigned oso_arrival_input_hold(void);
+extern int oso_razor_party_active(void);
+extern int oso_control_sequence(void);
+extern int oso_water_pending(void *,void *);
+extern int oso_tp_template_busy(void);
+extern int oso_teensie_template_busy(void);
+extern void __cdecl SCT_fn_vTestChangeSectorWithHistory(MTH3D_tdstVector *,
+    MTH3D_tdstVector *,HIE_tdstSuperObject **);
+
+/* Revalidate the actual seat, regular walking controller (I2/R4) and this
+ * tick's sample. In particular a pending collider may be unconsumed damage:
+ * never clear it as a side effect of a living player's request. */
+static int oso_relocate_walker(unsigned i,unsigned live,HIE_tdstSuperObject *hero)
+{
+    OsoStand floor,*now=&oso_stands[i][oso_sim%90];
+    tdstEngineObject *obj;
+    DNM_tdstDynamics *dyn;
+    if (!hero || hero!=oso_morb_hero(i+1,live) || hero->ulTypeOfLinkedObject!=HIE_C_ulActor ||
+        (oso_std(hero)->ulCustomBits&(GAM_C_CustBitNoAI|GAM_C_CustBitNoMechanic)) ||
+        !(obj=HIE_fn_hGetSuperObjectObject(hero)) || !obj->h_Brain || !obj->h_Brain->p_stMind ||
+        oso_key_bool(obj->h_Brain->p_stMind,115,16)!=1 ||
+        oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence)!=2 || !oso_reflex(hero,4) ||
+        (obj->h_CollSet && fn_ucCollSetGetColliderPriority(obj->h_CollSet)) ||
+        !(dyn=oso_life_dyn(hero)) || !MEC_fn_bIsBaseMechanic(dyn) ||
+        DNM_M_bDynamicsIsInit(dyn) || DNM_M_bDynamicsIsImposeTranslation(dyn) ||
+        oso_water_pending(hero,NULL) || oso_pr_held(hero) || !oso_life_floor(hero,&floor)) return 0;
+    return now->tick==oso_sim && now->hp==floor.hp && now->sector==floor.sector &&
+           now->pos.xX==floor.pos.xX && now->pos.xY==floor.pos.xY && now->pos.xZ==floor.pos.xZ;
+}
+
+/* Preflight the native sector transition. A failed trial warp and warp back
+ * would already have cleared speed and could run sector-entry callbacks.
+ * Mirror SectInfo.c's raised probe with the requester's post-MEC matrix.
+ * Neither probe ever supplies the translation used for placement. */
+static int oso_relocate_sector(HIE_tdstSuperObject *hero,const OsoStand *landing)
+{
+    MS_tdxHandleToSectInfo info=M_GetMSHandle(hero,SectInfo);
+    HIE_tdstSuperObject *sector;
+    MTH3D_tdstVector x,y,up,before,after=landing->pos;
+    if (!info || !(sector=info->hCurrentSector) ||
+        oso_cp_floor_sector(landing->pos,NULL)!=landing->sector ||
+        SECT_fn_bIsThisSectorVirtual(landing->sector)) return 0;
+    POS_fn_vGetRotationMatrix(DNM_M_p_stDynamicsGetCurrentMatrix(oso_life_dyn(hero)),&x,&y,&up);
+    MTH3D_M_vMulScalarVector(&up,MTH_C_Inv5,&up);
+    MTH3D_M_vAddVector(&before,&info->stPreviousPosition,&up);
+    MTH3D_M_vAddVector(&after,&after,&up);
+    if (!oso_stand_valid(&after)) return 0;
+    SCT_fn_vTestChangeSectorWithHistory(&before,&after,&sector);
+    return sector==landing->sector;
+}
+
+static int oso_relocate(unsigned requester,unsigned target,HIE_tdstSuperObject **heroes,
+                        OsoStand **candidate)
+{
+    unsigned live,from,k;
+    HIE_tdstSuperObject *hero;
+    OsoStand *here;
+    /* clock_paused already includes all shared rides, bonus, menu, freeze
+     * and scripted entry. Leave the entire candidate batch to life if a
+     * death or recovery could consume f.safe_neighbor on this same tick. */
+    if (!requester || requester>4 || target>4 || target==requester || !heroes || !candidate ||
+        !oso_sim || oso_seat() || !oso_director_host() || !gp_stDynamicWorld ||
+        !gp_stDynamicWorld->hGlobalMatrix || g_stEngineStructure.g_hNextMainActor ||
+        g_stEngineStructure.xDemoMode || oso_life.clock_paused || oso_life.token ||
+        oso_life.encounter!=OSO_FREE_PLAY || oso_life.pending!=OSO_CONTINUE ||
+        oso_life.dead || oso_new_deaths || oso_life.recovery.id || oso_reconnecting() ||
+        oso_party_paused() || oso_scene_active() || oso_control_sequence() ||
+        !oso_fr_permitted() || oso_arrival_input_hold() || oso_chair_active() ||
+        oso_departure_seat() || oso_razor_party_active() ||
+        oso_tp_template_busy() || oso_teensie_template_busy()) return 0;
+    /* Seat_10 keeps guest mechanics staged through the chair's unlink
+     * and crash phases, even when there is no longer a driver seat. */
+    if (oso_director_map_equal(g_stEngineStructure.szLevelName,"Seat_10") &&
+        (!g_stEngineStructure.g_hMainActor || !oso_reflex(g_stEngineStructure.g_hMainActor,4)))
+        return 0;
+    from=requester-1;
+    live=oso_campaign_live(1) & ~oso_fresh_clones();
+    hero=heroes[from];
+    if (live!=oso_life.roster || !(live&(1u<<from)) ||
+        !oso_relocate_walker(from,live,hero)) return 0;
+    here=&oso_stands[from][oso_sim%90];
+
+    /* Explicit teleport has exactly one possible provider. Stuck tries
+     * other seats first, then the requester's own continuous 90-tick path.
+     * oso_last_support can also return the occupied point after 12 still
+     * frames: reject that no-op, including a teammate sharing our spot. */
+    for (k=0;k<(target ? 1u : 5u);++k) {
+        unsigned i=target ? target-1 : k==4 ? from : k;
+        OsoStand *to=candidate[i],*now=&oso_stands[i][oso_sim%90];
+        float dx,dy,dz;
+        if ((i==from && k!=4) || !(live&(1u<<i)) || !to ||
+            (i!=from && (!oso_relocate_walker(i,live,heroes[i]) ||
+                         oso_life_dyn(heroes[i])==oso_life_dyn(hero))) ||
+            to!=oso_last_support(i,now) || !oso_guardian_landing_clear(to)) continue;
+        dx=here->pos.xX-to->pos.xX;
+        dy=here->pos.xY-to->pos.xY;
+        dz=here->pos.xZ-to->pos.xZ;
+        if (dx*dx+dy*dy+dz*dz<=0.0025f || !oso_relocate_sector(hero,to)) continue;
+        /* World parent, no platform handle/lock and no interaction were
+         * proved by life_floor. Thus release_rider takes its no-op branch.
+         * view_place uses MEC_vInitTranslation to clear translation history,
+         * previous speed, additive translation and inertia. */
+        if (!oso_return_to_support(hero,to)) return 0;
+        oso_discard_old_contacts(hero,oso_life_dyn(hero));
+        memset(oso_stands[from],0,sizeof oso_stands[from]);
+        candidate[from]=NULL;
+        return 1;
+    }
+    return 0;
+}
+#endif
+
+#endif
+#if defined(RAYMAN2_REGRESS) && !defined(OSO_ENCOUNTER_FIXTURE)
+static int oso_fr_snapshot(unsigned long generations[4]);
+static unsigned long oso_cp_publish_key(void);
+static FILE *oso_cp_file(const char *name,const char *mode);
+
+/* Five canonical unsigned fields from the relay's per-seat mailbox.
+ * The name, not a command argument, identifies the player to move. */
+static int oso_rescue_decode(FILE *f,unsigned long fields[5])
+{
+    int c;
+    for (unsigned i=0;i<5;i++) {
+        unsigned long value=0,digits=0;
+        while ((c=fgetc(f))>='0' && c<='9') {
+            unsigned d=(unsigned)(c-'0');
+            if ((digits && !value) || ++digits>10 || value>(UINT32_MAX-d)/10u) return 0;
+            value=value*10u+d;
+        }
+        if (!digits || c!=(i==4 ? '\n' : ' ')) return 0;
+        fields[i]=value;
+    }
+    return fgetc(f)==EOF && !ferror(f);
+}
+
+static void oso_manual_move(HIE_tdstSuperObject **heroes,OsoStand **candidate)
+{
+    static unsigned long processed[4],next[4];
+    unsigned long v[5],gen[4],now=oso_cp_publish_key();
+    const char *base;
+    unsigned i=now%4,success=0;
+    char name[]="rescue1.txt",ack[]="rescued1.txt";
+    FILE *f;
+    if (!now || !(oso_life.roster&(1u<<i))) return;
+    name[6]=ack[7]=(char)('1'+i);
+    f=oso_cp_file(name,"rb");
+    if (!f) return;
+    int valid=oso_rescue_decode(f,v);
+    if (fclose(f) || !valid || !v[0] || v[1]<v[0] || v[1]>=now ||
+        now-v[1]>32 || v[1]<=processed[i] || !v[2] || v[3]>4 ||
+        v[3]==i+1 || (!v[3])!=(!v[4])) return;
+    base=getenv("OSO_TICK_BASE");
+    if (v[0]!=1+(base ? strtoul(base,NULL,10) : 0)) return;
+    processed[i]=v[1];
+    if (now>=next[i] && oso_fr_snapshot(gen) && gen[i]==v[2] &&
+        (!v[3] || gen[v[3]-1]==v[4])) {
+        next[i]=now+60;
+        success=oso_relocate(i+1,(unsigned)v[3],heroes,candidate);
+    }
+    f=oso_cp_file(ack,"wb");
+    if (f) {
+        const char *extended=getenv("OSO_RESCUE_PLACEMENT");
+        if (success && extended && !strcmp(extended,"1"))
+            fprintf(f,"%lu %lu %lu 1 %lu\n",v[0],v[1],v[2],now);
+        else
+            fprintf(f,"%lu %lu %lu %u\n",v[0],v[1],v[2],success);
+        fclose(f);
+    }
+}
+#endif
+
 static void oso_life_tick(void)
 {
     HIE_tdstSuperObject *heroes[4];
@@ -950,6 +1150,9 @@ static void oso_life_tick(void)
         extern unsigned oso_razor_recovery_loss_present(void);
         f.present |= oso_new_deaths & oso_razor_recovery_loss_present();
     }
+#endif
+#if defined(RAYMAN2_REGRESS) && !defined(OSO_ENCOUNTER_FIXTURE)
+    oso_manual_move(heroes,candidate);
 #endif
     f.deaths = oso_new_deaths;
     oso_new_deaths &= oso_life.roster & ~f.present;

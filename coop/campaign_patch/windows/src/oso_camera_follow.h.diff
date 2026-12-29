@@ -1,0 +1,3613 @@
+--- a/src/oso_camera_follow.h
++++ b/src/oso_camera_follow.h
+@@ -15,6 +15,11 @@
+     uint32_t vehicle;
+ } OsoAxisOwner;
+ static OsoAxisOwner oso_rendered_owner,oso_waiting_owner;
++#ifdef OSO_CONTACT_GUEST
++/* Whose picture the last camera pass drew: this window's own living player,
++ * whether or not that camera may be moved. See shared/play/forward.py. */
++static OsoAxisOwner oso_drawn_owner;
++#endif
+ static unsigned oso_waiting_keys;
+ #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE) && !defined(OSO_DISABLE_REJOIN_CAMERA)
+ #define OSO_REJOIN_CAMERA
+@@ -74,7 +79,8 @@
+     }
+ #endif
+     if (!acquired || !owner.seat || oso_same_axis_owner(owner,oso_rendered_owner)) {
+-        oso_send(owner.seat && acquired ? mask : 0,acquired);
++        /* 2: the keyboard was read, but these keys have no axis. See shared/play/heldkey.py. */
++        oso_send(owner.seat && acquired ? mask : 0,acquired && !owner.seat && mask ? 2 : acquired);
+         return;
+     }
+     /* A talk, transfer or spectator return just ended. Submit once on
+@@ -99,7 +105,12 @@
+         g_stEngineStructure.a_hViewportArray;
+     HIE_tdstSuperObject *camera;
+     MTH3D_tdstVector x,y,z;
+-    if (seat<1 || seat>4 || !oso_same_axis_owner(oso_axis_owner(),oso_rendered_owner) ||
++    if (seat<1 || seat>4 ||
++        (!oso_same_axis_owner(oso_axis_owner(),oso_rendered_owner)
++#ifdef OSO_CONTACT_GUEST
++         && !oso_same_axis_owner(oso_axis_owner(),oso_drawn_owner)
++#endif
++        ) ||
+         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || oso_scene_active() ||
+         !viewport || !viewport->bValid || !(camera=viewport->hCamera) ||
+         !camera->hGlobalMatrix || !HIE_fn_hGetSuperObjectObject(camera)) return 0;
+@@ -108,6 +119,11 @@
+ }
+ #endif
+ static OsoSpectator oso_watch;
++/* Whose play this window shows. See shared/play/bars.py. */
++unsigned oso_bar_subject(void)
++{
++    return oso_watch.mode==OSO_CAM_FOLLOW && oso_watch.target ? oso_watch.target : (unsigned)oso_seat();
++}
+ static int oso_cycle_requested;
+ static int oso_new_camera_visit;
+ #ifdef OSO_REJOIN_CAMERA
+@@ -227,9 +243,11 @@
+ /* A native reload may reuse a level name, a seat number and even an actor
+    address without an intervening camera frame. Invalidate the previous
+    placement immediately, before the engine tears down the old hierarchy. */
++static void oso_ridehold_end(void);
+ static void oso_camera_exit(void)
+ {
+     unsigned i;
++    oso_ridehold_end(); /* shared/play/rideown.py */
+ #ifdef OSO_REJOIN_CAMERA
+ #ifdef OSO_CONTACT_GUEST
+     oso_rescue_camera_exit();
+@@ -247,6 +265,9 @@
+     oso_slide_previous=oso_slide_now=(OsoSlidePose){0};
+ #endif
+     oso_waiting_owner=oso_rendered_owner=(OsoAxisOwner){0};
++#ifdef OSO_CONTACT_GUEST
++    oso_drawn_owner=(OsoAxisOwner){0};
++#endif
+     oso_cycle_requested=0;
+     oso_watch=(OsoSpectator){0};
+     oso_view_slot=0;
+@@ -262,6 +283,14 @@
+ }
+ 
+ void oso_cycle_spectator(void) { oso_cycle_requested=1; }
++void oso_cycle_spectator_back(void) { oso_cycle_requested=-1; }
++/* Whom this window watches, if there is a choice. See shared/play/watching.py. */
++static struct { unsigned long tick,epoch; unsigned target; } oso_watch_choice;
++unsigned oso_watch_name(void)
++{
++    return oso_watch_choice.target && oso_watch_choice.epoch==oso_snapshot_epoch() &&
++           oso_snapshot_tick()-oso_watch_choice.tick<=30 ? oso_watch_choice.target : 0;
++}
+ 
+ /* PC Fix.sna hero rule 1. In AI22 the two assignments precede the action
+  * timer. The vibration patch can move its final macro from 103 to 127.
+@@ -339,15 +368,16 @@
+  * The last actor can replace I28's mode 4 or I31/I32's 10 with I2's 3.
+  * Called only for Affect(Dot(...), ...); node points at Dot. Consume
+  * just a literal mode request. Leave Ultra(StdCamer, ReadAnalog...) live. */
+-int oso_remote_camera_mode(void *actor,void *site)
++static void oso_ridemode_said(void *actor,long mode,int dropped);
++static int oso_rideown_away(HIE_tdstSuperObject *hero);
++static int oso_ridemode_drop(void *actor,void *site,long *asked)
+ {
+     AI_tdstNodeInterpret *node=site;
+     HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO;
+     tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
+         g_stEngineStructure.a_hViewportArray;
+     MS_tdxHandleToCineinfo info;
+-    OsoAxisOwner owner;
+-    unsigned living;
++    unsigned living,seat=(unsigned)oso_seat();
+     long mode;
+ #if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
+     if (GAM_g_ulEngineTrameNumber==7 && oso_smooth.prior_step==6 &&
+@@ -360,7 +390,7 @@
+         oso_smooth.step=GAM_g_ulEngineTrameNumber;
+     }
+ #endif
+-    if (!actor || actor==hero || !hero || !oso_seat() ||
++    if (!actor || !hero || !seat || seat>4 ||
+         node[1].eType!=E_ti_PersoRef || node[2].eType!=E_ti_DsgVarRef ||
+         node[2].uParam.lValue!=10 || node[3].eType!=E_ti_Constant ||
+         node[0].ucDepth!=node[-1].ucDepth+1 || node[1].ucDepth!=node[0].ucDepth+1 ||
+@@ -371,6 +401,8 @@
+         view->hCamera!=g_stEngineStructure.h_StdCamCaracter ||
+         node[1].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(view->hCamera) ||
+         !oso_std_camera_operand(&node[1])) return 0;
++    *asked=mode;
++    if (actor==hero && (mode!=8 || !oso_rideown_away(hero))) return 0; /* shared/play/rideown.py */
+     info=node[1].uParam.p_stEngObjValue->h_Cineinfo;
+     if (!info->hCurrent || info->hCurrent->hSuperObjectTargeted!=hero ||
+         info->hCurrent->hSecondSuperObjectTargeted ||
+@@ -378,11 +410,22 @@
+         ((info->ucVolIAFlags&C_VolIAFlags_CurrentAlreadyCopiedInWork) &&
+          (!info->hWork || info->hWork->hSuperObjectTargeted!=hero ||
+           info->hWork->hSecondSuperObjectTargeted))) return 0;
+-    owner=oso_axis_owner();
+-    if (!owner.seat || owner.vehicle || hero!=oso_player_actor(owner.seat) ||
++    /* Not oso_axis_owner: a passenger is no owner, and a ride of one's own
++     * makes no difference to what others may ask. shared/play/ridemode.py */
++    if (!(oso_roster()&~(unsigned)oso_dead()&(1u<<(seat-1))) || oso_scene_active() || oso_team_wipe() ||
++        GAM_g_bInGameMenu || GAM_g_bEngineFrozen || !oso_actor_generation(seat) || !oso_snapshot_tick() ||
++        hero!=oso_player_actor(seat) ||
+         oso_link_stalled() || oso_encounter_held() || oso_party_paused()) return 0;
+     living=oso_camera_living();
+-    return (living & oso_life_slot(actor)) && (living & oso_life_slot(hero));
++    /* The asker may be dying: that is no reason either. shared/play/fallenlens.py */
++    return oso_life_slot(actor) && (living & oso_life_slot(hero));
++}
++int oso_remote_camera_mode(void *actor,void *site)
++{
++    long asked=0;
++    int dropped=oso_ridemode_drop(actor,site,&asked);
++    if (asked) oso_ridemode_said(actor,asked,dropped);
++    return dropped;
+ }
+ 
+ /* Only omit verified presentation sites. Leave the hit, action check,
+@@ -427,7 +470,10 @@
+             !oso_std_camera_operand(body+11) || body[12].eType!=E_ti_Procedure ||
+             body[12].uId.eProcedureId!=eProc_Cam_ForcePosition) return 0;
+     } else if (node[1].eType!=E_ti_Constant || node[1].uParam.lValue!=110) return 0;
+-    if (!(oso_camera_living() & ~(1u<<i))) return 0;
++    /* A film's camera goes first, whoever lives. See shared/play/filmfirst.py. */
++    /* In a party's window no death holds the camera. See shared/play/freeview.py. */
++    if (!(oso_seat() && kind!=OSO_DEATH_FADE && (oso_roster()&15u&((oso_roster()&15u)-1u))) &&
++        !oso_scene_active() && !(oso_camera_living() & ~(1u<<i))) return 0;
+     if (oso_life_log)
+         fprintf(oso_life_log,"DEATH_VIEW %lu %u %u %u\n",
+                 (unsigned long)GAM_g_ulEngineTrameNumber,i+1,behavior,index);
+@@ -451,13 +497,27 @@
+ 
+ #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
+ #include "MEC/dnmcame.h"
+-/* Jail_20: Ray I39 requests StdCamer mode 9 (I11). Its constants 37/38
+- * raise target speed, not linear speed. MEC_vInitTranslation resets the
+- * guest's translation history each step. The native camera still uses
+- * local report speed, which can leave the lens capped at 10 units/s on
+- * a 40 units/s slide. After a visibility failure the stationary branch
+- * also reuses stLastFailedWanted. Supply motion to this camera pass only. */
+-float oso_jail_slide_step(MS_tdxHandleToCineinfo info)
++/* How far the host has moved this window's own player since the last camera
++ * pass, or 0. A guest's body is placed from the host's rows, so its dynamics
++ * report has no speed of its own, and the native camera is left with its
++ * catching-up speed of 10 units/s. For this camera pass only. shared/play/pace.py */
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++static int oso_plunge_steep(unsigned seat,const float *at);
++#endif
++/* A place that comes late, after more than 4 ticks, is still the same movement
++ * when it was moving before and isn't much faster now. See shared/play/hiccup.py. */
++static void oso_steady_note(const char *,unsigned,float,float);
++static float oso_hiccup_way; /* what this pass was told over a long gap */
++static unsigned long oso_hiccup_span;
++static float oso_hiccup(float way,unsigned long span,float rate)
++{
++    if (!(way<=1.5f*rate*span)) return 0; /* nor from standing still */
++    oso_hiccup_way=way;
++    oso_hiccup_span=span;
++    oso_steady_note("HICCUP",(unsigned)oso_seat(),(float)span,way);
++    return way;
++}
++float oso_pace_step(MS_tdxHandleToCineinfo info)
+ {
+     static const OsoSkiType ray={1,0,0},standard={2,1,1};
+     tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
+@@ -466,14 +526,13 @@
+     HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO;
+     unsigned local=oso_watch.target,clip;
+     OsoSlidePose s={0},*old=&oso_slide_previous;
++    static float rate; /* per tick, at the last place */
++    float was=rate;
+     unsigned long span;
+     float d2;
+-    const char *map=g_stEngineStructure.szLevelName;
+-    int jail=!_stricmp(map,"Jail_20");
++    int sliding;
+     extern int oso_scene_current(unsigned long);
+     if (oso_watch.mode!=OSO_CAM_LOCAL || !local || local>4 ||
+-        (!jail && _stricmp(map,"Learn_31") && _stricmp(map,"Water_20") &&
+-         _stricmp(map,"Vulca_20") && _stricmp(map,"Boat01") && _stricmp(map,"Boat02")) ||
+         !view || !view->bValid || !view->hCamera || view->hCamera!=g_stEngineStructure.h_StdCamCaracter ||
+         !oso_ski_view_match(view->hCamera,&standard) || M_GetMSHandle(view->hCamera,Cineinfo)!=info ||
+         !info || !info->hCurrent || !(w=info->hWork) || !hero ||
+@@ -488,35 +547,30 @@
+     s.tick=oso_snapshot_tick();
+     if (s.owner.seat!=local || s.owner.vehicle || !oso_scene_current(s.tick) ||
+         !oso_position(local,s.xyz)) return 0;
+-    if (jail) {
+-        /* Retain the opening pipe's paired clip fallback. */
+-        clip=oso_player_anim(local)>>16;
+-        if (!oso_reflex(hero,15) && clip!=85 && clip!=152 && clip!=154 && clip!=157) return 0;
+-    } else {
+-        /* Later routes mix jumps, rides, fights and scripted cameras with
+-           the slide. Require the live pair and I11 rule 3's Work distances. */
+-        if (!oso_reflex(hero,15) || !oso_slide_rule(hero,46,39) ||
+-            !oso_slide_rule(view->hCamera,11,11) || !hero->hFatherDyn ||
+-            hero->hFatherDyn->ulTypeOfLinkedObject==HIE_C_ulActor ||
+-            (oso_std(hero)->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+-            w==info->hCurrent || w==info->hInit || w==info->hVisibility ||
+-            w->xDistMin!=9 || w->xDistMax!=9 || (w->uwDNMFlags&DNM_CAM_C_NoLinearParsing))
+-            return 0;
+-    }
+     s.hero=hero;
+     s.camera=view->hCamera;
+     oso_slide_now=s;
+     span=s.tick-old->tick;
+-    if (s.tick<=old->tick || span>4 || old->hero!=hero || old->camera!=s.camera ||
++    if (s.tick!=old->tick) rate=0;
++    if (s.tick<=old->tick || span>60 || old->hero!=hero || old->camera!=s.camera ||
+         !oso_same_axis_owner(s.owner,old->owner)) return 0;
+     d2=oso_remote_distance2(s.xyz,old->xyz);
+-    /* Later sections: only above the distance cap (10 units/s at 60 Hz).
+-       Average across the packet span so a slow burst cannot qualify. */
+-    if (!jail && 36.0f*d2<=span*span) return 0;
+-    /* Reject warps. Recorded pipe motion peaks below 0.73 per tick.
+-       Two packets placed together move the target by both steps in one
++    clip=oso_player_anim(local)>>16;
++    sliding=oso_reflex(hero,15) || clip==85 || clip==152 || clip==154 || clip==157;
++    if (!sliding) {
++        /* Up to the native cap (10 units/s at 60 Hz) it keeps up by itself. */
++        if (36.0f*d2<=span*span) return 0;
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++        if (oso_plunge_steep(local,s.xyz)) return 0;
++#endif
++    }
++    /* Reject warps. Recorded motion peaks at 1.19 per tick (Vulca_20, off the
++       slide). Two packets placed together move the target by both steps in one
+        camera update. Repeated renders get no further motion allowance. */
+-    return d2>0 && d2<=1.0f*span*span ? sqrtf(d2) : 0;
++    if (!(d2>0 && d2<=1.5625f*span*span)) return 0;
++    rate=sqrtf(d2)/span;
++    if (span>4 && !(oso_hiccup(sqrtf(d2),span,was)>0)) return 0;
++    return sqrtf(d2);
+ }
+ 
+ /* Scope the missing #36 M16 work settings to the ordinary pilot
+@@ -567,6 +621,7 @@
+ static HIE_tdstSuperObject *oso_ride_subject;
+ static int oso_ride_cut;
+ 
++static int oso_ridelens_on; /* shared/play/ridelens.py; an ordered place doesn't spoil the average: shellaim.py */
+ int oso_ride_history(HIE_tdstSuperObject *camera,MS_tdxHandleToCineinfo info)
+ {
+     MS_tdxHandleToInternalCineinfo w;
+@@ -584,7 +639,7 @@
+         info->hCurrent->hSecondSuperObjectTargeted ||
+         w->hSuperObjectTargeted!=oso_ride_subject || w->hSecondSuperObjectTargeted ||
+         (info->ucPerIAFlags&C_PerIAFlags_PosIsForced) ||
+-        (w->uwIAFlags&(C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_TargetIsAlreadyComputed)))
++        (w->uwIAFlags&((oso_ridelens_on>0 ? 0 : C_IAFlags_PositionIsAlreadyComputed)|C_IAFlags_TargetIsAlreadyComputed)))
+         return 0;
+     if (oso_ride_cut)
+         memset(&info->AveragePosition,0,sizeof info->AveragePosition);
+@@ -615,10 +670,96 @@
+ }
+ #endif
+ 
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++static void oso_follow_seed(HIE_tdstSuperObject *subject);
++#endif
+ /* Camera scripts read their own target handles as well as the main player.
+  * Borrow only fields that reference this client's hero. Never redirect a
+  * scripted NPC or a second target. The engine can copy current into work
+  * while updating, so release any resulting borrowed handles on return. */
++/* How far the host has moved the vehicle or teammate this camera pass
++ * borrows, or 0. Set only around the native call. See shared/play/ridecam.py. */
++static HIE_tdstSuperObject *oso_borrowed;
++static HIE_tdstSuperObject *oso_sameview_body; /* whom the last picture was about, shared/play/sameview.py */
++static unsigned long oso_sameview_step;
++static float oso_borrow_told;
++/* The last pass that was about somebody else than the own player. shared/play/ridehold.py */
++static struct { HIE_tdstSuperObject *hero,*world; unsigned long step; } oso_ridehold;
++static void oso_ridehold_end(void)
++{
++    oso_ridehold.hero=oso_ridehold.world=NULL;
++    oso_ridehold.step=0;
++}
++/* The camera is about a ride or somebody else, not the own figure. */
++static int oso_rideown_away(HIE_tdstSuperObject *hero)
++{
++    unsigned long step=GAM_g_ulEngineTrameNumber;
++    return hero && oso_ridehold.hero==hero && oso_ridehold.world==gp_stDynamicWorld &&
++           step>=oso_ridehold.step && step-oso_ridehold.step<=2;
++}
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++static int oso_ride_far,oso_ride_own;
++static int oso_astern_back; /* shared/play/astern.py */
++static int oso_ridecut_due; /* a ride begins in this pass: shared/play/ridecut.py */
++static int oso_ridelens_on;
++static int oso_ridelens_pass(HIE_tdstSuperObject *hero,HIE_tdstSuperObject *subject);
++static void oso_ride_look(HIE_tdstSuperObject *hero,HIE_tdstSuperObject *subject,int continuous);
++static void oso_ride_note(void);
++#endif
++float oso_borrow_step(MS_tdxHandleToCineinfo info)
++{
++    static struct { HIE_tdstSuperObject *so,*camera; unsigned long epoch,tick; float xyz[3],rate; } old;
++    float was;
++    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
++        g_stEngineStructure.a_hViewportArray;
++    MS_tdxHandleToInternalCineinfo w;
++    HIE_tdstSuperObject *so=oso_borrowed;
++    MTH3D_tdstVector at;
++    unsigned long tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch(),span=tick-old.tick;
++    float x,y,z,d2;
++    int same;
++    extern int oso_scene_current(unsigned long);
++    if (!so || !so->hGlobalMatrix || GAM_g_hMainCharacterSO!=so ||
++        !view || !view->bValid || !view->hCamera || view->hCamera!=g_stEngineStructure.h_StdCamCaracter ||
++        M_GetMSHandle(view->hCamera,Cineinfo)!=info ||
++        !info || !info->hCurrent || !(w=info->hWork) ||
++        info->hCurrent->hSuperObjectTargeted!=so || info->hCurrent->hSecondSuperObjectTargeted ||
++        w->hSuperObjectTargeted!=so || w->hSecondSuperObjectTargeted ||
++        (info->ucPerIAFlags&C_PerIAFlags_PosIsForced) ||
++        (w->uwIAFlags&((oso_ridelens_on>0 ? 0 : C_IAFlags_NoDynSpeed)|C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_TargetIsAlreadyComputed)) ||
++        oso_link_stalled() || oso_encounter_held() || oso_control_sequence() ||
++        !oso_scene_current(tick)) return 0;
++    if (old.so==so && old.camera==view->hCamera && old.epoch==epoch && old.tick==tick) return 0;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so),&at);
++    x=at.xX-old.xyz[0];
++    y=at.xY-old.xyz[1];
++    z=at.xZ-old.xyz[2];
++    same=old.so==so && old.camera==view->hCamera && old.epoch==epoch && tick>old.tick && span<=60;
++    was=old.rate;
++    old.rate=0;
++    old.so=so;
++    old.camera=view->hCamera;
++    old.epoch=epoch;
++    old.tick=tick;
++    old.xyz[0]=at.xX;
++    old.xyz[1]=at.xY;
++    old.xyz[2]=at.xZ;
++    d2=x*x+y*y+z*z;
++    if (!same || d2<=.0004f*span*span || d2>16.0f*span*span || fabsf(z)>1.25f*span) return 0;
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++    if (oso_ride_own && oso_ridelens_on<=0) return 0;
++    if (oso_watch.target && oso_watch.target<=4 && so==oso_view_actors[oso_watch.target-1]) {
++        float p[3]={at.xX,at.xY,at.xZ};
++        if (oso_plunge_steep(oso_watch.target,p)) return 0;
++    }
++#endif
++    old.rate=sqrtf(d2)/span;
++    if (span>4 && !(oso_hiccup(sqrtf(d2),span,was)>0)) return 0;
++    /* The engine sets this for a target that moves by its own mechanics. */
++    info->bCanDoBestPos=TRUE;
++    return oso_borrow_told=sqrtf(d2);
++}
++
+ static void oso_camera_follow(HIE_tdstSuperObject *hero, HIE_tdstSuperObject *subject,
+                               int continuous)
+ {
+@@ -671,7 +812,39 @@
+             binding[i]->hSuperObjectTargeted=subject;
+     if (continuous && CAM_g_hOldTargetedPerso==hero) CAM_g_hOldTargetedPerso=subject;
+     GAM_g_hMainCharacterSO=subject;
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++    oso_ride_far=0;
++    if (oso_seat()) {
++        int was=oso_ridelens_on;
++        oso_ridecut_due=!continuous || was<=0;
++        oso_ridelens_on=oso_ridelens_pass(hero,subject); /* shared/play/ridelens.py */
++        oso_astern_back=was<0 && oso_ridelens_on>0;
++#ifdef OSO_SHELL_PROXY_H
++        /* Aboard oneself, too, the engine gets the vehicle's true place. */
++        if (oso_ridelens_on>0 && !oso_ride_lens && info && subject!=hero && original[0]==hero &&
++            view->hCamera==g_stEngineStructure.h_StdCamCaracter) {
++            oso_ride_lens=info;
++            oso_ride_subject=subject;
++            oso_ride_cut=!continuous || was<=0;
++        }
++#endif
++        oso_ride_look(hero,subject,continuous);
++        oso_follow_seed(subject);
++    }
++#endif
++    oso_borrowed=oso_sameview_body=subject;
++    oso_sameview_step=GAM_g_ulEngineTrameNumber;
++    oso_borrow_told=0;
++    if (oso_seat() && hero && subject && subject!=hero) {
++        oso_ridehold.hero=hero;
++        oso_ridehold.world=gp_stDynamicWorld;
++        oso_ridehold.step=GAM_g_ulEngineTrameNumber;
++    }
+     CAM_fn_vCameraManagement();
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++    if (oso_seat() && subject!=hero) oso_ride_note();
++#endif
++    oso_borrowed=NULL;
+     GAM_g_hMainCharacterSO=hero;
+ #ifdef OSO_SHELL_PROXY_H
+     oso_ride_lens=NULL;
+@@ -1135,10 +1308,305 @@
+ }
+ #endif
+ 
++#ifdef OSO_CONTACT_GUEST
++/* Who steers this window's camera, and where their player was meanwhile.
++ * A player moved far away may leave such an actor behind, still steering.
++ * See shared/play/behind.py. */
++enum { OSO_LENS_AXIS=1, OSO_LENS_PLACE=2, OSO_LENS_AIM=4,
++       OSO_LENS_ACTORS=8, OSO_LENS_PATH=64, OSO_LENS_JUDGE=30, OSO_LENS_WAIT=120 };
++typedef struct {
++    void *actor;
++    unsigned long step,zone,since;
++    unsigned kinds,count,old,mute;
++    unsigned film;             /* shared/play/homecut.py */
++    unsigned taken,gone,steady; /* shared/play/handback.py */
++    unsigned porch; /* shared/play/porch.py */
++    unsigned long idle;
++    unsigned long first;
++    float at[3],gap,path[OSO_LENS_PATH][3];
++} OsoLensActor;
++static OsoLensActor oso_lens_actors[OSO_LENS_ACTORS];
++static struct {
++    unsigned long step,moved,tick;
++    unsigned seat;
++    int have,armed;
++    float xyz[3];
++    char level[32];
++} oso_lens_own;
++
++static float oso_lens_far(const float *a,const float *b)
++{
++    float x=a[0]-b[0],y=a[1]-b[1],z=a[2]-b[2];
++    return x*x+y*y+z*z;
++}
++static void oso_lens_fresh(void)
++{
++    unsigned long step=GAM_g_ulEngineTrameNumber;
++    if (step<oso_lens_own.step ||
++        strncmp(oso_lens_own.level,g_stEngineStructure.szLevelName,sizeof oso_lens_own.level-1)) {
++        memset(oso_lens_actors,0,sizeof oso_lens_actors);
++        memset(&oso_lens_own,0,sizeof oso_lens_own);
++        strncpy(oso_lens_own.level,g_stEngineStructure.szLevelName,sizeof oso_lens_own.level-1);
++    }
++    oso_lens_own.step=step;
++}
++static OsoLensActor *oso_lens_find(void *actor,int make)
++{
++    OsoLensActor *a=NULL;
++    int i;
++    for (i=0;i<OSO_LENS_ACTORS;++i) if (oso_lens_actors[i].actor==actor) return oso_lens_actors+i;
++    if (!make) return NULL;
++    for (i=0;i<OSO_LENS_ACTORS;++i)
++        if (!a || !oso_lens_actors[i].actor || (a->actor && oso_lens_actors[i].step<a->step)) a=oso_lens_actors+i;
++    memset(a,0,sizeof *a);
++    a->actor=actor;
++    return a;
++}
++/* An actor orders where the camera stands, looks from, or looks at. */
++void oso_lens_order(void *actor,void *camera,int kind,const float *at)
++{
++    OsoLensActor *a;
++    if (!actor || !camera || actor==camera || camera!=(void *)g_stEngineStructure.h_StdCamCaracter) return;
++    oso_lens_fresh();
++    a=oso_lens_find(actor,1);
++    if (!a->step || oso_lens_own.step-a->step>30) a->first=oso_lens_own.step;
++    if (a->step!=oso_lens_own.step) a->kinds=0;
++    a->step=oso_lens_own.step;
++    a->kinds|=kind;
++    if (kind==OSO_LENS_PLACE) memcpy(a->at,at,sizeof a->at);
++}
++/* It sees this window's player in its zone. */
++void oso_lens_zone(void *actor,void *seen)
++{
++    OsoLensActor *a;
++    if (!actor || !seen || seen!=(void *)g_stEngineStructure.g_hMainActor) return;
++    oso_lens_fresh();
++    a=oso_lens_find(actor,0);
++    if (a) a->zone=oso_lens_own.step;
++}
++static int oso_lens_known(const OsoLensActor *a,const float *at)
++{
++    unsigned i;
++    for (i=0;i<a->count;++i) if (oso_lens_far(a->path[i],at)<=15.f*15.f) return 1;
++    return 0;
++}
++/* Where it steered: 64 places, further apart when they run out. */
++static void oso_lens_walk(OsoLensActor *a,const float *at)
++{
++    unsigned i,n;
++    if (!(a->gap>=10.f)) a->gap=10.f;
++    for (i=0;i<a->count;++i) if (oso_lens_far(a->path[i],at)<a->gap*a->gap) return;
++    if (a->count==OSO_LENS_PATH) {
++        a->gap*=2.f;
++        for (i=n=0;i<a->count;i+=2) memcpy(a->path[n++],a->path[i],sizeof a->path[0]);
++        a->count=n;
++    }
++    memcpy(a->path[a->count++],at,sizeof a->path[0]);
++}
++static int oso_lens_lost(const OsoLensActor *a,const float *at)
++{
++    if (a->kinds & OSO_LENS_PLACE) return oso_lens_far(a->at,at)>20.f*20.f;
++    return a->zone<=oso_lens_own.moved && !oso_lens_known(a,at);
++}
++static void oso_lens_note(const char *what,unsigned seat,float a,float b)
++{
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    if (!f) return;
++    fprintf(f,"%s %lu %u %.9g %.9g\n",what,oso_snapshot_tick(),seat,a,b);
++    fclose(f);
++}
++/* Once a camera pass, with the host's place of this window's own player. */
++static void oso_lens_watch(unsigned seat,const float *at,unsigned long tick)
++{
++    unsigned long step;
++    int i,scene=oso_scene_active()!=0,moved;
++    oso_lens_fresh();
++    step=oso_lens_own.step;
++    if (scene || seat!=oso_lens_own.seat || tick<oso_lens_own.tick) oso_lens_own.have=oso_lens_own.armed=0;
++    moved=oso_lens_own.have && oso_lens_far(at,oso_lens_own.xyz)>=25.f*25.f;
++    if (moved) {
++        oso_lens_note("BEHIND_MOVE",seat,(float)sqrt(oso_lens_far(at,oso_lens_own.xyz)),0);
++        oso_lens_own.moved=step;
++        oso_lens_own.armed=1;
++    }
++    if (step-oso_lens_own.moved>OSO_LENS_WAIT) oso_lens_own.armed=0;
++    for (i=0;i<OSO_LENS_ACTORS;++i) {
++        OsoLensActor *a=oso_lens_actors+i;
++        if (!a->actor) continue;
++        if (moved) a->old=step-a->step<=10;
++        if (a->mute) {
++            if (a->film || a->taken || a->porch) continue;
++            if (step-a->step>30 || (a->step>oso_lens_own.moved && !oso_lens_lost(a,at) &&
++                ((a->kinds & OSO_LENS_PLACE) || oso_lens_known(a,at)))) {
++                a->mute=a->old=0;
++                oso_lens_note("BEHIND_FREE",seat,(float)oso_std(a->actor)->otObjectPersonalType,(float)a->kinds);
++            }
++            continue;
++        }
++        if (a->old) {
++            if (step-oso_lens_own.moved>OSO_LENS_JUDGE) a->old=0;
++            else if (a->step>oso_lens_own.moved && step>=oso_lens_own.moved+2) {
++                a->old=0;
++                if (oso_lens_lost(a,at)) {
++                    a->mute=1;
++                    oso_lens_note("BEHIND_MUTE",seat,(float)oso_std(a->actor)->otObjectPersonalType,(float)a->kinds);
++                }
++            }
++            continue;
++        }
++        if (!scene && step-a->step<=1) oso_lens_walk(a,at);
++    }
++    memcpy(oso_lens_own.xyz,at,sizeof oso_lens_own.xyz);
++    oso_lens_own.tick=tick;
++    oso_lens_own.seat=seat;
++    oso_lens_own.have=!scene;
++}
++/* While such an actor thinks: whatever it does to the camera is undone. */
++static struct {
++    MS_tdxHandleToCineinfo info;
++    struct tdstCineinfo_ all;
++    struct tdstInternalStructurCineinfo_ part[4];
++    CAM_tdstCameraConstants constants;
++    void *memory;
++    unsigned long size;
++    unsigned char kept[2048];
++} oso_lens_kept;
++int oso_lens_begin(void *actor)
++{
++    HIE_tdstSuperObject *camera=g_stEngineStructure.h_StdCamCaracter;
++    OsoLensActor *a;
++    MS_tdxHandleToCineinfo info;
++    MS_tdxHandleToBrain brain;
++    AI_tdstMind *mind;
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *var;
++    if (!actor || !camera || actor==(void *)camera) return 0;
++    oso_lens_fresh();
++    if (!(a=oso_lens_find(actor,0)) || !a->mute || !(info=M_GetMSHandle(camera,Cineinfo)) ||
++        !info->hInit || !info->hCurrent || !info->hVisibility || !info->hWork) return 0;
++    oso_lens_kept.info=info;
++    oso_lens_kept.all=*info;
++    oso_lens_kept.part[0]=*info->hInit;
++    oso_lens_kept.part[1]=*info->hCurrent;
++    oso_lens_kept.part[2]=*info->hVisibility;
++    oso_lens_kept.part[3]=*info->hWork;
++    oso_lens_kept.constants=CAM_g_stCameraConstants;
++    oso_lens_kept.memory=NULL;
++    if ((brain=M_GetMSHandle(camera,Brain)) && (mind=AI_M_pstGetMindOfBrain(brain)) &&
++        (mem=mind->p_stDsgMem) && mem->p_cDsgMemBuffer && mem->p_p_stDsgVar && (var=*mem->p_p_stDsgVar) &&
++        var->ulSize && var->ulSize<=sizeof oso_lens_kept.kept) {
++        oso_lens_kept.memory=mem->p_cDsgMemBuffer;
++        oso_lens_kept.size=var->ulSize;
++        memcpy(oso_lens_kept.kept,oso_lens_kept.memory,oso_lens_kept.size);
++    }
++    return 1;
++}
++void oso_lens_end(int begun)
++{
++    MS_tdxHandleToCineinfo info=oso_lens_kept.info;
++    if (!begun || !info) return;
++    *info=oso_lens_kept.all;
++    *info->hInit=oso_lens_kept.part[0];
++    *info->hCurrent=oso_lens_kept.part[1];
++    *info->hVisibility=oso_lens_kept.part[2];
++    *info->hWork=oso_lens_kept.part[3];
++    CAM_g_stCameraConstants=oso_lens_kept.constants;
++    if (oso_lens_kept.memory) memcpy(oso_lens_kept.memory,oso_lens_kept.kept,oso_lens_kept.size);
++    oso_lens_kept.info=NULL;
++}
++/* Only a direction is ordered, for this window's own player. */
++static int oso_lens_turned(MS_tdxHandleToInternalCineinfo lens,HIE_tdstSuperObject *hero)
++{
++    return oso_lens_own.armed && lens && lens->eTypeOfViewport==CAM_e_MainViewport &&
++        lens->hSuperObjectTargeted==hero && !lens->hSecondSuperObjectTargeted &&
++        !(lens->uwIAFlags & (C_IAFlags_PositionIsAlreadyComputed | C_IAFlags_TargetIsAlreadyComputed)) &&
++        !(lens->uwDNMFlags & DNM_CAM_C_FixedOrientation);
++}
++/* A place is ordered, close to the player: go there at once. */
++static int oso_lens_jump(HIE_tdstSuperObject *camera,HIE_tdstSuperObject *hero,MS_tdxHandleToCineinfo info,
++                         DNM_tdstParsingDatas *parser)
++{
++    MS_tdxHandleToInternalCineinfo work=info->hWork;
++    MTH3D_tdstVector eye=info->stForcePosition,at,up={0,0,1};
++    float a[3],b[3];
++    if (!oso_lens_own.armed || !(work->uwIAFlags & C_IAFlags_PositionIsAlreadyComputed)) return 0;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&at);
++    if (!oso_stand_valid(&eye) || !oso_stand_valid(&at)) return 0;
++    a[0]=eye.xX; a[1]=eye.xY; a[2]=eye.xZ;
++    b[0]=at.xX; b[1]=at.xY; b[2]=at.xZ;
++    if (oso_lens_far(a,b)>20.f*20.f || !(oso_lens_far(a,b)>=1.f)) return 0;
++    if (work->uwIAFlags & C_IAFlags_TargetIsAlreadyComputed) at=info->stForceTarget;
++    else at.xZ+=1.f;
++    if (!oso_stand_valid(&at)) return 0;
++    a[0]-=at.xX; a[1]-=at.xY; a[2]-=at.xZ;
++    if (!(a[0]*a[0]+a[1]*a[1]>=.01f)) return 0;
++    fn_vInitAveragePositionDatasIfNecessary(info);
++    CAM_fn_vForceCameraPos(camera,&eye);
++    CAM_fn_vForceCameraTgt(camera,&at,&up);
++    *DNM_M_p_stCPDGetPosition(parser)=eye;
++    DNM_M_xCPDGetLastAngleMoveCam(parser)=0;
++    oso_lens_own.armed=0;
++    oso_lens_note("BEHIND_PLACE",(unsigned)oso_seat(),(float)sqrt(oso_lens_far(b,&eye.xX)),0);
++    return 1;
++}
++#endif
++
++#ifdef OSO_CONTACT_GUEST
++/* The scene is over, and the film's script still holds this window's own
++ * player. Does it still hold the camera? See shared/play/arrive.py. */
++static struct { unsigned long epoch; int left; MTH3D_tdstVector eye; } oso_aftershot;
++static void oso_aftershot_watch(HIE_tdstSuperObject *hero)
++{
++    if (oso_aftershot.epoch!=oso_snapshot_epoch()) {
++        oso_aftershot.epoch=oso_snapshot_epoch();
++        oso_aftershot.left=0;
++    }
++    if (g_stEngineStructure.h_StdCamCaracter && g_stEngineStructure.h_StdCamCaracter->hGlobalMatrix)
++        POS_fn_vGetTranslationVector(g_stEngineStructure.h_StdCamCaracter->hGlobalMatrix,&oso_aftershot.eye);
++    if (oso_scene_active()) oso_aftershot.left=1;
++    else if (!oso_film_taken(hero)) oso_aftershot.left=0;
++}
++/* 2: the camera is free, so it may go to its player. */
++static int oso_aftershot_free(void)
++{
++    int i;
++    if (!oso_aftershot.left || oso_scene_active()) return 0;
++    for (i=0;i<OSO_LENS_ACTORS;++i) {
++        const OsoLensActor *a=oso_lens_actors+i;
++        if (a->actor && !a->mute && (a->kinds&(OSO_LENS_PLACE|OSO_LENS_AIM)) &&
++            GAM_g_ulEngineTrameNumber-a->step<=1) return 0;
++    }
++    return 2;
++}
++#endif
++
++#ifdef OSO_CONTACT_GUEST
++/* 3: a wipe put the players elsewhere, and the level's first steps still
++ * hold Rayman. One cut. See shared/play/firstlook.py. */
++extern int oso_restage_elsewhere(void);
++static int oso_first_late;
++static int oso_first_look(HIE_tdstSuperObject *hero,int change)
++{
++    MTH3D_tdstVector at;
++    float own[3];
++    if (change!=OSO_LENS_CHECK || oso_bast_seeded || oso_scene_active() || !GAM_g_ulEngineTrameNumber ||
++        GAM_g_ulEngineTrameNumber>6 || (GAM_g_ulEngineTrameNumber==1 && !oso_first_late) ||
++        !hero || !hero->hGlobalMatrix || !oso_restage_elsewhere() || !oso_position(oso_seat(),own)) return 0;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&at);
++    return oso_smooth_gap(at,(MTH3D_tdstVector){own[0],own[1],own[2]})<4.f ? 3 : 0;
++}
++#endif
++
+ /* GAM/Basic.c's same-map transfer seeds both the lens and its look target,
+  * then lets the native visibility search choose the unobstructed view.
+  * Do this before CameraManagement so the normal AI, mechanics, viewport
+  * and first input heading all consume the same pose. */
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++static float oso_homeward_far(HIE_tdstSuperObject *hero); /* shared/play/homeward.py */
++#else
++#define oso_homeward_far(hero) 0
++#endif
+ static int oso_camera_recenter(HIE_tdstSuperObject *hero,unsigned local,int change)
+ {
+     static const OsoSkiType ray={1,0,0},standard={2,1,1};
+@@ -1153,6 +1621,9 @@
+     float dx,dy,dz,radius;
+     int maximum;
+     int provisional=0;
++#ifdef OSO_CONTACT_GUEST
++    float first_gap=0;
++#endif
+     if (!view || !view->bValid || !(camera=view->hCamera) ||
+         camera!=g_stEngineStructure.h_StdCamCaracter || !camera->hLocalMatrix ||
+         !camera->hGlobalMatrix || !oso_ski_view_match(camera,&standard) ||
+@@ -1160,12 +1631,13 @@
+         !oso_ski_view_match(hero,&ray) || !oso_std(hero)->ucHitPoints ||
+         oso_health(local,&maximum)==0 || oso_camera_terminal(hero,NULL) ||
+ #ifdef OSO_CONTACT_GUEST
+-        ((provisional=oso_reflex(hero,14)) && !oso_camera_bast_start(hero,change)) ||
++        ((provisional=oso_reflex(hero,14)) && !oso_camera_bast_start(hero,change) && !(provisional=oso_aftershot_free()) &&
++         !(provisional=oso_first_look(hero,change))) ||
+ #else
+         oso_reflex(hero,14) ||
+ #endif
+-        oso_remote_scripted(oso_player_anim(local)) || oso_view_attached(hero) ||
+-        oso_platform_riding(&oso_passengers,oso_snapshot_tick(),local) ||
++        oso_remote_scripted(oso_player_anim(local)) || ((oso_view_attached(hero) ||
++        oso_platform_riding(&oso_passengers,oso_snapshot_tick(),local)) && !oso_homeward_far(hero)) ||
+         oso_control_sequence() || oso_encounter_held() || oso_link_stalled() ||
+         oso_party_paused() || oso_reconnecting() || !SECT_hFatherSector ||
+         !M_GetMSHandle(camera,SectInfo) || !M_GetMSHandle(hero,SectInfo) ||
+@@ -1178,8 +1650,12 @@
+         (info->ucPerIAFlags & C_PerIAFlags_PosIsForced) ||
+         !oso_camera_single(current,hero)) return 0;
+     if ((info->ucVolIAFlags & C_VolIAFlags_CurrentAlreadyCopiedInWork) &&
++#ifdef OSO_CONTACT_GUEST
++        !(provisional!=1 && oso_lens_turned(work,hero)) &&
++#endif
+         !oso_camera_single(work,hero)) {
+ #ifdef OSO_CONTACT_GUEST
++        if (provisional!=1 && oso_lens_jump(camera,hero,info,parser)) return !provisional;
+         if (!provisional && change==OSO_LENS_CHECK && !info->ucPerIAFlags)
+             return oso_smooth_start(camera,hero,info,parser);
+ #endif
+@@ -1193,6 +1669,9 @@
+     if (!oso_stand_valid(&target) || !oso_stand_valid(&pos)) return 0;
+     if (change==OSO_LENS_CHECK) {
+         dx=target.xX-pos.xX; dy=target.xY-pos.xY; dz=target.xZ-pos.xZ;
++#ifdef OSO_CONTACT_GUEST
++        first_gap=(float)sqrt(dx*dx+dy*dy+dz*dz);
++#endif
+         radius=(info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied ?
+                 info->hVisibility : current)->xDistMax+5.0f;
+         if (radius<12.0f) radius=12.0f;
+@@ -1228,7 +1707,12 @@
+ #ifdef OSO_CONTACT_GUEST
+     /* Native camera AI still runs. Leave the anchor and input heading
+      * unpublished until the ordinary post-R14 check, even on this tick. */
++    if (provisional==2) {
++        oso_lens_note("ARRIVE_CUT",local,(float)sqrt(oso_lens_far(&oso_aftershot.eye.xX,&target.xX)),0);
++        return 0;
++    }
+     if (provisional) {
++        if (provisional==3) oso_lens_note("FIRST_LOOK",local,(float)GAM_g_ulEngineTrameNumber,first_gap);
+         oso_bast_seeded=1;
+         return 0;
+     }
+@@ -1322,14 +1806,2073 @@
+ }
+ #endif
+ 
++#ifdef OSO_CONTACT_GUEST
++/* Step 1: the engine copies the camera's starting values first, then ours. */
++static void oso_first_pass(HIE_tdstSuperObject *hero,unsigned local)
++{
++    HIE_tdstSuperObject *camera=g_stEngineStructure.h_StdCamCaracter;
++    MS_tdxHandleToCineinfo info=camera ? M_GetMSHandle(camera,Cineinfo) : NULL;
++    CAM_fn_vCameraManagement();
++    if (!info || !info->hWork) return;
++    {
++        struct tdstInternalStructurCineinfo_ used=*info->hWork;
++        oso_first_late=1;
++        oso_camera_recenter(hero,local,OSO_LENS_CHECK);
++        oso_first_late=0;
++        if (oso_camera_seeded==info && oso_bast_seeded) {
++            *info->hWork=used;
++            info->ucVolIAFlags=0;
++            CAM_fn_vActualizeAViewport(1);
++        }
++    }
++}
++
++static void oso_steady_note(const char *what,unsigned local,float a,float b)
++{
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    if (!f) return;
++    fprintf(f,"%s %lu %u %.9g %.9g\n",what,oso_snapshot_tick(),local,a,b);
++    fclose(f);
++}
++/* Logs only: who asks the standard camera for a mode, and why a ride's
++ * lens gives no step. See shared/play/ridemode.py. */
++static void oso_ridemode_said(void *actor,long mode,int dropped)
++{
++    static long old[5];
++    const char *path=getenv("OSO_CAMERA_LOG");
++    unsigned who=0;
++    long key=mode*2+(dropped!=0);
++    FILE *f;
++    if (!path || !*path) return;
++    for (unsigned i=1;i<=4;++i) if (actor==(void *)oso_player_actor((int)i)) who=i;
++    if (old[who]==key || !(f=fopen(path,"ab"))) return;
++    old[who]=key;
++    fprintf(f,"CAM_MODE %lu %d %u %ld %d\n",oso_snapshot_tick(),oso_seat(),who,mode,dropped!=0);
++    fclose(f);
++}
++#if !defined(OSO_CAMERA_FIXTURE)
++static int oso_comport_id(AI_tdstScriptAI *table,void *value,unsigned long *id);
++#endif
++void oso_ridemode_why(MS_tdxHandleToCineinfo info,float ski,float step)
++{
++#if !defined(OSO_CAMERA_FIXTURE)
++    static unsigned long said,held;
++    extern int oso_scene_current(unsigned long);
++    const char *path;
++    HIE_tdstSuperObject *cam=g_stEngineStructure.h_StdCamCaracter,*to=NULL;
++    MS_tdxHandleToInternalCineinfo w=NULL;
++    tdstEngineObject *obj;
++    AI_tdstMind *mind;
++    AI_tdstIntelligence *ai;
++    unsigned long bits=0,rule=0,key,tick=oso_snapshot_tick();
++    int lens=0;
++    FILE *f;
++#if defined(OSO_SKI_VIEW_H)
++    lens=info && info==oso_ski_lens;
++#endif
++    if (!oso_seat() || (!oso_borrowed && !lens) || !(path=getenv("OSO_CAMERA_LOG")) || !*path) return;
++    if (!info || !info->hCurrent || !(w=info->hWork)) bits|=1;
++    if (!lens) bits|=2;
++    if (!(bits&1)) {
++        to=w->hSuperObjectTargeted;
++        if (info->hCurrent->hSuperObjectTargeted!=to) bits|=4;
++        if (w->hSecondSuperObjectTargeted || info->hCurrent->hSecondSuperObjectTargeted) bits|=8;
++        if (info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied) bits|=16;
++        if (info->ucPerIAFlags&C_PerIAFlags_PosIsForced) bits|=32;
++        if (w->uwIAFlags&C_IAFlags_PositionIsAlreadyComputed) bits|=64;
++        if (w->uwIAFlags&C_IAFlags_TargetIsAlreadyComputed) bits|=128;
++        if (w->uwIAFlags&C_IAFlags_NoDynSpeed) bits|=256;
++        if (to!=GAM_g_hMainCharacterSO) bits|=512;
++        if (to!=oso_borrowed) bits|=1024;
++    }
++    if (!cam || M_GetMSHandle(cam,Cineinfo)!=info) bits|=2048;
++    if (oso_link_stalled() || oso_encounter_held() || oso_control_sequence()) bits|=4096;
++    if (!oso_scene_current(tick)) bits|=8192;
++    if (cam && (obj=HIE_fn_hGetSuperObjectObject(cam)) && obj->h_Brain && (mind=obj->h_Brain->p_stMind) &&
++        (ai=mind->p_stIntelligence) && ai->p_p_stScriptAI && *ai->p_p_stScriptAI &&
++        !oso_comport_id(*ai->p_p_stScriptAI,ai->p_stCurrentComport,&rule)) rule=0;
++    key=bits*64+rule+1;
++    if (key==held && tick>=said && tick-said<60) return;
++    if (!(f=fopen(path,"ab"))) return;
++    held=key;
++    said=tick;
++    fprintf(f,"RIDE_WHY %lu %d %lu %.6g %.6g %lu %ld\n",tick,oso_seat(),bits,ski,step,rule,
++        to && oso_std(to) ? (long)oso_std(to)->otObjectPersonalType+1 : -1L);
++    fclose(f);
++#else
++    (void)info; (void)ski; (void)step;
++#endif
++}
++/* A picture without a new place from the host goes on at the speed of the last
++ * one. Otherwise the camera starts anew each time and stays behind.
++ * See shared/play/ridepace.py. */
++void oso_ridepace(MS_tdxHandleToCineinfo info,float *step,float *slide)
++{
++    static struct { void *info,*target; unsigned long epoch,tick; float rate,left; unsigned kind,passes,rest; } old;
++    float way=oso_hiccup_way;
++    unsigned long gap=oso_hiccup_span;
++    static unsigned long said;
++    unsigned long tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch(),span;
++    void *target=info && info->hWork ? (void *)info->hWork->hSuperObjectTargeted : NULL;
++    float told=*step>0 ? *step : *slide;
++    int same=target && old.info==(void *)info && old.target==target && old.epoch==epoch;
++    oso_hiccup_way=0;
++    oso_hiccup_span=0;
++    if (!same || (tick!=old.tick && !(told>0))) old.left=0;
++    if (same && way>0) {
++        old.left+=way;
++        old.rest=24;
++    }
++    if (!oso_seat() || !target) {
++        old.target=NULL;
++        return;
++    }
++    if (!same || tick!=old.tick || told>0) {
++        span=same && tick>old.tick ? tick-old.tick : 1;
++        old.rate=told>0 ? told/(float)(*step>0 ? 1 : way>0 ? gap : span>4 ? 4 : span) : 0; /* the ski lens tells it per tick */
++        old.kind=*step>0 ? 1 : 2;
++        old.info=info;
++        old.target=target;
++        old.epoch=epoch;
++        old.tick=tick;
++        old.passes=0;
++        if (old.left>0 && old.rate>0 && !(way>0)) goto rest;
++        return;
++    }
++    if (old.rate<=0 || ++old.passes>8 || (info->ucPerIAFlags&C_PerIAFlags_PosIsForced)) {
++        old.rate=0;
++        old.left=0;
++        return;
++    }
++    if (old.kind==1) *step=old.rate;
++    else *slide=old.rate;
++rest:
++    if (old.left>0 && old.kind==2) {
++        float more=.25f*old.left;
++        *slide+=more;
++        old.left-=more;
++        if (!--old.rest || old.left<.05f) old.left=0;
++    }
++    if (tick<said || tick-said>=60) {
++        said=tick;
++        oso_steady_note("RIDE_PACE",(unsigned)oso_seat(),old.rate,(float)old.passes);
++    }
++}
++/* A script wants the best place for the camera, and that means behind the own
++ * Rayman. Not while this window looks at a vehicle or a teammate.
++ * See shared/play/ridehold.py. */
++int oso_ridehold_order(void *actor,void *camera)
++{
++    static void *last;
++    static unsigned long said;
++    unsigned long step=GAM_g_ulEngineTrameNumber;
++    MS_tdxHandleToStandardGame s;
++    if (!oso_seat() || !camera || camera!=(void *)g_stEngineStructure.h_StdCamCaracter ||
++        !oso_ridehold.hero || oso_ridehold.hero!=GAM_g_hMainCharacterSO ||
++        oso_ridehold.world!=gp_stDynamicWorld || step-oso_ridehold.step>2 ||
++        oso_scene_active()) return 0;
++    if (actor!=last || step<said || step-said>30) {
++        last=actor;
++        said=step;
++        s=actor ? oso_std((HIE_tdstSuperObject *)actor) : NULL;
++        oso_steady_note("RIDE_HOLD",(unsigned)oso_seat(),s ? (float)(s->otObjectPersonalType+1) : 0,
++                        (float)(step-oso_ridehold.step));
++    }
++    return 1;
++}
++
++/* A boss's opening flies the camera from where it is. In the original that
++ * is behind Rayman. shared/play/openfly.py */
++void oso_openfly(void *actor,void *lens,int kind,const float *to)
++{
++    static void *was,*world;
++    static unsigned long step;
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)actor,*hero=g_stEngineStructure.g_hMainActor,*camera=(HIE_tdstSuperObject *)lens;
++    MS_tdxHandleToStandardGame s;
++    DNM_tdstParsingDatas *parser;
++    MTH3D_tdstVector eye,at;
++    unsigned long now=GAM_g_ulEngineTrameNumber;
++    float x,y,z,flat,gap;
++    char name[16];
++    int first;
++    if (kind!=2 || !oso_seat() || !so || !camera || camera!=g_stEngineStructure.h_StdCamCaracter || !camera->hGlobalMatrix ||
++        !hero || !hero->hGlobalMatrix || !(s=oso_std(so))) return;
++    oso_type_label(name,s->otObjectModelType,1);
++    if (strcmp(name,"STN_ouodeugwod") || oso_act_step(oso_lastshot_ai(so))!=6) return;
++    first=so!=was || world!=(void *)gp_stDynamicWorld || now<step || now-step>30;
++    was=so;
++    world=(void *)gp_stDynamicWorld;
++    step=now;
++    if (!first) return;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&at);
++    x=eye.xX-at.xX; y=eye.xY-at.xY; z=eye.xZ-at.xZ;
++    gap=sqrtf(x*x+y*y+z*z);
++    if (!(gap>20.0f)) return;
++    x=at.xX-to[0]; y=at.xY-to[1];
++    flat=sqrtf(x*x+y*y);
++    if (!(flat>1.0f)) return;
++    at.xX+=x/flat*7.5f;
++    at.xY+=y/flat*7.5f;
++    at.xZ+=4.0f;
++    CAM_fn_vForceCameraPos(camera,&at);
++    if (M_GetMSHandle(camera,Dynam) && (parser=fn_p_stDynamGetParsingDatas(M_GetMSHandle(camera,Dynam))))
++        *DNM_M_p_stCPDGetPosition(parser)=at;
++    x=at.xX-to[0]; y=at.xY-to[1]; z=at.xZ-to[2];
++    oso_steady_note("OPENFLY",(unsigned)oso_seat(),gap,sqrtf(x*x+y*y+z*z));
++}
++
++/* A talk whose speaker leads this window's camera, and its player walks
++ * away from it. See shared/play/stroll.py. */
++enum { OSO_STROLL_AWAY=25, OSO_STROLL_BACK=20, OSO_STROLL_TRY=60, OSO_STROLL_TALKS=4 };
++static struct OsoStroll {
++    HIE_tdstSuperObject *actor,*world,*hero;
++    unsigned long epoch;
++    MTH3D_tdstVector place;
++    int away;
++} oso_stroll[OSO_STROLL_TALKS];
++static unsigned oso_stroll_next;
++static unsigned long oso_stroll_free;
++static float oso_stroll_gap(HIE_tdstSuperObject *a,const MTH3D_tdstVector *q)
++{
++    MTH3D_tdstVector p;
++    float x,y,z;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(a),&p);
++    x=p.xX-q->xX; y=p.xY-q->xY; z=p.xZ-q->xZ;
++    return x*x+y*y+z*z;
++}
++/* 1 a stone, 2 Murfy: this speaker's reflex is at the camera now. 0: a
++ * speaker that isn't. -1: no such speaker. */
++static int oso_stroll_leads(HIE_tdstSuperObject *so)
++{
++    char model[16];
++    MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL;
++    if (!s) return -1;
++    oso_type_label(model,s->otObjectModelType,1);
++    if (!strcmp(model,"SDZ_SteleAOJ")) return oso_reflex(so,2) ? 1 : 0;
++    if (!strcmp(model,"SDZ_MurfyAOJ")) return oso_reflex(so,2) || oso_reflex(so,3) ? 2 : 0;
++    return -1;
++}
++/* Murfy's own end clears these two of the camera's variables. */
++static void oso_stroll_release(void)
++{
++    static const unsigned kind[]={eDsgVarType_Boolean,eDsgVarType_0To255,eDsgVarType__128To127};
++    AI_tdstMind *m=oso_key_mind(g_stEngineStructure.h_StdCamCaracter);
++    unsigned i,k;
++    unsigned char *v;
++    for (i=0;i<=2;i+=2) for (k=0;k<3;++k)
++        if ((v=(unsigned char *)oso_poloc_field_at(m,i,kind[k],1))) { *v=0; break; }
++}
++/* Right before an actor's reflex gets its turn. Nonzero: not in here. */
++int oso_stroll_skips(void *actor)
++{
++    HIE_tdstSuperObject *so=actor,*hero;
++    struct OsoStroll *s;
++    MTH3D_tdstVector at;
++    float gap,other;
++    int seat=oso_seat(),leads,i;
++    if (seat<1 || seat>4 || (leads=oso_stroll_leads(so))<0) return 0;
++    for (i=0;i<OSO_STROLL_TALKS;++i) if (oso_stroll[i].actor==so) break;
++    s=i<OSO_STROLL_TALKS ? oso_stroll+i : NULL;
++    if (!leads) {   /* that talk is over */
++        if (s) *s=(struct OsoStroll){0};
++        return 0;
++    }
++    if (oso_scene_active() || (oso_dead() & (1u<<(seat-1))) || !so->hGlobalMatrix ||
++        !(hero=oso_player_actor(seat)) || !hero->hGlobalMatrix) return 0;
++    if (!s) {
++        s=oso_stroll+oso_stroll_next;
++        oso_stroll_next=(oso_stroll_next+1)%OSO_STROLL_TALKS;
++        *s=(struct OsoStroll){0};
++    }
++    if (s->actor!=so || s->hero!=hero || s->world!=gp_stDynamicWorld || s->epoch!=oso_snapshot_epoch()) {
++        s->actor=so; s->hero=hero; s->world=gp_stDynamicWorld; s->epoch=oso_snapshot_epoch(); s->away=0;
++        POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&s->place);
++    }
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so),&at);
++    gap=oso_stroll_gap(hero,&s->place);
++    other=oso_stroll_gap(hero,&at);
++    if (other<gap) gap=other;
++    if (!s->away && gap>(float)OSO_STROLL_AWAY*OSO_STROLL_AWAY) {
++        s->away=1;
++        if (leads==2) oso_stroll_release();
++        oso_stroll_free=oso_snapshot_tick();
++        oso_steady_note("STROLL_AWAY",seat,(float)sqrt(gap),(float)oso_std(so)->otObjectPersonalType+1);
++    } else if (s->away && gap<=(float)OSO_STROLL_BACK*OSO_STROLL_BACK) {
++        s->away=0;
++        oso_stroll_free=0;
++        oso_steady_note("STROLL_BACK",seat,(float)sqrt(gap),(float)oso_std(so)->otObjectPersonalType+1);
++    }
++    return s->away;
++}
++/* Asked until the ordinary camera takes it, for a second at most. */
++static int oso_stroll_cut(unsigned long tick)
++{
++    if (oso_stroll_free && (tick<oso_stroll_free || tick-oso_stroll_free>OSO_STROLL_TRY)) oso_stroll_free=0;
++    return oso_stroll_free!=0;
++}
++
++/* The native camera can give up on a view and then hold still until its
++ * target or its destination changes. Left alone it keeps the old place,
++ * and the local keys follow that old direction. Only an ordinary camera
++ * that stood still, beyond its own reach and without sight, counts. */
++enum { OSO_JAM_TICKS=90 };
++typedef struct {
++    OsoAxisOwner owner;
++    unsigned long from,tick;
++    MTH3D_tdstVector eye;
++} OsoCameraJam;
++static OsoCameraJam oso_camera_jam;
++static int oso_camera_jammed(HIE_tdstSuperObject *hero,unsigned local,OsoCameraPlacement now)
++{
++    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
++        g_stEngineStructure.a_hViewportArray;
++    OsoCameraJam *j=&oso_camera_jam;
++    HIE_tdstSuperObject *camera,*sector;
++    MS_tdxHandleToCineinfo info;
++    MS_tdxHandleToInternalCineinfo lens;
++    MTH3D_tdstVector eye,target;
++    float radius,gap;
++    if (!view || !view->bValid || !(camera=view->hCamera) || !camera->hGlobalMatrix ||
++        camera!=g_stEngineStructure.h_StdCamCaracter || !hero || !hero->hGlobalMatrix ||
++        oso_scene_active() || GAM_g_bInGameMenu || GAM_g_bEngineFrozen || oso_reflex(hero,14) ||
++        !(info=M_GetMSHandle(camera,Cineinfo)) ||
++        !(lens=info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied ? info->hVisibility : info->hCurrent)) {
++        *j=(OsoCameraJam){0};
++        return 0;
++    }
++    if (now.tick==j->tick && oso_same_axis_owner(now.owner,j->owner)) return 0;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&target);
++    radius=lens->xDistMax+5.0f;
++    if (!(radius>=12.0f)) radius=12.0f;
++    gap=oso_smooth_gap(eye,target);
++    if (!oso_same_axis_owner(now.owner,j->owner) || now.tick-j->tick>30 ||
++        oso_smooth_gap(eye,j->eye)>.0001f || !(gap>radius*radius)) {
++        *j=(OsoCameraJam){now.owner,now.tick,now.tick,eye};
++        return 0;
++    }
++    j->tick=now.tick;
++    if (now.tick-j->from<OSO_JAM_TICKS) return 0;
++    j->from=now.tick;
++    target.xZ+=1.0f;
++    if (!oso_stand_valid(&eye) || !oso_stand_valid(&target) || !M_GetMSHandle(hero,SectInfo) ||
++        !(sector=fn_h_SectInfoGetCurrentSector(M_GetMSHandle(hero,SectInfo))) ||
++        oso_smooth_clear(camera,sector,target,eye)) return 0;
++    oso_steady_note("STEADY_JAM",local,gap,radius);
++    return 1;
++}
++
++/* A scripted speaker can switch the local copy's controls off and leave
++ * this window without switching them on. The host decides: its player is
++ * walking (2) or jumping (4, 6) on their own keys, and no scene is on.
++ * From then on they are held on, until the host says otherwise. */
++enum { OSO_CONTROL_STEPS=10, OSO_CONTROL_REST=30 };
++static struct {
++    void *actor;
++    unsigned long epoch,tick;
++    unsigned steps;
++    int on;
++} oso_steady_control;
++static void oso_view_control(void)
++{
++    HIE_tdstSuperObject *so=GAM_g_hMainCharacterSO;
++    unsigned long tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch();
++    int seat=oso_seat();
++    unsigned clip;
++    AI_tdstMind *mind;
++    const unsigned char *flag;
++    if (seat<1 || seat>4 || !tick || !epoch || !so || so!=oso_view_actors[seat-1] ||
++        oso_scene_active() || oso_scene_id() || !oso_scene_current(tick) ||
++        oso_control_sequence() || oso_encounter_held() || oso_party_paused() || oso_reconnecting() ||
++        (oso_dead() & (1u<<(seat-1))) || !(mind=oso_key_mind(so)) ||
++        !(flag=(const unsigned char *)oso_key_field(mind,115,16,eDsgVarType_Boolean,1))) {
++        oso_steady_control.steps=0;
++        oso_steady_control.on=0;
++        return;
++    }
++    if (so!=oso_steady_control.actor || epoch!=oso_steady_control.epoch || tick<oso_steady_control.tick) {
++        oso_steady_control.steps=0;
++        oso_steady_control.on=0;
++    } else if (tick==oso_steady_control.tick) return;
++    oso_steady_control.actor=so;
++    oso_steady_control.epoch=epoch;
++    oso_steady_control.tick=tick;
++    clip=oso_player_anim(seat)>>16;
++    if (oso_steady_control.on) {
++        /* The host's player no longer follows their keys: let go. */
++        if (!oso_player_keys(seat) || clip) oso_steady_control.steps=0;
++        else if (++oso_steady_control.steps>=OSO_CONTROL_REST) {
++            oso_steady_control.on=0;
++            oso_steady_control.steps=0;
++            oso_steady_note("STEADY_CONTROL",seat,(float)clip,1);
++        }
++        return;
++    }
++    if (*flag) {
++        oso_steady_control.steps=0;
++        return;
++    }
++    if (!oso_player_keys(seat) || (clip!=2 && clip!=4 && clip!=6) ||
++        ++oso_steady_control.steps<OSO_CONTROL_STEPS) return;
++    oso_steady_control.on=1;
++    oso_steady_control.steps=0;
++    oso_steady_note("STEADY_CONTROL",seat,(float)clip,0);
++}
++/* Right before the copy acts; a speaker switches it off once a frame. */
++void oso_view_hold(void *actor)
++{
++    AI_tdstMind *mind;
++    unsigned char *flag;
++    if (!oso_steady_control.on || actor!=oso_steady_control.actor || actor!=GAM_g_hMainCharacterSO ||
++        oso_scene_active() || oso_scene_id() || oso_snapshot_epoch()!=oso_steady_control.epoch ||
++        !(mind=oso_key_mind(actor)) ||
++        !(flag=(unsigned char *)oso_key_field(mind,115,16,eDsgVarType_Boolean,1)) || *flag) return;
++    *flag=1;
++}
++/* Black bars whose script is gone. See shared/play/talk.py. The shared World
++ * object draws them: 57 and 58 ask for them, 59 closes them, 60 is how far. */
++extern int oso_talk_watch(unsigned long *,unsigned *,unsigned *,unsigned *);
++enum { OSO_BARS_REST=60, OSO_BARS_TURN=90, OSO_BARS_WALK=30, OSO_BARS_FREE=300, OSO_BARS_BOTH=120, OSO_BARS_LONG=900 };
++static struct {
++    HIE_tdstSuperObject *world,*owner;
++    unsigned char *wide,*open,*shut;
++    float *size;
++    unsigned long frame,turn,tick,since;
++    unsigned quiet,steps,first,late; /* late: after OSO_BARS_LONG */
++    long id;
++    int up;
++} oso_bars;
++static int oso_bars_find(void)
++{
++    AI_tdstMind *m;
++    unsigned long frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++    if (oso_bars.world && oso_bars.frame==frame) return 1;
++    oso_bars.frame=frame;
++    if (!(oso_bars.world=oso_credit_world())) return 0;
++    if (!(m=oso_key_mind(oso_bars.world)) ||
++        !(oso_bars.wide=(unsigned char *)oso_key_field(m,68,57,eDsgVarType_Boolean,1)) ||
++        !(oso_bars.open=(unsigned char *)oso_key_field(m,68,58,eDsgVarType_Boolean,1)) ||
++        !(oso_bars.shut=(unsigned char *)oso_key_field(m,68,59,eDsgVarType_Boolean,1)) ||
++        !(oso_bars.size=(float *)oso_key_field(m,68,60,eDsgVarType_Float,4))) oso_bars.world=NULL;
++    return oso_bars.world!=NULL;
++}
++/* Right after an actor's script: did it ask for the bars? */
++void oso_bars_seen(void *actor)
++{
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)actor;
++    MS_tdxHandleToStandardGame st;
++    int up;
++    if (!oso_seat() || !so || !oso_bars_find()) return;
++    if (so==oso_bars.owner) oso_bars.turn=oso_snapshot_tick();
++    up=*oso_bars.open || *oso_bars.wide;
++    if (up && !oso_bars.up && so!=oso_bars.world && (st=oso_std(so))) {
++        if (oso_bars.owner!=so) oso_steady_note("BARS_OPEN",(unsigned)st->otObjectPersonalType+1u,0,0);
++        oso_bars.owner=so;
++        oso_bars.id=st->otObjectPersonalType;
++        oso_bars.turn=oso_snapshot_tick();
++    }
++    oso_bars.up=up;
++}
++static int oso_bars_walks(int seat)
++{
++    unsigned clip=oso_player_anim(seat)>>16;
++    return oso_player_keys(seat) && !(oso_dead()&(1u<<(seat-1))) && (clip==2 || clip==4 || clip==6);
++}
++extern int oso_restage_timed(void); /* shared/play/latebars.py */
++static void oso_view_bars(void)
++{
++    HIE_tdstSuperObject *so;
++    unsigned long tick=oso_snapshot_tick(),episode;
++    unsigned guide,pages,released;
++    int seat=oso_seat(),here=0,why;
++    if (seat<1 || seat>4 || !tick || tick==oso_bars.tick) return;
++    /* First look, or another time line: what is up now counts from here. */
++    if (!oso_bars.tick || tick<oso_bars.tick) {
++        oso_bars.quiet=oso_bars.steps=oso_bars.first=oso_bars.late=0;
++        oso_bars.since=tick;
++    }
++    oso_bars.tick=tick;
++    if (!oso_bars_find() || !(*oso_bars.size>=1) || *oso_bars.shut) {
++        if (oso_bars.world && !*oso_bars.open && !*oso_bars.wide) oso_bars.owner=NULL;
++        oso_bars.quiet=oso_bars.steps=oso_bars.first=oso_bars.late=0;
++        oso_bars.since=tick;
++        return;
++    }
++    if (oso_scene_active() || oso_scene_id() || !oso_scene_current(tick) || oso_control_sequence() ||
++        oso_encounter_held() || oso_team_wipe() || oso_party_paused() || oso_reconnecting() ||
++        GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
++        (oso_talk_watch(&episode,&guide,&pages,&released) && !released)) {
++        oso_bars.quiet=oso_bars.steps=oso_bars.first=oso_bars.late=0;
++        return;
++    }
++    if (oso_bars.owner && gp_stDynamicWorld)
++        for (so=gp_stDynamicWorld->hFirstElementDyn;so && !here;so=so->hNextBrotherDyn)
++            if (so==oso_bars.owner) here=oso_std(so) && oso_std(so)->otObjectPersonalType==oso_bars.id;
++    if (oso_bars.owner && (!here || tick-oso_bars.turn>=(oso_restage_timed() ? 10u : (unsigned)OSO_BARS_TURN))) ++oso_bars.quiet;
++    else oso_bars.quiet=0;
++    /* A teammate can walk while a level still shows its opening to player 1,
++     * so before long player 1 has to have walked as well. */
++    if (oso_bars_walks(1)) ++oso_bars.first;
++    if (oso_bars_walks(seat)) {
++        ++oso_bars.steps;
++        if (tick-oso_bars.since>=OSO_BARS_LONG) ++oso_bars.late;
++    }
++    why=oso_bars.quiet>=(oso_restage_timed() ? 1u : (unsigned)OSO_BARS_REST) ? 1 : oso_bars.late>=OSO_BARS_WALK || (tick-oso_bars.since>=OSO_BARS_FREE &&
++        oso_bars.steps>=OSO_BARS_BOTH && oso_bars.first>=OSO_BARS_BOTH) ? 2 : 0;
++    if (!why && here) { /* its camera was taken away: shared/play/shotfirst.py */
++        OsoLensActor *a=oso_lens_find(oso_bars.owner,0);
++        if (a && a->taken) why=3;
++    }
++    if (!why) return;
++    oso_steady_note("BARS_CLOSE",oso_bars.owner ? (unsigned)oso_bars.id+1u : 0u,(float)why,(float)oso_bars.quiet);
++    *oso_bars.open=*oso_bars.wide=0;
++    *oso_bars.shut=1;
++    oso_bars.owner=NULL;
++    oso_bars.up=0;
++    oso_bars.quiet=oso_bars.steps=oso_bars.first=oso_bars.late=0;
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* A fall into nothing. See shared/play/abyss.py. */
++enum { OSO_PLUNGE_DEEP=25, OSO_PLUNGE_STOOD=12, OSO_PLUNGE_LOST=90 };
++typedef struct {
++    unsigned long epoch,tick,still;
++    float xyz[3],top[3]; /* top: where the seat last stood */
++} OsoPlunge;
++static OsoPlunge oso_plunges[4];
++static struct {
++    HIE_tdstSuperObject *camera;
++    unsigned long epoch,since;
++    unsigned seat;
++    MTH3D_tdstVector eye,edge,held,look;
++    int have,cut,on,landed,want;
++    unsigned long turned; /* when the last hold ended: it may still look down */
++    unsigned tries;
++} oso_ledge;
++
++/* From the host's places, once a tick, for all four: whoever is watched
++ * next may be falling already. Two of its ways down are not a landing even
++ * when they come to rest: out of health, or in the fatal clips (125-127). */
++static void oso_plunge_track(void)
++{
++    unsigned long tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch();
++    unsigned s;
++    for (s=1;s<=4;++s) {
++        OsoPlunge *f=oso_plunges+s-1;
++        float p[3],dx,dy,most;
++        unsigned long dt;
++        unsigned clip;
++        int maximum;
++        if (!tick || !(oso_roster() & (1u<<(s-1))) || !oso_position(s,p)) { *f=(OsoPlunge){0}; continue; }
++        if (tick==f->tick && epoch==f->epoch) continue;
++        dt=tick-f->tick;
++        most=8.f+dt*.5f;
++        dx=p[0]-f->xyz[0];
++        dy=p[1]-f->xyz[1];
++        if (!f->tick || epoch!=f->epoch || tick<f->tick || dt>60 ||
++            dx*dx+dy*dy>most*most || p[2]-f->xyz[2]>most) {
++            /* New here, or put somewhere else. */
++            *f=(OsoPlunge){epoch,tick,0,{p[0],p[1],p[2]},{p[0],p[1],p[2]}};
++            continue;
++        }
++        f->still=f->xyz[2]-p[2]>.05f*dt ? 0 : f->still+dt;
++        memcpy(f->xyz,p,sizeof p);
++        f->tick=tick;
++        clip=oso_player_anim(s)>>16;
++        if (p[2]>f->top[2] || ((f->still>=OSO_PLUNGE_STOOD || (tick-oso_passengers.tick<=2 &&
++                (oso_passengers.announced&(1u<<(s-1))))) && /* carried: shared/play/carried.py */
++            !(clip>=125 && clip<=127) &&
++            !((unsigned)oso_dead() & (1u<<(s-1))) && oso_health(s,&maximum)!=0))
++            memcpy(f->top,p,sizeof p);
++    }
++}
++/* Far below where they stood, and much more down than along. */
++static int oso_plunge_deep(unsigned seat)
++{
++    const OsoPlunge *f=oso_plunges+seat-1;
++    float x,y,z;
++    if (seat<1 || seat>4 || !f->tick || f->epoch!=oso_snapshot_epoch()) return 0;
++    x=f->xyz[0]-f->top[0];
++    y=f->xyz[1]-f->top[1];
++    z=f->top[2]-f->xyz[2];
++    return z>=OSO_PLUNGE_DEEP && x*x+y*y<=.36f*z*z;
++}
++/* More down than along, from where they last stood: the start of what
++ * oso_plunge_deep calls a fall. The camera isn't hurried after that. */
++static int oso_plunge_steep(unsigned seat,const float *at)
++{
++    const OsoPlunge *f=oso_plunges+seat-1;
++    float x,y,z;
++    if (seat<1 || seat>4 || !f->tick || f->epoch!=oso_snapshot_epoch()) return 0;
++    x=at[0]-f->top[0];
++    y=at[1]-f->top[1];
++    z=f->top[2]-at[2];
++    return z>2.f && x*x+y*y<=.36f*z*z;
++}
++/* Before the camera pass: whom it is about, and whether a hold is over. */
++static void oso_ledge_begin(unsigned prior)
++{
++    unsigned seat=oso_watch.target;
++    oso_plunge_track();
++    if (oso_ledge.epoch!=oso_snapshot_epoch()) memset(&oso_ledge,0,sizeof oso_ledge);
++    oso_ledge.epoch=oso_snapshot_epoch();
++    if (oso_watch.mode==OSO_CAM_WAIT || oso_watch.mode==OSO_CAM_WIPE) seat=oso_ledge.seat;
++    if (seat!=oso_ledge.seat) {
++        oso_ledge.landed=oso_ledge.cut=0;
++        if (!seat) oso_ledge.have=0;
++    }
++    if (oso_ledge.have) --oso_ledge.have; /* a pass without a look at the camera */
++    oso_ledge.want=oso_watch.mode==OSO_CAM_FOLLOW && (oso_ledge.want || prior!=oso_watch.target);
++    if (oso_ledge.on && !oso_plunge_deep(seat)) {
++        oso_ledge.on=oso_ledge.cut=0;
++        oso_ledge.landed=seat && seat==oso_ledge.seat;
++        oso_ledge.turned=oso_snapshot_tick();
++        oso_steady_note("LEDGE_END",seat,oso_ledge.held.xZ,seat ? oso_plunges[seat-1].xyz[2] : 0);
++    }
++    oso_ledge.seat=seat;
++}
++static MS_tdxHandleToCineinfo oso_ledge_lens(HIE_tdstSuperObject **camera)
++{
++    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
++        g_stEngineStructure.a_hViewportArray;
++    MS_tdxHandleToCineinfo info;
++    HIE_tdstSuperObject *so;
++    if (!view || !view->bValid || view->hTempCamera || !(so=view->hCamera) ||
++        so!=g_stEngineStructure.h_StdCamCaracter || !so->hLocalMatrix || !so->hGlobalMatrix ||
++        !HIE_fn_hGetSuperObjectObject(so) || !M_GetMSHandle(so,SectInfo) || !SECT_hFatherSector ||
++        !oso_life_dyn(so) || !DNM_M_p_stDynamicsGetReport(oso_life_dyn(so)) ||
++        !fn_p_stDynamGetParsingDatas(M_GetMSHandle(so,Dynam)) ||
++        !(info=M_GetMSHandle(so,Cineinfo)) || !info->hCurrent || !info->hWork) return NULL;
++    *camera=so;
++    return info;
++}
++static void oso_ledge_calm(HIE_tdstSuperObject *camera,MS_tdxHandleToCineinfo info)
++{
++    info->eState=CAM_e_State_GoToOptimal;
++    info->xCounter1=info->xCounter2=info->xCounter3=info->xCounter4=0;
++    info->ucPerIAFlags&=~C_PerIAFlags_ConstraintMoveVisFailure;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),
++        DNM_M_p_stCPDGetPosition(fn_p_stDynamGetParsingDatas(M_GetMSHandle(camera,Dynam))));
++    DNM_M_xCPDGetLastAngleMoveCam(fn_p_stDynamGetParsingDatas(M_GetMSHandle(camera,Dynam)))=0;
++}
++/* After the camera pass: it has moved the camera; put it back if it holds. */
++static void oso_ledge_hold(HIE_tdstSuperObject *subject)
++{
++    HIE_tdstSuperObject *camera;
++    MS_tdxHandleToCineinfo info;
++    MTH3D_tdstVector eye,up={0,0,1},look;
++    float down;
++    const OsoPlunge *f;
++    int watched=oso_watch.mode==OSO_CAM_LOCAL || oso_watch.mode==OSO_CAM_FOLLOW,jump,deep;
++    if (GAM_g_bInGameMenu || GAM_g_bEngineFrozen) return;
++    if (!oso_ledge.seat || !(info=oso_ledge_lens(&camera)) || oso_scene_active() ||
++        (info->ucPerIAFlags&C_PerIAFlags_PosIsForced) || (oso_ledge.camera && oso_ledge.camera!=camera)) {
++        oso_ledge.on=oso_ledge.have=oso_ledge.cut=0;
++        oso_ledge.camera=NULL;
++        return;
++    }
++    oso_ledge.camera=camera;
++    f=oso_plunges+oso_ledge.seat-1;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    if (watched) {
++        if (!subject || !subject->hGlobalMatrix) return;
++        POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(subject),&oso_ledge.look);
++    }
++    if (!oso_ledge.on) {
++        jump=oso_ledge.have && info!=oso_camera_seeded && oso_smooth_gap(eye,oso_ledge.eye)>36.f;
++        deep=watched && oso_plunge_deep(oso_ledge.seat) && !f->still && !oso_view_attached(subject) &&
++             !(oso_watch.mode==OSO_CAM_LOCAL && oso_axis_owner().vehicle);
++        if (deep && (jump || eye.xZ-oso_ledge.look.xZ>=OSO_PLUNGE_DEEP)) {
++            /* Where it was before the first jump of this fall. */
++            oso_ledge.held=oso_ledge.cut ? oso_ledge.edge : jump ? oso_ledge.eye : eye;
++            if (oso_stand_valid(&oso_ledge.held)) {
++                oso_ledge.on=1;
++                oso_steady_note("LEDGE_HOLD",oso_ledge.seat,oso_ledge.held.xZ,oso_ledge.look.xZ);
++            }
++        } else if (f->top[2]-f->xyz[2]<4.f) oso_ledge.cut=0;
++        else if (jump && !oso_ledge.cut) {
++            oso_ledge.cut=1;
++            oso_ledge.edge=oso_ledge.eye;
++        }
++        oso_ledge.have=2;
++        oso_ledge.eye=eye;
++        if (!oso_ledge.on) return;
++    }
++    look=oso_ledge.look;
++    look.xZ+=1.f;
++    if (!oso_stand_valid(&look)) return;
++    /* Never straight down: that has no upright picture, and no steeper than
++     * 67 degrees (seen in window 2 of the 1227 run, a good picture): the
++     * player is long out of sight, and the edge isn't. */
++    if ((look.xX-oso_ledge.held.xX)*(look.xX-oso_ledge.held.xX)+
++        (look.xY-oso_ledge.held.xY)*(look.xY-oso_ledge.held.xY)<.25f) look.xX+=1.f;
++    down=2.4f*sqrtf((look.xX-oso_ledge.held.xX)*(look.xX-oso_ledge.held.xX)+
++                    (look.xY-oso_ledge.held.xY)*(look.xY-oso_ledge.held.xY));
++    if (oso_ledge.held.xZ-look.xZ>down) look.xZ=oso_ledge.held.xZ-down;
++    CAM_fn_vForceCameraPos(camera,&oso_ledge.held);
++    CAM_fn_vForceCameraTgt(camera,&look,&up);
++    oso_ledge_calm(camera,info);
++    CAM_fn_vActualizeAViewport(1);
++    oso_ledge.eye=oso_ledge.held;
++}
++/* Within 20 degrees of the middle of the picture? shared/play/sight.py */
++enum { OSO_SIGHT_LOST=45, OSO_SIGHT_TURNED=120, OSO_SIGHT_OWN=30 };
++static int oso_sight_good(HIE_tdstSuperObject *camera,MTH3D_tdstVector eye,MTH3D_tdstVector at)
++{
++    MTH3D_tdstVector x,y,z;
++    float ahead,far2;
++    POS_fn_vGetRotationMatrix(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&x,&y,&z);
++    at.xX-=eye.xX;
++    at.xY-=eye.xY;
++    at.xZ+=1.f-eye.xZ;
++    ahead=-(at.xX*y.xX+at.xY*y.xY+at.xZ*y.xZ); /* y points back to the eye */
++    far2=at.xX*at.xX+at.xY*at.xY+at.xZ*at.xZ;
++    return ahead>0 && ahead*ahead>=.883f*far2;
++}
++/* Nothing solid between their head and the camera, which may be in a wall? */
++static int oso_sight_clear(HIE_tdstSuperObject *camera,HIE_tdstSuperObject *subject,MTH3D_tdstVector eye,MTH3D_tdstVector at)
++{
++    HIE_tdstSuperObject *sector;
++    if (!M_GetMSHandle(subject,SectInfo) ||
++        !(sector=fn_h_SectInfoGetCurrentSector(M_GetMSHandle(subject,SectInfo)))) return 1; /* can't tell */
++    at.xZ+=1.f;
++    return oso_smooth_clear(camera,sector,at,eye);
++}
++/* Before a partner is watched: is the camera anywhere near? */
++static void oso_follow_look(HIE_tdstSuperObject *subject)
++{
++    HIE_tdstSuperObject *camera,*sector;
++    MS_tdxHandleToCineinfo info;
++    MTH3D_tdstVector eye,at;
++    unsigned long tick=oso_snapshot_tick();
++    float radius;
++    if (!subject || !subject->hGlobalMatrix || oso_ledge.on || !(info=oso_ledge_lens(&camera))) {
++        oso_ledge.since=0;
++        return;
++    }
++    if (oso_ledge.landed) oso_ledge.want=1;
++    oso_ledge.landed=0;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(subject),&at);
++    radius=(info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied && info->hVisibility ?
++            info->hVisibility : info->hCurrent)->xDistMax+5.0f;
++    if (!(radius>=12.0f)) radius=12.0f;
++    if (tick<oso_ledge.turned || tick-oso_ledge.turned>OSO_SIGHT_TURNED) oso_ledge.turned=0;
++    if (!(oso_smooth_gap(eye,at)>radius*radius)) {
++        if (oso_ledge.turned) return; /* want is on: someone new, or landed */
++        if (oso_sight_good(camera,eye,at) && oso_sight_clear(camera,subject,eye,at)) {
++            oso_ledge.want=0;
++            oso_ledge.since=0;
++            oso_ledge.tries=0;
++            return;
++        }
++        if (!oso_ledge.since || tick<oso_ledge.since) oso_ledge.since=tick;
++        if (tick-oso_ledge.since<(unsigned long)OSO_SIGHT_LOST<<oso_ledge.tries) return;
++        if (oso_ledge.tries<4) ++oso_ledge.tries;
++        oso_ledge.want=1;
++        return;
++    }
++    if (!oso_ledge.since || tick<oso_ledge.since) oso_ledge.since=tick;
++    if (tick-oso_ledge.since<OSO_PLUNGE_LOST) return;
++    oso_ledge.since=tick;
++    at.xZ+=1.0f;
++    if (M_GetMSHandle(subject,SectInfo) &&
++        (sector=fn_h_SectInfoGetCurrentSector(M_GetMSHandle(subject,SectInfo))) &&
++        !oso_smooth_clear(camera,sector,at,eye)) oso_ledge.want=1;
++}
++/* One's own vehicle: out of the camera's reach as the ride begins, or for
++ * half a second? Then oso_follow_seed goes to it. shared/play/ridecam.py */
++enum { OSO_RIDE_LOST=30, OSO_RIDE_TAIL=900 };
++static struct { unsigned long epoch,tick; unsigned pilot; float at[3]; int on; } oso_ride_tail;
++/* Rode along, and still where they got on: whose picture do they keep? */
++static unsigned oso_ride_shows(unsigned local)
++{
++    unsigned long tick=oso_snapshot_tick();
++    unsigned p=oso_ride_tail.pilot;
++    float own[3],one[3];
++    if (!p || local<1 || local>4) return 0;
++    if (oso_ride_tail.epoch!=oso_snapshot_epoch() || tick<oso_ride_tail.tick || tick-oso_ride_tail.tick>OSO_RIDE_TAIL ||
++        !(oso_roster() & 1u<<(p-1)) || ((unsigned)oso_dead() & (1u<<(p-1) | 1u<<(local-1))) || oso_team_wipe() ||
++        !oso_position(local,own) || !oso_position(p,one) || oso_remote_distance2(own,oso_ride_tail.at)>.16f) {
++        if (oso_ride_tail.on) oso_steady_note("RIDE_TAIL",local,0,(float)p);
++        oso_ride_tail.pilot=0;
++        oso_ride_tail.on=0;
++        return 0;
++    }
++    if (oso_scene_active() || oso_remote_distance2(own,one)<=144.0f) return 0;
++    if (!oso_ride_tail.on++) oso_steady_note("RIDE_TAIL",local,1,(float)p);
++    return p;
++}
++/* A vehicle's own camera orders, carried out here because its script doesn't
++ * run in a window. shared/play/ridelens.py */
++static struct {
++    HIE_tdstSuperObject *so;
++    unsigned long epoch,visit;
++    AI_tdstNodeInterpret *block[3]; /* ordinary, in the air, mounting */
++    unsigned clip[3];
++    int which;
++} oso_ridelens;
++static struct {
++    HIE_tdstSuperObject *ship,*dock,*done;
++    unsigned long epoch,from,seen;
++    int step;
++    float at[3];
++} oso_ridedock;
++static HIE_tdstSuperObject *oso_ridelens_vehicle(HIE_tdstSuperObject *so)
++{
++    return so && so->hGlobalMatrix && (so==oso_mine_view.ship || so==oso_ski_view.body[0].actor ||
++        so==oso_shell_proxy.shell || so==oso_razor_view.shell) ? so : NULL;
++}
++/* "If Dot(camera).d6 < x": the block that sets the camera, macros opened. */
++static AI_tdstNodeInterpret *oso_ridelens_block(AI_tdstNodeInterpret *t,int deep)
++{
++    AI_tdstNodeInterpret *in;
++    unsigned n;
++    for (n=0;t && n<3000 && t->ucDepth;++t,++n) {
++        if (deep && t->eType==E_ti_MacroRef && t->uParam.p_stMacro &&
++            AI_M_GetMacroInitTree(t->uParam.p_stMacro) &&
++            (in=oso_ridelens_block(AI_M_GetNodeInterpret(AI_M_GetMacroInitTree(t->uParam.p_stMacro)),0))) return in;
++        if (t[0].eType==E_ti_KeyWord && t[0].uId.eKeyWordId==eKeyWord_If &&
++            t[1].eType==E_ti_Condition && t[1].uId.eCondId==eCond_Lesser &&
++            t[2].eType==E_ti_Operator && t[2].uId.eOperatorId==eOperator_Dot &&
++            oso_std_camera_operand(t+3) && t[4].eType==E_ti_DsgVarRef && t[4].uParam.lValue==6) return t;
++    }
++    return NULL;
++}
++static unsigned oso_ridelens_clip(AI_tdstNodeInterpret *n)
++{
++    tdstAnim3d *clip;
++    if (!n || n[0].eType!=E_ti_Procedure || n[0].uId.eProcedureId!=eProc_ChangeAction ||
++        n[1].eType!=E_ti_ActionRef || !M_ActionInterpret(n+1) ||
++        !(clip=fn_p_stGetAnimInState(M_ActionInterpret(n+1)))) return 0;
++    return clip->uwNumOfA3dGENERAL;
++}
++static void oso_ridelens_learn(HIE_tdstSuperObject *so)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++    unsigned long epoch=oso_snapshot_epoch(),visit=oso_scene_visit();
++    unsigned b,r;
++    AI_tdstNodeInterpret *t;
++    if (oso_ridelens.so==so && oso_ridelens.epoch==epoch && oso_ridelens.visit==visit) return;
++    memset(&oso_ridelens,0,sizeof oso_ridelens);
++    oso_ridelens.so=so;
++    oso_ridelens.epoch=epoch;
++    oso_ridelens.visit=visit;
++    /* Behaviour 1 is before the ride. */
++    for (b=2;b<=20 && !oso_ridelens.block[0];++b) for (r=1;r<=2 && !oso_ridelens.block[0];++r)
++        if ((t=oso_effect_node(obj,b,r,0)) && b!=4) oso_ridelens.block[0]=oso_ridelens_block(t,1);
++    oso_ridelens.clip[1]=oso_ridelens_clip(oso_effect_node(obj,6,1,53));
++    oso_ridelens.clip[2]=oso_ridelens_clip(oso_effect_node(obj,4,1,40));
++    if (oso_ridelens.clip[1] && oso_ridelens.clip[2]) {
++        if ((t=oso_effect_node(obj,13,1,0))) oso_ridelens.block[1]=oso_ridelens_block(t,1);
++        if ((t=oso_effect_node(obj,18,1,0))) oso_ridelens.block[2]=oso_ridelens_block(t,1);
++    }
++    oso_steady_note("RIDELENS_KNOWS",(oso_ridelens.block[0] ? 1u : 0u)|(oso_ridelens.block[1] ? 2u : 0u)|
++        (oso_ridelens.block[2] ? 4u : 0u),(float)oso_ridelens.clip[1],(float)oso_ridelens.clip[2]); /* shared/play/shellshow.py */
++}
++/* What stands under Then, with a clean set of the interpreter's globals
++ * (as oso_effect_block). for_good: an order without end counts for now. */
++static int oso_ridelens_run(HIE_tdstSuperObject *so,AI_tdstNodeInterpret *t)
++{
++    extern AI_tdstNodeInterpret *g_p_stTreeMacro;
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++    AI_tdstMind *m=obj && obj->h_Brain ? obj->h_Brain->p_stMind : NULL;
++    AI_tdstIntelligence *was=g_p_stIntelligence,own;
++    AI_tdstNodeInterpret *macro=g_p_stTreeMacro,*n;
++    AI_tdstActionTableEntry entry[8];
++    AI_tdstActionTable table;
++    AI_tdstGetSetParam value={0};
++    unsigned char done=bSomethingDone,schedule=ucIsInSchedule,in=g_ucIsInMacro,rule=g_ucNRule;
++    unsigned char answer=AI_g_ucProcedureActionReturn,result=g_ucNewActionReturn,standard=g_ucUseDefaultActionReturn;
++    int depth=t->ucDepth,left=600;
++    if (!m || !m->p_stIntelligence) return 0;
++    n=fn_p_stSkipThisArgument(t+1);
++    if (n->eType!=E_ti_KeyWord || n->uId.eKeyWordId!=eKeyWord_Then) return 0;
++    ++n;
++    own=*m->p_stIntelligence;
++    memset(entry,0,sizeof entry);
++    memset(&table,0,sizeof table);
++    table.p_stEntry=entry;
++    table.ucNbEntries=8;
++    own.p_stActionTable=&table;
++    own.p_stCurrentSchedule=NULL;
++    g_p_stIntelligence=&own;
++    ucIsInSchedule=g_ucIsInMacro=g_ucNRule=0;
++    g_ucNewActionReturn=32; /* C_ACTION_ENGINE_NOTDEFINED */
++    g_ucUseDefaultActionReturn=1;
++    while (n->ucDepth>depth && --left) {
++        AI_tdstNodeInterpret *order=n+2,*now=NULL;
++        if (n->eType==E_ti_Operator && n->uId.eOperatorId==eOperator_Affect &&
++            n[1].eType==E_ti_DsgVarRef && n[2].eType==E_ti_Constant) {
++            n=fn_p_stSkipThisArgument(n); /* its mark on itself */
++            continue;
++        }
++        if (n->eType==E_ti_Operator && n->uId.eOperatorId==eOperator_Ultra && order->eType==E_ti_Procedure) {
++            if (order->uId.eProcedureId==eProc_Cam_ChangeZMax || order->uId.eProcedureId==eProc_Cam_ChangeZMin) {
++                n=fn_p_stSkipThisArgument(n);
++                continue;
++            }
++            if (order[1].ucDepth>order->ucDepth && order[1].eType==E_ti_Constant && !order[1].uParam.lValue) now=order+1;
++        }
++        if (now) now->uParam.lValue=1;
++        n=fn_p_stEvalTree(so,n,&value);
++        if (now) now->uParam.lValue=0;
++    }
++    g_p_stIntelligence=was;
++    g_p_stTreeMacro=macro;
++    bSomethingDone=done;
++    ucIsInSchedule=schedule;
++    g_ucIsInMacro=in;
++    g_ucNRule=rule;
++    AI_g_ucProcedureActionReturn=answer;
++    g_ucNewActionReturn=result;
++    g_ucUseDefaultActionReturn=standard;
++    return left>0;
++}
++static void oso_ridelens_say(int what,MS_tdxHandleToCineinfo info,HIE_tdstSuperObject *camera,HIE_tdstSuperObject *so)
++{
++    static int said;
++    MTH3D_tdstVector eye,at;
++    if (what==said) return;
++    said=what;
++    if (!so || !camera) { oso_steady_note("RIDELENS",oso_watch.target,(float)what,0); return; }
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so),&at);
++    oso_steady_note("RIDELENS",oso_watch.target,(float)what,sqrtf(oso_smooth_gap(eye,at)));
++}
++static unsigned oso_ridedock_step(HIE_tdstSuperObject *dock)
++{
++    AI_tdstMind *m=oso_key_mind(dock);
++    AI_tdstIntelligence *ai=m ? m->p_stIntelligence : NULL;
++    AI_tdstScriptAI *table=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++    AI_tdstComport *c=table ? (AI_tdstComport *)table->p_stComport : NULL;
++    AI_tdstComport *now=ai ? (AI_tdstComport *)ai->p_stCurrentComport : NULL;
++    return c && now>=c && now<c+table->ulNbComport ? (unsigned)(now-c)+1u : 0;
++}
++/* A shell orders its camera's place itself, step by step from where it is.
++ * Far away as the ride begins: put it there first. shared/play/ridecut.py */
++static void oso_ridecut(HIE_tdstSuperObject *camera,MS_tdxHandleToCineinfo info,HIE_tdstSuperObject *subject)
++{
++    MTH3D_tdstVector eye,at,head,pos,hang={0,9.0f,3.5f},close={0,2.0f,2.0f},up={0,0,1};
++    HIE_tdstSuperObject *sector;
++    float gap;
++    if (!oso_ridecut_due || oso_ledge.on || GAM_g_bInGameMenu || GAM_g_bEngineFrozen || oso_party_paused() ||
++        oso_reconnecting() || !M_GetMSHandle(subject,SectInfo) ||
++        !(sector=fn_h_SectInfoGetCurrentSector(M_GetMSHandle(subject,SectInfo)))) return;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(subject),&at);
++    gap=oso_smooth_gap(eye,at);
++    if (!(gap>400.0f)) return;
++    head=at;
++    head.xZ+=1.0f;
++    POS_fn_vMulMatrixVertex(&pos,HIE_fn_hGetSuperObjectGlobalMatrix(subject),&hang);
++    if (!oso_stand_valid(&pos) || !oso_smooth_clear(camera,sector,head,pos)) {
++        POS_fn_vMulMatrixVertex(&pos,HIE_fn_hGetSuperObjectGlobalMatrix(subject),&close);
++        if (!oso_stand_valid(&pos)) return;
++    }
++    CAM_fn_vForceCameraPos(camera,&pos);
++    CAM_fn_vForceCameraTgt(camera,&at,&up);
++    oso_ledge_calm(camera,info);
++    oso_camera_seeded=info;
++    oso_steady_note("RIDE_CUT",oso_watch.target,sqrtf(gap),sqrtf(oso_smooth_gap(pos,at)));
++}
++/* 1: the vehicle's camera is on for this pass. -1: another script has it. */
++static int oso_ridelens_pass(HIE_tdstSuperObject *hero,HIE_tdstSuperObject *subject)
++{
++    HIE_tdstSuperObject *camera=NULL;
++    MS_tdxHandleToCineinfo info;
++    MS_tdxHandleToInternalCineinfo w;
++    const OsoVehicleFrame *f;
++    unsigned clip;
++    int which;
++    if (subject==hero || !oso_ridelens_vehicle(subject) || oso_scene_active() ||
++        !(info=oso_ledge_lens(&camera)) || !(w=info->hWork) || w==info->hCurrent || w==info->hInit ||
++        w==info->hVisibility || info->hCurrent->hSuperObjectTargeted!=subject ||
++        info->hCurrent->hSecondSuperObjectTargeted || (info->ucPerIAFlags&C_PerIAFlags_PosIsForced)
++#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
++        || oso_ski_lens
++#endif
++        ) {
++        oso_ridelens_say(0,NULL,NULL,NULL);
++        return 0;
++    }
++    if ((info->ucVolIAFlags&C_VolIAFlags_CurrentAlreadyCopiedInWork) &&
++        (w->uwIAFlags&(C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_TargetIsAlreadyComputed)) &&
++        !(subject==oso_ridedock.ship && oso_ridedock.done && !oso_ridedock.step &&
++          oso_ridedock_step(oso_ridedock.done)>=3 && oso_ridedock_step(oso_ridedock.done)<=6)) {
++        oso_ridelens_say(-1,info,camera,subject);
++        return -1;
++    }
++    oso_ridelens_learn(subject);
++    f=oso_vehicle_frame(oso_snapshot_tick());
++    clip=f && f->phase ? (unsigned)f->animation>>16 : 0;
++    if (clip) {
++        which=0;
++        if (oso_ridelens.block[1] && clip==oso_ridelens.clip[1]) which=1;
++        else if (oso_ridelens.block[2] && clip==oso_ridelens.clip[2]) which=2;
++        oso_ridelens.which=which;
++    }
++    which=oso_ridelens.which;
++    if (!oso_ridelens.block[which]) return 0;
++    if (which==1) {
++        float *part=oso_break_real(subject,30),*old=oso_break_real(subject,31);
++        if (!part || !old) return 0;
++        *part=.05f;
++        *old=19.0f;
++    }
++    if (which!=2 && oso_ridelens.clip[1] && oso_ridelens.clip[2]) oso_ridecut(camera,info,subject);
++    if (!oso_ridelens_run(subject,oso_ridelens.block[which])) return 0;
++    oso_ridelens_say(which+1,info,camera,subject);
++    return 1;
++}
++/* The game's black bars: 58 opens, 59 closes. */
++static void oso_ridedock_bars(unsigned field)
++{
++    unsigned char *p=(unsigned char *)oso_poloc_field_at(oso_key_mind(oso_credit_world()),field,eDsgVarType_Boolean,1);
++    if (p) *p=1;
++}
++static void oso_ridedock_over(void)
++{
++    if (!oso_ridedock.step) return;
++    oso_ridedock_bars(59);
++    oso_ridedock.done=oso_ridedock.dock;
++    oso_ridedock.dock=NULL;
++    oso_ridedock.step=0;
++}
++/* The credits' names, made by the host's clock. Their maker, the level's own
++ * script #15, never gets a turn here: its lists are only read.
++ * See shared/play/staffnames.py. */
++enum { OSO_STAFF_FROM=2732, OSO_STAFF_FIRST=2, OSO_STAFF_COUNT=324, OSO_STAFF_BANK=255, OSO_STAFF_MORE=100,
++       OSO_STAFF_LATE=30, OSO_STAFF_THE_END=338 };
++static struct {
++    unsigned long visit,token,start,due[OSO_STAFF_COUNT];
++    int next,ready,shown,ended;
++} oso_staff;
++static void oso_staff_note(const char *what,int n,unsigned long at)
++{
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *f;
++    if (!path || !*path || !(f=fopen(path,"ab"))) return;
++    fprintf(f,"STAFF %lu %d %s %d %lu\n",oso_snapshot_tick(),oso_seat(),what,n,at);
++    fclose(f);
++}
++static HIE_tdstSuperObject *oso_staff_maker(void)
++{
++    HIE_tdstSuperObject *so;
++    char family[16],model[16];
++    for (so=gp_stDynamicWorld ? gp_stDynamicWorld->hFirstElementDyn : NULL;so;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame st=oso_std(so);
++        if (!st || st->otObjectPersonalType!=14 || st->otObjectFamilyType<0 || st->otObjectModelType<0) continue;
++        oso_type_label(family,st->otObjectFamilyType,0);
++        oso_type_label(model,st->otObjectModelType,1);
++        return !strcmp(family,"World") && !strcmp(model,"Levelstaff_10") ? so : NULL;
++    }
++    return NULL;
++}
++/* A list as the level file has it: kind, room, then the values. */
++static const long *oso_staff_list(AI_tdstMind *m,unsigned field,unsigned type,unsigned long kind,unsigned room)
++{
++    const unsigned char *p=(const unsigned char *)oso_poloc_field_at(m,field,type,8+4*room);
++    unsigned long is;
++    if (!p) return NULL;
++    memcpy(&is,p,4);
++    return is==kind && p[4]==room ? (const long *)(p+8) : NULL;
++}
++static int oso_staff_plan(void)
++{
++    HIE_tdstSuperObject *so=oso_staff_maker();
++    AI_tdstMind *m=so ? oso_key_mind(so) : NULL;
++    const long *one,*two;
++    const void *last;
++    unsigned long at=OSO_STAFF_FROM;
++    long wait,count;
++    int i;
++    if (!m || !(last=oso_poloc_field_at(m,18,eDsgVarType_Integer,4)) ||
++        !(one=oso_staff_list(m,8,eDsgVarType_IntegerArray,eDsgVarType_Integer,OSO_STAFF_BANK)) ||
++        !(two=oso_staff_list(m,11,eDsgVarType_IntegerArray,eDsgVarType_Integer,OSO_STAFF_MORE))) return 0;
++    memcpy(&count,last,4);
++    if (count!=OSO_STAFF_COUNT) return 0;
++    for (i=OSO_STAFF_FIRST;i<OSO_STAFF_COUNT;++i) {
++        wait=i<OSO_STAFF_BANK ? one[i] : two[i-OSO_STAFF_BANK];
++        if (wait<0 || wait>60000) return 0;
++        oso_staff.due[i]=at+=(1000ul+(unsigned long)wait+15ul)/16ul;
++    }
++    return 1;
++}
++static int oso_staff_make(int n)
++{
++    HIE_tdstSuperObject *maker=oso_staff_maker(),*hero=g_stEngineStructure.g_hMainActor,*by,*so,*sector;
++    ALW_tdxHandleToModelList node;
++    tdstEngineObject *model=NULL,*obj;
++    AI_tdstMind *m,*mine;
++    POS_tdstCompletePosition pose;
++    const long *texts,*sides;
++    char name[16];
++    void *text,*side;
++    long said,which;
++    int more=n>=OSO_STAFF_BANK,at=more ? n-OSO_STAFF_BANK : n,budget=128;
++    if (!maker || !GAM_fn_bIsCharacterActive(maker) || !(m=oso_key_mind(maker)) || !hero || !hero->hGlobalMatrix ||
++        !(texts=oso_staff_list(m,more ? 9 : 6,eDsgVarType_TextArray,eDsgVarType_Text,more ? OSO_STAFF_MORE : OSO_STAFF_BANK)) ||
++        !(sides=oso_staff_list(m,more ? 10 : 7,eDsgVarType_IntegerArray,eDsgVarType_Integer,more ? OSO_STAFF_MORE : OSO_STAFF_BANK)) ||
++        !(said=texts[at])) return 0;
++    which=sides[at];
++    by=GAM_fn_hGetCurrentSector(maker) ? maker : hero;
++    if (!(sector=GAM_fn_hGetCurrentSector(by)) || !HIE_fn_hGetSuperObjectObject(sector)) return 0;
++    for (node=g_stAlways.ALW_h_LstAlwaysModel.hFirstElementDyn;node && budget--;node=node->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame st=node->p_stAlwaysObject ? node->p_stAlwaysObject->h_StandardGame : NULL;
++        if (!st || st->otObjectModelType<0) continue;
++        oso_type_label(name,st->otObjectModelType,1);
++        if (!strcmp(name,"DS1_Staffman")) { model=node->p_stAlwaysObject; break; }
++    }
++    if (!model) return 0;
++    POS_fn_vSetIdentityMatrix(&pose);
++    POS_fn_vSetTranslationVector(&pose,POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero)));
++    so=fn_p_stAllocateAlways(model->h_StandardGame->otObjectModelType,gp_stDynamicWorld,by,0,&pose);
++    if (!so || !(obj=HIE_fn_hGetSuperObjectObject(so))) return 0;
++    mine=oso_key_mind(so);
++    text=mine ? (void *)oso_poloc_field_at(mine,3,eDsgVarType_Text,4) : NULL;
++    side=mine ? (void *)oso_poloc_field_at(mine,11,eDsgVarType_Integer,4) : NULL;
++    if (!text || !side) {
++        fn_vKillEngineObjectOrAlwaysByPointer(obj);
++        return 0;
++    }
++    memcpy(text,&said,4);
++    memcpy(side,&which,4);
++    return 1;
++}
++/* Once a frame, before the actors' turns. */
++void oso_staff_tick(void)
++{
++    extern void TFMT_vUpdateSpacingTable(char *);
++    static char spacing[]="350:",the_end[]="/o600:the end",address[]="/o200:/c:www.ubisoft.com";
++    unsigned long tick=oso_snapshot_tick(),start=0,visit=oso_scene_visit(),token=oso_scene_id(),at;
++    MTH3D_tdstVector place;
++    int n,late;
++    if (oso_seat()<1 || oso_seat()>4 || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !gp_stDynamicWorld ||
++        _stricmp(g_stEngineStructure.szLevelName,"Staff_10") || !token || !oso_movie_snapshot(17,&start) || !start || tick<start) return;
++    if (oso_staff.visit!=visit || oso_staff.token!=token || oso_staff.start!=start) {
++        memset(&oso_staff,0,sizeof oso_staff);
++        oso_staff.visit=visit;
++        oso_staff.token=token;
++        oso_staff.start=start;
++        oso_staff.next=OSO_STAFF_FIRST;
++        oso_staff.ready=oso_staff_plan();
++        oso_staff_note(oso_staff.ready ? "PLAN" : "NO_PLAN",OSO_STAFF_COUNT-OSO_STAFF_FIRST,oso_staff.due[OSO_STAFF_COUNT-1]);
++    }
++    if (!oso_staff.ready || GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused()) return;
++    at=tick-start;
++    for (n=oso_staff.next;n<OSO_STAFF_COUNT && oso_staff.due[n]<=at;++n);
++    if (n>oso_staff.next) {
++        oso_staff.next=n--;
++        late=at-oso_staff.due[n]>OSO_STAFF_LATE;
++        if (!late && !oso_staff.shown) TFMT_vUpdateSpacingTable(spacing); /* as #15 does before its first */
++        if (!late && oso_staff_make(n)) {
++            oso_staff.shown=1;
++            oso_staff_note("NAME",n,oso_staff.due[n]);
++        } else oso_staff_note(late ? "LATE" : "NONE",n,oso_staff.due[n]);
++    }
++    if (at<oso_staff.due[OSO_STAFF_COUNT-1]+OSO_STAFF_THE_END) return;
++    at-=oso_staff.due[OSO_STAFF_COUNT-1]+OSO_STAFF_THE_END;
++    if (!oso_staff.ended) {
++        oso_staff.ended=1;
++        oso_staff_note("THE_END",0,tick-start);
++    }
++    if (at>255) at=255;
++    place.xX=100; place.xY=400; place.xZ=60;
++    JFFTXT_vAddText(1,&place,(unsigned char *)the_end,(MTH_tdxReal)at);
++    place.xY=880; place.xZ=15;
++    JFFTXT_vAddText(2,&place,(unsigned char *)address,(MTH_tdxReal)at);
++}
++
++/* The dock's script runs in a window, the ship's doesn't. Say for the ship
++ * what she would: arrived. Before the actors' turns. */
++void oso_ridedock_tick(void)
++{
++    enum { ARRIVED=1ul<<27, DOCK_WAIT=600 };
++    HIE_tdstSuperObject *ship=oso_mine_view.ship,*dock=NULL;
++    MS_tdxHandleToStandardGame st;
++    const void *field;
++    MTH3D_tdstVector a,b;
++    unsigned long tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch();
++    float x,y,z,far2;
++    int seat=oso_seat(),bit;
++    /* Her health stands in the row only: her script doesn't run here. */
++    if (seat<1 || seat>4 || !ship || oso_mine_view.epoch!=epoch || !oso_mine_view.frame.phase ||
++        !oso_mine_view.frame.pilot || !oso_mine_view.frame.hp || tick<oso_mine_view.frame.tick ||
++        tick-oso_mine_view.frame.tick>8 || oso_scene_active() || !oso_mine_view_guard(ship) ||
++        !(st=oso_std(ship)) || oso_ridedock.ship!=ship || oso_ridedock.epoch!=epoch) {
++        if (ship && ship==oso_ridedock.ship && oso_ridedock.epoch==epoch && oso_ridedock.step &&
++            !oso_scene_active() && tick-oso_ridedock.seen<30) return; /* a gap in the rows */
++        /* A dock left in the middle of it stays one that no longer counts. */
++        oso_ridedock_over();
++        if (oso_ridedock.ship!=ship || oso_ridedock.epoch!=epoch) memset(&oso_ridedock,0,sizeof oso_ridedock);
++        oso_ridedock.ship=ship;
++        oso_ridedock.epoch=epoch;
++        return;
++    }
++    oso_ridedock.seen=tick;
++    bit=(st->ulCustomBits&ARRIVED)!=0;
++    field=oso_poloc_field_at(oso_key_mind(ship),3,eDsgVarType_Perso,sizeof dock);
++    if (field) memcpy(&dock,field,sizeof dock);
++    if (!dock || !dock->hGlobalMatrix) return;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(ship),&a);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(dock),&b);
++    x=b.xX-a.xX; y=b.xY-a.xY; z=b.xZ-10.0f-a.xZ;
++    far2=x*x+y*y+z*z;
++    if (!oso_ridedock.step) {
++        if (!bit) return;
++        /* Its last word, not a new call: that comes from its third step. */
++        if (dock==oso_ridedock.done && oso_ridedock_step(dock)!=3) { st->ulCustomBits&=~ARRIVED; return; }
++        oso_ridedock.dock=dock;
++        oso_ridedock.step=1;
++        oso_ridedock.from=tick;
++        oso_ridedock_bars(58);
++        oso_steady_note("DOCK",(unsigned)seat,1,sqrtf(far2));
++    } else if (oso_ridedock.step==1) {
++        if (far2<4.41f) {
++            st->ulCustomBits&=~ARRIVED;
++            oso_ridedock.step=2;
++            oso_ridedock.at[0]=a.xX; oso_ridedock.at[1]=a.xY; oso_ridedock.at[2]=a.xZ;
++            oso_steady_note("DOCK",(unsigned)seat,2,sqrtf(far2));
++        } else if (tick-oso_ridedock.from>DOCK_WAIT) {
++            st->ulCustomBits&=~ARRIVED;
++            oso_ridedock_over();
++            oso_steady_note("DOCK",(unsigned)seat,3,sqrtf(far2));
++        }
++    } else {
++        x=a.xX-oso_ridedock.at[0]; y=a.xY-oso_ridedock.at[1]; z=a.xZ-oso_ridedock.at[2];
++        if (bit || x*x+y*y+z*z>9.0f) {
++            st->ulCustomBits&=~ARRIVED;
++            oso_ridedock_over();
++            oso_steady_note("DOCK",(unsigned)seat,3,sqrtf(far2));
++        }
++    }
++}
++
++/* The picture stays at the crash. See shared/play/wreckview.py. */
++enum { OSO_WRECK_HOLD=120 };
++static struct { void *world; unsigned long epoch,tick; unsigned who; float at[3],body[3]; int on; } oso_wreck;
++/* A pass about a shared vehicle: where it is, and the body of whom we show. */
++static void oso_wreck_mark(HIE_tdstSuperObject *subject)
++{
++    MTH3D_tdstVector v;
++    int on=oso_wreck.on;
++    oso_wreck.who=0;
++    if (!subject || !subject->hGlobalMatrix || !oso_watch.target || oso_watch.target>4 ||
++        !oso_position((int)oso_watch.target,oso_wreck.body)) return;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(subject),&v);
++    oso_wreck.at[0]=v.xX; oso_wreck.at[1]=v.xY; oso_wreck.at[2]=v.xZ;
++    oso_wreck.world=gp_stDynamicWorld;
++    oso_wreck.epoch=oso_snapshot_epoch();
++    oso_wreck.tick=oso_snapshot_tick();
++    oso_wreck.who=oso_watch.target;
++    oso_wreck.on=0;
++    if (on) oso_steady_note("WRECK_VIEW",(unsigned)oso_seat(),0,(float)oso_wreck.who);
++}
++/* Whose body is with the vehicle? Whoever steers may lie elsewhere. */
++static unsigned oso_wreck_body(void)
++{
++    unsigned living=(unsigned)oso_roster() & ~(unsigned)oso_dead(),i;
++    float one[3];
++    if (oso_wreck.who) for (i=1;i<=4;++i)
++        if ((living & (1u<<(i-1))) && oso_position((int)i,one) &&
++            oso_remote_distance2(one,oso_wreck.at)<=144.0f) return i;
++    return 0;
++}
++/* 1: leave the camera where the ride left it. -1: that is just over. */
++static int oso_wreck_holds(void)
++{
++    unsigned long tick=oso_snapshot_tick();
++    float body[3];
++    int on=oso_wreck.on;
++    if (!oso_wreck.who) return 0;
++    if (oso_wreck.world==(void *)gp_stDynamicWorld && oso_wreck.epoch==oso_snapshot_epoch() &&
++        tick>=oso_wreck.tick && tick-oso_wreck.tick<=OSO_WRECK_HOLD && oso_wreck.who==oso_watch.target &&
++        !(oso_watch.mode==OSO_CAM_LOCAL && oso_ride_tail.pilot) && !oso_scene_active() &&
++        oso_position((int)oso_wreck.who,body) && oso_remote_distance2(body,oso_wreck.body)<=.16f &&
++        oso_remote_distance2(body,oso_wreck.at)>144.0f) {
++        oso_wreck.on=1;
++        /* No script puts it behind the own Rayman meanwhile: ridehold.py */
++        oso_ridehold.hero=GAM_g_hMainCharacterSO;
++        oso_ridehold.world=gp_stDynamicWorld;
++        oso_ridehold.step=GAM_g_ulEngineTrameNumber;
++        if (!on) oso_steady_note("WRECK_VIEW",(unsigned)oso_seat(),1,(float)oso_wreck.who);
++        return 1;
++    }
++    if (on) oso_steady_note("WRECK_VIEW",(unsigned)oso_seat(),0,(float)oso_wreck.who);
++    oso_wreck.who=0;
++    oso_wreck.on=0;
++    return on ? -1 : 0;
++}
++static void oso_ride_look(HIE_tdstSuperObject *hero,HIE_tdstSuperObject *subject,int continuous)
++{
++    static HIE_tdstSuperObject *last;
++    static unsigned long from,seen;
++    HIE_tdstSuperObject *camera;
++    MS_tdxHandleToCineinfo info;
++    MTH3D_tdstVector eye,at;
++    unsigned long tick=oso_snapshot_tick();
++    float radius;
++    int begun=subject!=last || !continuous || tick<seen || tick-seen>30 || oso_astern_back;
++    oso_ride_far=oso_ride_own=0;
++    if (subject!=hero && oso_ridelens_vehicle(subject)) oso_wreck_mark(subject); /* shared/play/wreckview.py */
++    if (oso_watch.mode!=OSO_CAM_LOCAL || !subject || subject==hero || !subject->hGlobalMatrix) {
++        last=NULL;
++        return;
++    }
++    last=subject;
++    seen=tick;
++    oso_ride_tail.pilot=oso_ride_tail.on=0;
++    if (subject==oso_shell_proxy.shell) oso_ride_tail.pilot=oso_shell_proxy.pilot;
++    else if (subject==oso_ski_view.body[0].actor) oso_ride_tail.pilot=oso_ski_view.frame.pilot;
++    /* Whoever steers keeps the original's own picture. */
++    oso_ride_own=oso_ride_tail.pilot && oso_ride_tail.pilot==oso_watch.target;
++    if (oso_ridelens_vehicle(subject)) oso_ride_tail.pilot=oso_wreck_body(); /* not who steers: shared/play/wreckview.py */
++    if (oso_ride_tail.pilot>4 || !oso_position(oso_watch.target,oso_ride_tail.at)) oso_ride_tail.pilot=0;
++    oso_ride_tail.epoch=oso_snapshot_epoch();
++    oso_ride_tail.tick=tick;
++    /* The snake's driver only when really lost. shared/play/rideown.py */
++    static unsigned long visit;
++    static int own;
++    int lost=0;
++#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
++    lost=oso_ride_own && !begun && oso_ski_lens!=NULL;
++#endif
++    /* "Too far" is counted within one ride, role and visit only, and not while a driver isn't measured. */
++    if (begun || own!=oso_ride_own || visit!=oso_snapshot_epoch() || (oso_ride_own && !lost)) from=0;
++    own=oso_ride_own;
++    visit=oso_snapshot_epoch();
++    if (oso_ridelens_on<0 || (oso_ride_own && !lost && !(oso_ridelens_on>0 && begun)) || !(info=oso_ledge_lens(&camera))) return;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(subject),&at);
++    radius=(info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied && info->hVisibility ?
++            info->hVisibility : info->hCurrent)->xDistMax+5.0f;
++    if (lost) radius=60.0f;
++    if (!(radius>=12.0f)) radius=12.0f;
++#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
++    /* Ski_60's own lens trails up to 38 behind. shared/play/skitail.py */
++    if (oso_ski_lens && !begun) radius=60.0f;
++#endif
++    if (oso_ridelens_on>0) {
++        /* The vehicle's own distance. A place of its own needs no cut. */
++        MS_tdxHandleToInternalCineinfo w=info->hWork;
++        float off=sqrtf(oso_smooth_gap(eye,at))-w->xDistMax;
++        if (w->uwIAFlags&C_IAFlags_PositionIsAlreadyComputed) return;
++        radius=w->xDistMax+fabsf(w->stShiftPos.xZ)+5.0f;
++        if (begun && fabsf(off)>10.0f) radius=0;
++    }
++    if (!(oso_smooth_gap(eye,at)>radius*radius)) {
++        from=0;
++        return;
++    }
++    if (!begun) {
++        if (!from) from=tick;
++        if (tick-from<OSO_RIDE_LOST) return;
++    }
++    from=tick;
++    oso_ride_far=1;
++}
++/* Tests: where the camera ended up. */
++static void oso_ride_note(void)
++{
++    static unsigned long said;
++    const char *path;
++    unsigned long tick=oso_snapshot_tick();
++    HIE_tdstSuperObject *camera;
++    MTH3D_tdstVector eye,at;
++    FILE *f;
++    if (oso_watch.mode!=OSO_CAM_LOCAL || tick==said || !oso_borrowed || !oso_borrowed->hGlobalMatrix ||
++        !(path=getenv("OSO_CAMERA_LOG")) || !*path || !oso_ledge_lens(&camera) || !(f=fopen(path,"ab"))) return;
++    said=tick;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(oso_borrowed),&at);
++    fprintf(f,"RIDE %lu %u %.6g %.6g %.6g %.6g %.6g %.6g %.2f %.3f %d\n",tick,oso_watch.target,
++            eye.xX,eye.xY,eye.xZ,at.xX,at.xY,at.xZ,sqrtf(oso_smooth_gap(eye,at)),oso_borrow_told,oso_ride_far);
++    fclose(f);
++}
++
++/* Within oso_camera_follow, with the lenses on the partner: the same steps
++ * as oso_camera_recenter takes for this window's own player. */
++static void oso_follow_seed(HIE_tdstSuperObject *subject)
++{
++    HIE_tdstSuperObject *camera;
++    MS_tdxHandleToCineinfo info;
++    MTH3D_tdstVector target,pos,offset={0,2,2},up={0,0,1};
++    if ((!(oso_ledge.want && oso_watch.mode==OSO_CAM_FOLLOW) && !oso_ride_far) || oso_ledge.on || oso_plunge_deep(oso_watch.target) ||
++        GAM_g_bInGameMenu || GAM_g_bEngineFrozen || oso_scene_active() || oso_party_paused() || oso_reconnecting() ||
++        !subject || !subject->hGlobalMatrix || !M_GetMSHandle(subject,SectInfo) ||
++        !(info=oso_ledge_lens(&camera)) || !info->hInit || !info->hVisibility ||
++        info->hWork==info->hCurrent || info->hWork==info->hInit || info->hWork==info->hVisibility ||
++        info->hCurrent==info->hInit || info->hCurrent==info->hVisibility || info->hInit==info->hVisibility ||
++        (info->ucPerIAFlags & C_PerIAFlags_PosIsForced) || !oso_camera_single(info->hCurrent,subject) ||
++        ((info->ucVolIAFlags & C_VolIAFlags_CurrentAlreadyCopiedInWork) && !oso_camera_single(info->hWork,subject)) ||
++        ((info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied) && !oso_camera_single(info->hVisibility,subject))) return;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(subject),&target);
++    POS_fn_vMulMatrixVertex(&pos,HIE_fn_hGetSuperObjectGlobalMatrix(subject),&offset);
++    if (!oso_stand_valid(&target) || !oso_stand_valid(&pos)) return;
++    if (info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied) CAM_fn_vSetCineinfoCurrentFromVisibility(info);
++    CAM_fn_vSetCineinfoWorkFromCurrent(info);
++    info->stLastFailedOrigin=info->stLastFailedWanted=(MTH3D_tdstVector){0};
++    info->xLastDeltaCut=0;
++    info->cLastCutAngleSens=0;
++    info->bCanDoBestPos=TRUE;
++    info->ucPerIAFlags&=~C_PerIAFlags_NoShift;
++    info->ucVolIAFlags&=~C_VolIAFlags_CameraNotMove;
++    oso_ledge_calm(camera,info);
++    CAM_fn_vUpdateTargetPosition(info);
++    fn_vInitAveragePositionDatasIfNecessary(info);
++    CAM_fn_vForceCameraPos(camera,&pos);
++    CAM_fn_vForceCameraTgt(camera,&target,&up);
++    CAM_fn_vForceBestPosition(camera);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),
++        DNM_M_p_stCPDGetPosition(fn_p_stDynamGetParsingDatas(M_GetMSHandle(camera,Dynam))));
++    oso_camera_seeded=info;
++    oso_ledge.want=0;
++    oso_ledge.since=0;
++    oso_ledge.turned=0;
++    oso_steady_note("FOLLOW_CUT",oso_watch.target,target.xZ,pos.xZ);
++}
++#endif
++
++#ifdef OSO_CONTACT_GUEST
++/* The film's script hands the camera back a few pictures after the scene,
++ * so being near once isn't enough. shared/play/bystand.py */
++static int oso_film_settles(HIE_tdstSuperObject *hero,unsigned long tick)
++{
++    if (!oso_film_tick || tick<oso_film_tick || tick-oso_film_tick>30) return 0;
++    if (oso_film_taken(hero)) { oso_film_tick=tick; return 0; } /* it outlasts the host's */
++    return 1;
++}
++/* Jano's mouth measures this window's own Rayman. Watching somebody else,
++ * it says nothing about them. */
++int oso_overlay_hide(void *so)
++{
++    return oso_watch.mode==OSO_CAM_FOLLOW && oso_watch.target && oso_watch.target!=(unsigned)oso_seat() &&
++           !_stricmp(g_stEngineStructure.szLevelName,"Vulca_20") && so &&
++           so==(void *)oso_ly_find(17,13,16,"OLD_bouche_jano_I1");
++}
++#endif
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* The ordinary camera stays far from its own player. See shared/play/lost.py. */
++enum { OSO_LOST_TICKS=30 };
++static struct { OsoCameraPlacement seen; unsigned long from; } oso_lost;
++static int oso_camera_lost(HIE_tdstSuperObject *hero,unsigned local,OsoCameraPlacement now)
++{
++    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
++        g_stEngineStructure.a_hViewportArray;
++    OsoCameraPlacement was=oso_lost.seen;
++    HIE_tdstSuperObject *camera;
++    MS_tdxHandleToCineinfo info;
++    MS_tdxHandleToInternalCineinfo lens;
++    MTH3D_tdstVector eye,target;
++    float limit,gap,x,y,z;
++    unsigned long span=now.tick-was.tick;
++    oso_lost.seen=now;
++    if (!was.tick || now.tick<was.tick || span>30 || !oso_same_axis_owner(now.owner,was.owner) || now.owner.vehicle ||
++        !view || !view->bValid || !(camera=view->hCamera) || !camera->hGlobalMatrix ||
++        camera!=g_stEngineStructure.h_StdCamCaracter || !hero || !hero->hGlobalMatrix ||
++        oso_scene_active() || GAM_g_bInGameMenu || GAM_g_bEngineFrozen || oso_reflex(hero,14) ||
++        !(info=M_GetMSHandle(camera,Cineinfo)) || !oso_camera_single(info->hCurrent,hero) ||
++        ((info->ucVolIAFlags & C_VolIAFlags_CurrentAlreadyCopiedInWork) && !oso_camera_single(info->hWork,hero)) ||
++        ((info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied) && !oso_camera_single(info->hVisibility,hero))) {
++        oso_lost.from=0;
++        return 0;
++    }
++    lens=info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied ? info->hVisibility : info->hCurrent;
++    limit=lens->xDistMax+5.0f;
++    if (!(limit>=13.0f)) limit=13.0f;
++    limit*=2.0f;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&target);
++    gap=oso_smooth_gap(eye,target);
++    x=now.xyz[0]-was.xyz[0]; y=now.xyz[1]-was.xyz[1]; z=was.xyz[2]-now.xyz[2];
++    /* On the way down: faster than 9 a second, and more down than along. */
++    if (!(gap>limit*limit) || (z>.15f*span && x*x+y*y<z*z)) {
++        oso_lost.from=0;
++        return 0;
++    }
++    if (!oso_lost.from) oso_lost.from=now.tick;
++    if (now.tick-oso_lost.from<OSO_LOST_TICKS) return 0;
++    oso_lost.from=now.tick;
++    oso_steady_note("LOST_CAMERA",local,gap,limit);
++    return 1;
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* Back from being out: a real cut behind the own player. See shared/play/homecut.py. */
++enum { OSO_HOME_TRY=30, OSO_HOME_HELD=600 };
++static struct { unsigned long epoch,cut,from; int out; } oso_home;
++static void oso_steady_note(const char *,unsigned,float,float);
++static void oso_home_away(int out)
++{
++    if (oso_home.epoch!=oso_snapshot_epoch()) memset(&oso_home,0,sizeof oso_home);
++    oso_home.epoch=oso_snapshot_epoch();
++    if (out>0) oso_home.out=1;
++    if (out<0) oso_home.out=0;
++}
++/* The scene is over; its script runs on in this window for a while. */
++enum { OSO_FILMEND_EARLY=30, OSO_FILMEND_SILENT=30, OSO_FILMEND_FREE=40, OSO_FILMEND_GRACE=8, OSO_FILMEND_BETWEEN=4 };
++static struct { unsigned long epoch,begin,end,last; int on,left; } oso_filmend;
++/* One film may hand over to the next: two ticks without a scene. */
++static int oso_filmend_between(void)
++{
++    return oso_filmend.on && !oso_scene_active() && oso_filmend.epoch==oso_snapshot_epoch() &&
++           oso_snapshot_tick()-oso_filmend.last<=OSO_FILMEND_BETWEEN;
++}
++/* Asked in every pass that is about the own player, after oso_home_away. */
++static int oso_home_due(HIE_tdstSuperObject *hero,unsigned long tick)
++{
++    if (oso_filmend_between()) return 0;
++    if (oso_home.out) {
++        oso_home.out=0;
++        oso_home.cut=oso_home.from=tick;
++    }
++    if (!oso_home.cut) return 0;
++    /* A film's script still holds them: the tries count from its end. */
++    if (oso_film_taken(hero) && tick-oso_home.from<=OSO_HOME_HELD) oso_home.cut=tick;
++    if (tick<oso_home.cut || tick-oso_home.cut>OSO_HOME_TRY) {
++        oso_steady_note("HOME_NONE",(unsigned)oso_seat(),(float)(tick-oso_home.from),0);
++        oso_home.cut=0;
++    }
++    return oso_home.cut && (!oso_reflex(hero,14) || oso_aftershot_free());
++}
++int oso_filmend_left(void) { return oso_filmend.left; }
++extern int oso_film_on(void);      /* shared/play/intermission.py */
++static void oso_filmend_pass(HIE_tdstSuperObject *hero,unsigned seat)
++{
++    unsigned long step=GAM_g_ulEngineTrameNumber;
++    int i,scene=oso_scene_active()!=0,taken=oso_film_taken(hero),steered=0;
++    oso_lens_fresh();
++    if (oso_filmend.epoch!=oso_snapshot_epoch() || step<oso_filmend.begin) {
++        memset(&oso_filmend,0,sizeof oso_filmend);
++        oso_filmend.epoch=oso_snapshot_epoch();
++    }
++    if (scene && !oso_filmend.on && oso_film_on()) {     /* a talk of Murfy isn't a film */
++        oso_filmend.on=1;
++        oso_filmend.left=0;
++        oso_filmend.begin=step;
++    }
++    if (scene) oso_filmend.last=oso_snapshot_tick();
++    if (oso_filmend_between()) return;
++    for (i=0;i<OSO_LENS_ACTORS;++i) {
++        OsoLensActor *a=oso_lens_actors+i;
++        int film=oso_filmend.on && !scene && a->actor && (a->kinds&(OSO_LENS_PLACE|OSO_LENS_AIM)) &&
++                 step-a->step<=OSO_FILMEND_BETWEEN+2 && a->first+OSO_FILMEND_EARLY>=oso_filmend.begin;
++        if (film) {
++            a->film=1;
++            a->mute=1;
++            a->old=0;
++            steered=1;
++        } else if (a->film && (scene || step-a->step>OSO_FILMEND_SILENT ||
++                   (!taken && ++a->film>OSO_FILMEND_FREE) || step-oso_filmend.end>OSO_HOME_HELD)) {
++            a->film=a->mute=a->old=0;
++            if (scene) a->first=step;     /* on to the next film without a pause */
++        } else continue;
++        oso_lens_note(film ? "FILM_MUTE" : "FILM_FREE",seat,
++                      (float)oso_std(a->actor)->otObjectPersonalType,(float)a->kinds);
++    }
++    if (oso_filmend.on && !scene) {
++        oso_filmend.on=0;
++        oso_filmend.left=1;
++        oso_filmend.end=step;
++        if (steered) oso_home.out=1;
++    }
++    if (oso_filmend.left && !taken && step-oso_filmend.end>OSO_FILMEND_GRACE) oso_filmend.left=0;
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* Taken away on the host, and its copy here still steers this window's camera.
++ * See shared/play/handback.py. */
++enum { OSO_TAKEN_STEADY=300, OSO_TAKEN_SOON=30, OSO_TAKEN_LATE=300 };
++static void oso_lens_row(long id,unsigned flags,unsigned long tick)
++{
++    int i,gone=(flags&(GAM_C_DesactivateAtAll|GAM_C_Always))==GAM_C_DesactivateAtAll;
++    oso_lens_fresh();   /* a new level: none of the old ones is there */
++    for (i=0;i<OSO_LENS_ACTORS;++i) {
++        OsoLensActor *a=oso_lens_actors+i;
++        MS_tdxHandleToStandardGame s;
++        if (!a->actor || !(s=oso_std(a->actor)) || s->otObjectPersonalType+1!=id) continue;
++        if (gone && !a->gone) a->steady=a->step>=a->first+OSO_TAKEN_STEADY;
++        if (!gone || !a->gone) a->idle=tick;
++        a->gone=gone;
++    }
++}
++/* Once a camera pass, after homecut.py's, in the seat's own and in a watching window. */
++static void oso_lens_handback(HIE_tdstSuperObject *hero,unsigned seat)
++{
++    unsigned long tick=oso_snapshot_tick(),step;
++    int i,held=oso_scene_active() || oso_filmend_between() || oso_film_taken(hero) || GAM_g_bInGameMenu;
++    oso_lens_fresh();
++    step=oso_lens_own.step;
++    for (i=0;i<OSO_LENS_ACTORS;++i) {
++        OsoLensActor *a=oso_lens_actors+i;
++        if (!a->actor) continue;
++        if (a->taken) {
++            if (a->gone) { a->mute=1; continue; }
++            a->taken=0;
++            if (!a->film) a->mute=a->old=0;
++            oso_lens_note("HANDBACK_FREE",seat,(float)(oso_std(a->actor)->otObjectPersonalType+1),0);
++            continue;
++        }
++        if (!a->gone || a->film || held || step-a->step>2 || tick<a->idle) { a->idle=tick; continue; }
++        if (tick-a->idle<(a->steady ? OSO_TAKEN_SOON : OSO_TAKEN_LATE)) continue;
++        a->taken=a->mute=1;
++        a->old=0;
++        oso_home_away(1);
++        oso_lens_note("HANDBACK",seat,(float)(oso_std(a->actor)->otObjectPersonalType+1),(float)(tick-a->idle));
++    }
++}
++#endif
++
++#ifdef OSO_CONTACT_GUEST
++/* Left at the start of a level's opening walk, and the level's own camera
++ * already shows its end. See shared/play/porch.py. */
++enum { OSO_PORCH_BLIND=20, OSO_PORCH_CLEAR=3, OSO_PORCH_TRY=60 };
++static struct {
++    HIE_tdstSuperObject *world;
++    void *actor;
++    unsigned long visit,tick,blind,clear,cut;
++    float from[3],to[3],length;
++    int on;
++} oso_porch;
++static void oso_porch_mark(const float own[3],const float one[3])
++{
++    memset(&oso_porch,0,sizeof oso_porch);
++    memcpy(oso_porch.from,own,sizeof oso_porch.from);
++    memcpy(oso_porch.to,one,sizeof oso_porch.to);
++    oso_porch.length=(float)sqrt(oso_lens_far(own,one));
++    oso_porch.world=gp_stDynamicWorld;
++    oso_porch.visit=oso_scene_visit();
++    oso_porch.on=oso_porch.length>4.f;
++}
++static void oso_porch_free(unsigned seat,int why)
++{
++    OsoLensActor *a=oso_porch.actor ? oso_lens_find(oso_porch.actor,0) : NULL;
++    oso_porch.actor=NULL;
++    oso_porch.blind=oso_porch.clear=oso_porch.cut=0;
++    if (!a || !a->porch) return;
++    a->porch=0;
++    if (!a->film && !a->taken) a->mute=a->old=0;
++    oso_lens_note("PORCH_OFF",seat,(float)(oso_std(a->actor)->otObjectPersonalType+1),(float)why);
++}
++/* Nonzero: the ordinary camera is to be put behind the player. */
++static int oso_porch_pass(HIE_tdstSuperObject *hero,unsigned seat,const float own[3],unsigned long tick)
++{
++    HIE_tdstSuperObject *camera=g_stEngineStructure.h_StdCamCaracter,*sector;
++    MTH3D_tdstVector eye,head;
++    OsoLensActor *a=NULL;
++    char family[16];
++    float along=0;
++    int i;
++    if (!oso_porch.on) return 0;
++    if (oso_porch.world!=gp_stDynamicWorld || oso_porch.visit!=oso_scene_visit()) {
++        oso_porch_free(seat,1);
++        oso_porch.on=0;
++        return 0;
++    }
++    if (tick==oso_porch.tick) return 0;
++    if (tick<oso_porch.tick || tick-oso_porch.tick>30) oso_porch.blind=oso_porch.clear=0;
++    oso_porch.tick=tick;
++    for (i=0;i<3;++i) along+=(own[i]-oso_porch.from[i])*(oso_porch.to[i]-oso_porch.from[i]);
++    if (along>=oso_porch.length*oso_porch.length || ((unsigned)oso_dead() & 1u<<(seat-1)) ||
++        oso_lens_far(own,oso_porch.from)>(oso_porch.length+8.f)*(oso_porch.length+8.f)) {
++        oso_porch_free(seat,1);
++        oso_porch.on=0;
++        return 0;
++    }
++    if (oso_walkout.stage!=OSO_WALKOUT_OFF || oso_scene_active() || GAM_g_bInGameMenu || oso_reflex(hero,14) ||
++        !camera || !hero->hGlobalMatrix || !M_GetMSHandle(hero,SectInfo) ||
++        !(sector=fn_h_SectInfoGetCurrentSector(M_GetMSHandle(hero,SectInfo)))) {
++        oso_porch.blind=oso_porch.clear=0;
++        return 0;
++    }
++    oso_lens_fresh();
++    if (oso_porch.actor) {
++        a=oso_lens_find(oso_porch.actor,0);
++        if (!a || !a->porch || !a->mute || oso_lens_own.step-a->step>30) {
++            oso_porch_free(seat,2);
++            return 0;
++        }
++    } else for (i=0;i<OSO_LENS_ACTORS;++i) {
++        OsoLensActor *b=oso_lens_actors+i;
++        if (!b->actor || b->mute || b->gone || oso_lens_own.step-b->step>1 || !(b->kinds & OSO_LENS_PLACE)) continue;
++        oso_type_label(family,oso_std(b->actor)->otObjectFamilyType,0);
++        if (!strcmp(family,"GenCamera")) { a=b; break; }
++    }
++    if (!a) { oso_porch.blind=0; return 0; }
++    eye.xX=a->at[0]; eye.xY=a->at[1]; eye.xZ=a->at[2];
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&head);
++    head.xZ+=1.0f;
++    if (!oso_stand_valid(&eye) || !oso_stand_valid(&head)) return 0;
++    if (oso_smooth_clear(camera,sector,head,eye)) {
++        oso_porch.blind=0;
++        if (!oso_porch.actor) return 0;
++        if (!oso_porch.clear) oso_porch.clear=tick;
++        if (tick-oso_porch.clear>=OSO_PORCH_CLEAR) { oso_porch_free(seat,0); return 0; }
++    } else {
++        oso_porch.clear=0;
++        if (!oso_porch.actor) {
++            if (!oso_porch.blind) oso_porch.blind=tick;
++            if (tick-oso_porch.blind<OSO_PORCH_BLIND) return 0;
++            oso_porch.actor=a->actor;
++            a->porch=a->mute=1;
++            oso_porch.cut=tick;
++            oso_lens_note("PORCH_ON",seat,(float)(oso_std(a->actor)->otObjectPersonalType+1),oso_smooth_gap(eye,head));
++            return 0; /* its last order still holds in this step */
++        }
++    }
++    return oso_porch.cut && tick-oso_porch.cut<=OSO_PORCH_TRY;
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* Looks away from its own player after a film or a return. See shared/play/astray.py. */
++enum { OSO_ASTRAY_TICKS=20, OSO_ASTRAY_LONG=600, OSO_ASTRAY_TRIES=3 };
++static struct { unsigned long home,from,last; int tries; } oso_astray;
++static long oso_astray_whom(MS_tdxHandleToInternalCineinfo lens)
++{
++    HIE_tdstSuperObject *so=lens->hSuperObjectTargeted;
++    return so && oso_std(so) ? (long)oso_std(so)->otObjectPersonalType+1l : 0l;
++}
++static void oso_camera_astray(HIE_tdstSuperObject *hero,unsigned local,OsoCameraPlacement now)
++{
++    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)g_stEngineStructure.a_hViewportArray;
++    HIE_tdstSuperObject *camera;
++    MS_tdxHandleToCineinfo info;
++    MS_tdxHandleToInternalCineinfo part[3];
++    MTH3D_tdstVector eye,target,x,y,z;
++    float dx,dy,dz,gap,dot;
++    char was[160];
++    const char *path;
++    FILE *f;
++    int i,taken;
++    if (oso_astray.home!=oso_home.from) {
++        memset(&oso_astray,0,sizeof oso_astray);
++        oso_astray.home=oso_home.from;
++    }
++    if (!oso_home.from || oso_home.cut || now.tick<oso_home.from || now.tick-oso_home.from>OSO_ASTRAY_LONG ||
++        oso_astray.tries>=OSO_ASTRAY_TRIES) return;
++    if (now.tick<oso_astray.last || now.tick-oso_astray.last>30) oso_astray.from=0;
++    oso_astray.last=now.tick;
++    if (now.owner.vehicle || !view || !view->bValid || !(camera=view->hCamera) || !camera->hGlobalMatrix ||
++        camera!=g_stEngineStructure.h_StdCamCaracter || !hero || !hero->hGlobalMatrix || !oso_std(hero)->ucHitPoints ||
++        oso_scene_active() || GAM_g_bInGameMenu || GAM_g_bEngineFrozen || oso_party_paused() || oso_reflex(hero,14) ||
++        !(info=M_GetMSHandle(camera,Cineinfo)) || !(part[0]=info->hCurrent) || !(part[1]=info->hWork) ||
++        !(part[2]=info->hVisibility)) {
++        oso_astray.from=0;
++        return;
++    }
++    for (i=0;i<OSO_LENS_ACTORS;++i) {
++        const OsoLensActor *a=oso_lens_actors+i;
++        if (a->actor && !a->mute && (a->kinds&(OSO_LENS_PLACE|OSO_LENS_AIM)) && GAM_g_ulEngineTrameNumber-a->step<=30) {
++            oso_astray.from=0; /* the level has the camera */
++            return;
++        }
++    }
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&target);
++    POS_fn_vGetRotationMatrix(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&x,&y,&z);
++    dx=eye.xX-target.xX; dy=eye.xY-target.xY; dz=eye.xZ-target.xZ-1.0f;
++    gap=(float)sqrt(dx*dx+dy*dy+dz*dz);
++    dot=y.xX*dx+y.xY*dy+y.xZ*dz; /* its y points backwards */
++    if (!(gap>3.0f) || dot>=.5f*gap) {
++        oso_astray.from=0;
++        return;
++    }
++    if (!oso_astray.from) oso_astray.from=now.tick;
++    if (now.tick-oso_astray.from<OSO_ASTRAY_TICKS) return;
++    oso_astray.from=0;
++    ++oso_astray.tries;
++    sprintf(was,"%ld %ld %ld | %x %x %x | %x %x %d",oso_astray_whom(part[0]),oso_astray_whom(part[1]),oso_astray_whom(part[2]),
++            (unsigned)part[0]->uwIAFlags,(unsigned)part[1]->uwIAFlags,(unsigned)part[2]->uwIAFlags,
++            (unsigned)info->ucPerIAFlags,(unsigned)info->ucVolIAFlags,(int)info->eState);
++    for (i=0;i<3;++i) {
++        part[i]->hSuperObjectTargeted=hero;
++        part[i]->hSecondSuperObjectTargeted=NULL;
++        part[i]->uwIAFlags&=(unsigned short)~(C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_TargetIsAlreadyComputed|
++            C_IAFlags_RefAxisIsAlreadyComputed);
++        part[i]->uwDNMFlags&=(unsigned short)~DNM_CAM_C_FixedOrientation;
++    }
++    info->ucPerIAFlags&=(unsigned char)~C_PerIAFlags_PosIsForced;
++    taken=oso_camera_recenter(hero,local,OSO_LENS_RESET);
++    if (!(path=getenv("OSO_CAMERA_LOG")) || !*path || !(f=fopen(path,"ab"))) return;
++    fprintf(f,"ASTRAY %lu %u %d %d | %s\n",oso_snapshot_tick(),local,oso_astray.tries,taken,was);
++    fclose(f);
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* Set aside from a teammate just after a start: behind the own player again.
++ * See shared/play/asidecam.py. */
++enum { OSO_ASIDE_SOON=90, OSO_ASIDE_REST=2, OSO_ASIDE_GAP=8 };
++static struct { unsigned long epoch,visit,step,from,tick,rest; float xyz[3]; int due; } oso_asidecam;
++static void oso_asidecam_pass(HIE_tdstSuperObject *hero,unsigned local,OsoCameraPlacement now)
++{
++    unsigned long epoch=oso_snapshot_epoch(),visit=oso_scene_visit(),step=GAM_g_ulEngineTrameNumber,dt;
++    HIE_tdstSuperObject *camera=g_stEngineStructure.h_StdCamCaracter;
++    MTH3D_tdstVector at,eye;
++    float x,y,z,side;
++    if (epoch!=oso_asidecam.epoch || visit!=oso_asidecam.visit || step<oso_asidecam.step || now.tick<oso_asidecam.tick) {
++        memset(&oso_asidecam,0,sizeof oso_asidecam);
++        oso_asidecam.epoch=epoch;
++        oso_asidecam.visit=visit;
++        oso_asidecam.from=now.tick;
++    }
++    oso_asidecam.step=step;
++    if (now.tick-oso_asidecam.from>OSO_ASIDE_SOON || oso_scene_active() || now.owner.vehicle) {
++        oso_asidecam.tick=oso_asidecam.rest=0;
++        oso_asidecam.due=0;
++        return;
++    }
++    if (now.tick!=oso_asidecam.tick) {
++        if (oso_asidecam.tick) {
++            dt=now.tick-oso_asidecam.tick;
++            x=now.xyz[0]-oso_asidecam.xyz[0];
++            y=now.xyz[1]-oso_asidecam.xyz[1];
++            z=now.xyz[2]-oso_asidecam.xyz[2];
++            side=x*x+y*y;
++            if (oso_asidecam.rest>=OSO_ASIDE_REST && dt<=OSO_ASIDE_GAP && side>=.81f && side<=9.f && side>.04f*dt*dt && z*z<side) {
++                oso_asidecam.due=1;
++                oso_steady_note("ASIDE",local,sqrtf(side),(float)(now.tick-oso_asidecam.from));
++            }
++            oso_asidecam.rest=side+z*z<.0025f ? oso_asidecam.rest+dt : 0;
++        }
++        oso_asidecam.tick=now.tick;
++        memcpy(oso_asidecam.xyz,now.xyz,sizeof now.xyz);
++    }
++    if (!oso_asidecam.due || !hero || !hero->hGlobalMatrix || !camera || !camera->hGlobalMatrix) return;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&at);
++    if (oso_smooth_gap(at,(MTH3D_tdstVector){now.xyz[0],now.xyz[1],now.xyz[2]})>.09f) return;
++    oso_asidecam.due=0;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    if (oso_smooth_gap(eye,at)<=144.f) oso_home_away(1);
++}
++
++#endif
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* The cut that is due after a return or a film is refused. Is it only the lens,
++ * left fixed or aimed at somebody else? See shared/play/homeward.py. */
++enum { OSO_HOMEWARD_ORDER=3, OSO_HOMEWARD_TRIES=3, OSO_HOMEWARD_LENS=15 };
++enum { OSO_HOMEWARD_LOOK=30, OSO_HOMEWARD_SOON=240 };
++static struct { unsigned long from; unsigned why; int tries; } oso_homeward={0,~0u,0};
++static struct { unsigned long step,from; float gap; int tries; } oso_creep;
++/* How far, when it is farther than twice its reach, as in shared/play/lost.py; else 0. */
++static float oso_homeward_far(HIE_tdstSuperObject *hero)
++{
++    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)g_stEngineStructure.a_hViewportArray;
++    HIE_tdstSuperObject *camera;
++    MS_tdxHandleToCineinfo info;
++    MTH3D_tdstVector eye,at;
++    float limit,x,y,z;
++    if (!hero || !hero->hGlobalMatrix || !view || !view->bValid || !(camera=view->hCamera) || !camera->hGlobalMatrix ||
++        camera!=g_stEngineStructure.h_StdCamCaracter || !(info=M_GetMSHandle(camera,Cineinfo)) || !info->hCurrent) return 0;
++    limit=info->hCurrent->xDistMax+5.f;
++    if (!(limit>=13.f)) limit=13.f;
++    if (limit>30.f) limit=30.f;
++    limit*=2.f;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&at);
++    x=eye.xX-at.xX; y=eye.xY-at.xY; z=eye.xZ-at.xZ;
++    x=x*x+y*y+z*z;
++    return x>limit*limit ? (float)sqrt(x) : 0;
++}
++static void oso_homeward_say(unsigned local,unsigned why)
++{
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *f;
++    if (why==oso_homeward.why) return;
++    oso_homeward.why=why;
++    if (!path || !*path || !(f=fopen(path,"ab"))) return;
++    fprintf(f,"HOME_WHY %lu %u %x\n",oso_snapshot_tick(),local,why);
++    fclose(f);
++}
++/* A lasting shot: what is fixed isn't of this step only, and an actor that
++ * ordered place or aim, not in the film that has just ended, is still in play. */
++static int oso_homeward_kept(unsigned why)
++{
++    int i;
++    if (!(why&(1|2|8))) return 0;
++    for (i=0;i<OSO_LENS_ACTORS;++i) {
++        const OsoLensActor *a=oso_lens_actors+i;
++        MS_tdxHandleToStandardGame st;
++        if (oso_filmend.begin && !oso_filmend.on && a->step>=oso_filmend.begin && a->step<=oso_filmend.end+OSO_FILMEND_SILENT) continue;
++        if (a->actor && !a->mute && !a->gone && (a->kinds&(OSO_LENS_PLACE|OSO_LENS_AIM)) && (st=oso_std((HIE_tdstSuperObject *)a->actor)) &&
++            (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))==GAM_C_Active) return 1;
++    }
++    return 0;
++}
++static unsigned oso_homeward_why(HIE_tdstSuperObject *hero,unsigned local,HIE_tdstSuperObject *camera,MS_tdxHandleToCineinfo info)
++{
++    unsigned why=0;
++    int i;
++    if (!oso_camera_single(info->hCurrent,hero)) why|=1;
++    if (info->ucPerIAFlags&C_PerIAFlags_PosIsForced) why|=2;
++    if ((info->ucVolIAFlags&C_VolIAFlags_CurrentAlreadyCopiedInWork) && !oso_camera_single(info->hWork,hero)) why|=4;
++    if ((info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied) && !oso_camera_single(info->hVisibility,hero)) why|=8;
++    if (oso_camera_terminal(hero,NULL)) why|=0x10;
++    if (oso_remote_scripted(oso_player_anim(local))) why|=0x20;
++    if (oso_view_attached(hero) && !oso_homeward_far(hero)) why|=0x40;
++    if (oso_platform_riding(&oso_passengers,oso_snapshot_tick(),local) && !oso_homeward_far(hero)) why|=0x80;
++    if (oso_control_sequence() || oso_encounter_held() || oso_link_stalled() || oso_party_paused() ||
++        oso_reconnecting() || oso_scene_active() || GAM_g_bInGameMenu || GAM_g_bEngineFrozen) why|=0x100;
++    for (i=0;i<OSO_LENS_ACTORS;++i) {
++        const OsoLensActor *a=oso_lens_actors+i;
++        if (a->actor && !a->mute && (a->kinds&(OSO_LENS_PLACE|OSO_LENS_AIM)) &&
++            GAM_g_ulEngineTrameNumber-a->step<=OSO_HOMEWARD_ORDER) why|=0x200;
++    }
++    if (oso_reflex(hero,14)) why|=0x400;
++    if (oso_homeward_kept(why)) why|=0x200;
++    if (camera!=g_stEngineStructure.h_StdCamCaracter || !oso_std(hero)->ucHitPoints) why|=0x800;
++    if (hero!=g_stEngineStructure.g_hMainActor || oso_health(local,&i)==0 || !SECT_hFatherSector ||
++        !M_GetMSHandle(camera,SectInfo) || !M_GetMSHandle(hero,SectInfo)) why|=0x1000;
++    return why;
++}
++/* The own player is the target again and nothing is fixed; then the cut. */
++static int oso_homeward_free(HIE_tdstSuperObject *hero,unsigned local,MS_tdxHandleToCineinfo info,unsigned why)
++{
++    MS_tdxHandleToInternalCineinfo part[3];
++    char was[160];
++    const char *path;
++    FILE *f;
++    int i,taken;
++    part[0]=info->hCurrent; part[1]=info->hWork; part[2]=info->hVisibility;
++    sprintf(was,"%ld %ld %ld | %x %x %x | %x %x %d",oso_astray_whom(part[0]),oso_astray_whom(part[1]),oso_astray_whom(part[2]),
++            (unsigned)part[0]->uwIAFlags,(unsigned)part[1]->uwIAFlags,(unsigned)part[2]->uwIAFlags,
++            (unsigned)info->ucPerIAFlags,(unsigned)info->ucVolIAFlags,(int)info->eState);
++    for (i=0;i<3;++i) {
++        part[i]->hSuperObjectTargeted=hero;
++        part[i]->hSecondSuperObjectTargeted=NULL;
++        part[i]->uwIAFlags&=(unsigned short)~(C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_TargetIsAlreadyComputed|
++            C_IAFlags_RefAxisIsAlreadyComputed);
++        part[i]->uwDNMFlags&=(unsigned short)~DNM_CAM_C_FixedOrientation;
++    }
++    info->ucPerIAFlags&=(unsigned char)~C_PerIAFlags_PosIsForced;
++    taken=oso_camera_recenter(hero,local,OSO_LENS_RESET);
++    if ((path=getenv("OSO_CAMERA_LOG")) && *path && (f=fopen(path,"ab"))) {
++        fprintf(f,"HOMEWARD %lu %u %d %x | %s\n",oso_snapshot_tick(),local,taken,why,was);
++        fclose(f);
++    }
++    return taken;
++}
++static MS_tdxHandleToCineinfo oso_homeward_lens(HIE_tdstSuperObject *hero,HIE_tdstSuperObject **camera)
++{
++    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)g_stEngineStructure.a_hViewportArray;
++    MS_tdxHandleToCineinfo info;
++    if (!hero || !hero->hGlobalMatrix || !oso_std(hero) || !view || !view->bValid || !(*camera=view->hCamera) ||
++        !(info=M_GetMSHandle(*camera,Cineinfo)) || !info->hCurrent || !info->hWork || !info->hVisibility) return NULL;
++    return info;
++}
++/* Refused at a first check, far away and creeping. Nonzero: the cut is made. */
++static int oso_homeward_creep(HIE_tdstSuperObject *hero,unsigned local,HIE_tdstSuperObject *camera,MS_tdxHandleToCineinfo info)
++{
++    unsigned long tick=oso_snapshot_tick(),step=GAM_g_ulEngineTrameNumber;
++    MTH3D_tdstVector at;
++    float own[3],gap=oso_homeward_far(hero),pace;
++    unsigned why;
++    if (step<oso_creep.step || tick<oso_creep.from) memset(&oso_creep,0,sizeof oso_creep);
++    if (step-oso_creep.step>OSO_HOMEWARD_LOOK) { oso_creep.from=0; oso_creep.tries=0; } /* it had arrived meanwhile */
++    oso_creep.step=step;
++    if (!(gap>0) || !oso_position((int)local,own)) { oso_creep.from=0; return 0; }
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&at);
++    own[0]-=at.xX; own[1]-=at.xY; own[2]-=at.xZ;
++    if (!(own[0]*own[0]+own[1]*own[1]+own[2]*own[2]<16.f)) { oso_creep.from=0; return 0; } /* not put there yet */
++    if (!oso_creep.from) { oso_creep.from=tick; oso_creep.gap=gap; }
++    if (tick-oso_creep.from<OSO_HOMEWARD_LOOK) return 0;
++    pace=(oso_creep.gap-gap)/(float)(tick-oso_creep.from);
++    oso_creep.from=tick;
++    oso_creep.gap=gap;
++    if (pace>0 && gap<pace*OSO_HOMEWARD_SOON) return 0; /* on its way */
++    why=oso_homeward_why(hero,local,camera,info);
++    oso_homeward_say(local,why);
++    if (!why || (why&~(unsigned)OSO_HOMEWARD_LENS) || oso_creep.tries>=OSO_HOMEWARD_TRIES) return 0;
++    ++oso_creep.tries;
++    return oso_homeward_free(hero,local,info,why);
++}
++/* Nonzero: the cut is made after all. */
++static int oso_homeward_cut(HIE_tdstSuperObject *hero,unsigned local,int change)
++{
++    HIE_tdstSuperObject *camera;
++    MS_tdxHandleToCineinfo info=oso_homeward_lens(hero,&camera);
++    unsigned why;
++    if (!info) return 0;
++    if (change==OSO_LENS_CHECK) return oso_homeward_creep(hero,local,camera,info);
++    if (change!=OSO_LENS_RESET || !oso_home.cut) return 0;
++    if (oso_homeward.from!=oso_home.from) {
++        memset(&oso_homeward,0,sizeof oso_homeward);
++        oso_homeward.from=oso_home.from;
++        oso_homeward.why=~0u;
++    }
++    why=oso_homeward_why(hero,local,camera,info);
++    oso_homeward_say(local,why);
++    if (!why || (why&~(unsigned)OSO_HOMEWARD_LENS) || oso_homeward.tries>=OSO_HOMEWARD_TRIES) return 0;
++    ++oso_homeward.tries;
++    return oso_homeward_free(hero,local,info,why);
++}
++/* Not even asked. */
++static void oso_homeward_silent(HIE_tdstSuperObject *hero,unsigned local,unsigned why)
++{
++    if (oso_homeward_far(hero)>0) oso_homeward_say(local,why);
++}
++#else
++#define oso_homeward_cut(hero,local,change) 0
++#define oso_homeward_silent(hero,local,why) ((void)0)
++#endif
+ static void oso_camera_local_placement(HIE_tdstSuperObject *hero,unsigned local)
+ {
+     OsoCameraPlacement now;
+     OsoAxisOwner owner=oso_axis_owner();
+     int change;
+-    if (owner.seat!=local || !oso_camera_sample(owner,&now)) return;
++    if (owner.seat!=local || !oso_camera_sample(owner,&now)) {
++        oso_homeward_silent(hero,local,0x2000);
++        return;
++    }
++#ifdef OSO_CONTACT_GUEST
++    oso_lens_watch(local,now.xyz,now.tick);
++#endif
++#ifdef OSO_CONTACT_GUEST
++    if (local>=1 && local<=4 && oso_gripped[local-1] && oso_same_axis_owner(now.owner,oso_camera_anchor.owner))
++        oso_camera_anchor=now; /* put into the wall by what holds them: shared/play/armcam.py */
++#endif
+     change=oso_camera_change(now);
+-    if (change!=OSO_LENS_KEEP && !oso_camera_recenter(hero,local,change)) {
++#ifdef OSO_CONTACT_GUEST
++    if (oso_plunge_deep(local) && change!=OSO_LENS_RESET) {
++        /* On their way down: nothing to go to yet. */
++        oso_homeward_silent(hero,local,0x4000);
++        oso_camera_anchor=now;
++        return;
++    }
++    if (oso_ledge.landed && change==OSO_LENS_KEEP) change=OSO_LENS_CHECK;
++    if (oso_ledge.turned) {
++        if (now.tick<oso_ledge.turned || now.tick-oso_ledge.turned>OSO_SIGHT_OWN) oso_ledge.turned=0;
++        else change=OSO_LENS_RESET;
++    }
++    if (change==OSO_LENS_KEEP && oso_film_settles(hero,now.tick)) change=OSO_LENS_CHECK;
++    oso_asidecam_pass(hero,local,now); /* shared/play/asidecam.py */
++    if (oso_home_due(hero,now.tick)) change=OSO_LENS_RESET;
++    oso_ledge.landed=0;
++    if (oso_stroll_cut(now.tick) && oso_camera_recenter(hero,local,OSO_LENS_RESET)) {
++        oso_stroll_free=0;
++        oso_steady_note("STROLL_CAMERA",local,0,0);
++    }
++    if (oso_porch_pass(hero,local,now.xyz,now.tick) && oso_camera_recenter(hero,local,OSO_LENS_RESET)) {
++        oso_lens_note("PORCH_CAMERA",local,(float)(now.tick-oso_porch.cut),0);
++        oso_porch.cut=0;
++    }
++    /* A refusal here leaves everything as it was. */
++    if (change==OSO_LENS_KEEP && oso_camera_jammed(hero,local,now) &&
++        oso_camera_recenter(hero,local,OSO_LENS_RESET)) oso_steady_note("STEADY_CAMERA",local,0,0);
++    if (change==OSO_LENS_KEEP && oso_camera_lost(hero,local,now) &&
++        oso_camera_recenter(hero,local,OSO_LENS_RESET)) oso_steady_note("STEADY_CAMERA",local,1,0);
++#ifdef OSO_REJOIN_CAMERA
++    if (change==OSO_LENS_KEEP) oso_camera_astray(hero,local,now); /* shared/play/astray.py */
++#endif
++#endif
++    if (change!=OSO_LENS_KEEP && !oso_camera_recenter(hero,local,change) && !oso_homeward_cut(hero,local,change)) {
+ #ifdef OSO_CONTACT_GUEST
+         if (GAM_g_ulEngineTrameNumber<=6 && oso_smooth.prior_step+1==GAM_g_ulEngineTrameNumber &&
+             change==OSO_LENS_CHECK && !oso_camera_anchor.owner.seat && !oso_rendered_owner.seat &&
+@@ -1339,12 +3882,27 @@
+             oso_smooth.prior_step=GAM_g_ulEngineTrameNumber;
+         }
+ #endif
++#ifdef OSO_CONTACT_GUEST
++        if (change==OSO_LENS_RESET && oso_home.cut && oso_camera_seeded) {
++            /* Cut during the lock; the camera's own rows stay unpublished until it ends. */
++            oso_steady_note("HOME_CUT",local,(float)(now.tick-oso_home.from),1);
++            oso_home.cut=0;
++        }
++#endif
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++        if (change==OSO_LENS_CHECK && !oso_camera_terminal(hero,NULL)) oso_camera_astray(hero,local,now); /* shared/play/homeward.py */
++#endif
+         /* Recheck distance when the ordinary viewport becomes available.
+          * A refused manual request never becomes a deferred forced cut. */
+         oso_camera_anchor=(OsoCameraPlacement){0};
+         return;
+     }
+ #ifdef OSO_CONTACT_GUEST
++    if (change==OSO_LENS_RESET) oso_ledge.turned=0;
++    if (change==OSO_LENS_RESET && oso_home.cut) {
++        oso_steady_note("HOME_CUT",local,(float)(now.tick-oso_home.from),0);
++        oso_home.cut=0;
++    }
+     if (oso_smooth.sector) {
+         oso_smooth.pending=now;
+         return;
+@@ -1352,6 +3910,483 @@
+     if (oso_camera_seeded) oso_last_cut=now;
+ #endif
+     oso_camera_anchor=now;
++}
++#endif
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* Once a camera pass: is it still player 1's opening? walkout.py */
++static int oso_walkout_shows(unsigned local)
++{
++    unsigned long tick=oso_snapshot_tick(),dt;
++    float own[3],one[3];
++    if (oso_walkout.stage==OSO_WALKOUT_OFF) return 0;
++    if (local<2 || local>4 || !tick || oso_walkout.epoch!=oso_snapshot_epoch() || tick<oso_walkout.tick ||
++        !(oso_roster() & 1u) || ((unsigned)oso_dead() & (1u | 1u<<(local-1))) || oso_team_wipe()) {
++        oso_walkout.stage=OSO_WALKOUT_OFF;
++        return 0;
++    }
++    dt=tick-oso_walkout.tick;
++    oso_walkout.tick=tick;
++    if (oso_scene_active()) {
++        /* Nobody is brought along during a scene. */
++        oso_walkout.until+=dt;
++        return 0;
++    }
++    if (dt>30) oso_walkout.until+=dt; /* no pass at all, a film for instance */
++    if (!oso_position(local,own) || !oso_position(1,one)) return 0;
++    if (oso_walkout.stage==OSO_WALKOUT_ON) {
++        if (!oso_walkout.told++)
++            oso_steady_note("WALKOUT_ON",local,own[0],own[1]);
++        memcpy(oso_walkout.at,own,sizeof own);
++        if (oso_walkout_host()) oso_walkout.host=tick;
++        if (tick-oso_walkout.host<=2 && tick-oso_walkout.script<=OSO_WALKOUT_MOST) return 1;
++        oso_walkout.stage=OSO_WALKOUT_TAIL;
++        oso_porch_mark(own,one); /* shared/play/porch.py */
++        oso_walkout.until=tick+OSO_WALKOUT_WAIT;
++        oso_steady_note("WALKOUT_END",local,own[0],own[1]);
++    }
++    if (tick>oso_walkout.until || oso_remote_distance2(own,oso_walkout.at)>4.f ||
++        oso_remote_distance2(own,one)<=64.f) {
++        oso_walkout.stage=OSO_WALKOUT_OFF;
++        oso_steady_note("WALKOUT_OFF",local,own[0],own[1]);
++        return 0;
++    }
++    return 1;
++}
++#endif
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* The level's own cameras ask about whoever is watched. shared/play/watchcam.py */
++void *oso_watchlens_running;
++enum { OSO_LENS_QUIET=3, OSO_LENS_MOST=45, OSO_LENS_LOST=20 };
++static struct {
++    void *own,*other;
++    unsigned long epoch,from,lag;
++    unsigned target;
++    int quiet,off,rail;
++    unsigned char seen[32];
++    unsigned aboard; /* shared/play/ridezone.py: whom they ask about on this seat's own ride */
++} oso_watchlens;
++/* 1 a camera, 2 the one on a rail */
++static int oso_watchlens_level(MS_tdxHandleToStandardGame st)
++{
++    char name[16];
++    oso_type_label(name,st->otObjectFamilyType,0);
++    if (!strcmp(name,"GenCamera")) return 1;
++    oso_type_label(name,st->otObjectModelType,1);
++    return !strcmp(name,"STN_Railcam") ? 2 : !strcmp(name,"STN_dogcam");
++}
++/* More than 20 away or not in the picture, whichever camera placed it?
++ * A hold over a fall (oso_ledge) is meant to be far. */
++static int oso_watchlens_lost(HIE_tdstSuperObject *other)
++{
++    HIE_tdstSuperObject *camera=g_stEngineStructure.h_StdCamCaracter;
++    MTH3D_tdstVector eye,at;
++    unsigned long tick=oso_snapshot_tick();
++    if (!camera || !camera->hGlobalMatrix || oso_watchlens.quiet || oso_ledge.on) {
++        oso_watchlens.lag=0;
++        return 0;
++    }
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(other),&at);
++    if (oso_smooth_gap(eye,at)<=400.0f && oso_sight_good(camera,eye,at) &&
++        oso_sight_clear(camera,other,eye,at)) oso_watchlens.lag=0;
++    else if (!oso_watchlens.lag || tick<oso_watchlens.lag) oso_watchlens.lag=tick;
++    return oso_watchlens.lag && tick-oso_watchlens.lag>=OSO_LENS_LOST;
++}
++/* The standard camera asks about whoever is watched, too: who is out sees
++ * a teammate the way that teammate's own camera turns. shared/play/sameview.py */
++static unsigned oso_sameview_seat; /* 0: not now */
++static int oso_sameview(HIE_tdstSuperObject *so,HIE_tdstSuperObject *other,unsigned seat,unsigned target)
++{
++    static unsigned long epoch;
++    static unsigned told;
++    if (so!=g_stEngineStructure.h_StdCamCaracter) return 0;
++    if (!((unsigned)oso_dead() & 1u<<(seat-1)) || ((unsigned)oso_dead() & 1u<<(target-1)) || oso_team_wipe() ||
++        oso_sameview_body!=other || GAM_g_ulEngineTrameNumber-oso_sameview_step>2 ||
++        oso_slide_rule(so,11,3)) return 0; /* I3 looks around and hides the figure */
++    oso_sameview_seat=target;
++    if (told!=target || epoch!=oso_snapshot_epoch()) {
++        told=target;
++        epoch=oso_snapshot_epoch();
++        oso_steady_note("WATCH_AS",seat,(float)target,0);
++    }
++    return 1;
++}
++static void oso_sameview_value(AI_tdstNodeInterpret *node,AI_tdstGetSetParam *value)
++{
++    unsigned keys=oso_player_keys((int)oso_sameview_seat);
++    int moved=!(keys&1)!=!(keys&2) || !(keys&4)!=!(keys&8);
++    if (node->eType==E_ti_Field && node->uId.eFieldId==AI_PC_C_FieldPadAnalogForce) {
++        M_GetSetParam_xValue(value)=moved ? 100.0f : 0.0f;
++        return;
++    }
++    if (node->eType==E_ti_Field && node->uId.eFieldId==AI_PC_C_FieldPadGlobalVector) {
++        HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)oso_player_actor((int)oso_sameview_seat);
++        MTH3D_tdstVector x,y,z;
++        float force=moved ? -100.0f : 0.0f;
++        if (!so || !so->hGlobalMatrix) return;
++        POS_fn_vGetRotationMatrix(HIE_fn_hGetSuperObjectGlobalMatrix(so),&x,&y,&z);
++        M_GetSetParam_stVectorValue(value).xX=force*y.xX;
++        M_GetSetParam_stVectorValue(value).xY=force*y.xY;
++        M_GetSetParam_stVectorValue(value).xZ=0;
++        return;
++    }
++    if (M_GetSetParam_Type(value)!=E_vt_Perso || M_GetSetParam_p_stEngineObjValue(value)!=oso_watchlens.own ||
++        node[1].eType==E_ti_Procedure || /* an order, no question */
++        (node[1].eType==E_ti_DsgVarRef && (node[1].uParam.lValue==16 || node[1].uParam.lValue==78))) return;
++    M_GetSetParam_p_stEngineObjValue(value)=oso_watchlens.other;
++}
++/* Whose body is with the shared vehicle this one is aboard? 0: their own, or
++ * not aboard. 9: nobody's. See shared/play/ridezone.py. */
++enum { OSO_ZONE_NOBODY=9 };
++static int oso_zone_near(HIE_tdstSuperObject *ride,unsigned who)
++{
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)oso_player_actor((int)who);
++    MTH3D_tdstVector a,b;
++    if (!so || !so->hGlobalMatrix || !oso_key_mind(so) || !(oso_roster()&~(unsigned)oso_dead()&(1u<<(who-1)))) return 0;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so),&a);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(ride),&b);
++    return oso_smooth_gap(a,b)<=144.0f;
++}
++static unsigned oso_zone_find(unsigned who)
++{
++    HIE_tdstSuperObject *ride=NULL;
++    unsigned i;
++#ifdef OSO_MINE_VIEW_H
++    if (!ride && oso_mine_view_rider(who)) ride=oso_mine_view.ship;
++#endif
++#ifdef OSO_SKI_VIEW_H
++    if (!ride && oso_ski_view_rider(who)) ride=oso_ski_view.body[0].actor;
++#endif
++#ifdef OSO_SHELL_PROXY_H
++    if (!ride && oso_shell_proxy_rider(who)) ride=oso_shell_proxy.shell;
++#endif
++#ifdef OSO_RAZOR_VIEW_H
++    if (!ride && oso_razor_view_rider(who)) ride=oso_razor_view.shell;
++#endif
++    if (!ride || !ride->hGlobalMatrix || oso_zone_near(ride,who)) return 0;
++    for (i=1;i<=4;++i) if (i!=who && oso_zone_near(ride,i)) return i;
++    return OSO_ZONE_NOBODY;
++}
++static unsigned oso_zone_asks(int seat)
++{
++    static unsigned long tick,epoch;
++    static unsigned mode,who,said;
++    unsigned long now=oso_snapshot_tick(),e=oso_snapshot_epoch();
++    unsigned w=oso_watch.mode==OSO_CAM_LOCAL ? (unsigned)seat : oso_watch.mode==OSO_CAM_FOLLOW ? oso_watch.target : 0;
++    if (seat<1 || seat>4 || w<1 || w>4) return 0;
++    if (oso_watch.mode==OSO_CAM_LOCAL && oso_ride_tail.on && oso_ride_tail.epoch==e && oso_ride_tail.pilot<=4 &&
++        oso_ride_tail.pilot!=(unsigned)seat) return oso_ride_tail.pilot;
++    if (tick!=now || epoch!=e || mode!=(unsigned)oso_watch.mode || who!=w) { /* once a tick, not once an actor */
++        tick=now;
++        epoch=e;
++        mode=(unsigned)oso_watch.mode;
++        who=w;
++        said=oso_zone_find(w);
++    }
++    return said;
++}
++void oso_watchlens_begin(void *actor)
++{
++    HIE_tdstSuperObject *so=actor,*hero=GAM_g_hMainCharacterSO,*other;
++    MS_tdxHandleToStandardGame st;
++    unsigned target=oso_watch.target,id;
++    unsigned long tick=oso_snapshot_tick();
++    int seat=oso_seat(),kind;
++    unsigned asks=oso_zone_asks(seat),aboard=oso_watch.mode==OSO_CAM_LOCAL ? asks : 0;
++    oso_watchlens_running=NULL;
++    oso_sameview_seat=0;
++    if (aboard!=oso_watchlens.aboard) {
++        oso_watchlens.aboard=aboard;
++        oso_watchlens.target=0;
++        oso_steady_note("LEVEL_RIDE",(unsigned)seat,(float)aboard,0);
++    }
++    if (aboard && aboard<=4) target=aboard;
++    if (asks==OSO_ZONE_NOBODY && !oso_new_camera_visit) { /* the zones are empty, and nobody is swapped */
++        oso_watchlens.target=0;
++        if (seat>4 || oso_scene_active() || !so || !hero || so==hero || hero!=oso_player_actor(seat) ||
++            !(st=oso_std(so)) || !oso_watchlens_level(st)) return;
++        oso_watchlens.own=oso_watchlens.other=HIE_fn_hGetSuperObjectObject(hero);
++        oso_watchlens.quiet=1;
++        oso_watchlens_running=so;
++        return;
++    }
++    if ((!aboard && oso_watch.mode!=OSO_CAM_FOLLOW) || target<1 || target>4 || oso_new_camera_visit) {
++        oso_watchlens.target=0;
++        return;
++    }
++    if (seat<1 || seat>4 || target==(unsigned)seat || oso_scene_active() || !so || !hero || so==hero ||
++        hero!=oso_player_actor(seat) || !(other=(HIE_tdstSuperObject *)oso_player_actor(asks ? asks : target)) ||
++        other==hero || other==so || !other->hGlobalMatrix || !oso_key_mind(other) ||
++        !(st=oso_std(so)) || !((kind=oso_watchlens_level(st)) || oso_sameview(so,other,(unsigned)seat,target))) return;
++    oso_watchlens.own=HIE_fn_hGetSuperObjectObject(hero);
++    oso_watchlens.other=HIE_fn_hGetSuperObjectObject(other);
++    oso_watchlens_running=so;
++    if (!kind) return; /* the standard camera has no zones */
++    if (oso_watchlens.target!=target || oso_watchlens.epoch!=oso_snapshot_epoch()) {
++        memset(oso_watchlens.seen,0,sizeof oso_watchlens.seen);
++        oso_watchlens.target=target;
++        oso_watchlens.epoch=oso_snapshot_epoch();
++        oso_watchlens.off=0;
++        oso_watchlens.from=tick;
++        oso_watchlens.quiet=!aboard;
++        if (!aboard) oso_steady_note("LEVEL_RESTART",(unsigned)seat,(float)target,0);
++    } else if (!aboard && !oso_watchlens.off && oso_watchlens_lost(other)) {
++        oso_watchlens.off=1;
++        oso_ledge.want=1;
++        oso_steady_note("LEVEL_OFF",(unsigned)seat,(float)target,(float)kind);
++    }
++    oso_watchlens.rail=kind==2;
++    if (oso_watchlens.quiet && (tick-oso_watchlens.from>OSO_LENS_MOST ||
++                           (tick-oso_watchlens.from>=OSO_LENS_QUIET && !oso_ledge.want))) oso_watchlens.quiet=0;
++    id=(unsigned)st->otObjectPersonalType+1;
++    if (id<256 && !(oso_watchlens.seen[id>>3] & 1u<<(id&7))) {
++        oso_watchlens.seen[id>>3]|=1u<<(id&7);
++        oso_steady_note("LEVEL_CAMERA",(unsigned)seat,(float)id,(float)target);
++    }
++}
++/* Is this zone to say "nobody here"? */
++int oso_watchlens_quiet(void *actor) { return oso_watchlens_running && actor==oso_watchlens_running && !oso_sameview_seat &&
++    (oso_watchlens.quiet || oso_watchlens.off || oso_watchlens.rail); }
++/* One value of such a script, just read at this node. */
++void oso_watchlens_value(AI_tdstNodeInterpret *node,AI_tdstGetSetParam *value)
++{
++    if (oso_sameview_seat) { oso_sameview_value(node,value); return; }
++    if (M_GetSetParam_Type(value)!=E_vt_Perso || M_GetSetParam_p_stEngineObjValue(value)!=oso_watchlens.own) return;
++    if (node[-1].eType==E_ti_Constant && node[-2].eType==E_ti_Constant && node[-3].eType==E_ti_Procedure &&
++        node[-3].uId.eProcedureId==eProc_Cam_ChangeTgtPerso) return;
++    M_GetSetParam_p_stEngineObjValue(value)=oso_watchlens.other;
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* A dead player's body, parked at the entrance, starts nothing there.
++ * See shared/play/parked.py. */
++enum { OSO_PARKED_LATE=600 };
++static struct {
++    unsigned long epoch;
++    unsigned char told[32];
++    int dead;
++} oso_parked;
++static int oso_parked_dead(void)
++{
++    unsigned seat=(unsigned)oso_seat(),mine;
++    if (seat<1 || seat>4) return 0;
++    mine=1u<<(seat-1);
++    return oso_snapshot_tick() && ((unsigned)oso_dead()&mine) && (oso_roster()&~(unsigned)oso_dead()&15u) &&
++        !oso_scene_active() && !_stricmp(g_stEngineStructure.szLevelName,oso_level());
++}
++/* 1 the walk-in, 2 a flight, 3 a shot, each only in the step where it waits */
++static int oso_parked_kind(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame st;
++    AI_tdstMind *m;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    char name[16];
++    int step;
++    if (!so || !(st=oso_std(so)) || !(m=oso_key_mind(so)) || !(ai=m->p_stIntelligence) ||
++        !ai->p_p_stScriptAI || !(table=*ai->p_p_stScriptAI) || !table->p_stComport) return 0;
++    if (ai->p_stCurrentComport==(AI_tdstComport *)table->p_stComport) step=1;
++    else if (ai->p_stCurrentComport==(AI_tdstComport *)table->p_stComport+1) step=2;
++    else return 0;
++    oso_type_label(name,st->otObjectModelType,1); /* labels end after 15 letters */
++    if (step==2) return table->ulNbComport==8 && !strcmp(name,"MIC_CameraCinoc") ? 2 :
++        table->ulNbComport==5 && !strcmp(name,"MIC_GenCamera") ? 3 : 0;
++    if (table->ulNbComport!=6 || strcmp(name,"ARG_DebutDeMap")) return 0;
++    oso_type_label(name,st->otObjectFamilyType,0);
++    return !strcmp(name,"Gen_ARG");
++}
++static void oso_parked_note(HIE_tdstSuperObject *so,int kind,int dead)
++{
++    unsigned id=(unsigned)oso_std(so)->otObjectPersonalType+1;
++    if (oso_parked.epoch!=oso_snapshot_epoch() || oso_parked.dead!=dead) {
++        memset(&oso_parked,0,sizeof oso_parked);
++        oso_parked.epoch=oso_snapshot_epoch();
++        oso_parked.dead=dead;
++    }
++    if (id>255 || (oso_parked.told[id>>3] & 1u<<(id&7))) return;
++    oso_parked.told[id>>3]|=1u<<(id&7);
++    oso_steady_note("PARKED",id,(float)kind,(float)dead);
++}
++/* More than ten seconds of play since this window has the map? Host ticks go
++ * on over a save, and a window's own frames also count while it waits. */
++static int oso_parked_late(void)
++{
++    static HIE_tdstSuperObject *world;
++    static unsigned long frame,from;
++    unsigned long now=g_stEngineStructure.stEngineTimer.ulTrameNumber,tick=oso_snapshot_tick();
++    if (world!=gp_stDynamicWorld || now<frame || tick<from) from=0;
++    world=gp_stDynamicWorld;
++    frame=now;
++    if (!from) from=tick;
++    return tick-from>OSO_PARKED_LATE;
++}
++/* Who is gone for good on the host, by its rows of this map. */
++static struct { HIE_tdstSuperObject *world; unsigned long frame; unsigned char is[32]; } oso_parked_gone;
++static void oso_parked_fresh(void)
++{
++    unsigned long now=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++    if (oso_parked_gone.world!=gp_stDynamicWorld || now<oso_parked_gone.frame) memset(&oso_parked_gone,0,sizeof oso_parked_gone);
++    oso_parked_gone.world=gp_stDynamicWorld;
++    oso_parked_gone.frame=now;
++}
++/* The first row of everybody on this map: who was gone before this window
++ * came? See shared/play/shotover.py. */
++enum { OSO_SHOTOVER_WAIT=30 };
++static struct { HIE_tdstSuperObject *world; unsigned long frame,from; unsigned char seen[32],gone[32]; } oso_shotover;
++static void oso_shotover_fresh(void)
++{
++    unsigned long now=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++    if (oso_shotover.world!=gp_stDynamicWorld || now<oso_shotover.frame) {
++        memset(&oso_shotover,0,sizeof oso_shotover);
++        oso_shotover.world=gp_stDynamicWorld;
++        oso_shotover.from=now;
++    }
++    oso_shotover.frame=now;
++}
++static void oso_shotover_row(long id,int gone)
++{
++    unsigned char bit=(unsigned char)(1u<<(id&7));
++    oso_shotover_fresh();
++    if (oso_shotover.seen[id>>3]&bit) return;
++    oso_shotover.seen[id>>3]|=bit;
++    if (gone) oso_shotover.gone[id>>3]|=bit;
++}
++/* 2 a flight, 3 a shot, in any step where it waits for its cue */
++static int oso_shotover_kind(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame st;
++    AI_tdstMind *m;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    AI_tdstComport *step;
++    char name[16];
++    if (!so || !(st=oso_std(so)) || !(m=oso_key_mind(so)) || !(ai=m->p_stIntelligence) ||
++        !ai->p_p_stScriptAI || !(table=*ai->p_p_stScriptAI) || !(step=(AI_tdstComport *)table->p_stComport) ||
++        (table->ulNbComport!=8 && table->ulNbComport!=5)) return 0;
++    oso_type_label(name,st->otObjectModelType,1);
++    if (table->ulNbComport==8) return !strcmp(name,"MIC_CameraCinoc") &&
++        (ai->p_stCurrentComport==step || /* it goes on to its waiting step in the same turn: shared/play/shotfirst.py */
++         ai->p_stCurrentComport==step+1 || ai->p_stCurrentComport==step+2 || ai->p_stCurrentComport==step+3) ? 2 : 0;
++    return !strcmp(name,"MIC_GenCamera") && (ai->p_stCurrentComport==step || ai->p_stCurrentComport==step+1 || ai->p_stCurrentComport==step+3) ? 3 : 0;
++}
++static int oso_shotover_holds(HIE_tdstSuperObject *so)
++{
++    int kind=oso_shotover_kind(so),why;
++    long id;
++    if (!kind || !oso_level() || _stricmp(g_stEngineStructure.szLevelName,oso_level())) return 0;
++    id=oso_std(so)->otObjectPersonalType+1;
++    if (id<1 || id>255) return 0;
++    oso_shotover_fresh();
++    if (oso_shotover.gone[id>>3]>>(id&7)&1) why=2;
++    else if (!(oso_shotover.seen[id>>3]>>(id&7)&1) && oso_shotover.frame-oso_shotover.from<OSO_SHOTOVER_WAIT) why=3;
++    else return 0;
++    if (why==2) oso_parked_note(so,kind,why);
++    return 1;
++}
++void oso_parked_row(long id,unsigned flags)
++{
++    if (id<1 || id>255 || !oso_level() || _stricmp(g_stEngineStructure.szLevelName,oso_level())) return;
++    oso_parked_fresh();
++    oso_shotover_row(id,(flags&(GAM_C_DesactivateAtAll|GAM_C_Always))==GAM_C_DesactivateAtAll);
++    if ((flags&(GAM_C_DesactivateAtAll|GAM_C_Always))==GAM_C_DesactivateAtAll) oso_parked_gone.is[id>>3]|=1u<<(id&7);
++    else oso_parked_gone.is[id>>3]&=~(1u<<(id&7));
++}
++static int oso_parked_over(HIE_tdstSuperObject *so)
++{
++    long id=oso_std(so)->otObjectPersonalType+1;
++    oso_parked_fresh();
++    return id>0 && id<256 && (oso_parked_gone.is[id>>3]>>(id&7))&1;
++}
++/* Is this the walk-in, still asleep, and is its time over? */
++int oso_parked_walkin(void *actor)
++{
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)actor;
++    int late=oso_parked_late(),dead=oso_parked_dead();
++    if (oso_seat() && oso_shotover_holds(so)) return 1; /* shared/play/shotover.py */
++    if (!oso_seat() || oso_parked_kind(so)!=1 || (!dead && !late && !oso_parked_over(so))) return 0;
++    oso_parked_note(so,1,dead ? 1 : late ? 0 : 2);
++    return 1;
++}
++/* Does a waiting flight or shot ask about this window's own parked body? */
++int oso_parked_asked(void *actor,void *one,void *other)
++{
++    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO;
++    int kind;
++    if (!hero || (one!=(void *)hero && other!=(void *)hero) || !oso_parked_dead() ||
++        hero!=(HIE_tdstSuperObject *)oso_player_actor(oso_seat()) ||
++        (kind=oso_parked_kind((HIE_tdstSuperObject *)actor))<2) return 0;
++    oso_parked_note((HIE_tdstSuperObject *)actor,kind,1);
++    return 1;
++}
++#endif
++
++/* No script may leave this window's camera switched off.
++ * See shared/play/lensturn.py. */
++static void oso_steady_note(const char *,unsigned,float,float);
++static void oso_lens_step(unsigned seat)
++{
++    static HIE_tdstSuperObject *camera;
++    static unsigned off;
++    HIE_tdstSuperObject *so=g_stEngineStructure.h_StdCamCaracter;
++    MS_tdxHandleToStandardGame st=seat && so ? oso_std(so) : NULL;
++    unsigned long stop=GAM_C_CustBitNoAI|GAM_C_CustBitNoMechanic;
++    extern int oso_film_on(void);
++    int film;
++    if (!st || so!=camera || !(st->ulCustomBits&stop)) off=0;
++    camera=so;
++    if (!st || !(st->ulCustomBits&stop) || GAM_g_bInGameMenu || GAM_g_bEngineFrozen || oso_party_paused() ||
++        oso_link_stalled() || oso_reconnecting()) return;
++    if (!off++) oso_steady_note("LENS_OFF",seat,(float)(st->ulCustomBits&stop),0);
++    film=oso_film_on()!=0;
++    if (!film && off<120) return;
++    fn_vStandardGameSetCustomBits(st,st->ulCustomBits&~stop);
++    oso_steady_note("LENS_ON",seat,(float)off,(float)film);
++    off=0;
++}
++#ifdef OSO_CONTACT_GUEST
++/* A wipe leaves the camera with whom it showed last. After oso_camera_step:
++ * 1, and nobody moves it in this pass. See shared/play/lastlook.py. */
++enum { OSO_LASTLOOK_WAIT=120 };
++static struct { void *world; unsigned long epoch,since; unsigned whom; int on; } oso_lastlook;
++static int oso_lastlook_step(unsigned local,unsigned prior)
++{
++    unsigned long tick=oso_snapshot_tick();
++    unsigned living=(unsigned)oso_roster() & ~(unsigned)oso_dead() & 15u,i;
++    int on=0,maximum,out=(oso_watch_out()>>(local-1)) & 1u;
++    if (oso_lastlook.world!=(void *)gp_stDynamicWorld || oso_lastlook.epoch!=oso_snapshot_epoch()) {
++        memset(&oso_lastlook,0,sizeof oso_lastlook);
++        oso_lastlook.world=gp_stDynamicWorld;
++        oso_lastlook.epoch=oso_snapshot_epoch();
++    }
++    if (oso_watch.mode==OSO_CAM_SCENE) oso_lastlook.whom=0; /* the film's camera, not ours */
++    if (oso_watch.mode==OSO_CAM_WIPE) on=1;
++    else if (out && (oso_watch.mode==OSO_CAM_WAIT || (oso_watch.mode==OSO_CAM_FOLLOW && prior!=oso_watch.target))) {
++        on=2;
++        if (oso_watch.mode==OSO_CAM_FOLLOW)
++            for (i=1;i<=4;++i) if ((living & (1u<<(i-1))) && oso_health((int)i,&maximum)!=0) on=0;
++    }
++    if (on!=2) oso_lastlook.since=0;
++    else {
++        if (!oso_lastlook.since) oso_lastlook.since=tick;
++        if (tick-oso_lastlook.since>OSO_LASTLOOK_WAIT) on=0;
++    }
++    if (!oso_lastlook.whom) on=0;
++    if (on && oso_lastlook.on!=on) {
++        const char *path=getenv("OSO_CAMERA_LOG");
++        FILE *f=path && *path ? fopen(path,"ab") : NULL;
++        if (f) {
++            fprintf(f,"LASTLOOK %lu %u %d %u\n",tick,local,on,oso_lastlook.whom);
++            fclose(f);
++        }
++    }
++    oso_lastlook.on=on;
++    if (on==2) { /* not watching yet: a cut when it begins */
++        oso_watch.follow=oso_watch.target=0;
++        oso_watch.mode=OSO_CAM_WAIT;
++    }
++    else if (!on && oso_watch.target) oso_lastlook.whom=oso_watch.target;
++    return on;
+ }
+ #endif
+ static void oso_camera_pass(void)
+@@ -1374,6 +4409,7 @@
+     unsigned prior=epoch==oso_snapshot_epoch() && oso_watch.mode==OSO_CAM_FOLLOW
+                    ? oso_watch.target : 0;
+     void *actors[4]={0};
++    oso_lens_step(local); /* shared/play/lensturn.py */
+     if (oso_new_camera_visit) {
+ #ifdef OSO_SHELL_PROXY_H
+         vehicle_target=0;
+@@ -1443,7 +4479,7 @@
+ #ifdef OSO_SHELL_PROXY_H
+         vehicle_target=0;
+ #endif
+-        oso_watch=(OsoSpectator){0};
++        oso_watch=(OsoSpectator){.follow=oso_watch.follow}; /* the same one, with a new body: a cut, no change */
+         oso_cycle_requested=0;
+         prior=0;
+     }
+@@ -1461,7 +4497,7 @@
+     /* Rhop_10: a lethal hit can precede LIFE by the whole death action.
+        While spectating, prefer another placed fighter over a confirmed
+        zero-HP target. Keep LIFE authoritative for control, timers and wipes. */
+-    if (placed && (oso_dead() & (1u<<(local-1))) && oso_razor_view_map()) {
++    if (placed && (oso_watch_out() & (1u<<(local-1))) && oso_razor_view_map()) {
+         unsigned live=placed & oso_roster() & ~(unsigned)oso_dead(), zero=0, healthy=0;
+         for (i=0;i<4;i++) if (live & (1u<<i)) {
+             int maximum, hp=oso_health(i+1,&maximum);
+@@ -1471,14 +4507,27 @@
+         if (healthy) candidates&=~zero;
+     }
+ #endif
+-    oso_camera_step(&oso_watch,local,oso_roster(),(unsigned)oso_dead(),candidates,
++#ifdef OSO_CONTACT_GUEST
++    oso_aftershot_watch(saved);
++#ifdef OSO_REJOIN_CAMERA
++    oso_filmend_pass(saved,local);
++#endif
++#endif
++    oso_camera_step(&oso_watch,local,oso_roster(),oso_watch_out(),candidates, /* shared/play/watchsoon.py */
+                     oso_scene_active(),oso_team_wipe());
++#ifdef OSO_CONTACT_GUEST
++    int lastlook=oso_lastlook_step(local,prior);
++#endif
+     if (oso_team_wipe() || !(oso_roster() & (1u<<(local-1)))) return_pending=0;
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++    oso_home_away(oso_team_wipe() ? -1 : (int)(oso_watch_out()>>(local-1))&1);
++    oso_lens_handback(saved,local);
++#endif
+     if (oso_cycle_requested && !GAM_g_bInGameMenu && oso_watch.mode==OSO_CAM_FOLLOW &&
+         prior==oso_watch.target) {
+         unsigned eligible=candidates & oso_roster() & ~(unsigned)oso_dead();
+         for (i=0;i<4;++i) {
+-            unsigned next=(oso_watch.target+i)%4u;
++            unsigned next=oso_cycle_requested<0 ? (oso_watch.target+6u-i)%4u : (oso_watch.target+i)%4u;
+             if (eligible & (1u<<next)) {
+                 oso_watch.follow=oso_watch.target=next+1;
+                 break;
+@@ -1486,6 +4535,23 @@
+         }
+     }
+     watched_generation=oso_watch.follow ? oso_actor_generation(oso_watch.follow) : 0;
++    {
++        static unsigned watched;
++        unsigned pick=candidates & oso_roster() & ~(unsigned)oso_dead();
++        int following=oso_watch.mode==OSO_CAM_FOLLOW && oso_watch.target;
++        oso_watch_choice.target=following && (pick&(pick-1)) ? oso_watch.target : 0;
++        oso_watch_choice.tick=oso_snapshot_tick();
++        oso_watch_choice.epoch=oso_snapshot_epoch();
++        if (following && watched!=oso_watch.target) {
++            const char *path=getenv("OSO_CAMERA_LOG");
++            FILE *f=path && *path ? fopen(path,"ab") : NULL;
++            if (f) {
++                fprintf(f,"WATCH %lu %u %u %u %d\n",oso_snapshot_tick(),local,watched,oso_watch.target,oso_cycle_requested);
++                fclose(f);
++            }
++        }
++        watched=following ? oso_watch.target : (oso_watch_out()&(1u<<(local-1))) ? watched : 0;
++    }
+     oso_cycle_requested=0;
+     if (!checked) {
+         const char *path=getenv("OSO_CAMERA_LOG");
+@@ -1497,6 +4563,12 @@
+                 local,oso_roster(),(unsigned)oso_dead(),placed,(int)oso_watch.mode,oso_watch.target);
+         fflush(trace);
+     }
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++    oso_ledge_begin(prior);
++#endif
++#ifdef OSO_CONTACT_GUEST
++    if (lastlook) return;
++#endif
+     /* Only the camera pass sees the survivor. Never replace the local
+      * actor during AI, physics, world replication or checkpoint polling. */
+ #if defined(OSO_SHELL_PROXY_H) || defined(OSO_RAZOR_VIEW_H)
+@@ -1539,20 +4611,62 @@
+ #endif
+     }
+ #endif
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++    if (oso_walkout_shows(local) && oso_watch.mode==OSO_CAM_LOCAL && actors[0] && actors[local-1]==saved) {
++        /* At the start of the walk they stand together: no change of player. */
++        float own[3],one[3];
++        int together=prior==1 || (oso_position(local,own) && oso_position(1,one) &&
++                                  oso_remote_distance2(own,one)<=64.f);
++        oso_watch.target=1;
++        oso_watch.mode=OSO_CAM_FOLLOW;
++        return_pending=1;
++        oso_camera_follow(saved,(HIE_tdstSuperObject *)actors[0],together);
++        return;
++    }
++    if (oso_watch.mode==OSO_CAM_LOCAL && actors[local-1]==saved) {
++        /* Rode along and not put down yet. shared/play/ridecam.py */
++        unsigned pilot=oso_ride_shows(local);
++        if (pilot && actors[pilot-1]) {
++            oso_watch.target=pilot;
++            oso_watch.mode=OSO_CAM_FOLLOW;
++            return_pending=1;
++            oso_camera_follow(saved,(HIE_tdstSuperObject *)actors[pilot-1],1);
++            return;
++        }
++    }
++    if (oso_watch.mode==OSO_CAM_FOLLOW || (oso_watch.mode==OSO_CAM_LOCAL && actors[local-1]==saved)) {
++        int wreck=oso_wreck_holds(); /* shared/play/wreckview.py */
++        if (wreck>0) {
++            return_pending=1;
++            return;
++        }
++        if (wreck<0) prior=0; /* a cut, no journey */
++    }
++#endif
+     if (oso_watch.mode==OSO_CAM_FOLLOW && oso_watch.target) {
+         return_pending=1;
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++        oso_follow_look((HIE_tdstSuperObject *)oso_camera_subject(&oso_watch,actors));
++#endif
+         oso_camera_follow(saved,(HIE_tdstSuperObject *)oso_camera_subject(&oso_watch,actors),
+                           prior==oso_watch.target);
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++        oso_ledge_hold((HIE_tdstSuperObject *)oso_camera_subject(&oso_watch,actors));
++#endif
+     } else {
+         /* WAIT, scene playback and menu frames may separate the last
+            follow pass from the first controllable frame after placement. */
+-        if (return_pending && !GAM_g_bInGameMenu && oso_watch.mode==OSO_CAM_LOCAL &&
++        if ((return_pending || oso_view_spared_camera) && !GAM_g_bInGameMenu && oso_watch.mode==OSO_CAM_LOCAL &&
+ #ifdef OSO_RAZOR_VIEW_H
+             oso_razor_view_physical() &&
+ #endif
+             actors[local-1]==saved) {
+             oso_camera_return(saved);
+             return_pending=0;
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++            if (oso_view_spared_camera) oso_home_away(1);
++#endif
++            oso_view_spared_camera=0;
+         }
+ #ifdef OSO_REJOIN_CAMERA
+         if (oso_watch.mode==OSO_CAM_LOCAL && oso_watch.target==local && actors[local-1]==saved)
+@@ -1561,12 +4675,16 @@
+         if (GAM_g_ulEngineTrameNumber==1 && oso_smooth.prior_step==1 && !oso_bast_seeded &&
+             !_stricmp(g_stEngineStructure.szLevelName,"Bast_20"))
+             oso_bast_first_pass(saved);
++        else if (GAM_g_ulEngineTrameNumber==1 && oso_watch.mode==OSO_CAM_LOCAL && oso_watch.target==local &&
++                 actors[local-1]==saved && oso_reflex(saved,14) && oso_restage_elsewhere())
++            oso_first_pass(saved,local);
+         else
+ #endif
+ #endif
+         CAM_fn_vCameraManagement();
+ #if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
+         p662_jump(saved,local);
++        oso_ledge_hold(saved);
+ #endif
+ #ifdef OSO_BONUS_VIEW_H
+         if (trace && saved==g_stEngineStructure.g_hMainActor && oso_bonus_shared_runner() &&
+@@ -1580,10 +4698,38 @@
+     }
+ }
+ 
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++/* What a window shows of the partner it watches. sight.py */
++static void oso_sight_note(void)
++{
++    static unsigned long last;
++    const char *path;
++    unsigned long tick=oso_snapshot_tick();
++    unsigned target=oso_watch.target;
++    HIE_tdstSuperObject *camera,*so;
++    MS_tdxHandleToCineinfo info;
++    MTH3D_tdstVector eye,at,x,y,z;
++    FILE *f;
++    if (oso_watch.mode!=OSO_CAM_FOLLOW || target<1 || target>4 || tick==last ||
++        !(so=(HIE_tdstSuperObject *)oso_view_actors[target-1]) || !so->hGlobalMatrix ||
++        !(info=oso_ledge_lens(&camera)) || !(path=getenv("OSO_CAMERA_LOG")) || !*path) return;
++    last=tick;
++    if (!(f=fopen(path,"ab"))) return;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&eye);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so),&at);
++    POS_fn_vGetRotationMatrix(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&x,&y,&z);
++    fprintf(f,"SIGHT %lu %d %u %.6g %.6g %.6g %.4f %.4f %.4f %.4f %.4f %.4f %.6g %.6g %.6g %d %u %d\n",
++            tick,oso_seat(),target,eye.xX,eye.xY,eye.xZ,y.xX,y.xY,y.xZ,z.xX,z.xY,z.xZ,
++            at.xX,at.xY,at.xZ,oso_ledge.want,(unsigned)info->ucPerIAFlags,
++            oso_sight_clear(camera,so,eye,at));
++    fclose(f);
++}
++#endif
+ static void oso_camera_management(void)
+ {
+     OsoAxisOwner owner;
+     oso_camera_pass();
++    if (oso_ridehold.hero && oso_ridehold.step!=GAM_g_ulEngineTrameNumber) oso_ridehold_end(); /* this pass was about nobody else: shared/play/rideown.py */
+ #ifdef OSO_REJOIN_CAMERA
+ #ifdef OSO_CONTACT_GUEST
+     if (oso_smooth.pending.tick && oso_smooth_finished())
+@@ -1605,6 +4751,9 @@
+         oso_view_actors[owner.seat-1]!=GAM_g_hMainCharacterSO ||
+         oso_player_actor(owner.seat)!=GAM_g_hMainCharacterSO)
+         owner=(OsoAxisOwner){0};
++#ifdef OSO_CONTACT_GUEST
++    oso_drawn_owner=owner;
++#endif
+ #ifdef OSO_REJOIN_CAMERA
+     /* A placed hero can receive keys before its camera is ready. On a
+      * physical handback only, require this pass's accepted local pose
+@@ -1617,6 +4766,9 @@
+     else
+ #endif
+     oso_rendered_owner=owner;
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
++    oso_sight_note();
++#endif
+     if (oso_waiting_owner.seat) {
+         int ready=oso_same_axis_owner(owner,oso_waiting_owner);
+         oso_waiting_owner=(OsoAxisOwner){0};

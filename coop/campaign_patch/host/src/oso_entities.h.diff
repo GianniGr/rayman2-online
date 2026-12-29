@@ -1,0 +1,732 @@
+--- a/src/oso_entities.h
++++ b/src/oso_entities.h
+@@ -85,6 +85,7 @@
+     unsigned pose_site,pose_clip,pose_number;
+     short rotation[6];
+     MTH3D_tdstVector pos;
++    unsigned act_slot,act_frame,act_step,act_goal; /* after all others */
+ } OsoEntity;
+ #ifdef RAYMAN2_REGRESS
+ static int oso_plum_mirror_detail(HIE_tdstSuperObject *,int);
+@@ -278,13 +279,44 @@
+     extern int oso_ski_active(void);
+     extern int oso_mine_active(void);
+     extern int oso_razor_recovery_active(void);
+-    return oso_std((oso_ski_active() || oso_mine_active() || oso_razor_recovery_active()) ?
++    extern int oso_shell_active(void);
++    /* A shell only has the health Rayman boarded with. See shared/play/ridehp.py. */
++    MS_tdxHandleToStandardGame main=oso_std(g_stEngineStructure.g_hMainActor);
++    int shell=main && (main->otObjectFamilyType || main->otObjectModelType) && oso_shell_active();
++    return oso_std((shell || oso_ski_active() || oso_mine_active() || oso_razor_recovery_active()) ?
+                    (HIE_tdstSuperObject *)oso_player_actor(1) :
+                    g_stEngineStructure.g_hMainActor);
+ }
+ 
++/* Whose health the rows of this tick give as 0. See shared/play/voters.py. */
++unsigned oso_no_health;
++/* Who had a body and has had none for two seconds. The relay counts the same
++ * rows. See shared/play/nobodyvotes.py. */
++unsigned oso_no_body;
++extern unsigned long oso_owner_id(unsigned);
++static void oso_body_count(unsigned there,unsigned told)
++{
++    static struct { unsigned long owner; unsigned known,missing; } b[4];
++    unsigned i;
++    oso_no_body=0;
++    for (i=0;i<4;++i) {
++        unsigned bit=1u<<i;
++        unsigned long owner=(unsigned long)oso_owner_id(i);
++        if (b[i].owner!=owner) {
++            b[i].owner=owner;
++            b[i].known=b[i].missing=0;
++        }
++        if (told & there & bit) {
++            b[i].known=1;
++            b[i].missing=0;
++        } else if ((told & bit) && b[i].known && b[i].missing<120) ++b[i].missing;
++        if (b[i].missing>=120) oso_no_body|=bit;
++    }
++}
+ void oso_health_limits(FILE *out, unsigned long tick)
+ {
++    unsigned bodies=0,told=3u;
++    oso_no_health=0;
+     MS_tdxHandleToStandardGame one = oso_primary_health();
+     MS_tdxHandleToStandardGame two = oso_std((HIE_tdstSuperObject *)oso_actor2());
+     if (getenv("OSO_PLAYERS") && atoi(getenv("OSO_PLAYERS")) > 2) {
+@@ -300,10 +332,14 @@
+             mask |= 4u<<i;
+             health[i]=st->ucHitPoints;
+             limit[i]=st->ucHitPointsMax < health[i] ? health[i] : st->ucHitPointsMax;
++            if (!health[i]) oso_no_health|=4u<<i;
+         }
+         fprintf(out,"EXTRA %lu %u %.9g %.9g %.9g %u %u %.9g %.9g %.9g %u %u\n",tick,mask,
+             p[0][0],p[0][1],p[0][2],health[0],limit[0],p[1][0],p[1][1],p[1][2],health[1],limit[1]);
++        bodies=mask;
++        told=15u;
+     }
++    oso_body_count(bodies|(one ? 1u : 0u)|(two ? 2u : 0u),told);
+     fprintf(out,"SCENE %lu %lu\n",tick,oso_scene_id());
+     fprintf(out,"MAXHP %lu %u %u\n",tick,
+             one ? (unsigned)one->ucHitPointsMax : 0u,
+@@ -971,6 +1007,442 @@
+ static void p660_add(unsigned long,OsoEntity *,int,int,int,OsoPoseInsert *,int *,char *,int *,int *);
+ #endif
+ static void p542_sample(HIE_tdstSuperObject *,OsoEntity *);
++/* What an actor is doing (S1). See shared/play/actions.py. */
++#include "AI/AI_Struc.h"
++#include "AI/DsgMem.h"
++#include "AI/StrIntel.h"
++enum { OSO_ACT_NONE, OSO_ACT_ENEMY, OSO_ACT_GLOBOX, OSO_ACT_LASER, OSO_ACT_PLANT, OSO_ACT_CREATURE, OSO_ACT_FREED, OSO_ACT_STONE, OSO_ACT_STRUCK };
++enum { OSO_ACT_TIMED=40, OSO_ACT_SHOT }; /* see shared/play/hosted.py */
++enum { OSO_ACT_CHUTE=20 }; /* see shared/play/chute.py */
++enum { OSO_ACT_LOOK=50 }; /* see shared/play/samelook.py */
++enum { OSO_ACT_SWITCH=21 }; /* see shared/play/switches.py */
++enum { OSO_ACT_DOOR=22 }; /* see shared/play/switches.py */
++/* What a script can switch on its own actor, as sent for a creature. */
++enum { OSO_ACT_FLAME=45 }; /* see shared/play/flames.py */
++enum { OSO_ACT_PILLAR=47 }; /* see shared/play/pillar.py */
++enum { OSO_ACT_ROCK=46 }; /* see shared/play/rockfall.py */
++enum { OSO_ACT_GIANT=33 }; /* see shared/play/giant.py */
++enum { OSO_ACT_BOSS=32 }; /* see shared/play/bosses.py */
++enum { OSO_ACT_GHOST=31, OSO_ACT_PIRATE=30, OSO_ACT_FIGHT=64, OSO_ACT_SIGHT=128, OSO_ACT_GLASS=8, OSO_ACT_LEVEL=256 };
++enum { OSO_ACT_HIDDEN=1, OSO_ACT_NOMATRIX=2, OSO_ACT_STILL=4 };
++/* CREATURE: the whole script only moves and shows the actor, so in the
++ * windows it stands still. FREED: waits in step 2 or 4 for mark 28 on the
++ * actor in d0, then runs off in step 3; the window passes the mark on and its
++ * own script does the rest. Read the script before adding one. */
++static const struct { const char *family,*model; int kind; } oso_act_creatures[]={
++    {"le_freddox","MIC_SuperPoussi",OSO_ACT_CREATURE},  /* the mechanical bird */
++    {"waterFLOOD","DS1_WaterQuiMon",OSO_ACT_CREATURE},  /* the rising water. See shared/play/flood.py */
++    {"francesco","OLD_francesco",OSO_ACT_CREATURE},     /* fish that swim off when someone comes */
++    {"popolopoi","ARG_Papillon",OSO_ACT_CREATURE},      /* butterflies: the next flower when someone comes */
++    {"popolopoi","SUN_Papillon",OSO_ACT_CREATURE},      /* butterflies: any flower, when they like */
++    {"pirate_gorille","MIC_GorilleGard",OSO_ACT_CREATURE}, /* the big pirate. See shared/play/moves.py */
++    {"pirate_sbire","OLD_SBIRE_shoot",OSO_ACT_PIRATE},  /* followed while he lives. See shared/play/pirates.py */
++    {"pirate_sbire","OLD_SBIRE_alarm",OSO_ACT_PIRATE},
++    {"Pouletzombie","OLD_pouletzombi",OSO_ACT_GHOST},   /* it fades in and out. See shared/play/chicken.py */
++    {"3bebe_globox","MIC_GoretsEnPri",OSO_ACT_FREED}    /* prisoners behind a door */
++};
++/* A switch that has a module of its own keeps it. */
++static int oso_act_owned(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s=oso_std(so);
++    return oso_bast10_id(so) || oso_island_id(so) || oso_chase_id(s) || oso_carmen_id(s) ||
++           oso_cs_reserved(s) || oso_learn_pair_id(s) || oso_linked_button(so,6);
++}
++/* Doors whose movement no table sends. */
++static int oso_act_door(const OsoEntity *e)
++{
++    unsigned i;
++    if (strcmp(e->model,"MIC_StarTrek") && strcmp(e->model,"CEB_porte_bois") &&
++        strcmp(e->model,"OLD_porte") && strcmp(e->model,"FRH_porte")) return 0;
++    for (i=0;i<OSO_POSE_SITES;++i)
++        if (oso_pose_sites[i].uid==e->id && !_stricmp(oso_pose_sites[i].level,g_stEngineStructure.szLevelName)) return 0;
++    return 1;
++}
++/* Labels end after 15 letters. See shared/play/hosted.py. */
++static int oso_hosted_kind(const char *model)
++{
++    static const struct { const char *model; int kind; } kinds[]={
++        {"STN_kapoueh",OSO_ACT_CREATURE},{"Alw_Bombe_Model",OSO_ACT_CREATURE},{"MIC_FireWorm",OSO_ACT_CREATURE},
++        {"OLD_fumee_toxiq",OSO_ACT_TIMED},{"SUN_PtiteRonce",OSO_ACT_TIMED},{"JEZ_SlashRonce",OSO_ACT_TIMED},
++        {"CHR_BuissonCach",OSO_ACT_CREATURE}, /* shared/play/thicket.py */
++        {"MIC_Tir_Starwar",OSO_ACT_SHOT}};
++    unsigned i;
++    for (i=0;i<sizeof kinds/sizeof *kinds;++i) if (!strcmp(model,kinds[i].model)) return kinds[i].kind;
++    return OSO_ACT_NONE;
++}
++/* Makers of fire that turns or runs by a clock. Labels end after 15
++ * letters. See shared/play/flames.py. */
++static int oso_flame_model(const char *model)
++{
++    return !strcmp(model,"ZOR_PyramideCra") ? 1 : !strcmp(model,"SUN_Pyramide_Fe") ? 2 : !strcmp(model,"SUN_BouchaFeu") ? 3 : 0;
++}
++/* Before it thinks: what player 1's camera sees decides nothing when there
++ * are more players. */
++void oso_flame_awake(void *actor)
++{
++    extern void *oso_player_actor(int);
++    static signed char known[512];
++    static char level[sizeof g_stEngineStructure.szLevelName];
++    MS_tdxHandleToStandardGame s=actor ? oso_std((HIE_tdstSuperObject *)actor) : NULL;
++    char model[16];
++    int i,more=0;
++    if (!s || s->otObjectModelType<=0 || s->otObjectModelType>=(long)sizeof known) return;
++    if (strncmp(level,g_stEngineStructure.szLevelName,sizeof level)) {
++        memcpy(level,g_stEngineStructure.szLevelName,sizeof level);
++        memset(known,-1,sizeof known);
++    }
++    if (known[s->otObjectModelType]<0) {
++        oso_type_label(model,s->otObjectModelType,1);
++        known[s->otObjectModelType]=(signed char)oso_flame_model(model);
++    }
++    if (!known[s->otObjectModelType]) return;
++    for (i=2;i<=4;++i) more|=oso_player_actor(i)!=NULL;
++    if (more || oso_seat()) s->ulCustomBits&=~(GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility);
++}
++/* What grabs a player. See shared/play/grip.py. */
++enum { OSO_GRIP_SPIT=1, OSO_GRIP_ARM, OSO_GRIP_CLAW };
++static int oso_grip_model(const char *model)
++{
++    return !strcmp(model,"OLD_janold") ? OSO_GRIP_SPIT : !strcmp(model,"OLD_jano_bras") ? OSO_GRIP_ARM :
++           !strcmp(model,"ARG_BrasJano") ? OSO_GRIP_CLAW : 0;
++}
++/* The spear pirate and the climbing fish. Labels end after 15 letters. See shared/play/lancer.py. */
++static int oso_lancer_model(const char *model)
++{
++    return !strcmp(model,"OLD_SBIRE_lance") ? 1 : !strcmp(model,"MIC_Piranha_Nia") ? 2 : 0;
++}
++/* Hangs, falls, comes back. Labels end after 15 letters. See shared/play/rockfall.py. */
++static int oso_rock_model(const char *model)
++{
++    return !strcmp(model,"STN_pied_jack_o");
++}
++static int oso_act_kind(const OsoEntity *e)
++{
++    const char *level=g_stEngineStructure.szLevelName;
++    unsigned i;
++    int kind=OSO_ACT_NONE;
++    if (!strcmp(e->family,"globox") && !strcmp(e->model,"ARG_Fast_Globox")) return OSO_ACT_GLOBOX;
++    if (!strcmp(e->family,"porte_laser") && !strcmp(e->model,"JEZ_PorteLaser")) return OSO_ACT_LASER;
++    if (!strcmp(e->family,"plante_tmpl") && !strcmp(e->model,"OLP_PlanteMorph")) return OSO_ACT_PLANT;
++    if (!strcmp(e->family,"Gen_SDZ") && !strcmp(e->model,"SDZ_SteleAOJ")) return OSO_ACT_STONE;
++    if (oso_act_door(e)) return OSO_ACT_DOOR;
++    /* Labels end after 15 letters. */
++    if (!strcmp(e->model,"OLD_interrupteu")) return OSO_ACT_SWITCH;
++    /* The flap a new barrel comes out of. Labels end after 15 letters. */
++    if (!strcmp(e->model,"SUN_Tono_Genera")) return OSO_ACT_CHUTE;
++    /* The barrel launcher, the plum bush, a switch, the turning platform: only
++     * their look. Labels end after 15 letters. See shared/play/samelook.py. */
++    if (!strcmp(e->model,"ARG_Gen_Tono_Ro") || !strcmp(e->model,"VCT_GenPrune") ||
++        !strcmp(e->model,"OLP_Interrupteu") || !strcmp(e->model,"OLD_pf_tournant")) return OSO_ACT_LOOK;
++    /* They give way under whoever is thrown up. See shared/play/wobble.py. */
++    if (!strcmp(e->model,"GRP_Toile_Tramp") ||
++        (!strcmp(e->family,"champ_devi") && !strcmp(e->model,"PHL_Actor_Model"))) return OSO_ACT_CHUTE;
++    /* The trunk that falls after one hit. See shared/play/struck.py. */
++    if (!strcmp(e->family,"mas") && !strcmp(e->model,"OLD_mas_broken")) return OSO_ACT_STRUCK;
++    /* The pillar that falls after one shot. See shared/play/pillar.py. */
++    if (!strcmp(e->model,"MIC_Colonne")) return OSO_ACT_PILLAR;
++    /* The stone giant's body. His head is a platform and follows by itself. */
++    if (!strcmp(e->family,"colosse") && !strcmp(e->model,"MIC_GeantVert")) return OSO_ACT_GIANT;
++    for (i=0;i<sizeof oso_act_creatures/sizeof *oso_act_creatures;++i)
++        if (!strcmp(e->family,oso_act_creatures[i].family) && !strcmp(e->model,oso_act_creatures[i].model))
++            kind=oso_act_creatures[i].kind;
++    if (oso_enemy_permissions(level,e->id-1,e->family,e->model) & OSO_PROXY_AI) kind=OSO_ACT_ENEMY;
++    else if (oso_enemy_permissions(level,e->id-1,e->family,e->model) & OSO_BOSS_ACTOR) kind=OSO_ACT_BOSS;
++    /* No health at all: the rules for enemies don't take it. See shared/play/fish.py. */
++    if (kind==OSO_ACT_ENEMY && !e->maximum && !e->hp && !strcmp(e->model,"MIC_PiranhaSaut")) return OSO_ACT_CREATURE;
++    if (!strcmp(e->model,"MIC_MonstroPlan")) kind=OSO_ACT_PIRATE; /* shared/play/jaws.py */
++    if (!kind) kind=oso_hosted_kind(e->model);
++    if (!kind && oso_flame_model(e->model)) kind=OSO_ACT_FLAME;
++    if (oso_grip_model(e->model)) kind=OSO_ACT_PIRATE;
++    if (oso_lancer_model(e->model)) kind=OSO_ACT_PIRATE;
++    if (oso_rock_model(e->model)) kind=OSO_ACT_ROCK;
++    if (!kind) return OSO_ACT_NONE;
++    /* The measured animations keep their own channel, all of it. */
++    for (i=0;i<OSO_POSE_SITES;++i)
++        if (oso_pose_sites[i].uid==e->id && !_stricmp(oso_pose_sites[i].level,level))
++            /* An enemy is only measured where player 1's camera looks. In
++             * any other tick this field speaks. See shared/play/moves.py. */
++            return kind==OSO_ACT_ENEMY && oso_pose_sites[i].kind==OSO_AP_PROXY ? kind : OSO_ACT_NONE;
++    return kind;
++}
++/* "Has Rayman lost health?", asked by an enemy that would leave a red Lum: any
++ * living player counts. See shared/play/ends.py. */
++static int oso_need_any(int *seen)
++{
++    extern void *oso_player_actor(int);
++    extern int oso_dead(void);
++    unsigned gone=(unsigned)oso_dead();
++    int i;
++    *seen=0;
++    for (i=1;i<=4;++i) {
++        HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)oso_player_actor(i);
++        MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL;
++        if (!s || !s->ucHitPoints || (gone & (1u<<(i-1))) || (s->ucMiscFlags & GAM_C_DesactivateAtAll)) continue;
++        *seen=1;
++        if (s->ucHitPoints<s->ucHitPointsMax) return 1;
++    }
++    return 0;
++}
++long oso_need_health(void *actor,const void *next,void *object,long value)
++{
++    const AI_tdstNodeInterpret *n=(const AI_tdstNodeInterpret *)next;
++    const tdstEngineObject *asked=(const tdstEngineObject *)object;
++    int need,seen;
++    if (!actor || !n || !asked || !asked->h_StandardGame ||
++        n[-2].eType!=E_ti_Function || n[-2].uId.eFuncId!=eFunc_GetHitPoints ||
++        n[-1].eType!=E_ti_KeyWord || n[-1].uId.eKeyWordId!=eKeyWord_MainActor ||
++        n[0].eType!=E_ti_Function || n[0].uId.eFuncId!=eFunc_GetHitPointsMax || n[0].ucDepth!=n[-2].ucDepth ||
++        n[1].eType!=E_ti_KeyWord || n[1].uId.eKeyWordId!=eKeyWord_MainActor ||
++        n[-3].eType!=E_ti_Condition || n[-3].uId.eCondId!=eCond_Different || n[-3].ucDepth+1!=n[0].ucDepth) return value;
++    need=oso_need_any(&seen);
++    return seen ? (long)asked->h_StandardGame->ucHitPointsMax-need : value;
++}
++static AI_tdstMind *oso_act_mind(HIE_tdstSuperObject *so)
++{
++    tdstEngineObject *obj=so ? (tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so) : NULL;
++    return obj && obj->h_Brain ? obj->h_Brain->p_stMind : NULL;
++}
++static AI_tdstComport *oso_act_steps(AI_tdstIntelligence *ai,unsigned *count)
++{
++    AI_tdstScriptAI *script;
++    *count=0;
++    if (!ai || !ai->p_p_stScriptAI || !(script=*ai->p_p_stScriptAI) || !script->p_stComport) return NULL;
++    *count=(unsigned)script->ulNbComport;
++    return (AI_tdstComport *)script->p_stComport;
++}
++static unsigned oso_act_step(AI_tdstIntelligence *ai)
++{
++    unsigned i,n;
++    AI_tdstComport *steps=oso_act_steps(ai,&n);
++    for (i=0;i<n;++i) if ((void *)(steps+i)==ai->p_stCurrentComport) return i+1;
++    return 0;
++}
++/* Its movement goes on out of view or far away. */
++#define OSO_ACT_UNSEEN ((unsigned long)(GAM_C_CustBitUnseenFrozen|GAM_C_CustBitUnseenFrozenAnimPlayer|GAM_C_CustBitNoAnimPlayerWhenTooFar))
++static void *oso_act_var(AI_tdstMind *m,unsigned i,unsigned type,size_t width)
++{
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *v;
++    AI_tdstDsgVarInfo *f;
++    if (!m || !(mem=m->p_stDsgMem) || !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar ||
++        !(v=*mem->p_p_stDsgVar) || !v->p_stDsgVarInfo || i>=v->ucNbDsgVar) return NULL;
++    f=v->p_stDsgVarInfo+i;
++    return (unsigned)f->eDsgVarTypeId==type && width<=v->ulSize && f->ulOffsetInDsgMem<=v->ulSize-width ?
++        mem->p_cDsgMemBuffer+f->ulOffsetInDsgMem : NULL;
++}
++/* Only when asked for: is there fire, and which way does the maker and which
++ * way does its first fire point? See shared/play/flames.py. */
++static void oso_flame_log(HIE_tdstSuperObject *so,AI_tdstMind *m,long id,int maker,unsigned long tick,unsigned here,unsigned host)
++{
++    extern unsigned char fn_ucIsAlwaysGeneratedByMe(HIE_tdstSuperObject *,HIE_tdstSuperObject *);
++    const char *path=getenv("OSO_FLAME_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    void **v=(void **)oso_act_var(m,maker==1 ? 10 : maker==2 ? 4 : 9,eDsgVarType_Perso,sizeof(void *));
++    HIE_tdstSuperObject *fire=v ? (HIE_tdstSuperObject *)*v : NULL;
++    MTH3D_tdstVector x,y,z;
++    double own,its=0;
++    int burns=0;
++    if (!f) return;
++    POS_fn_vGetRotationMatrix(HIE_fn_hGetSuperObjectGlobalMatrix(so),&x,&y,&z);
++    own=atan2(-y.xX,-y.xY)*57.29577951308232;
++    if (fire && HIE_fn_hGetSuperObjectObject(fire) && oso_std(fire) && fn_ucIsAlwaysGeneratedByMe(fire,so)) {
++        burns=(oso_std(fire)->ulCustomBits & 0x08000000ul)!=0;
++        POS_fn_vGetRotationMatrix(HIE_fn_hGetSuperObjectGlobalMatrix(fire),&x,&y,&z);
++        its=atan2(-y.xX,-y.xY)*57.29577951308232;
++    }
++    fprintf(f,"FLAME %lu %ld %u %u %d %.1f %.1f\n",tick,id,here,host,burns,own,its);
++    fclose(f);
++}
++/* The place of the current state in its family's list, from 1. */
++static unsigned oso_act_slot(MS_tdxHandleTo3dData d,unsigned want,tdxHandleToState *found)
++{
++    tdxHandleToState state;
++    unsigned i;
++    long n;
++    if (found) *found=NULL;
++    if (!d || !d->h_Family || !d->h_CurrentState) return 0;
++    n=LST2_M_StaticGetNumberOfElements(&d->h_Family->hForStateArray);
++    if (n<1 || n>999) return 0;
++    state=LST2_M_StaticGetFirstElement(&d->h_Family->hForStateArray);
++    for (i=1;state && (long)i<=n;++i) {
++        if (want ? i==want : state==d->h_CurrentState) {
++            if (found) *found=state;
++            return i;
++        }
++        state=LST2_M_StaticGetNextElement(state);
++    }
++    return 0;
++}
++
++/* The walking bush, its gate and Globox. See shared/play/thicket.py. */
++static int oso_thicket_is(HIE_tdstSuperObject *so,const char *what)
++{
++    MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL;
++    char model[16];
++    if (!s || s->otObjectModelType<0 || so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix ||
++        (s->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll|GAM_C_Always))!=GAM_C_Active) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    return !strcmp(model,what);
++}
++/* A number of a script, whatever its width. */
++static long oso_thicket_get(AI_tdstMind *m,unsigned i,long none)
++{
++    void *v;
++    if ((v=oso_act_var(m,i,eDsgVarType_Integer,4)) || (v=oso_act_var(m,i,eDsgVarType_PositiveInteger,4))) return *(long *)v;
++    if ((v=oso_act_var(m,i,eDsgVarType_0To255,1)) || (v=oso_act_var(m,i,eDsgVarType_Boolean,1)) ||
++        (v=oso_act_var(m,i,eDsgVarType__128To127,1))) return *(unsigned char *)v;
++    if ((v=oso_act_var(m,i,eDsgVarType__32768To32767,2)) || (v=oso_act_var(m,i,eDsgVarType_0To65535,2))) return *(short *)v;
++    if ((v=oso_act_var(m,i,eDsgVarType_Float,4))) return (long)*(float *)v;
++    return none;
++}
++static void oso_thicket_set(AI_tdstMind *m,unsigned i,long to)
++{
++    void *v;
++    if ((v=oso_act_var(m,i,eDsgVarType_Integer,4)) || (v=oso_act_var(m,i,eDsgVarType_PositiveInteger,4))) *(long *)v=to;
++    else if ((v=oso_act_var(m,i,eDsgVarType_0To255,1)) || (v=oso_act_var(m,i,eDsgVarType_Boolean,1)) ||
++        (v=oso_act_var(m,i,eDsgVarType__128To127,1))) *(unsigned char *)v=(unsigned char)to;
++    else if ((v=oso_act_var(m,i,eDsgVarType__32768To32767,2)) || (v=oso_act_var(m,i,eDsgVarType_0To65535,2))) *(short *)v=(short)to;
++    else if ((v=oso_act_var(m,i,eDsgVarType_Float,4))) *(float *)v=(float)to;
++}
++/* The gate that asks who is in this bush (its d1). */
++static HIE_tdstSuperObject *oso_thicket_gate(HIE_tdstSuperObject *bush)
++{
++    HIE_tdstSuperObject *so;
++    if (bush && gp_stDynamicWorld) for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn)
++        if (oso_thicket_is(so,"CHR_Porte")) {
++            void **who=(void **)oso_act_var(oso_act_mind(so),1,eDsgVarType_Perso,sizeof(void *));
++            if (who && *who==(void *)bush) return so;
++        }
++    return NULL;
++}
++typedef struct { HIE_tdstSuperObject *world,*bush; uint64_t lease; unsigned seat; } OsoThicket;
++static OsoThicket oso_thicket;
++/* The page of its talk: 1 to 4, 5 when it is over, 0 before. */
++static unsigned oso_thicket_page(HIE_tdstSuperObject *gate)
++{
++    AI_tdstMind *m=gate ? oso_act_mind(gate) : NULL;
++    unsigned step=m ? oso_act_step(m->p_stIntelligence) : 0;
++    long page;
++    if (step==3 || step==4 || step==9 || step==11) return 5;
++    if (step!=7 && step!=8 && step!=10) return 0;
++    page=oso_thicket_get(m,7,1);
++    return page<1 ? 1u : page>4 ? 4u : (unsigned)page;
++}
++static void oso_thicket_tell(HIE_tdstSuperObject *so,OsoEntity *e)
++{
++    if (strcmp(e->model,"CHR_BuissonCach")) return;
++    if (oso_thicket.bush==so && oso_thicket.world==gp_stDynamicWorld) e->act_goal|=oso_thicket.seat*16u;
++    e->act_goal|=oso_thicket_page(oso_thicket_gate(so))*128u;
++}
++
++/* A boss calls out through an actor of its own that it keeps in a variable:
++ * is it alive, and with which text? See shared/play/razorsay.py. */
++static unsigned oso_say_text(HIE_tdstSuperObject *so)
++{
++    AI_tdstMind *m=oso_act_mind(so),*its;
++    unsigned i;
++    void **v;
++    long *text;
++    if (!m) return 0;
++    for (i=0;i<128;++i) if ((v=(void **)oso_act_var(m,i,eDsgVarType_Perso,sizeof(void *)))!=NULL && *v) {
++        HIE_tdstSuperObject *say=(HIE_tdstSuperObject *)*v;
++        MS_tdxHandleToStandardGame s=oso_std(say);
++        char model[16];
++        if (!s || say==so || (s->ucMiscFlags&GAM_C_DesactivateAtAll)) continue;
++        oso_type_label(model,s->otObjectModelType,1);
++        if (strcmp(model,"ALW_AreYouTalki")) continue;
++        its=oso_act_mind(say);
++        text=(long *)oso_act_var(its,2,eDsgVarType_Text,sizeof(long));
++        return text && *text>0 && *text<=9999 ? (unsigned)*text : 0;
++    }
++    return 0;
++}
++static int oso_act_sample(HIE_tdstSuperObject *so,OsoEntity *e)
++{
++    MS_tdxHandleTo3dData d;
++    AI_tdstMind *m;
++    void *v;
++    int kind;
++    e->act_slot=e->act_frame=e->act_step=e->act_goal=0;
++    if (e->pose_site || e->interaction || e->cast_pose ||
++        (e->flags&(GAM_C_Active|GAM_C_DesactivateAtAll|GAM_C_Always))!=GAM_C_Active ||
++        !(kind=oso_act_kind(e)) || (kind==OSO_ACT_ENEMY && !e->hp && !e->maximum) || (kind==OSO_ACT_SWITCH && oso_act_owned(so)) ||
++        !(d=M_GetMSHandle(so,3dData)) || !(e->act_slot=kind==OSO_ACT_STONE || kind==OSO_ACT_STRUCK || kind==OSO_ACT_PILLAR || kind==OSO_ACT_FLAME ? 1 : oso_act_slot(d,0,NULL))) return 0;
++    if (kind!=OSO_ACT_STONE && kind!=OSO_ACT_STRUCK && kind!=OSO_ACT_PILLAR) e->act_frame=d->uwCurrentFrame>9999 ? 9999 : d->uwCurrentFrame;
++    if (kind==OSO_ACT_TIMED || kind==OSO_ACT_CREATURE || kind==OSO_ACT_FREED || kind==OSO_ACT_PIRATE || kind==OSO_ACT_GHOST) {
++        unsigned long shown=HIE_fn_SO_ulGetFlags(so);
++        e->act_goal=(shown & HIE_C_Flag_ulHidden ? OSO_ACT_HIDDEN : 0) |
++                    (shown & HIE_C_Flag_ulNoTransformationMatrix ? OSO_ACT_NOMATRIX : 0) |
++                    (oso_std(so)->ulCustomBits & GAM_C_CustBitNoAnimPlayer ? OSO_ACT_STILL : 0);
++        if ((kind==OSO_ACT_PIRATE || kind==OSO_ACT_GHOST) && !(HIE_fn_lGetSuperObjectDrawMask(so) & GLI_C_lIsNotGrided)) {
++            float level=HIE_fn_fGetSuperObjectTransparenceLevel(so);
++            e->act_goal|=OSO_ACT_GLASS | (level>0.f ? level<248.f ? (unsigned)level/8u : 31u : 0u)*OSO_ACT_LEVEL;
++        }
++        if (kind==OSO_ACT_PIRATE)
++            e->act_goal|=(oso_std(so)->ulCustomBits & 0x4000ul ? OSO_ACT_FIGHT : 0) |
++                         (oso_std(so)->ulCustomBits & 0x20ul ? OSO_ACT_SIGHT : 0);
++    }
++    /* Movement 1 frame long: shut. Longer: on its way, so let it finish. */
++    if (kind==OSO_ACT_CHUTE && d->h_CurrentState->p_stAnim && d->h_CurrentState->p_stAnim->uwNumberOfFrames>1)
++        oso_std(so)->ulCustomBits&=~(OSO_ACT_UNSEEN|GAM_C_CustBitNoAIWhenTooFar);
++    if (kind==OSO_ACT_ENEMY || !(m=oso_act_mind(so))) return kind;
++    e->act_step=oso_act_step(m->p_stIntelligence);
++    if (e->act_step>99) e->act_step=0;
++    if (kind==OSO_ACT_PILLAR) {
++        /* It lies: no more thinking. Loaded like that it says another step. */
++        if (oso_std(so)->ulCustomBits & GAM_C_CustBitNoAI) e->act_step=2;
++        else if (e->act_step==4 || e->act_step==2) oso_std(so)->ulCustomBits&=~(OSO_ACT_UNSEEN|GAM_C_CustBitNoAIWhenTooFar);
++    }
++    if (kind==OSO_ACT_SWITCH) e->act_goal=(oso_std(so)->ulCustomBits & 0x08000000ul)!=0;
++    oso_thicket_tell(so,e);
++    if (kind==OSO_ACT_FLAME) {
++        /* 1: a clock's fire is on. 2: it turns. */
++        int maker=oso_flame_model(e->model);
++        v=maker==2 ? NULL : oso_act_var(m,maker==1 ? 1 : 5,eDsgVarType_Boolean,1);
++        e->act_frame=0;
++        e->act_goal=maker==2 ? 2 : v && *(unsigned char *)v ? maker==1 ? 2 : 1 : 0;
++    }
++    if ((kind==OSO_ACT_PLANT && e->act_step==3) || (kind==OSO_ACT_STRUCK && e->act_step==2))
++        oso_std(so)->ulCustomBits&=~OSO_ACT_UNSEEN;
++    if (kind==OSO_ACT_GLOBOX && e->act_step==6 && (v=oso_act_var(m,13,eDsgVarType_Perso,sizeof(void *))) && *(void **)v) {
++        MS_tdxHandleToStandardGame s=oso_std(*(HIE_tdstSuperObject **)v);
++        if (s && s->otObjectPersonalType>=0 && s->otObjectPersonalType<C_AlwaysObjectType)
++            e->act_goal=(unsigned)s->otObjectPersonalType+1;
++    }
++    if (kind==OSO_ACT_LASER && (v=oso_act_var(m,2,eDsgVarType_Boolean,1))) e->act_goal=*(unsigned char *)v!=0;
++    if (kind==OSO_ACT_BOSS) e->act_goal=oso_say_text(so); /* shared/play/razorsay.py */
++    return kind;
++}
++/* The finished rows get the field where nothing else follows the place.
++ * All of them or none: a list without room stays as it was. */
++static int oso_act_append(char *body,const OsoEntity *rows,int n)
++{
++    static char out[OSO_WORLD_BYTES];
++    const char *p=body;
++    int used=0,tags=0;
++    while (*p==' ') {
++        int len=1+(int)strcspn(p+1," "),commas=0,i;
++        long id=strtol(p+1,NULL,10);
++        if (used+len+32>OSO_WORLD_BYTES-64) return 0;
++        memcpy(out+used,p,len);
++        used+=len;
++        for (i=0;i<len;++i) commas+=p[i]==',';
++        for (i=0;commas==8 && i<n;++i) if (rows[i].id==id) {
++            if (rows[i].act_slot) {
++                used+=sprintf(out+used,",S1:%u:%u:%u:%u",rows[i].act_slot,rows[i].act_frame,
++                              rows[i].act_step,rows[i].act_goal);
++                ++tags;
++            }
++            break;
++        }
++        p+=len;
++    }
++    if (*p || !tags) return 0;
++    out[used]=0;
++    memcpy(body,out,used+1);
++    return tags;
++}
++
+ void oso_entities(FILE *out, unsigned long tick)
+ {
+     extern void oso_temple_fight_snapshot(unsigned long,int,int,int);
+@@ -1104,6 +1576,14 @@
+             e->flags = s->ucMiscFlags;
+             e->hp = s->ucHitPoints;
+             e->maximum = s->ucHitPointsMax;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST) && !defined(OSO_DIRECTOR_TEST)
++            { extern int oso_course_seconds(void *); /* shared/play/courselum.py */
++              int left=!strcmp(e->model,"GRP_TimerCourse") ? oso_course_seconds(so) : -1;
++              extern int oso_race_code(void *); /* shared/play/onerace.py */
++              int code=!strcmp(e->model,"GRP_TimerCourse") ? oso_race_code(so) : -1;
++              if (code>=0) { e->hp=code&255; e->maximum=code>>8; }
++              else if (left>=0) { e->hp=left; e->maximum=255; } }
++#endif
+             if (learn) e->interaction=learn==32 ? (int)oso_learn_gate_frame(tick,0,0,0) : 0;
+             else e->interaction = details ? oso_world_interaction(so,pass >= 2 ? pass-1 : 0) : 0;
+ #ifdef RAYMAN2_REGRESS
+@@ -1132,13 +1612,30 @@
+ #ifdef OSO_OLD_PLATES
+             if (poses && !pass) oso_old_sample(so,e);
+ #endif
+-            if (details && !pass && !e->interaction && !strncmp(e->family,"ptizetre",8)) {
++            if (details && !pass && !strncmp(e->family,"ptizetre",8) && (!e->interaction ||
++                (e->interaction==OSO_SCRIPT_ACTION && !e->family[8] && tick%16))) { /* shared/play/escortpose.py */
+                 unsigned pose=oso_teensie_sample(so);
+                 if (pose && oso_teensie_wire(e,pose)) {
+                     e->cast_pose=pose;
++                    e->interaction=0;
+                     if (!e->priority) e->priority=1;
+                     if (!e->platform) e->facing=oso_read_basis(m,e->rotation);
+                 }
++            }
++            e->act_slot=e->act_frame=e->act_step=e->act_goal=0;
++            int acting=details && !pass ? oso_act_sample(so,e) : OSO_ACT_NONE;
++            /* Beaten: his direction goes on until he is gone. See shared/play/lastfall.py. */
++            if (acting==OSO_ACT_ENEMY && !e->hp && !e->platform) e->facing=oso_read_basis(m,e->rotation);
++            if (acting==OSO_ACT_FLAME) {
++                if (!e->priority) e->priority=1;
++                if ((e->act_goal & 2) && !e->platform) e->facing=oso_read_basis(m,e->rotation);
++                oso_flame_log(so,oso_act_mind(so),e->id,oso_flame_model(e->model),tick,e->act_step,e->act_step);
++            }
++            { extern int oso_jano_turns(void *); /* shared/play/facing.py: he has no health there */
++              if (acting==OSO_ACT_BOSS && !e->maximum && !e->platform && oso_jano_turns(so)) e->facing=oso_read_basis(m,e->rotation); }
++            if (acting==OSO_ACT_GLOBOX || acting==OSO_ACT_CREATURE || acting==OSO_ACT_FREED || acting==OSO_ACT_PIRATE || acting==OSO_ACT_GHOST || acting==OSO_ACT_GIANT) {
++                if (!e->priority) e->priority=1;
++                if (!e->platform) e->facing=oso_read_basis(m,e->rotation);
+             }
+             ++n;
+         }
+@@ -1153,9 +1650,11 @@
+             OsoEntity *e = &candidates[(i + tick % n) % n];
+             int len;
+             if (oso_entity_priority(e) != pass) continue;
+-            len = snprintf(item, sizeof(item), " %ld,%s,%s,%d,%d,%d,%.6g,%.6g,%.6g",
++#define FAR_(v) ((v)>=10000.f || (v)<=-10000.f ? 7 : 6) /* shared/play/farfire.py */
++            len = snprintf(item, sizeof(item), " %ld,%s,%s,%d,%d,%d,%.*g,%.*g,%.*g",
+                 e->id, e->family, e->model, e->flags, e->hp, e->maximum,
+-                e->pos.xX, e->pos.xY, e->pos.xZ);
++                FAR_(e->pos.xX), e->pos.xX, FAR_(e->pos.xY), e->pos.xY, FAR_(e->pos.xZ), e->pos.xZ);
++#undef FAR_
+             if ((e->interaction || e->cast_pose) && len > 0 && len < (int)sizeof item) {
+                 int extra = snprintf(item+len,sizeof item-len,",%u",
+                     e->interaction ? (unsigned)e->interaction : e->cast_pose);
+@@ -1242,6 +1741,8 @@
+ #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
+     p666_publish(body,tick,details && !truncated && count==n,&count);
+ #endif
++    if (!truncated) (void)oso_act_append(body,candidates,n);
++    oso_no_health=(oso_no_health&12u)|(one && !one->ucHitPoints ? 1u : 0u)|(two && !two->ucHitPoints ? 2u : 0u);
+     fprintf(out, "WORLD %lu %d %d %d %d%s\n", tick, one ? (int)one->ucHitPoints : -1,
+             two ? (int)two->ucHitPoints : -1, count, truncated, body);
+     oso_temple_fight_snapshot(tick,truncated,temple_boss,temple_ice);
+@@ -1286,6 +1787,20 @@
+     e->maximum = (int)maximum;
+     e->interaction = 0;
+     e->cast_pose = 0;
++    e->act_slot=e->act_frame=e->act_step=e->act_goal=0;
++    if (!strncmp(*p,",S1:",4)) {
++        static const long most[4]={999,9999,99,9999};
++        long v[4];
++        int i;
++        *p+=4;
++        for (i=0;i<4;++i)
++            if ((i && *(*p)++!=':') || !oso_read_int(p,!i,most[i],v+i)) return 0;
++        e->act_slot=(unsigned)v[0];
++        e->act_frame=(unsigned)v[1];
++        e->act_step=(unsigned)v[2];
++        e->act_goal=(unsigned)v[3];
++        return 1;
++    }
+ #ifdef OSO_ACTOR_POSE_H
+     e->pose_site=e->pose_clip=e->pose_number=0;
+     if (!strncmp(*p,",M1:",4)) return 1;
+@@ -1435,6 +1950,62 @@
+     return oso_scenery_local(p,st,obj->h_3dData,family,model);
+ }
+ 
++/* A breakable's behaviour, 1.., and its animation's place in the family. */
++static unsigned oso_break_phase(HIE_tdstSuperObject *so)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    if (!obj || !obj->h_Brain || !obj->h_Brain->p_stMind ||
++        !(ai=obj->h_Brain->p_stMind->p_stIntelligence) || !ai->p_p_stScriptAI ||
++        !(table=*ai->p_p_stScriptAI) || !table->p_stComport) return 0;
++    for (unsigned i=0;i<table->ulNbComport && i<7;i++)
++        if (ai->p_stCurrentComport==(AI_tdstComport *)table->p_stComport+i) return i+1;
++    return 0;
++}
++
++static tdxHandleToState oso_break_state(HIE_tdstSuperObject *so,int want,int *slot)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++    tdxHandleToState state;
++    int i=0;
++    if (slot) *slot=-1;
++    if (!obj || !obj->h_3dData || !obj->h_3dData->h_Family) return NULL;
++    for (state=LST2_M_StaticGetFirstElement(&obj->h_3dData->h_Family->hForStateArray);
++         state && i<27;state=LST2_M_StaticGetNextElement(state),++i) {
++        if (slot && state==obj->h_3dData->h_CurrentState) *slot=i;
++        if (i==want) return state;
++    }
++    return NULL;
++}
++
++/* For the FIRE1 line. Crosses and wood once they give way, walls and
++ * pillars always: their cracks are animations. */
++unsigned oso_break_rows(unsigned *codes,unsigned room)
++{
++    unsigned n=0,i;
++    long left;
++    HIE_tdstSuperObject *so;
++    for (i=0;i<sizeof oso_scenery_sites/sizeof *oso_scenery_sites;i++)
++        if (!strcmp(oso_scenery_sites[i].map,g_stEngineStructure.szLevelName)) break;
++    if (i==sizeof oso_scenery_sites/sizeof *oso_scenery_sites || !gp_stDynamicWorld) return 0;
++    left=gp_stDynamicWorld->lNumberOfElementsDyn;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so && left-->0 && n<room;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame s=oso_std(so);
++        const OsoScenerySite *p;
++        unsigned phase;
++        int slot;
++        if (!s || s->otObjectPersonalType<0 || s->otObjectPersonalType>=113 ||
++            (s->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
++            !(p=oso_scenery_site(s->otObjectPersonalType+1)) || !oso_scenery_bound(so)) continue;
++        phase=oso_break_phase(so);
++        oso_break_state(so,-1,&slot);
++        if (!phase || slot<0 || (p->kind<3 && phase<3)) continue;
++        codes[n++]=(unsigned)slot<<16|phase<<8|(unsigned)(s->otObjectPersonalType+1);
++    }
++    return n;
++}
++
+ /* Only accept state pointers from this family. matos_terre also contains
+  * unrelated scenery: its wall poses occupy slots 16..24 (zero-based). */
+ static int oso_scenery_pose(const OsoSceneryType *t,MS_tdxHandleTo3dData d)
+@@ -1827,6 +2398,63 @@
+     return 1;
+ }
+ 
++
++/* Pieces that fall and are gone. See shared/play/pieces.py. */
++#include "SAI/SAI.h"
++enum { OSO_PIECE_PLANK=1, OSO_PIECE_WALL, OSO_PIECE_NET, OSO_PIECE_SWAMP, OSO_PIECE_PILLAR, OSO_PIECE_COLUMN, OSO_PIECE_DRAW };
++#define OSO_PIECE_AWAY 3.
++static int oso_piece_kind(const char *model)
++{
++    static const char *const names[]={"STN_planches","STN_varappe","STN_filetGI","MIC_PasserelleM","SUN_PLF_Pilier","OLD_mv_colonne","STN_pont"};
++    int i;
++    for (i=0;i<7;++i) if (!strcmp(model,names[i])) return i+1;
++    return 0;
++}
++
++static double oso_piece_far(const MTH3D_tdstVector *a,const MTH3D_tdstVector *b)
++{
++    double x=a->xX-b->xX,y=a->xY-b->xY,z=a->xZ-b->xZ;
++    return sqrt(x*x+y*y+z*z);
++}
++
++/* The place saved when the map was loaded. */
++static POS_tdstCompletePosition *oso_piece_home(HIE_tdstSuperObject *so,MTH3D_tdstVector *at)
++{
++    tdstEngineObject *obj=so ? HIE_fn_hGetSuperObjectObject(so) : NULL;
++    MS_tdxHandleTo3dData d=obj ? obj->h_3dData : NULL;
++    POS_tdstCompletePosition *m;
++    if (!d || !HIE_fn_hGetSuperObjectMatrix(so) || !HIE_fn_hGetSuperObjectGlobalMatrix(so) ||
++        !(m=(POS_tdstCompletePosition *)SAI_fn_p_vGetTableValuePointerOf(&d->stGLIObjectMatrix,M_3dData_SAIFlags))) return NULL;
++    *at=*POS_fn_p_stGetTranslationVector(m);
++    return oso_coord(at->xX) && oso_coord(at->xY) && oso_coord(at->xZ) ? m : NULL;
++}
++
++static int oso_piece_used(HIE_tdstSuperObject *so,MTH3D_tdstVector *home)
++{
++    MS_tdxHandleToStandardGame s=oso_std(so);
++    if (!s || !oso_piece_home(so,home)) return 0;
++    return (s->ucMiscFlags&GAM_C_DesactivateAtAll) ||
++        oso_piece_far(POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),home)>=OSO_PIECE_AWAY;
++}
++
++static int oso_piece_restore(HIE_tdstSuperObject *so)
++{
++    extern void MEC_fn_vImposeActorMatrix(HIE_tdstSuperObject *);
++    MS_tdxHandleToStandardGame s=oso_std(so);
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++    HIE_tdstSuperObject *father=so->hFatherDyn;
++    POS_tdstCompletePosition *m;
++    MTH3D_tdstVector at;
++    if (!s || !obj || (father!=gp_stDynamicWorld && father!=gp_stInactiveDynamicWorld) ||
++        !HIE_fn_hGetSuperObjectGlobalMatrix(father) || !(m=oso_piece_home(so,&at)) || oso_scenery_occupied(so)) return 0;
++    *(POS_tdstCompletePosition *)HIE_fn_hGetSuperObjectMatrix(so)=*m;
++    POS_fn_vMulMatrixMatrix(HIE_fn_hGetSuperObjectGlobalMatrix(so),HIE_fn_hGetSuperObjectGlobalMatrix(father),m);
++    fn_vInitOneObject(obj,OTI_PlayerDead);
++    /* Asleep with its sector: that wakes it, not we. */
++    if (father==gp_stDynamicWorld && !(s->ucMiscFlags&GAM_C_Active)) fn_vForceActiveAnObject(obj);
++    MEC_fn_vImposeActorMatrix(so);
++    return !(s->ucMiscFlags&GAM_C_DesactivateAtAll);
++}
+ 
+ struct OsoMegaProfile;
+ static const struct OsoMegaProfile *oso_mega_profile(MS_tdxHandleToStandardGame);

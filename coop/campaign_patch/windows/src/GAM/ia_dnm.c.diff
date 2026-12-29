@@ -1,0 +1,98 @@
+--- a/src/GAM/ia_dnm.c
++++ b/src/GAM/ia_dnm.c
+@@ -8,6 +8,7 @@
+ extern int oso_morb_deck_near(void *);
+ extern int oso_water_pending(void *,void *);
+ extern int oso_cinematic_hold(void *);
++extern int oso_nobody_holds(void *); /* shared/play/nobody.py */
+ extern int oso_departure_staged(void *);
+ #include "GAM/GAM_types.h"
+ #include "GAM/Actions/StdGame.h"
+@@ -275,7 +276,20 @@
+ extern void oso_vent_stage(HIE_tdstSuperObject *,unsigned);
+ extern void oso_vent_seen(HIE_tdstSuperObject *,unsigned);
+ #endif
++extern int oso_stroll_skips(void *);
++extern int oso_lens_begin(void *);
++extern void oso_lens_end(int);
++static void oso_lens_think(HIE_tdstSuperObject *);
++/* What an actor left behind does to the camera is undone. shared/play/behind.py */
+ void __cdecl fn_vMakeCharacterThink(HIE_tdstSuperObject *p_stSuperObj)
++{
++    int steers=oso_lens_begin(p_stSuperObj);
++    { extern void oso_smoke_think(void *); oso_smoke_think(p_stSuperObj); /* shared/play/smoke.py */
++    oso_lens_think(p_stSuperObj);
++    oso_smoke_think(NULL); }
++    oso_lens_end(steers);
++}
++static void oso_lens_think(HIE_tdstSuperObject *p_stSuperObj)
+ {
+     AI_tdstMind         *p_stMind;
+     MS_tdxHandleToBrain  h_Brain;
+@@ -284,6 +298,7 @@
+ 
+     if (!fn_b3dDataCanComputeBrain(p_stSuperObj))
+         return;
++    { extern void oso_smoke_runs(void *); oso_smoke_runs(p_stSuperObj); }
+     if ((h_Brain = M_GetMSHandle(p_stSuperObj, Brain)) == NULL)
+         return;
+     if ((p_stMind = AI_M_pstGetMindOfBrain(h_Brain)) == NULL)
+@@ -295,7 +310,7 @@
+ #ifdef RAYMAN2_REGRESS
+     oso_vent_stage(p_stSuperObj,1);
+ #endif
+-    if (!fn_bDoReflexPerso(p_stSuperObj))
++    if (oso_stroll_skips(p_stSuperObj) || !fn_bDoReflexPerso(p_stSuperObj))
+     {
+ 
+         if ((h_Brain = M_GetMSHandle(p_stSuperObj, Brain)) != NULL)
+@@ -365,6 +380,9 @@
+     unsigned long              ulCurrentBits;
+     MS_tdxHandleToStandardGame hStdGame = M_GetMSHandle(p_stSuperObj, StandardGame);
+ 
++#ifdef RAYMAN2_REGRESS
++    { extern void oso_flame_awake(void *); oso_flame_awake(p_stSuperObj); } /* shared/play/flames.py */
++#endif
+     ulCurrentBits = fn_ulStandardGameGetCustomBits(hStdGame);
+     oso_guide_watch_stage(p_stSuperObj,"react");
+ #ifdef RAYMAN2_REGRESS
+@@ -390,7 +408,7 @@
+         oso_jano_choice_due(p_stSuperObj))
+     {
+ 
+-        if (!((ulCurrentBits & GAM_C_CustBitNoAI)
++        if (!(oso_nobody_holds(p_stSuperObj) || (ulCurrentBits & GAM_C_CustBitNoAI)
+ #ifdef RAYMAN2_NO_PROTECTION
+               /* Copy protection removed: the protection actors (their scripts check the
+                  relocation-table keys and the code image) do not think. */
+@@ -400,6 +418,8 @@
+                   && fn_bStandardGameIsTooFar(hStdGame))))
+         {
+             PRF_fn_vStartChrono(PRF_C_ulFctAI, p_stSuperObj);
++            { extern void oso_view_hold(void *); oso_view_hold(p_stSuperObj); }
++            { extern void oso_race_before(void *); oso_race_before(p_stSuperObj); } /* shared/play/onerace.py */
+             oso_guide_watch_stage(p_stSuperObj,"think");
+ #ifdef RAYMAN2_REGRESS
+     oso_vent_seen(p_stSuperObj,1);
+@@ -413,6 +433,13 @@
+ #endif
+             fn_vMakeCharacterThink(p_stSuperObj);
+             oso_guide_watch_stage(p_stSuperObj,"thought");
++            { extern void oso_sjoin_step(void *); oso_sjoin_step(p_stSuperObj); }
++            { extern void oso_bars_seen(void *); oso_bars_seen(p_stSuperObj); }
++            { extern void oso_relief_turn(void *); oso_relief_turn(p_stSuperObj); }
++            { extern void oso_ballot_turn(void *); oso_ballot_turn(p_stSuperObj); }
++            { extern void oso_speakup_turn(void *); oso_speakup_turn(p_stSuperObj); } /* shared/play/speakup.py */
++            { extern void oso_once_turn(void *); oso_once_turn(p_stSuperObj); }
++            { extern void oso_race_after(void *); oso_race_after(p_stSuperObj); }
+ #ifdef RAYMAN2_REGRESS
+             if (oso_metrics_enabled)
+                 ++oso_ai[p_stSuperObj == g_stEngineStructure.g_hMainActor];
+@@ -439,6 +466,7 @@
+         {
+             PRF_fn_vStartChrono(PRF_C_ulFctDNM, p_stSuperObj);
+             oso_guide_watch_stage(p_stSuperObj,"mec");
++            { extern void oso_boss_stays(void *); oso_boss_stays(p_stSuperObj); } /* shared/play/bossstay.py */
+             fn_vMakeCharacterMechanicallyReact(p_stSuperObj);
+ #ifdef RAYMAN2_REGRESS
+             if (oso_metrics_enabled)

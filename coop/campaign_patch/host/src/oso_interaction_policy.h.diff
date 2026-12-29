@@ -1,0 +1,11 @@
+--- a/src/oso_interaction_policy.h
++++ b/src/oso_interaction_policy.h
+@@ -247,7 +247,7 @@
+         cycle->pending_id=id;
+         cycle->pending_tick=tick;
+         cycle->expected_rule=from==1 ? 2 : 4;
+-    } else if (id==23 && reflex==1 && (from==3 || from==6) && to==5) {
++    } else if (reflex==1 && (from==3 || (id==23 && from==6)) && to==5) {
+         /* Powered flight or a lost carrier between bit clear and R6. */
+         cycle->pending_id=id;
+         cycle->pending_tick=tick;

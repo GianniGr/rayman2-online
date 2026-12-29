@@ -110,6 +110,12 @@ int oso_combat_projectile(void *actor) { (void)actor; return 0; }
 #define OSO_BAST_BARREL_POOL
 #include "oso_bast_barrel.h"
 #include "oso_razor_rebound.h"
+/* The rolling fixture never supplies an Astro_00 shell. */
+int oso_astro_pose(Actor *a, Node *n)
+{
+    assert(a && n && engine.szLevelName && _stricmp(engine.szLevelName,"Astro_00"));
+    return 0;
+}
 #include "helpers.inc"
 #include <oso_rolling.h>
 

@@ -33,9 +33,34 @@ def patch(src):
     sub('oso.h', b'            FILE *signal = oso_open("/wipe.txt","wt");\n'
         b'            if (signal) { fprintf(signal,"%lu\\n",tick); fclose(signal); gs_lFrames = 0; }',
         b'            oso_campaign_wipe(tick);')
+    world = b'void oso_world(double x, double y, double z)\n'
+    sub('oso.h', world, br"""/* Never wait on the relay. The ordinary poll remains authoritative. */
+static void oso_opening_published(void)
+{
+#if defined(_WIN32) && defined(_MSC_VER)
+    static unsigned remaining=6;
+    static HANDLE hint;
+    if (!remaining) return;
+    if (remaining==6) {
+        const char *name=getenv("OSO_OPENING_EVENT");
+        const char prefix[]="Local\\RayTogether-World-";
+        if (name && !strncmp(name,prefix,sizeof prefix-1) && strlen(name)==sizeof prefix-1+32 &&
+            strspn(name+sizeof prefix-1,"0123456789abcdef")==32)
+            hint=OpenEventA(EVENT_MODIFY_STATE,FALSE,name);
+        if (!hint) { remaining=0; return; }
+    }
+    if (!SetEvent(hint) || !--remaining) {
+        CloseHandle(hint);
+        hint=NULL;
+        remaining=0;
+    }
+#endif
+}
+
+""" + world)
     anchor = b'    fflush(out);\n    oso_pace();'
     sub('oso.h', anchor,
-        b'    if (fflush(out) == 0 && !ferror(out)) oso_campaign_step(tick);\n'
+        b'    if (fflush(out) == 0 && !ferror(out)) { oso_opening_published(); oso_campaign_step(tick); }\n'
         b'    else { oso_last_campaign_tick = 0; oso_cancel_finale(); }\n    oso_pace();')
     anchor = b'    strcpy(p_stEng->szNextLevelName, gs_szLevel);'
     sub('app/regress.c', anchor, anchor + b'\n    oso_campaign_entry(p_stEng->szNextLevelName);')
@@ -292,6 +317,16 @@ def install_director(sub):
     anchor = b'#include "AI/AI_types.h"'
     sub(ai,anchor,anchor+b'\n#include "../oso_ai_watch.h"\n'
         b'extern int oso_skip_death_display(void *,void *,void *);')
+    anchor = b'        fn_p_fn_pGetOperatorFunctionPtr(eOperatorId);'
+    sub(ai,anchor,anchor+b'''
+    if (eOperatorId==eOperator_Affect && p_stTree->eType==E_ti_Operator &&
+        p_stTree->uId.eOperatorId==eOperator_Dot) {
+        extern int oso_remote_camera_mode(void *,void *);
+        if (oso_remote_camera_mode(p_SuperObjPerso,p_stTree)) {
+            M_Full_GetSetParam_ActionReturn(p_stValue,C_ACTION_ENGINE_CONTINUE);
+            return p_stTree+4;
+        }
+    }''')
     # Keep the original evaluation statement intact for the later Water_10
     # installer. Its specialized hook still handles every school reaction.
     anchor = b'    p_stTree = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, p_stValue);'

@@ -1,0 +1,27 @@
+--- a/src/GAM/Objinit.c
++++ b/src/GAM/Objinit.c
+@@ -3,6 +3,7 @@
+ #endif
+ extern int oso_sector_retained(void *);
+ extern int oso_keep_occupied_platform(void *);
++extern int oso_stone_stays(void *); /* shared/play/stoneback.py */
+ extern int oso_life_mark(void *actor);
+ extern void oso_life_notify(void *actor);
+ #include "GAM/GAM_types.h"
+@@ -236,6 +237,7 @@
+         fn_vStandardGameSetIsActivable(p_stObject->h_StandardGame, 0);
+         fn_vStandardGameSetIsDesactivateAtAll(p_stObject->h_StandardGame, 0);
+         M_UnactivateObject(p_stObject);
++        { extern void oso_shot_off(void *); oso_shot_off(M_GetSuperObject(p_stObject)); }
+ #ifdef RAYMAN2_REGRESS
+         oso_ri_event("FORCED_OFF",NULL,p_stObject && p_stObject->h_StandardGame ? M_GetSuperObject(p_stObject) : NULL,NULL,ri_before,0);
+ #endif
+@@ -353,7 +355,7 @@
+ 		{
+ 			if( !fn_ucIsAnAlwaysObject(p_stTreatObject)
+               )
+-				if (!oso_keep_occupied_platform(hTreatCharacter)) fn_vInitOneObject(p_stTreatObject,OTI_WhenGoOutOfZone);
++				if (!oso_keep_occupied_platform(hTreatCharacter) && !oso_stone_stays(hTreatCharacter)) fn_vInitOneObject(p_stTreatObject,OTI_WhenGoOutOfZone);
+ 		}
+ 	}
+ }

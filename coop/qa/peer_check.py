@@ -20,12 +20,12 @@ PROTOCOL = ("__init__.py", "campaign.py", "checkpoints.py", "cinematics.py",
             "host.py", "host_slots.py", "menu_host.py", "menu_server.py", "party.py",
             "permanent_unlocks.py", "progress.py", "protocol.py", "reconnect.py",
             "server.py", "wipe.py")
-# These shared files are copied verbatim to both builds. Renderer code and
+# Check authored copies before role-specific patches. Renderer code and
 # compiled executable hashes legitimately differ between the two roles.
 COPIES = """oso_net.c oso_net.h net/oso_extra.h net/oso_level.h net/oso_motion.h
 net/oso_retry.h net/oso_world_ref.h checkpoint_state/oso_flags.h checkpoint_state/oso_checkpoint_state.h checkpoint/oso_landing.h
 checkpoint/oso_placement.h
-world/oso_entities.h world/oso_teensie_animation.h world/oso_platform.h world/oso_credit.h world/oso_pickups.h
+world/oso_entities.h world/oso_teensie_animation.h world/oso_actor_pose.h world/oso_guide_display.h world/oso_actor_sites.h world/oso_platform.h world/oso_credit.h world/oso_pickups.h
 world/oso_sector_set.h world/oso_sector_union.h world/oso_mushroom.h targeting/oso_water_school.h targeting/oso_eligible.h
 world/oso_air.h
 actors/oso_actor_io.h actors/oso_seats.h actors/oso_controls.h actors/oso_actors.h actors/oso_join_placement.h
@@ -35,7 +35,7 @@ net/oso_vehicle.h campaign/oso_shell_exit.h campaign/oso_shell_interrupt.h campa
 abilities/oso_grapple_progress.h campaign/oso_razor_victory.h campaign/oso_razor_intermission.h
 actors/oso_razor_driver.h campaign/oso_razor_party.h campaign/oso_razor_recovery.h
 combat/oso_razor_charge.h view/oso_razor_view.h
-view/oso_scene_receipt.h view/oso_learn_children.h view/oso_scene_audio.h world/oso_megashoot.h
+view/oso_guide_display.inc view/oso_scene_receipt.h combat/oso_fire_host.h view/oso_fire_view.h view/oso_learn_children.h view/oso_scene_audio.h world/oso_megashoot.h
 world/oso_rolling.h
 world/oso_vent.h world/oso_plum_expiry.h world/oso_plum_steer.h
 view/oso_scene.c view/oso_scene.h view/oso_view.h view/oso_remote.h campaign/oso_ai_watch.h
@@ -66,7 +66,7 @@ campaign/oso_glob_rescue.h campaign/oso_glob_sites.h campaign/oso_clark_switch.h
 combat/oso_combat.h combat/combat_policy.h combat/oso_razor_rebound.h
 menu/oso_destination.h menu/oso_menu.h menu/oso_text_input.h menu/oso_host_menu.h
 view/oso_camera_follow.h view/oso_spectator.h combat/oso_combat_pool.h combat/oso_impact.h
-world/oso_credit_ledger.h world/oso_interaction_policy.h world/oso_pickup_policy.h
+world/oso_stage_totals.h world/oso_credit_ledger.h world/oso_interaction_policy.h world/oso_pickup_policy.h
 world/oso_basic_lums.h world/oso_special_lum.h world/oso_fixed_alw.h world/oso_plum_mirror.h
 world/oso_bast10.h
 world/oso_island.h
@@ -83,7 +83,7 @@ world/oso_pool_trace.h world/oso_respawn.h labels/oso_join_notice.h labels/oso_l
 scaling/oso_scale_policy.h scaling/oso_scale_types.h scaling/oso_scaling.h""".split()
 # Compare installed versions across roles. The installers patch these files
 # in place, including the checkpoint hooks in the copied life header.
-HOOKS = ("include/GAM/GAM_advset.h", "oso.h", "oso_life.h", "GAM/pc_winmain.c", "GAM/Engine.c", "GAM/GameEng.c", "GAM/Collisio.c", "GAM/ZdxStuff.c",
+HOOKS = ("include/GAM/GAM_advset.h", "oso.h", "oso_life.h", "AGO/AGO.c", "GAM/pc_winmain.c", "GAM/Engine.c", "GAM/GameEng.c", "GAM/Collisio.c", "GAM/ZdxStuff.c",
          "AI/Procedur.c", "AI/DsgMem.c", "AI/ActMain.c", "AI/Intell.c", "AI/Operator.c", "AI/Function.c", "AI/Functio1.c", "AI/FuncRay2.c", "AI/Cond.c",
          "oso_checkpoint.h", "oso_targeting.h", "GAM/Always.c", "AI/Keyword.c",
          "app/regress.c", "INO/INO.c", "GAM/Basic.c", "GAM/GamOpt.c", "GAM/GamSave.c", "GAM/GAM_advset.c",
@@ -92,6 +92,9 @@ HOOKS = ("include/GAM/GAM_advset.h", "oso.h", "oso_life.h", "GAM/pc_winmain.c", 
          "AI/CAM_Fnct.c",
          "AI/CAM_Proc.c", "AI/CAM_Base.c", "AI/CAM_Tool.c", "AI/oso_camera_channel.h",
          "GAM/PlayAnim/playevts.c", "SND/sndplay.c")
+HOOKS += ('GAM/PlayAnim/PlayAnim.c', 'MEC/MECCol.c', 'GAM/Actions/Dynam.c', 'MEC/MECTools.c', 'MMG/SNA_reloc.c', 'GAM/ZeMem.c')
+
+
 SHARED = ("Fix.sna", "Fix.gpt", "Fix.ptx", "Fix.rtb", "Fix.rtp", "Fix.rts", "Fix.rtt", "LEVELS0.DAT")
 MAP_TYPES = (".sna", ".gpt", ".ptx", ".dsb")
 GROUPS = ("installed level data", "relay protocol", "native co-op code")
@@ -159,20 +162,87 @@ def level_files(tree):
 
 
 def native_files(root, tree):
-    built = plain_file_info(tree / "build/Release/Rayman2.exe").st_mtime_ns
-    src = tree / "Rayman2.exe/src"
-    for name in (*COPIES, *HOOKS):
-        # Menu implementation headers live beside GAM_advset.c. The native
-        # include directory supplies the menu renderer's allowed text range.
-        folder = src / "GAM" if name.startswith("menu/") else src
-        if name.startswith("include/"):
-            folder = tree / "Rayman2.exe"
-        path = folder / (Path(name).name if name in COPIES else name)
-        value = digest(path, source=True)
-        if (plain_file_info(path).st_mtime_ns > built or
-                (name in COPIES and value != digest(root / name, source=True))):
-            raise CheckError(f"Native build is stale for {path.name}. Refresh and rebuild this target.")
-        yield name, value
+    import campaign_patch
+
+    role = {"patched": "host", "client": "windows"}[tree.name]
+    engine = tree / "Rayman2.exe"
+    release = tree / "build/Release"
+    for folder in (tree, engine, tree / "build", release):
+        plain_file_info(folder, directory=True)
+    built = plain_file_info(release / "Rayman2.exe").st_mtime_ns
+    campaign_patch.verify(engine, role)
+    edits = campaign_patch.before_after(role)
+    installed = {}
+    for folder in ("include", "src"):
+        for path in source_files(engine / folder):
+            installed[path.relative_to(engine).as_posix()] = checked_source(path, built)
+    if role == "windows":
+        gl = tree / "GliGL3vf.dll"
+        for folder in (gl, gl / "src", release / "DLL"):
+            plain_file_info(folder, directory=True)
+        linked = plain_file_info(release / "DLL/GliGL3vf.dll").st_mtime_ns
+        key = "GliGL3vf.dll/src/oso_wgl.c"
+        installed[key] = checked_source(tree / key, linked)
+        if installed[key] != digest(root / "wgl/oso_wgl.c").hex():
+            raise CheckError("Wrong renderer source. Refresh and rebuild.")
+
+    if source_index(installed) != FINAL[role]:
+        raise CheckError("Unexpected native source inventory. Refresh and rebuild.")
+    original = installed.copy()
+    copies = {("src/GAM/" if name.startswith("menu/") else "src/") + Path(name).name: name
+              for name in COPIES}
+    paths = set(copies).union(EXTRA)
+    paths.update(name if name.startswith("include/") else "src/" + name for name in HOOKS)
+    for key, (before, after) in edits.items():
+        if key not in paths or installed.get(key) != after:
+            raise CheckError("Unexpected native patch. Refresh and rebuild.")
+        original[key] = before
+    if source_index(original) != BASELINE[role]:
+        raise CheckError("Unexpected native patch inputs. Refresh and rebuild.")
+    for key, name in copies.items():
+        # The host installer specializes chase; the authored file is the viewer copy.
+        expected = CHASE if name == "world/oso_chase.h" else original[key]
+        if digest(root / name).hex() != expected:
+            raise CheckError("Native sources changed. Refresh and rebuild.")
+
+    # Each machine checks its own column of the ordered host/viewer table.
+    # Only after verification may it report the common identity of both builds.
+    if len(paths) != 234 or source_index({key: installed[key] for key in paths}) != COLUMN[role]:
+        raise CheckError("Wrong native sources for this role. Refresh and rebuild.")
+    yield "ordered sources", bytes.fromhex(PAIR)
+    for side in ("host", "windows"):
+        yield side, bytes.fromhex(FINAL[side])
+
+
+def source_files(folder):
+    plain_file_info(folder, directory=True)
+    for path in folder.iterdir():
+        if stat.S_ISDIR(path.lstat().st_mode):
+            yield from source_files(path)
+        else:
+            yield path
+
+
+def checked_source(path, built):
+    info = plain_file_info(path)
+    if info.st_nlink != 1 or info.st_mtime_ns > built:
+        raise CheckError("Native build is stale or linked. Refresh and rebuild this target.")
+    return digest(path).hex()
+
+
+def source_index(values):
+    return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+
+
+BASELINE = {
+    "host": "7a0eb06ade6bf245919be7a84ec791780f5ea012ac6104dee57023ee86d36c2b",
+    "windows": "ac1d1fb10ba4a67084c54c361e9a1336cf8ecc016119a47c3375755f84a6329a",
+}
+CHASE = "323becf5af48b152b1fa98fb048e5d55a3ae3d099b2c5f41feb20e03dfc9c6d1"
+EXTRA = ('src/AI/AI_Proto.c', 'src/AI/Fields.c', 'src/GAM/Actions/CollSet.c', 'src/GLI/Object.c', 'src/MEC/DNMCame.c')
+FINAL = {'host': '39acbf1f46abdab7de2913643d14345bae010a3b4bd10bb028878bb4f273f0ac', 'windows': '225d7e98dbd9f8a7afec7889bdf1bae1c2554df5947473602bd6d47b7c6150cf'}
+COLUMN = {'host': '4038d1d8d33eb410cbf19f19277d22a1449f257e44b45b8e2f160fca16f5e2b8', 'windows': '564831166ca97647c57609d19ce1d77eb57ae3c1ff4f6668775c6f061f46283d'}
+PAIR = '13e5e2544d9fe2228fa8797c1563c3667888b60c488f8191d3d106cc0ac31846'
 
 
 def fingerprint(role, root=ROOT):

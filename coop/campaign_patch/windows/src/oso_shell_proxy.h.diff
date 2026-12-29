@@ -1,0 +1,73 @@
+--- a/src/oso_shell_proxy.h
++++ b/src/oso_shell_proxy.h
+@@ -28,6 +28,7 @@
+     uint32_t owner;
+     uint64_t lease[4];
+     HIE_tdstSuperObject *world,*shell,*sector_root,*sector;
++    unsigned clip;
+ } OsoShellProxy;
+ static OsoShellProxy oso_shell_proxy;
+ 
+@@ -145,12 +146,14 @@
+     s->sector=SECT_fn_hResearchInWhatSectorIAm(s->sector_root,&to);
+     if (!s->sector) return 0;
+     /* A late join can be many sectors from the shell's spawn. Wake only a
+-     * dormant, activable fixed object; never resurrect a killed actor. */
++     * dormant fixed object, switched off or not, for the host has it (rideup.py);
++     * never resurrect a killed actor. */
+     if (so->hFatherDyn==gp_stInactiveDynamicWorld) {
+-        if ((st->ucMiscFlags&(GAM_C_Activable|GAM_C_Active))!=GAM_C_Activable ||
++        if ((st->ucMiscFlags&GAM_C_Active) ||
+             !fn_p_st3dDataGetCurrentFrame(obj->h_3dData)) return 0;
+         fn_vForceActiveAnObject(obj);
+-    }
++    } else if (so->hFatherDyn==s->world && !(st->ucMiscFlags&GAM_C_Active) &&
++               fn_p_st3dDataGetCurrentFrame(obj->h_3dData)) fn_vForceActiveAnObject(obj); /* rideon.py */
+     if (so->hFatherDyn!=s->world || !(st->ucMiscFlags&GAM_C_Active) ||
+         !(m=HIE_fn_hGetSuperObjectGlobalMatrix(so))) return 0;
+     /* Relink directly, without running a main-character sector transition.
+@@ -194,6 +197,7 @@
+     s.pilot=f->pilot;
+     s.owner=f->owner;
+     s.members=oso_vehicle_members(f);
++    s.clip=(unsigned)f->animation>>16;
+     for (unsigned i=0;i<4;i++) s.lease[i]=oso_actor_generation(i+1);
+     if (!oso_shell_proxy_context(&s)) return 0;
+     if (s.pilot) {
+@@ -259,6 +263,26 @@
+     if (borrowed) borrowed->ulFlags|=HIE_C_Flag_ulHidden;
+ }
+ 
++/* Blown up: its script hides it in the rule that starts the explosion's clip
++ * and shows it once it is back at its place. See shared/play/shellshow.py. */
++static int oso_shell_proxy_burst(const OsoShellProxy *s)
++{
++    static struct { HIE_tdstSuperObject *so; unsigned long epoch; unsigned clip; } known;
++    AI_tdstNodeInterpret *n;
++    tdstAnim3d *clip;
++    if (!s->shell || !s->clip) return 0;
++    if (known.so!=s->shell || known.epoch!=s->epoch) {
++        known.so=s->shell;
++        known.epoch=s->epoch;
++        known.clip=0;
++        n=oso_effect_node(HIE_fn_hGetSuperObjectObject(s->shell),12,1,26);
++        if (n && n[0].eType==E_ti_Procedure && n[0].uId.eProcedureId==eProc_ChangeAction &&
++            n[1].eType==E_ti_ActionRef && M_ActionInterpret(n+1) &&
++            (clip=fn_p_stGetAnimInState(M_ActionInterpret(n+1)))) known.clip=clip->uwNumOfA3dGENERAL;
++    }
++    return known.clip && s->clip==known.clip;
++}
++
+ /* Rendering only. Keep the original heroes in their slots even when the
+  * shell represents them on screen. Never persist a hidden bit on a hero. */
+ int oso_shell_proxy_hide(void *actor)
+@@ -266,7 +290,8 @@
+     OsoShellProxy *s=&oso_shell_proxy;
+     if (!actor) return 0;
+     if (oso_shell_proxy_guard(actor))
+-        return actor!=s->shell || !oso_shell_proxy_context(s) || !oso_shell_proxy_ready(s);
++        return actor!=s->shell || !oso_shell_proxy_context(s) || !oso_shell_proxy_ready(s) ||
++               oso_shell_proxy_burst(s);
+     if (s->phase==2) for (unsigned i=1;i<=4;i++)
+         if (actor==oso_player_actor(i)) return oso_shell_proxy_rider(i);
+     return 0;

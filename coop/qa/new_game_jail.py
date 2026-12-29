@@ -138,11 +138,16 @@ def audit(path, summary, frames, starts, visits, players):
             "Wrong first-clear #18 or #13 path, revisit or native skip")
     play = pipe[1][0]
     lock = jail+play-1
+    slider = visit.get("jail_slider")
+    seat = slider["seat"] if slider else 1
+    require(1 <= seat <= players and (not slider or slider["owner"] == slider["lease"] == seat),
+            "Wrong uninterrupted Jail slider identity")
     require(0 < intro < release < grille < pipe[0][0] < play < learn-jail and
             world[1][0] < play and movie == ([play] if shared else []) and
             visit["rows"][-1][1] <= learn-jail and
-            any(f[4][0] & early.FIRE for f in frames[jail+release-2:jail+grille-1]),
-            "Missing P1 grille or pipe trigger")
+            any((any(k & early.FIRE for k in f[4]) if slider else f[4][0] & early.FIRE)
+                for f in frames[jail+release-2:jail+grille-1]),
+            "Missing grille or pipe trigger")
     for local, (_, _, scene, _, held, sent) in enumerate(frames[jail-1:learn-1], 1):
         expected = jail if intro <= local < release else token if local >= play else 0
         require(type(scene) is int and scene == expected and
@@ -165,11 +170,11 @@ def audit(path, summary, frames, starts, visits, players):
         require(marker.split() == b"0 0 - 0 0 0 0 0".split(), "Unexpected legacy Jail approval")
         return None
     require(summary.get("jail_departure", 18) == 18 and
-            math.dist(frames[lock-2][3][0], early.PIPE_END) < 6, "Missing pre-lock P1 waypoint")
+            math.dist(frames[lock-2][3][seat-1], early.PIPE_END) < 6, "Missing pre-lock slider waypoint")
     reports = audit_slide(path, release, learn-1, players=players, frames=frames, visit=visit)
     party = summary.get("party_slide", False)
     require(not party or players == 4, "Expected four-seat slide")
-    claimed = reports if party else reports[:1]
+    claimed = reports if party else [reports[seat-1]]
     require(all(r["status"] == "reached pipe end" and jail+grille-1 < r["arrival"] < lock
                 for r in claimed), "Missing controlled pre-lock descent")
     owners = first_clear(folder, frames, jail, learn, players)
@@ -182,6 +187,8 @@ def audit(path, summary, frames, starts, visits, players):
             "Missing authenticated #18 approval")
     result = dict(token=token, start=lock, approval=approval, exit=learn-1,
                   skipped=False, arrivals=[r["arrival"] for r in claimed])
+    if slider:
+        result["slider"] = seat
     if players == 4:
         applications(folder, frames, players, result)
     return result

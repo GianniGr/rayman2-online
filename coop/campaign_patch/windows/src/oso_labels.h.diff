@@ -1,0 +1,2291 @@
+--- a/src/oso_labels.h
++++ b/src/oso_labels.h
+@@ -1,18 +1,18 @@
+-#include <stdio.h>
+-#include <stdlib.h>
+-#include <string.h>
+-#include "oso_actors.h"
+-#include "oso_net.h"
+-#include "oso_scene.h"
+-#include "FON/FON_globals.h"
+-#include "GLI/Vpt3D.h"
+-#include "GLI/Proj.h"
+-#include "GLI/Object.h"
+-#include "GLI/VisuS_st.h"
+-#include "GAM/Family.h"
+-#include "PO/POProto.h"
+-#include "GLI/GLI_BigGlobals.h"
+-
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "oso_actors.h"
++#include "oso_net.h"
++#include "oso_scene.h"
++#include "FON/FON_globals.h"
++#include "GLI/Vpt3D.h"
++#include "GLI/Proj.h"
++#include "GLI/Object.h"
++#include "GLI/VisuS_st.h"
++#include "GAM/Family.h"
++#include "PO/POProto.h"
++#include "GLI/GLI_BigGlobals.h"
++
+ #ifndef OSO_HUD_LAYOUT_H
+ #define OSO_HUD_LAYOUT_H
+ /* Pixel rectangles have exclusive right and bottom edges. Reserve the
+@@ -81,13 +81,48 @@
+ /* Viewer-only draw decisions. Keep native actors and their links intact:
+  * the first ordinary frame resumes the existing death and ride policies. */
+ #ifdef OSO_CONTACT_GUEST
++/* Rayman's own use of reflex 14: an edge, a hit. See shared/play/ownclimb.py. */
++enum { OSO_CLIMB_TICKS=3 };
++static int oso_climb_own(HIE_tdstSuperObject *hero)
++{
++    static struct { uintptr_t hero,world; unsigned long tick,epoch; } was;
++    unsigned long step=oso_receipt_rule(hero,0,46),tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch();
++    if (step==15 || step==16 || step==35 || step==36 || step==38) {
++        was.hero=(uintptr_t)hero;
++        was.world=(uintptr_t)gp_stDynamicWorld;
++        was.tick=tick;
++        was.epoch=epoch;
++        return 1;
++    }
++    return step==10 && was.hero==(uintptr_t)hero && was.world==(uintptr_t)gp_stDynamicWorld &&
++           was.epoch==epoch && tick>=was.tick && tick-was.tick<=OSO_CLIMB_TICKS;
++}
++/* Riding on a shared vehicle: no film of the window's own. See shared/play/aboardnames.py. */
++enum { OSO_ABOARD_GAP=30 };
++static int oso_shot_aboard(int seat)
++{
++    static struct { unsigned long tick,epoch,visit; int seat; } was;
++    unsigned long tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch(),visit=oso_scene_visit();
++    const OsoVehicleFrame *f=oso_vehicle_frame(tick);
++    if (seat<1 || seat>4) return 0;
++    if (f) {
++        was.seat=f->phase==2 && (oso_vehicle_members(f)>>(seat-1)&1u) ? seat : 0;
++        was.tick=tick;
++        was.epoch=epoch;
++        was.visit=visit;
++    }
++    return was.seat==seat && was.epoch==epoch && was.visit==visit && tick>=was.tick && tick-was.tick<=OSO_ABOARD_GAP;
++}
+ /* The final native camera pass can outlast both the host's SCENE token
+- * and the local hero's scripted reflex. Follow only a witnessed shot. */
++ * and the local hero's scripted reflex. Follow only a witnessed shot.
++ * An ordinary fixed camera uses the same rule 9: once this hero has stood
++ * under its player's control (reflex 4) for 8 ticks, the shot is over. */
++extern int oso_filmend_left(void);       /* shared/play/homecut.py: what is left of a film is no shot */
+ static int oso_local_shot(void)
+ {
+     static struct {
+         uintptr_t world,hero,camera;
+-        unsigned long visit,epoch;
++        unsigned long visit,epoch,stood;
+         uint64_t lease;
+         int seat;
+     } shot;
+@@ -96,7 +131,12 @@
+     tdxHandleToViewportManagement viewport=(tdxHandleToViewportManagement)
+         g_stEngineStructure.a_hViewportArray;
+     MS_tdxHandleToStandardGame st;
+-    if (seat>=1 && seat<=4 && gp_stDynamicWorld && hero && hero==oso_player_actor(seat) &&
++    if (oso_shot_aboard(seat)) { /* shared/play/aboardnames.py */
++        shot.seat=0;
++        shot.world=0;
++        return 0;
++    }
++    if (!oso_filmend_left() && seat>=1 && seat<=4 && gp_stDynamicWorld && hero && hero==oso_player_actor(seat) &&
+         hero==g_stEngineStructure.g_hMainActor && oso_actor_generation(seat) &&
+         oso_scene_visit() && oso_snapshot_epoch() && !oso_reconnecting() &&
+         !oso_team_wipe() && !(oso_dead()&(1u<<(seat-1))) &&
+@@ -107,7 +147,7 @@
+         st->otObjectModelType==1 && !(st->ucMiscFlags&GAM_C_Always) &&
+         oso_receipt_rule(cam,0,0)==9 && (st=oso_std(hero)) &&
+         !st->otObjectPersonalType && !st->otObjectFamilyType && !st->otObjectModelType) {
+-        if (oso_receipt_rule(hero,1,0)==14) {
++        if (oso_receipt_rule(hero,1,0)==14 && !oso_climb_own(hero)) {
+             shot.world=(uintptr_t)gp_stDynamicWorld;
+             shot.hero=(uintptr_t)hero;
+             shot.camera=(uintptr_t)cam;
+@@ -115,8 +155,10 @@
+             shot.epoch=oso_snapshot_epoch();
+             shot.lease=oso_actor_generation(seat);
+             shot.seat=seat;
+-        }
+-        if (shot.world==(uintptr_t)gp_stDynamicWorld && shot.hero==(uintptr_t)hero &&
++            shot.stood=0;
++        } else if (!shot.stood && oso_receipt_rule(hero,1,0)==4) shot.stood=oso_snapshot_tick();
++        if ((!shot.stood || oso_snapshot_tick()-shot.stood<=8) &&
++            shot.world==(uintptr_t)gp_stDynamicWorld && shot.hero==(uintptr_t)hero &&
+             shot.camera==(uintptr_t)cam && shot.visit==oso_scene_visit() &&
+             shot.epoch==oso_snapshot_epoch() && shot.seat==seat &&
+             shot.lease==oso_actor_generation(seat)) return 1;
+@@ -126,20 +168,121 @@
+ }
+ #endif
+ 
++/* A map whose own script puts Rayman away in its first step: nobody has a body
++ * there. See shared/play/nobody.py. */
++static struct { void *world; unsigned long frame; char level[32]; int none,film,list[2]; unsigned said; } oso_nobody;
++static int oso_nobody_script(HIE_tdstSuperObject *so)
++{
++    AI_tdstMind *m=oso_key_mind(so);
++    AI_tdstScriptAI *table;
++    AI_tdstComport *first;
++    void *ray=HIE_fn_hGetSuperObjectObject(g_stEngineStructure.g_hMainActor);
++    unsigned r,k;
++    int off=0;
++    if (!ray || !m || !m->p_stIntelligence || !m->p_stIntelligence->p_p_stScriptAI ||
++        !(table=*m->p_stIntelligence->p_p_stScriptAI) || !table->ulNbComport ||
++        !(first=(AI_tdstComport *)table->p_stComport) || !first->p_stRules) return 0;
++    for (r=0;r<first->ucNbRules;++r) {
++        AI_tdstNodeInterpret *n=first->p_stRules[r].p_stNodeInterpret;
++        for (k=0;n && k<4096 && n[k].ucDepth;++k) {
++            if (n[k].eType!=E_ti_Procedure) continue;
++            if (n[k].uId.eProcedureId==eProc_SetMainActor) return 0; /* somebody else plays on */
++            if (n[k+1].ucDepth!=n[k].ucDepth+1 || n[k+1].eType!=E_ti_PersoRef ||
++                (void *)n[k+1].uParam.p_stEngObjValue!=ray) continue;
++            if (n[k].uId.eProcedureId==eProc_ActivateObject) return 0;
++            if (n[k].uId.eProcedureId==eProc_DesactivateObject && n[k].ucDepth==1) off=1;
++        }
++    }
++    return off;
++}
++int oso_bodiless(void)
++{
++    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld},*so;
++    MS_tdxHandleToStandardGame st;
++    char name[16];
++    int i;
++    unsigned long now=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++    if (!gp_stDynamicWorld || !g_stEngineStructure.g_hMainActor || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return 0;
++    if (oso_nobody.world!=(void *)gp_stDynamicWorld || now<oso_nobody.frame ||
++        strncmp(oso_nobody.level,g_stEngineStructure.szLevelName,sizeof oso_nobody.level-1)) {
++        memset(&oso_nobody,0,sizeof oso_nobody);
++        oso_nobody.world=(void *)gp_stDynamicWorld;
++        strncpy(oso_nobody.level,g_stEngineStructure.szLevelName,sizeof oso_nobody.level-1);
++        if (!oso_health_hub())
++            for (i=0;i<2;++i) for (so=roots[i] ? roots[i]->hFirstElementDyn : NULL;so;so=so->hNextBrotherDyn) {
++                if (so->ulTypeOfLinkedObject!=HIE_C_ulActor || !(st=oso_std(so)) || st->otObjectModelType<0) continue;
++                oso_type_label(name,st->otObjectModelType,1);
++                if (!_strnicmp(name,"Level",5) && oso_nobody_script(so)) oso_nobody.none=1;
++            }
++    }
++    oso_nobody.frame=now;
++    return oso_nobody.none;
++}
++/* GAM/ia_dnm.c: this player's body takes no turn. */
++int oso_nobody_holds(void *actor)
++{
++    MS_tdxHandleToStandardGame st;
++    int seat;
++    if (!actor || !oso_bodiless()) return 0;
++    if (oso_scene_active()) { oso_nobody.film=1; return 0; }
++    for (seat=1;seat<=4 && actor!=oso_player_actor(seat);++seat) {}
++    if (seat>4) return 0;
++    if (oso_seat()) return oso_nobody.film;
++    if (seat==1 || !(st=oso_std((HIE_tdstSuperObject *)g_stEngineStructure.g_hMainActor)) ||
++        (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))) return 0;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    if (oso_life_log && !(oso_nobody.said&(1u<<seat))) {
++        oso_nobody.said|=1u<<seat;
++        fprintf(oso_life_log,"NOBODY %lu %d\n",oso_sim,seat);
++        fflush(oso_life_log);
++    }
++#endif
++    return 1;
++}
++/* oso_checkpoint_state.h: in which list World was found. 0: in neither. */
++void oso_nobody_world(int what,int list,int active,int asleep)
++{
++    int all=1+list+10*active+100*asleep,k=what=='C';
++    if (!oso_bodiless() || oso_nobody.list[k]==all) return;
++    oso_nobody.list[k]=all;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    if (oso_life_log) {
++        fprintf(oso_life_log,"NOBODYWORLD %lu 0 %c %d %d %d\n",oso_sim,what,list,active,asleep);
++        fflush(oso_life_log);
++    }
++#elif defined(OSO_CONTACT_GUEST)
++    {
++        const char *path=getenv("OSO_CAMERA_LOG");
++        FILE *f=path && *path ? fopen(path,"ab") : NULL;
++        if (!f) return;
++        fprintf(f,"NOBODYWORLD %lu %d %c %d %d %d\n",oso_snapshot_tick(),oso_seat(),what,list,active,asleep);
++        fclose(f);
++    }
++#endif
++}
++
++static void oso_talkmates_note(int);
+ static int oso_local_presentation(void)
+ {
+     int seat=oso_seat();
+     if (seat<1 || seat>4) return 0;
+ #ifdef OSO_CONTACT_GUEST
+-    if (oso_local_shot()) return 1;
+-    /* In the courtyard only the owner participates in the guide flight.
+-     * A stale retained actor must never be dereferenced at render time. */
+-    if (seat==1 && oso_b115.running && oso_b115.actor && oso_b115.ray &&
+-        oso_b115.world==gp_stDynamicWorld && oso_b115.ray==oso_player_actor(1) &&
+-        oso_b115.last.visit==oso_scene_visit() && oso_b115.last.epoch==oso_snapshot_epoch() &&
+-        oso_b115.last.lease==oso_actor_generation(1) &&
+-        !(oso_dead()&1) && !oso_team_wipe() && !oso_reconnecting() &&
+-        !_stricmp(g_stEngineStructure.szLevelName,"Bast_20")) return 1;
++    {
++        /* His talk is no film: shared/play/talkmates.py. The shot that began
++         * with it still belongs to it when he has finished. */
++        static struct { unsigned long epoch,visit; int on; } talk;
++        int shot=oso_local_shot(),was=talk.on;
++        if (talk.epoch!=oso_snapshot_epoch() || talk.visit!=oso_scene_visit()) {
++            talk.epoch=oso_snapshot_epoch();
++            talk.visit=oso_scene_visit();
++            talk.on=0;
++        }
++        if (seat==1 && oso_b115.running && oso_b115.world==gp_stDynamicWorld &&
++            oso_b115.last.visit==talk.visit && oso_b115.last.epoch==talk.epoch) talk.on=1;
++        else if (!shot) talk.on=0;
++        if (talk.on!=was) oso_talkmates_note(talk.on);
++        if (shot && !talk.on) return 1;
++    }
+ #endif
+     return oso_scene_active();
+ }
+@@ -147,6 +290,8 @@
+ int oso_hide_teammate(void *actor)
+ {
+     int seat=oso_seat(),i;
++    if (actor && seat>=1 && seat<=4 && oso_bodiless()) /* shared/play/nobody.py */
++        for (i=1;i<=4;++i) if (actor==oso_player_actor(i)) return 1;
+     if (!actor || seat<1 || seat>4 || actor==oso_player_actor(seat)) return 0;
+ #ifdef OSO_BAST_BODY
+     if (actor==oso_bast_body.omit) return 1;
+@@ -161,6 +306,12 @@
+ static OsoHudLayout oso_text_layout;
+ static unsigned long oso_text_frame;
+ static FILE *oso_text_log;
++static void oso_talkmates_note(int on)
++{
++    if (!oso_text_log) return;
++    fprintf(oso_text_log,"TALKMATES %lu %lu %d\n",oso_text_frame,oso_snapshot_tick(),on);
++    fflush(oso_text_log);
++}
+ 
+ static void oso_text_begin(int w,int h)
+ {
+@@ -291,6 +442,589 @@
+ /* LESSON1 counts completed pages. M2 formats d1[d34-1] on I11->4,
+  * after d34 increments. I4 first calls TextAffiche on a later step.
+  * Zero also covers approach; full approval kills both texts before ExecuteAction. */
++/* His original text box, drawn by this window's own Murfy with his own
++ * script lines on a copy of his variables. See shared/play/talkbox.py. */
++extern AGO_Icone AGO_g_TheIcones[MAX_ICONES];
++extern int oso_talk_watch(unsigned long *,unsigned *,unsigned *,unsigned *);
++enum { OSO_BOX_FACE=5, OSO_BOX_WAIT=30 };
++typedef struct { AI_tdstMind *mind; AI_tdstNodeInterpret *face,*page,*format,*panel,*key,*text,*arrow,*place[3]; } OsoBoxLines;
++static struct {
++    HIE_tdstSuperObject *so,*world;
++    const OsoLessonSite *site;
++    unsigned long visit,episode;
++    unsigned page,asked,near_him,done;
++    void *face;
++    union { double align; char byte[704]; } own;
++    unsigned long tick;
++    struct { const OsoLessonSite *site; void *world; unsigned long visit,episode; unsigned page; } want,last;
++} oso_box;
++static int oso_box_is(const AI_tdstNodeInterpret *n,int type,long value)
++{
++    return n->eType==type && n->uParam.lValue==value;
++}
++/* Only the shape read in all of his scripts. */
++static int oso_box_lines(HIE_tdstSuperObject *so,OsoBoxLines *b)
++{
++    static const unsigned at[]={66,82,96},field[]={40,38,39};
++    tdstEngineObject *obj=so ? HIE_fn_hGetSuperObjectObject(so) : NULL;
++    AI_tdstNodeInterpret *n,*r;
++    AI_tdstDsgVar *v;
++    unsigned i;
++    memset(b,0,sizeof *b);
++    if (!obj || !(b->mind=oso_key_mind(so)) || !b->mind->p_stDsgMem || !b->mind->p_stDsgMem->p_cDsgMemBuffer ||
++        !b->mind->p_stDsgMem->p_p_stDsgVar || !(v=*b->mind->p_stDsgMem->p_p_stDsgVar) || v->ucNbDsgVar!=42 ||
++        !v->ulSize || v->ulSize>sizeof oso_box.own.byte ||
++        !(b->face=oso_effect_node(obj,3,2,96)) || !(b->page=oso_effect_node(obj,3,2,97)) ||
++        !(b->panel=oso_effect_node(obj,4,1,0)) || !(r=oso_effect_node(obj,4,1,3)) ||
++        !(b->text=oso_effect_node(obj,4,2,0)) || !(b->arrow=oso_effect_node(obj,4,2,39)) || !oso_effect_node(obj,4,2,53) ||
++        b->face->eType!=E_ti_MacroRef || b->page->eType!=E_ti_MacroRef || b->panel->eType!=E_ti_MacroRef) return 0;
++    if (!oso_box_is(r-1,E_ti_Condition,eCond_PressedBut) || r->eType!=E_ti_Button) return 0;
++    b->key=r;
++    n=b->text;
++    if (!oso_box_is(n,E_ti_Operator,eOperator_Affect) || !oso_box_is(n+1,E_ti_DsgVarRef,30) ||
++        !oso_box_is(n+2,E_ti_Function,eFunc_TextAffiche) || !oso_box_is(n+3,E_ti_DsgVarRef,31) ||
++        !oso_box_is(n+5,E_ti_DsgVarRef,40) || !oso_box_is(n+7,E_ti_DsgVarRef,32)) return 0;
++    n=b->arrow;
++    if (!oso_box_is(n,E_ti_Operator,eOperator_Affect) || !oso_box_is(n+1,E_ti_DsgVarRef,30) ||
++        !oso_box_is(n+2,E_ti_Function,eFunc_TextAffiche) || !oso_box_is(n+3,E_ti_DsgVarRef,18) ||
++        !oso_box_is(n+14,E_ti_DsgVarRef,32)) return 0;
++    for (i=0;i<2;++i) {
++        r=i ? b->panel : b->face;
++        if (!r->uParam.p_stMacro || !r->uParam.p_stMacro->p_stInitTree ||
++            !(n=r->uParam.p_stMacro->p_stInitTree->p_stNodeInterpret) || !n->ucDepth ||
++            !oso_box_is(n,E_ti_Procedure,eProc_LaunchAGO) || !oso_box_is(n+1,E_ti_Constant,i ? 110 : 125)) return 0;
++    }
++    if (!(r=b->page)->uParam.p_stMacro || !r->uParam.p_stMacro->p_stInitTree ||
++        !(n=r->uParam.p_stMacro->p_stInitTree->p_stNodeInterpret)) return 0;
++    for (i=0;i<=109;++i) if (!n[i].ucDepth) return 0;
++    if (!oso_box_is(n+49,E_ti_Procedure,eProc_FormateTexte)) return 0;
++    b->format=n+49;
++    for (i=0;i<3;++i) {
++        b->place[i]=n+at[i];
++        if (!oso_box_is(n+at[i],E_ti_Operator,eOperator_Affect) ||
++            !oso_box_is(n+at[i]+1,E_ti_DsgVarRef,(long)field[i])) return 0;
++    }
++    return 1;
++}
++/* A place in the copy, or NULL. */
++static void *oso_box_var(AI_tdstMind *m,unsigned i,unsigned type,size_t size)
++{
++    const char *p=oso_poloc_field(m,i,type,size);
++    size_t at=p ? (size_t)(p-m->p_stDsgMem->p_cDsgMemBuffer) : 0;
++    return p && at+size<=sizeof oso_box.own.byte ? oso_box.own.byte+at : NULL;
++}
++static long oso_box_long(AI_tdstMind *m,unsigned i)
++{
++    int *p=(int *)oso_box_var(m,i,eDsgVarType_Integer,sizeof *p);
++    return p ? *p : 0;
++}
++static int oso_box_set(AI_tdstMind *m,unsigned i,int value)
++{
++    int *p=(int *)oso_box_var(m,i,eDsgVarType_Integer,sizeof *p);
++    if (p) *p=value;
++    return p!=NULL;
++}
++static void oso_box_run(HIE_tdstSuperObject *so,AI_tdstMind *m,AI_tdstNodeInterpret *node)
++{
++    char *was=m->p_stDsgMem->p_cDsgMemBuffer;
++    m->p_stDsgMem->p_cDsgMemBuffer=oso_box.own.byte;
++    (void)oso_effect_block(so,node);
++    m->p_stDsgMem->p_cDsgMemBuffer=was;
++}
++static HIE_tdstSuperObject **oso_box_text(AI_tdstMind *m,unsigned i)
++{
++    return (HIE_tdstSuperObject **)oso_box_var(m,i,eDsgVarType_Perso,sizeof(void *));
++}
++/* Is this still a text on the screen? Its place in the pool is reused. */
++static int oso_box_up(const HIE_tdstSuperObject *text)
++{
++    unsigned i;
++    for (i=0;text && i<MAX_TEXTAFFICHE;++i)
++        if (!g_bFreeTextAfficheBlocs[i] && gp_SuperObjPersoGenerated[i]==text) return 1;
++    return 0;
++}
++static void oso_box_drop(AI_tdstMind *m,unsigned i)
++{
++    HIE_tdstSuperObject **p=oso_box_text(m,i);
++    if (p && oso_box_up(*p)) fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(*p));
++    if (p) *p=NULL;
++}
++/* A text ends with whoever made it, and he can be asleep in this window. */
++static void oso_box_keep(HIE_tdstSuperObject *so,AI_tdstMind *m,unsigned i)
++{
++    HIE_tdstSuperObject **p=oso_box_text(m,i),*cam=g_stEngineStructure.h_StdCamCaracter;
++    MS_tdxHandleToStandardGame st=oso_std(so);
++    size_t slot;
++    if (!p || !*p || !cam || !st || (st->ucMiscFlags&GAM_C_Active) || !g_stAlways.d_stAlwaysSuperObject ||
++        *p<g_stAlways.d_stAlwaysSuperObject) return;
++    slot=(size_t)(*p-g_stAlways.d_stAlwaysSuperObject);
++    if (slot<g_stAlways.ulMaxNumberOfAlways && g_stAlways.d_hAlwaysGenerator[slot]==so)
++        g_stAlways.d_hAlwaysGenerator[slot]=cam;
++}
++static int oso_box_owns(unsigned i)
++{
++    AI_tdstMind *m=oso_box.so ? oso_key_mind(oso_box.so) : NULL;
++    HIE_tdstSuperObject **a=m ? oso_box_text(m,31) : NULL,**b=m ? oso_box_text(m,18) : NULL,*t=gp_SuperObjPersoGenerated[i];
++    return t && ((a && *a==t) || (b && *b==t));
++}
++/* Learn_10's three talks that everybody shares, for a window whose own Murfy
++ * is not there. See shared/play/sharedbox.py. */
++enum { OSO_SB_WAY=240 };
++static int oso_box_ask(const OsoLessonSite *,unsigned long,unsigned,int);
++static const OsoLessonSite oso_sb_sites[OSO_GUIDE_COUNT]={
++    {"Learn_10",54,23,32,"JCP_SDZ_MurfyAOJ_Iun",9,17,0,1176,{505,506,507,508,509,510,511,512,513}},
++    {"Learn_10",79,23,32,"JCP_SDZ_MurfyAOJ_I1",7,0,0,1175,{515,516,517,518,519,520,521}},
++    {"Learn_10",63,23,32,"DS1_SDZ_MurfyAOJ_I1",3,10,0,1177,{524,525,526}}
++};
++static int oso_sb_slot(const OsoLessonSite *site)
++{
++    int i;
++    for (i=0;i<OSO_GUIDE_COUNT;++i) if (site==oso_sb_sites+i) return i;
++    return -1;
++}
++static const OsoLessonSite *oso_sb_site(const char *level,unsigned id)
++{
++    int i;
++    for (i=0;i<OSO_GUIDE_COUNT;++i)
++        if (level && id==oso_sb_sites[i].id && !_stricmp(level,oso_sb_sites[i].level)) return oso_sb_sites+i;
++    return oso_lesson_site(level,id);
++}
++/* Has this window's own Murfy a text of that talk up? Its page; -1: one
++ * without a tag. */
++static int oso_sb_own(int slot)
++{
++    const OsoLessonSite *site=oso_sb_sites+slot;
++    HIE_tdstSuperObject *so,*const *text;
++    AI_tdstMind *m;
++    unsigned i;
++    if (slot<0) return 0;
++    for (i=0;i<MAX_TEXTAFFICHE;++i)
++        if (!g_bFreeTextAfficheBlocs[i] && oso_caption_tag[i].page && (int)oso_caption_tag[i].slot==slot &&
++            !oso_box_owns(i)) return (int)oso_caption_tag[i].page;
++    so=oso_ly_find(site->id,site->family,site->model,site->name);
++    m=so ? oso_key_mind(so) : NULL;
++    text=m ? (HIE_tdstSuperObject *const *)oso_poloc_field(m,31,eDsgVarType_Perso,sizeof *text) : NULL;
++    return text && oso_box_up(*text) ? -1 : 0;
++}
++/* The page that stood in this window last, and whether anything else than
++ * his own text showed it. */
++static struct { unsigned long visit,token; int other; } oso_sb_seen;
++static int oso_sb_stood(unsigned long token)
++{
++    return oso_sb_seen.token==token && oso_sb_seen.visit==oso_scene_visit();
++}
++/* A scene ends the box, but not the scene that is this very talk. His own
++ * text ends the asking too: between two of his pages there is none. */
++static int oso_sb_shut(void)
++{
++    int slot=oso_sb_slot(oso_box.want.site);
++    if (slot<0) return oso_scene_active();
++    if (oso_sb_own(slot)) oso_box.asked=0;
++    return !oso_box.asked || !oso_scene_active() || oso_guide_token_slot(oso_scene_id())!=slot;
++}
++/* His own begins a page that everybody here has seen already: all of it at
++ * once, with the lines that his button runs. */
++static void oso_sb_finish(void)
++{
++    unsigned long token=oso_scene_id();
++    int slot=oso_guide_token_slot(token),*slow;
++    const OsoLessonSite *site;
++    HIE_tdstSuperObject *so,**text;
++    OsoBoxLines b;
++    if (slot<0 || !oso_scene_active() || !oso_sb_stood(token) || !oso_sb_seen.other ||
++        oso_sb_own(slot)!=(int)oso_page_number(token)) return;
++    site=oso_sb_sites+slot;
++    so=oso_ly_find(site->id,site->family,site->model,site->name);
++    if (!oso_box_lines(so,&b) ||
++        !(text=(HIE_tdstSuperObject **)oso_poloc_field(b.mind,31,eDsgVarType_Perso,sizeof *text)) ||
++        !(slow=(int *)oso_poloc_field(b.mind,32,eDsgVarType_Integer,sizeof *slow)) || !oso_box_up(*text)) return;
++    oso_sb_seen.other=0;
++    fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(*text));
++    *text=NULL;
++    *slow=0;
++    (void)oso_effect_block(so,b.text);
++}
++/* While the box shows the talk his own doesn't set off. */
++int oso_sb_holds(void *actor)
++{
++    return oso_box.so && (void *)oso_box.so==actor && oso_sb_slot(oso_box.site)>=0 && oso_scene_active();
++}
++/* The page that everybody votes on. 0: the plain lines, 1: the box,
++ * 2: his own has it, or will in a moment. */
++static int oso_sb_ask(unsigned long token)
++{
++    static struct { unsigned long visit,tick; int slot; } way;
++    int slot=oso_guide_token_slot(token),seat=oso_seat(),own;
++    unsigned long tick=oso_snapshot_tick(),visit=oso_scene_visit(),talk=visit*4+(unsigned)slot;
++    unsigned page=oso_page_number(token)-1;
++    const OsoLessonSite *site;
++    HIE_tdstSuperObject *so;
++    if (slot<0 || seat<1 || seat>4) return 0;
++    if ((own=oso_sb_own(slot))!=0) {
++        way.slot=0;
++        return own>(int)page+1 ? 0 : 2;
++    }
++    site=oso_sb_sites+slot;
++    so=oso_ly_find(site->id,site->family,site->model,site->name);
++    if (so && !(oso_box.so && oso_box.site==site) &&
++        (oso_ly_mind(so,11,42,675,2,3) || oso_ly_mind(so,11,42,675,3,4) ||
++         oso_ly_mind(so,11,42,675,4,11) || oso_ly_mind(so,11,42,675,11,4))) {
++        if (way.slot!=slot+1 || way.visit!=visit || tick<way.tick) {
++            way.slot=slot+1;
++            way.visit=visit;
++            way.tick=tick;
++        }
++        if (tick-way.tick<OSO_SB_WAY) return 2;
++    } else way.slot=0;
++    if (!oso_box_ask(site,talk,page,!(oso_dead()>>(seat-1)&1))) return 0;
++    if (oso_sb_stood(token) && !(oso_box.so && oso_box.site==site && oso_box.page==page)) {
++        oso_box.last.site=site;
++        oso_box.last.episode=talk;
++        oso_box.last.page=page;
++    }
++    return 1;
++}
++static void oso_sb_note(unsigned long token,unsigned language,unsigned handle,int boxed,int native,int drawn)
++{
++    int slot=oso_guide_token_slot(token),how=boxed ? boxed : native ? 2 : 3;
++    long letters=-1;
++    unsigned i;
++    if (drawn && native>=0) {
++        if (!oso_sb_stood(token)) oso_sb_seen.other=0;
++        oso_sb_seen.visit=oso_scene_visit();
++        oso_sb_seen.token=token;
++        if (how!=2) oso_sb_seen.other=1;
++    }
++    if (!oso_text_log) return;
++    for (i=0;i<MAX_TEXTAFFICHE;++i)
++        if (!g_bFreeTextAfficheBlocs[i] && oso_caption_tag[i].page && (int)oso_caption_tag[i].slot==slot)
++            letters=g_stInfoTextAffiche[i].wCurrentLetterInString;
++    if (how==2 && !native && letters<0 && !oso_sb_own(slot)) how=4;
++    fprintf(oso_text_log,"SHAREDBOX %lu %lu %d %ld %lu %u %u %u %d %d %ld\n",oso_text_frame,oso_snapshot_tick(),oso_seat(),
++            oso_guides[slot].actor,token,oso_page_number(token),language,handle,how,native<0 ? -1 : drawn!=0,letters);
++    fflush(oso_text_log);
++}
++static void oso_box_close(void)
++{
++    AI_tdstMind *m;
++    if (!oso_box.so) return;
++    if (oso_box.world==gp_stDynamicWorld && oso_box.visit==oso_scene_visit() &&
++        oso_box.so==oso_ly_find(oso_box.site->id,oso_box.site->family,oso_box.site->model,oso_box.site->name) &&
++        (m=oso_key_mind(oso_box.so))) {
++        oso_box_drop(m,18);
++        oso_box_drop(m,31);
++    }
++    /* Window 1's own Murfy may have taken over: then it is his face. */
++    if (oso_box.face && AGO_g_TheIcones[OSO_BOX_FACE].Material==oso_box.face &&
++        !(oso_seat()==1 && (oso_b115.pending || oso_b115.running)) && !oso_sb_own(oso_sb_slot(oso_box.site)))
++        AGO_g_TheIcones[OSO_BOX_FACE].Transparency=0;
++    oso_box.so=NULL;
++    oso_box.face=NULL;
++}
++/* Faces that a stopped script left half faded. See shared/play/facegone.py. */
++enum { OSO_FACE_STILL=30 };
++static struct { void *actor,*world; int still; } oso_face_by[MAX_ICONES];
++static int oso_face_box(int i)
++{
++    const AGO_Icone *p=AGO_g_TheIcones+i;
++    return p->Transparency>0 && p->Coords[0]<10.f && p->Coords[1]>=55.f && p->Coords[2]<=25.f;
++}
++/* A script has just written this icon. */
++void oso_face_wrote(void *actor,float number)
++{
++    int i=(int)number;
++    if (oso_seat()<1 || !(number>=0) || i<0 || i>=MAX_ICONES) return;
++    oso_face_by[i].actor=actor;
++    oso_face_by[i].world=(void *)gp_stDynamicWorld;
++    oso_face_by[i].still=0;
++}
++/* Its actor: 0 taken away, 1 here or asleep. */
++static int oso_face_lives(void *actor)
++{
++    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld},*so;
++    int i;
++    for (i=0;i<2;++i) for (so=roots[i] ? roots[i]->hFirstElementDyn : NULL;so;so=so->hNextBrotherDyn)
++        if ((void *)so==actor) return oso_std(so) && !(oso_std(so)->ucMiscFlags&GAM_C_DesactivateAtAll);
++    return 0;
++}
++void oso_face_step(void)
++{
++    static unsigned long frame;
++    int i,j,why,text;
++    if (oso_seat()<1 || oso_seat()>4 || GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || frame==GAM_g_ulEngineTrameNumber) return;
++    frame=GAM_g_ulEngineTrameNumber;
++    for (i=0;i<MAX_ICONES;++i) {
++        long alpha=AGO_g_TheIcones[i].Transparency;
++        if (!oso_face_by[i].actor) continue;
++        if (oso_face_by[i].world!=(void *)gp_stDynamicWorld || !oso_face_box(i)) {
++            oso_face_by[i].still=0;
++            if (oso_face_by[i].world!=(void *)gp_stDynamicWorld) oso_face_by[i].actor=NULL;
++            continue;
++        }
++        why=!oso_face_lives(oso_face_by[i].actor) ? 2 : 0;
++        if (alpha>=254) {
++            if (!why) continue;
++            for (j=text=0;j<MAX_TEXTAFFICHE;++j) text|=!g_bFreeTextAfficheBlocs[j];
++            if (text) continue;
++        } else if (!why) {
++            if (++oso_face_by[i].still<=OSO_FACE_STILL) continue;
++            why=1;
++        }
++        AGO_g_TheIcones[i].Transparency=0;
++        if (oso_text_log) {
++            fprintf(oso_text_log,"FACEGONE %lu %lu %d %ld %ld %d\n",oso_text_frame,oso_snapshot_tick(),i,alpha,
++                    why==1 && oso_std((HIE_tdstSuperObject *)oso_face_by[i].actor) ?
++                        (long)oso_std((HIE_tdstSuperObject *)oso_face_by[i].actor)->otObjectPersonalType+1 : 0l,why);
++            fflush(oso_text_log);
++        }
++        oso_face_by[i].actor=NULL;
++    }
++}
++/* The drawing says which page belongs on the screen. 0: not this way. */
++static int oso_box_ask(const OsoLessonSite *site,unsigned long episode,unsigned page,int near_him)
++{
++    OsoBoxLines b;
++    if (!site || !oso_box_lines(oso_ly_find(site->id,site->family,site->model,site->name),&b)) return 0;
++    oso_box.want.site=site;
++    oso_box.want.world=gp_stDynamicWorld;
++    oso_box.want.visit=oso_scene_visit();
++    oso_box.want.episode=episode;
++    oso_box.want.page=page;
++    oso_box.near_him=near_him!=0;
++    oso_box.asked=OSO_BOX_WAIT;
++    return 1;
++}
++/* Window 1: its own Murfy draws it, or the talk is over. News that is only
++ * late says neither, and then the box stays. */
++static void oso_box_yield(void)
++{
++    const OsoLessonSite *site=oso_lesson_site(g_stEngineStructure.szLevelName,oso_b115.last.guide);
++    if (oso_seat()==1 && (oso_b115.pending || oso_b115.running || oso_b115.finished || oso_b115.last.released ||
++                          !site || oso_b115.last.pages>=site->pages)) oso_box.asked=0;
++}
++static void oso_box_note(void)
++{
++    const char *name=getenv("OSO_LESSON_CAPTION_LOG");
++    const AGO_Icone *face=AGO_g_TheIcones+OSO_BOX_FACE;
++    unsigned long episode,tick=oso_snapshot_tick();
++    unsigned guide,pages,released,i;
++    MTH3D_tdstVector *p;
++    AI_tdstMind *m;
++    FILE *out;
++    if (!name || !getenv("R2_REGRESS_OUT") || !oso_talk_watch(&episode,&guide,&pages,&released) ||
++        !(out=fopen(name,"a"))) return;
++    if (oso_box.so && (m=oso_key_mind(oso_box.so)))
++        fprintf(out,"TALKBOX %lu %lu %u %ld %u\n",tick,oso_box.episode,oso_box.page,oso_box_long(m,30),oso_box.near_him);
++    for (i=0;i<MAX_TEXTAFFICHE;++i)
++        if (!g_bFreeTextAfficheBlocs[i] && gp_SuperObjPersoGenerated[i] && gp_SuperObjPersoGenerated[i]->hGlobalMatrix) {
++            p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(gp_SuperObjPersoGenerated[i]));
++            fprintf(out,"TALKSLOT %lu %u %d %lu %.4f %.4f %.4f\n",tick,i,(int)g_stInfoTextAffiche[i].wCurrentLetterInString,
++                    g_stInfoTextAffiche[i].ulEvent,p->xX,p->xY,p->xZ);
++        }
++    fprintf(out,"TALKFACE %lu %.1f %.1f %.1f %.1f %ld\n",tick,face->Coords[0],face->Coords[1],face->Coords[2],
++            face->Coords[3],face->Transparency);
++    fclose(out);
++}
++/* Not yet had his first turn on this map: his places are only the file's.
++ * His own first lines, on the copy. See shared/play/fullsize.py. */
++static void oso_box_start(HIE_tdstSuperObject *so,AI_tdstMind *m)
++{
++    static const unsigned line[2][3]={{15,21,27},{37,49,59}},field[3]={40,38,39};
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++    AI_tdstIntelligence *ai=m->p_stIntelligence;
++    AI_tdstScriptAI *table=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++    AI_tdstNodeInterpret *first=oso_effect_node(obj,1,1,0),*gate=oso_effect_node(obj,1,2,9),*n[2][3];
++    const unsigned char *fresh=(const unsigned char *)oso_box_var(m,33,eDsgVarType_Boolean,1);
++    unsigned i,k;
++    if (!table || !table->p_stComport || (void *)ai->p_stCurrentComport!=(void *)table->p_stComport || !fresh ||
++        !first || !oso_box_is(first,E_ti_KeyWord,0) || !gate || !oso_box_is(gate,E_ti_KeyWord,0) ||
++        !oso_box_is(gate+1,E_ti_DsgVarRef,33)) return;
++    for (k=0;k<2;++k) for (i=0;i<3;++i)
++        if (!(n[k][i]=oso_effect_node(obj,1,2,line[k][i])) || !oso_box_is(n[k][i],E_ti_Operator,eOperator_Affect) ||
++            !oso_box_is(n[k][i]+1,E_ti_DsgVarRef,(long)field[i])) return;
++    oso_box_run(so,m,first);
++    k=!*fresh;
++    for (i=0;i<3;++i) oso_box_run(so,m,n[k][i]);
++}
++static int oso_box_open(HIE_tdstSuperObject *so,const OsoBoxLines *b)
++{
++    AI_tdstDsgMem *mem=b->mind->p_stDsgMem;
++    HIE_tdstSuperObject **p,**q;
++    memcpy(oso_box.own.byte,mem->p_cDsgMemBuffer,(*mem->p_p_stDsgVar)->ulSize);
++    oso_box_start(so,b->mind);
++    if (!(p=oso_box_text(b->mind,31)) || !(q=oso_box_text(b->mind,18)) || !oso_box_set(b->mind,21,254) ||
++        !oso_box_set(b->mind,30,0) || !oso_box_set(b->mind,32,1)) return 0;
++    *p=*q=NULL;
++    oso_box.so=so;
++    oso_box.world=gp_stDynamicWorld;
++    oso_box.visit=oso_scene_visit();
++    oso_box.site=oso_box.want.site;
++    oso_box.episode=oso_box.want.episode;
++    oso_box.page=~0u;
++    oso_box_run(so,b->mind,b->face);
++    oso_box.face=AGO_g_TheIcones[OSO_BOX_FACE].Material;
++    return 1;
++}
++/* A page without a number of rows stands where the last one stood. */
++static int oso_box_turn(HIE_tdstSuperObject *so,const OsoBoxLines *b)
++{
++    enum { HEAD=2 };
++    AI_tdstMind *m=b->mind;
++    unsigned char *number=(unsigned char *)oso_box_var(m,34,eDsgVarType_0To255,1);
++    const int *rows=(const int *)oso_box_var(m,2,eDsgVarType_IntegerArray,(HEAD+10)*sizeof *rows);
++    unsigned i,from=0,page=oso_box.want.page;
++    int again=oso_box.last.site==oso_box.site && oso_box.last.episode==oso_box.episode && oso_box.last.page==page;
++    if (!number || !rows || page>=10 || page>=oso_box.site->pages) return 0;
++    oso_box_drop(m,18);
++    oso_box_drop(m,31);
++    if (oso_box.page==~0u) {
++        for (i=0;i<page;++i) if (rows[HEAD+i]>0) from=i+1;
++        if (from) {
++            *number=(unsigned char)from;
++            for (i=0;i<3;++i) oso_box_run(so,m,b->place[i]);
++        }
++    }
++    *number=(unsigned char)(page+1);
++    if (again) {
++        /* Seen before: its text and place, not its voice, and all of it. */
++        oso_box_run(so,m,b->format);
++        if (rows[HEAD+page]>0) for (i=0;i<3;++i) oso_box_run(so,m,b->place[i]);
++        (void)oso_box_set(m,32,0);
++    } else {
++        (void)oso_box_set(m,32,1);
++        oso_box_run(so,m,b->page);
++    }
++    oso_box.page=page;
++    oso_box.last=oso_box.want;
++    oso_box.done=0;
++    return 1;
++}
++/* Once for every tick of the game, after the others had their turn. */
++void oso_box_step(void)
++{
++    OsoBoxLines b;
++    HIE_tdstSuperObject *so,**text;
++    AI_tdstMind *m;
++    if (oso_seat()<1 || oso_seat()>4) return;
++    if (GAM_g_bEngineFrozen || GAM_g_bInGameMenu) return;
++    /* The host's ticks, not ours: while nothing arrives nothing is over. */
++    if (oso_box.tick!=oso_snapshot_tick()) {
++        oso_box.tick=oso_snapshot_tick();
++        if (oso_box.asked) --oso_box.asked;
++    }
++    oso_sb_finish();
++    if (!oso_box.asked || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.g_hNextMainActor ||
++        oso_sb_shut() || oso_team_wipe() || oso_encounter_held() || oso_reconnecting() || !oso_box.want.site ||
++        oso_box.want.world!=(void *)gp_stDynamicWorld || oso_box.want.visit!=oso_scene_visit() ||
++        oso_box.want.site!=oso_sb_site(g_stEngineStructure.szLevelName,oso_box.want.site->id) ||
++        !oso_box_lines(so=oso_ly_find(oso_box.want.site->id,oso_box.want.site->family,oso_box.want.site->model,
++                                      oso_box.want.site->name),&b)) {
++        oso_box_close();
++        oso_box_note();
++        return;
++    }
++    if (oso_box.so && (oso_box.so!=so || oso_box.world!=gp_stDynamicWorld || oso_box.visit!=oso_scene_visit() ||
++                       oso_box.site!=oso_box.want.site || oso_box.episode!=oso_box.want.episode)) oso_box_close();
++    if (!oso_box.so && !oso_box_open(so,&b)) return;
++    m=b.mind;
++    if (oso_box.page!=oso_box.want.page && !oso_box_turn(so,&b)) {
++        oso_box_close();
++        return;
++    }
++    text=oso_box_text(m,31);
++    oso_box_run(so,m,b.panel);
++    if (*text && !oso_box_up(*text)) {
++        /* Taken away by something else: the same page again, all of it. */
++        *text=NULL;
++        oso_box_drop(m,18);
++        (void)oso_box_set(m,32,0);
++        oso_box.done=0;
++    }
++    if (!oso_box.done) {
++        if (*text && oso_box.near_him && IPT_fn_bIsValidated(b.key->uId.hInputAction)) {
++            oso_box_drop(m,31);
++            (void)oso_box_set(m,32,0);
++        }
++        oso_box_run(so,m,b.text);
++        oso_box_keep(so,m,31);
++        if (oso_box_long(m,30)==9 || !oso_box_long(m,32)) {
++            oso_box_run(so,m,b.arrow);
++            oso_box_keep(so,m,18);
++            oso_box.done=1;
++        }
++    }
++    oso_box_note();
++}
++/* Windows 2 to 4 have no script of their own for a private talk: they draw
++ * the host's page. See shared/play/talk.py. */
++extern int oso_native_arrow(GLD_tdstViewportAttributes *,int,int,int);
++extern int oso_talk_landed(unsigned,unsigned long);
++static unsigned oso_talk_caption(void)
++{
++    enum { NEAR_HIM=15 }; /* the host's OSO_TALK_NEAR */
++    unsigned long episode,tick=oso_snapshot_tick();
++    unsigned guide,pages,released,language=GAM_g_ucCurrentLanguage,handle;
++    const OsoLessonSite *site;
++    HIE_tdstSuperObject *so,*hero;
++    const char *source;
++    FON_tdstLanguage *table;
++    char copy[128],lines[3][32];
++    float a[3],b[3],d=0;
++    int i,arrow=0,seat=oso_seat();
++    OsoHudLayout layout;
++    OsoHudRect band;
++    if (seat<2 || seat>4 || !oso_talk_watch(&episode,&guide,&pages,&released)) return 0;
++    site=oso_lesson_site(g_stEngineStructure.szLevelName,guide);
++    if (released || !site || pages>=site->pages || oso_box.want.episode!=episode) oso_box.asked=0;
++    if (released ||
++        !(site=oso_lesson_site(g_stEngineStructure.szLevelName,guide)) || pages>=site->pages ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.g_hNextMainActor ||
++        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_team_wipe() || oso_encounter_held()) return 0;
++    so=oso_ly_find(site->id,site->family,site->model,site->name);
++    if (so && so->hGlobalMatrix) {
++        MTH3D_tdstVector *p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        a[0]=p->xX; a[1]=p->xY; a[2]=p->xZ;
++        if ((hero=oso_player_actor(seat)) && hero->hGlobalMatrix) {
++            p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++            b[0]=p->xX; b[1]=p->xY; b[2]=p->xZ;
++            for (i=0;i<3;++i) d+=(a[i]-b[i])*(a[i]-b[i]);
++            arrow=d<=(float)(NEAR_HIM*NEAR_HIM) && !(oso_dead() & (1<<(seat-1)));
++        }
++    }
++    /* He is still on his way: no page yet, as in window 1. The host's, that
++     * is: this window's own never leaves its place. See shared/play/onland.py. */
++    if (!pages && !oso_talk_landed(guide,episode)) return 0;
++    if (language>=OSO_CAPTION_LANGUAGES || language>=FON_g_stGeneral.uwNumberOfLanguages ||
++        !FON_g_stGeneral.d_sLanguageArray) return 0;
++    handle=site->texts[pages];
++    table=FON_g_stGeneral.d_sLanguageArray+language;
++    if (!table->d_pTextsArray || handle>=table->uwNumberOfTexts ||
++        handle>=table->uwMaxNumberOfTexts || !(source=table->d_pTextsArray[handle])) return 0;
++    for (i=0;;++i) {
++        if (i>=(int)sizeof copy) return 0;
++        if (!(copy[i]=source[i])) break;
++        if (i && copy[i-1]=='/' && copy[i]=='l' && source[i+1]==':') copy[i]='L';
++    }
++    layout=oso_text_layout;
++    band=(OsoHudRect){0,layout.height*2/3,layout.width,layout.height-layout.height*2/3};
++    if (oso_box_ask(site,episode,pages,arrow)) {
++        if (!oso_hud_reserve(&layout,&band)) layout=oso_text_layout;
++    } else {
++        if (oso_guide_lines(copy,lines)<2 || !oso_hud_reserve(&layout,&band) || band.y!=layout.height*2/3 ||
++            !oso_native_guide(lines,.78f)) return 0;
++        if (arrow) (void)oso_native_arrow(&g_stEngineStructure.stFixViewportAttr,910,790,12);
++    }
++    oso_text_layout=layout;
++    if (getenv("R2_REGRESS_OUT") && getenv("OSO_LESSON_CAPTION_LOG")) {
++        FILE *out=fopen(getenv("OSO_LESSON_CAPTION_LOG"),"a");
++        if (out) {
++            fprintf(out,"TALKCAP %lu %lu %lu %u %u %d\n",oso_text_frame,tick,episode,pages,handle,arrow);
++            fclose(out);
++        }
++    }
++    return handle;
++}
+ extern int oso_lesson_caption_live(unsigned long,unsigned);
+ static unsigned oso_court_caption(void)
+ {
+@@ -308,6 +1042,7 @@
+     char copy[128],lines[3][32];
+     OsoHudLayout layout;
+     OsoHudRect band;
++    oso_box_yield();
+     if (oso_seat()!=1 || oso_b115.pending || oso_b115.running || oso_b115.finished ||
+         !(site=oso_lesson_site(g_stEngineStructure.szLevelName,a->guide)) ||
+         site!=oso_lesson_site(oso_level(),a->guide) ||
+@@ -331,7 +1066,7 @@
+     /* Yield even to a partial typewriter, a different prompt or an
+      * unbound script. TFMT allocation starts before the first glyph. */
+     for (unsigned i=0;i<MAX_TEXTAFFICHE;++i)
+-        if (!g_bFreeTextAfficheBlocs[i] || gp_SuperObjPersoGenerated[i]) return 0;
++        if ((!g_bFreeTextAfficheBlocs[i] || gp_SuperObjPersoGenerated[i]) && !oso_box_owns(i)) return 0;
+     m=oso_key_mind(oso_ly_find(site->id,site->family,site->model,site->name));
+     if (!m || oso_barrel_rule(m->p_stIntelligence)!=2 || oso_barrel_rule(m->p_stReflex)!=4 ||
+         !oso_b115_schema(m,1) || !(field=oso_poloc_field(m,1,eDsgVarType_TextArray,
+@@ -355,7 +1090,7 @@
+     layout=oso_text_layout;
+     band=(OsoHudRect){0,layout.height*2/3,layout.width,layout.height-layout.height*2/3};
+     if (!oso_hud_reserve(&layout,&band) || band.y!=layout.height*2/3 ||
+-        !oso_native_guide(lines,.78f)) return 0;
++        (!oso_box_ask(site,a->episode,a->pages,1) && !oso_native_guide(lines,.78f))) return 0;
+     oso_text_layout=layout;
+     if (getenv("R2_REGRESS_OUT") && getenv("OSO_LESSON_CAPTION_LOG")) {
+         FILE *out=fopen(getenv("OSO_LESSON_CAPTION_LOG"),"a");
+@@ -369,131 +1104,783 @@
+ }
+ #endif
+ 
+-static void oso_draw_name(int slot)
+-{
+-    GLD_tdstViewportAttributes *scene = &g_stEngineStructure.stViewportAttr;
+-    GLD_tdstViewportAttributes *hud = &g_stEngineStructure.stFixViewportAttr;
+-    GLI_tdstCamera *cam;
+-    MTH3D_tdstVector head;
+-    float camera[4] = {0}, screen[4] = {0};
+-    const char *name, *trace;
+-    int length, drawn;
+-    float x,y,cell,step;
+-    double px,py,pz;
+-    if (!oso_labels()) return;
++/* Aboard: the name goes by the vehicle, not by where STATE left the rider.
++ * Which row counted from the lowest, or -1. See shared/play/ridename.py. */
++static int oso_name_row(int slot,double *x,double *y,double *z,int *rows)
++{
++    const OsoVehicleFrame *f=oso_vehicle_frame(oso_snapshot_tick());
++    unsigned aboard,bit=1u<<(slot-1);
++    int i,row=0;
++    if (!f || f->phase!=2) return -1;
++    aboard=oso_vehicle_members(f) & oso_roster() & ~(unsigned)oso_dead();
++    if (oso_seat()>=1 && oso_seat()<=4) aboard&=~(1u<<(oso_seat()-1));
++    if (!(aboard&bit)) return -1;
++    *rows=0;
++    for (i=1;i<=4;i++) if (aboard>>(i-1)&1u) {
++        ++*rows;
++        if (i==slot || i==(int)f->pilot) continue;
++        if (slot==(int)f->pilot || i>slot) ++row; /* below this one */
++    }
++    *x=f->xyz[0]; *y=f->xyz[1]; *z=f->xyz[2];
++    return row;
++}
++/* The height of oso_line's box for a name with its health bar. */
++static float oso_name_pitch(GLD_tdstViewportAttributes *hud,const char *name,int length,float cell)
++{
++    int w=0,h=(int)(cell*1.6f),bar=(int)(cell*.2f+.5f),size=(int)(cell*365.f/hud->dwHeight+.5f);
++    if (bar<6) bar=6;
++    if (bar>26) bar=26;
++    (void)oso_native_line(hud,name,length,size,0,0,0,&w,&h);
++    return (float)(h+bar+8);
++}
++/* Is a teammate behind something solid? See shared/play/insight.py. */
++#include "GLI/mater_st.h"
++#include "GLI/GLI_Defn.h"
++#include "GMT/GmtFunct.h"
++#include "INT/Inters.h"
++#include "PO/POProto.h"
++#include "IPO/IPOProto.h"
++extern void GLI_vGetVisualSetLOD(void *,long,MTH_tdxReal *,void **);
++enum { OSO_SIGHT_WAIT=10, OSO_SIGHT_STALE=30 };
++static struct {
++    unsigned long tick,since,epoch;
++    int raw,state;
++    void *by[3];
++    MTH3D_tdstVector at[3];
++} oso_sight[4];
++static int oso_sight_through(GMT_tdxHandleToGameMaterial game)
++{
++    struct GLI_tdstMaterial_ *look;
++    struct GLI_tdstTexture_ *texture;
++    if (!game || game==GMT_C_ulInvalidHandle || (long)game==-1) return 1;
++    if (game->hCollideMaterial && game->hCollideMaterial!=GMT_C_InvalidCollideMaterial &&
++        (GMT_fn_hGetCollideMaterialIdentifier(game->hCollideMaterial)&0xC000)) return 1; /* the camera goes through */
++    look=(struct GLI_tdstMaterial_ *)game->hVisualMaterial;
++    if (!look || (long)look==-1) return 1; /* not drawn */
++    texture=look->p_stTexture;
++    return texture && texture!=(struct GLI_tdstTexture_ *)1 && (texture->ulTextureCaps&
++        (GLI_C_lNZTexture|GLI_C_lAlphaTexture|GLI_C_lAddTransparencyTexture|GLI_C_lNoZBufferWriteTexture|
++         GLI_C_lAlphaTest|GLI_C_lProceduralTexture))!=0;
++}
++static GEO_tdstGeometricObject *oso_sight_shape(HIE_tdstSuperObject *so)
++{
++    unsigned long type=HIE_fn_ulGetSuperObjectType(so);
++    void *part=so->hLinkedObject.p_Void,*shape=NULL;
++    MTH_tdxReal limit;
++    if (!part) return NULL;
++    if (type==HIE_C_ulEDT_Geometric) return (GEO_tdstGeometricObject *)part;
++    if (type&(HIE_C_ulIPO|HIE_C_ulIPO_Mirror)) part=IPO_fn_hGetPhysicalObject(part);
++    else if (!(type&(HIE_C_ulPO|HIE_C_ulPO_Mirror))) return NULL;
++    if (!part || !(part=PO_fn_hGetVisualSet(part))) return NULL;
++    GLI_vGetVisualSetLOD(part,0,&limit,&shape);
++    return (GEO_tdstGeometricObject *)shape;
++}
++/* The nearest the line comes to this point is within reach. */
++static int oso_sight_near(const MTH3D_tdstVector *from,const MTH3D_tdstVector *way,const MTH3D_tdstVector *at,float reach)
++{
++    float x=at->xX-from->xX,y=at->xY-from->xY,z=at->xZ-from->xZ;
++    float all=way->xX*way->xX+way->xY*way->xY+way->xZ*way->xZ;
++    float t=all>0 ? (x*way->xX+y*way->xY+z*way->xZ)/all : 0;
++    if (t<0) t=0;
++    if (t>1) t=1;
++    x-=way->xX*t;
++    y-=way->xY*t;
++    z-=way->xZ*t;
++    return x*x+y*y+z*z<=reach*reach;
++}
++static int oso_sight_faces(GEO_tdstGeometricObject *shape,MTH3D_tdstVector *from,MTH3D_tdstVector *way)
++{
++    int i,j;
++    for (i=0;i<(int)shape->xNbElements;++i) {
++        GEO_tdstElementIndexedTriangles *e;
++        int both;
++        if (shape->d_xListOfElementsTypes[i]!=GEO_C_xElementIndexedTriangles) continue;
++        e=(GEO_tdstElementIndexedTriangles *)shape->d_stListOfElements[i];
++        if (!e || oso_sight_through(e->hMaterial)) continue;
++        both=!(((struct GLI_tdstMaterial_ *)e->hMaterial->hVisualMaterial)->ulMaterialType&GLI_C_lIsTestingBackface);
++        for (j=0;j<(int)e->xNbFaces;++j) {
++            MTH3D_tdstVector *a=shape->d_stListOfPoints+e->d_stListOfFacesTripled[j].a3_xIndex[0];
++            MTH3D_tdstVector *b=shape->d_stListOfPoints+e->d_stListOfFacesTripled[j].a3_xIndex[1];
++            MTH3D_tdstVector *c=shape->d_stListOfPoints+e->d_stListOfFacesTripled[j].a3_xIndex[2];
++            MTH3D_tdstVector n=e->d_stListOfFacesNormals[j];
++            if (n.xX*way->xX+n.xY*way->xY+n.xZ*way->xZ>0) {
++                if (!both) continue; /* seen from behind: not drawn */
++                n.xX=-n.xX; n.xY=-n.xY; n.xZ=-n.xZ;
++            }
++            if (INT_fn_bDetectIntersectSegmentWithTriangle(from,way,a,b,c,&n,
++                    -(n.xX*a->xX+n.xY*a->xY+n.xZ*a->xZ))) return 1;
++        }
++    }
++    return 0;
++}
++static int oso_sight_in(HIE_tdstSuperObject *so,MTH3D_tdstVector *from,MTH3D_tdstVector *way,long mask,int depth)
++{
++    HIE_tdstSuperObject *child;
++    GEO_tdstGeometricObject *shape;
++    int reach=1;
++    if (depth>16 || !so->hGlobalMatrix || HIE_fn_SO_bIsSuperimposed(so)) return 0;
++    mask&=so->lDrawModeMask;
++    if (so->hBoundingVolume && HIE_fn_ulGetSuperObjectType(so)!=HIE_C_ulActor) {
++        MTH3D_tdstVector *at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),low,high;
++        if (so->ulFlags&HIE_C_Flag_ulTypeOfBoundingVolume) {
++            GEO_tdstParallelBox *box=(GEO_tdstParallelBox *)so->hBoundingVolume;
++            low.xX=box->stMinPoint.xX+at->xX; low.xY=box->stMinPoint.xY+at->xY; low.xZ=box->stMinPoint.xZ+at->xZ;
++            high.xX=box->stMaxPoint.xX+at->xX; high.xY=box->stMaxPoint.xY+at->xY; high.xZ=box->stMaxPoint.xZ+at->xZ;
++            reach=INT_fn_bDetectIntersectSegmentWithBox(from,way,&low,&high,NULL);
++        } else {
++            GEO_tdstBoundingSphere *ball=(GEO_tdstBoundingSphere *)so->hBoundingVolume;
++            POS_fn_vMulMatrixVertex(&low,HIE_fn_hGetSuperObjectGlobalMatrix(so),&ball->stCenterPoint);
++            reach=oso_sight_near(from,way,&low,ball->xRadius*POS_fn_xGetMaxScale(HIE_fn_hGetSuperObjectGlobalMatrix(so)));
++        }
++        if (!reach && !HIE_fn_SO_bCheckChildren(so)) return 0;
++    }
++    if (reach && (mask&GLI_C_lIsNotVisibleInRealWorld) && (mask&GLI_C_lIsNotDrawingInMirror) && !HIE_fn_SO_bIsHidden(so) &&
++        so->fTransparenceLevel>.9f && (shape=oso_sight_shape(so))!=NULL) {
++        MTH3D_tdstVector middle,start,line;
++        POS_tdstCompletePosition back;
++        POS_fn_vMulMatrixVertex(&middle,HIE_fn_hGetSuperObjectGlobalMatrix(so),&shape->xBoudingSphereCenter);
++        if (!(shape->xBoudingSphereRadius>0) || oso_sight_near(from,way,&middle,
++                shape->xBoudingSphereRadius*POS_fn_xGetMaxScale(HIE_fn_hGetSuperObjectGlobalMatrix(so)))) {
++            POS_fn_vInvertMatrix(&back,HIE_fn_hGetSuperObjectGlobalMatrix(so));
++            POS_fn_vMulMatrixVertex(&start,&back,from);
++            POS_fn_vMulMatrixVector(&line,&back,way);
++            if (oso_sight_faces(shape,&start,&line)) return 1;
++        }
++    }
++    for (child=so->hFirstElementDyn;child;child=child->hNextBrotherDyn)
++        if (HIE_fn_ulGetSuperObjectType(child)!=HIE_C_ulActor && oso_sight_in(child,from,way,mask,depth+1)) return 1;
++    return 0;
++}
++/* What the last picture of the world drew. See shared/play/drawnonly.py. */
++static struct {
++    void *actor[1024];
++    HIE_tdstSuperObject *area[128];
++    int actors,areas,more; /* more: 1 too many actors, 2 too many areas */
++} oso_sight_sent;
++static void oso_sight_area(HIE_tdstSuperObject *area)
++{
++    int i;
++    if (!area) return;
++    for (i=0;i<oso_sight_sent.areas;++i) if (oso_sight_sent.area[i]==area) return;
++    if (i<128) oso_sight_sent.area[oso_sight_sent.areas++]=area;
++    else oso_sight_sent.more|=2;
++}
++/* A picture begins: the camera's area and those it is seen into from there,
++ * chosen as SCT_fn_vSendSectorWhereIAmToViewport does. */
++void oso_sight_pass(void *where)
++{
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)where;
++    SECT_tdxHandleOfSectorObject sector;
++    SECT_tdxHandleOfElementLstGraphicInteraction next;
++    ACP_tdxIndex i;
++    oso_sight_sent.actors=oso_sight_sent.areas=oso_sight_sent.more=0;
++    if (!so || !(sector=(SECT_tdxHandleOfSectorObject)so->hLinkedObject.p_Void)) return;
++    oso_sight_area(so);
++    LST2_M_StaticForEachElementOf(&sector->stListOfSectorsInGraphicInteraction,next,i)
++        if (g_stEngineStructure.cCameraMode==C_CamModeLook || next->cDisplayMode!=C_SECT_ModeLookOnly)
++            oso_sight_area(next->hPointerOfSectorSO);
++}
++void oso_sight_drawn(void *actor)
++{
++    if (oso_sight_sent.actors<1024) oso_sight_sent.actor[oso_sight_sent.actors++]=actor;
++    else oso_sight_sent.more|=1;
++}
++static int oso_sight_seen(void *actor)
++{
++    int i;
++    for (i=0;i<oso_sight_sent.actors;++i) if (oso_sight_sent.actor[i]==actor) return 1;
++    return oso_sight_sent.more&1;
++}
++static int oso_sight_world(MTH3D_tdstVector *from,MTH3D_tdstVector *way)
++{
++    int i;
++    if (oso_sight_sent.more&2) return SECT_hFatherSector && oso_sight_in(SECT_hFatherSector,from,way,-1L,0);
++    for (i=0;i<oso_sight_sent.areas;++i) if (oso_sight_in(oso_sight_sent.area[i],from,way,-1L,0)) return 1;
++    return 0;
++}
++/* One line. An actor that has moved since it was last in the way doesn't count. */
++static int oso_sight_blocked(int slot,int n,MTH3D_tdstVector *from,MTH3D_tdstVector *way)
++{
++    HIE_tdstSuperObject *so;
++    if (oso_sight_world(from,way)) {
++        oso_sight[slot-1].by[n]=NULL;
++        return 1;
++    }
++    for (so=gp_stDynamicWorld ? gp_stDynamicWorld->hFirstElementDyn : NULL;so;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame s;
++        MTH3D_tdstVector *at,was;
++        if (HIE_fn_ulGetSuperObjectType(so)!=HIE_C_ulActor || !(s=oso_std(so)) || !(s->ucMiscFlags&GAM_C_Active) ||
++            !so->hGlobalMatrix || !(so->lDrawModeMask&GLI_C_lDrawNothing) || HIE_fn_SO_bIsHidden(so) ||
++            oso_is_player_actor(so) || !oso_sight_in(so,from,way,-1L,0) || !oso_sight_seen(so)) continue;
++        at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        was=oso_sight[slot-1].at[n];
++        oso_sight[slot-1].at[n]=*at;
++        if (oso_sight[slot-1].by[n]==so && oso_smooth_gap(*at,was)>.0025f) continue;
++        oso_sight[slot-1].by[n]=so;
++        return 1;
++    }
++    oso_sight[slot-1].by[n]=NULL;
++    return 0;
++}
++static int oso_sight_look(int slot)
++{
++    static const float up[3]={1.9f,1.1f,.4f}; /* head, belt, feet */
++    tdxHandleToViewportManagement v=(tdxHandleToViewportManagement)g_stEngineStructure.a_hViewportArray;
++    MTH3D_tdstVector eye,way,from;
++    double x,y,z;
++    float far_;
++    int n;
++    if (!v || !v->bValid || !v->hCamera || !v->hCamera->hGlobalMatrix || !oso_player_position(slot,&x,&y,&z)) return 0;
++    eye=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(v->hCamera));
++    for (n=0;n<3;++n) {
++        way.xX=(float)x-eye.xX;
++        way.xY=(float)y-eye.xY;
++        way.xZ=(float)z+up[n]-eye.xZ;
++        far_=(float)sqrt(way.xX*way.xX+way.xY*way.xY+way.xZ*way.xZ);
++        if (far_<1.0f) return 0;
++        far_=.5f/far_; /* right at the camera nothing is drawn */
++        from.xX=eye.xX+way.xX*far_;
++        from.xY=eye.xY+way.xY*far_;
++        from.xZ=eye.xZ+way.xZ*far_;
++        way.xX-=way.xX*far_;
++        way.xY-=way.xY*far_;
++        way.xZ-=way.xZ*far_;
++        if (!oso_sight_blocked(slot,n,&from,&way)) return 0;
++    }
++    return 1;
++}
++static int oso_sight_hidden(int slot,int aboard)
++{
++    unsigned long tick=oso_snapshot_tick();
++    int fresh,i=slot-1,old,raw;
++    static long worst;
++    if (slot<1 || slot>4) return 0;
++#ifdef OSO_SHELL_PROXY_H
++    if (oso_shell_proxy_rider((unsigned)slot)) aboard=1;
++#endif
++    if (aboard) {
++        oso_sight[i].tick=0;
++        return 0;
++    }
++    fresh=!oso_sight[i].tick || oso_sight[i].epoch!=oso_snapshot_epoch() || tick<oso_sight[i].tick ||
++          tick-oso_sight[i].tick>OSO_SIGHT_STALE;
++    if (fresh) memset(&oso_sight[i],0,sizeof oso_sight[i]);
++    if (fresh || tick-oso_sight[i].tick>=2) {
++        LARGE_INTEGER a,b,hz;
++        QueryPerformanceCounter(&a);
++        raw=oso_sight_look(slot);
++        QueryPerformanceCounter(&b);
++        old=oso_sight[i].state;
++        oso_sight[i].tick=tick;
++        oso_sight[i].epoch=oso_snapshot_epoch();
++        oso_sight[i].raw=raw;
++        if (fresh) oso_sight[i].state=raw;
++        else if (raw==old) oso_sight[i].since=0;
++        else if (!oso_sight[i].since) oso_sight[i].since=tick;
++        /* Coming back, the list waits as long itself: be done just before it. */
++        else if (tick-oso_sight[i].since>=(unsigned long)(raw ? OSO_SIGHT_WAIT : OSO_SIGHT_WAIT-2)) {
++            oso_sight[i].state=raw;
++            oso_sight[i].since=0;
++        }
++        if (QueryPerformanceFrequency(&hz) && hz.QuadPart>0 && (b.QuadPart-a.QuadPart)*1000000/hz.QuadPart>worst)
++            worst=(long)((b.QuadPart-a.QuadPart)*1000000/hz.QuadPart);
++        if (oso_text_log && (fresh || old!=oso_sight[i].state)) {
++            HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)oso_sight[i].by[0];
++            fprintf(oso_text_log,"HIDDEN %lu %lu %d %d %d %ld\n",oso_text_frame,tick,slot,oso_sight[i].state,
++                    so ? (int)oso_std(so)->otObjectPersonalType+1 : 0,worst);
++        }
++    }
++    return oso_sight[i].state && oso_sight[i].raw;
++}
++/* Names above heads or in the list at the left. See shared/play/partylist.py. */
++enum { OSO_PARTY_WAIT=10 };
++static struct {
++    unsigned long frame,tick,epoch,visit,since[4];
++    unsigned list,out,view; /* seats: in the list now; were out of view; in view */
++    int ask,seen;
++} oso_party;
++static int oso_party_has(int slot)
++{
++    return slot>=1 && slot<=4 && oso_party.frame==oso_text_frame && (oso_party.list>>(slot-1)&1u);
++}
++static void oso_draw_name(int slot)
++{
++    GLD_tdstViewportAttributes *scene = &g_stEngineStructure.stViewportAttr;
++    GLD_tdstViewportAttributes *hud = &g_stEngineStructure.stFixViewportAttr;
++    GLI_tdstCamera *cam;
++    MTH3D_tdstVector head;
++    float camera[4] = {0}, screen[4] = {0};
++    const char *name, *trace;
++    int length, drawn, row, rows=0;
++    float x,y,cell,step;
++    double px,py,pz;
++    if (!oso_labels()) return;
+ #ifdef OSO_SKI_VIEW_H
+     if (oso_ski_local_hold()) return;
+ #endif
+-    if (slot==oso_seat() || oso_razor_view_rider(slot) || !(oso_roster() & (1u << (slot-1))) ||
+-        (oso_dead() & (1u << (slot-1))) || !oso_player_position(slot,&px,&py,&pz)) return;
+-    name = oso_name(slot);
+-    if (!name || !*name || !scene->p_vSpecificToXD || !hud->p_vSpecificToXD) return;
+-    cam = ((GLI_tdstSpecificAttributesFor3D *)scene->p_vSpecificToXD)->p_stCam;
+-    if (!cam || !scene->dwWidth || !scene->dwHeight || !hud->dwHeight) return;
+-    head.xX = (float)px; head.xY = (float)py; head.xZ = (float)pz + 2.25f;
+-    POS_fn_vMulMatrixVertex((MTH3D_tdstVector *)camera, &cam->stMatrix, &head);
+-    if (!(camera[2] > cam->xNear)) return;
+-    GLI_xSerialProjection(cam, 1, camera, screen);
+-    x = screen[0] * hud->dwWidth / scene->dwWidth;
+-    y = screen[1] * hud->dwHeight / scene->dwHeight;
+-    if (!(x > 0 && y > 0 && x < hud->dwWidth && y < hud->dwHeight)) return;
+-    for (length = 0; length < 15 && name[length]; ++length) {}
+-    cell = hud->dwHeight * 0.035f;
+-    step = cell * 0.72f;
+-    y -= cell * 2.45f;
+-    if (y < cell * 0.5f) y = cell * 0.5f;
+-    if (x < step * length * 0.5f) x = step * length * 0.5f;
+-    if (x > hud->dwWidth - step * length * 0.5f) x = hud->dwWidth - step * length * 0.5f;
+-    drawn = oso_line(name,length,x,y,cell,slot);
+-    trace = getenv("OSO_LABEL_TRACE");
+-    if (trace && *trace) {
+-        FILE *out = fopen(trace,"a");
+-        if (out) {
+-            fprintf(out,"LABEL %d %.3f %.3f %.3f %.3f %.3f %.3f %.3f %d\n",
+-                    slot,px,py,pz,screen[0],screen[1],x,y,drawn);
+-            fclose(out);
+-        }
+-    }
+-}
+-
+-static void oso_draw_timer(int local)
+-{
+-    GLD_tdstViewportAttributes *hud = &g_stEngineStructure.stFixViewportAttr;
+-    char text[24];
+-    int dead = oso_dead(), seconds, drawn;
+-    float x, y, cell;
+-    const char *trace;
+-    int player = local;
+-    dead &= (int)oso_roster();
+-    if (!dead) return;
+-    if (!(dead & (1 << (local-1)))) {
+-        for (player=1;player<=4;++player) if (dead & (1 << (player-1))) break;
+-    }
+-    seconds = oso_timer();
+-    if (oso_encounter_held()) {
+-        strcpy(text,"WAITING FOR TEAMMATE");
+-        seconds = 0;
+-    } else if (oso_team_wipe()) {
+-        strcpy(text,"TEAM WIPE");
+-        seconds = 0;
+-    } else if (seconds >= 1 && seconds <= 10) {
+-        sprintf(text, "P%d RESPAWN %d", player, seconds);
+-    } else if (seconds == 0) {
+-        sprintf(text, "P%d SPECTATING", player);
+-    } else return;
+-    /* The host owns the clock. Do not extrapolate or respawn from client time. */
+-    x = hud->dwWidth * 0.5f;
+-    y = hud->dwHeight * 0.13f;
+-    cell = hud->dwHeight * (oso_team_wipe() ? 0.052f : 0.044f);
+-    drawn = oso_line(text,(int)strlen(text),x,y,cell,0);
+-    trace = getenv("OSO_TIMER_TRACE");
+-    if (trace && *trace) {
+-        FILE *out = fopen(trace,"a");
+-        if (out) {
+-            fprintf(out,"TIMER %d %d %d %.3f %.3f %d %s\n",local,dead,seconds,x,y,drawn,text);
+-            fclose(out);
+-        }
+-    }
+-}
+-
+-/* Resolve the current page locally on every draw. Do not retain a pointer
+- * across a map reload, transmit text or put strings in regression logs. */
+-static void oso_draw_guide(int local)
+-{
+-#ifdef _WIN32
+-    unsigned long token=oso_scene_id();
+-    unsigned handle=oso_guide_handle(token), language=GAM_g_ucCurrentLanguage;
+-    char lines[3][32];
+-    int drawn=0;
+-    if (!handle || !oso_scene_active() || oso_team_wipe() || oso_link_stalled() ||
+-        _stricmp(g_stEngineStructure.szLevelName,"Learn_10") ||
+-        _stricmp(oso_level(),"Learn_10")) return;
++    if (slot==oso_seat() || (oso_razor_view_rider(slot) && oso_name_row(slot,&px,&py,&pz,&rows)<0) || /* razornames.py */
++        !(oso_roster() & (1u << (slot-1))) ||
++        (oso_dead() & (1u << (slot-1))) || !oso_player_position(slot,&px,&py,&pz)) return;
++    row = oso_name_row(slot,&px,&py,&pz,&rows);
++#ifdef OSO_SHELL_PROXY_H
++    /* shared/play/seated.py: the names over a shared shell;
++     * without a row only the driver's. */
++    if (oso_shell_proxy_rider((unsigned)slot)) {
++        MTH3D_tdstVector *at;
++        if (row < 0 && (unsigned)slot!=oso_shell_proxy.pilot) return;
++        at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(oso_shell_proxy.shell));
++        px=at->xX;
++        py=at->xY;
++        pz=at->xZ;
++    }
++#endif
++    name = oso_name(slot);
++    if (!name || !*name || !scene->p_vSpecificToXD || !hud->p_vSpecificToXD) return;
++    cam = ((GLI_tdstSpecificAttributesFor3D *)scene->p_vSpecificToXD)->p_stCam;
++    if (!cam || !scene->dwWidth || !scene->dwHeight || !hud->dwHeight) return;
++    head.xX = (float)px; head.xY = (float)py; head.xZ = (float)pz + 2.25f;
++    POS_fn_vMulMatrixVertex((MTH3D_tdstVector *)camera, &cam->stMatrix, &head);
++    if (!(camera[2] > cam->xNear)) return;
++    GLI_xSerialProjection(cam, 1, camera, screen);
++    x = screen[0] * hud->dwWidth / scene->dwWidth;
++    y = screen[1] * hud->dwHeight / scene->dwHeight;
++    if (!(x > 0 && y > 0 && x < hud->dwWidth && y < hud->dwHeight)) return;
++    for (length = 0; length < 15 && name[length]; ++length) {}
++    cell = hud->dwHeight * 0.035f;
++    step = cell * 0.72f;
++    y -= cell * 2.45f;
++    if (row >= 0 && rows > 1) {
++        float pitch = oso_name_pitch(hud,name,length,cell);
++        if (y < pitch*(rows-0.5f)) y = pitch*(rows-0.5f);
++        y -= pitch*row;
++    }
++    if (y < cell * 0.5f) y = cell * 0.5f;
++    if (x < step * length * 0.5f) x = step * length * 0.5f;
++    if (x > hud->dwWidth - step * length * 0.5f) x = hud->dwWidth - step * length * 0.5f;
++    if (oso_party.ask) {
++        oso_party.seen=!oso_sight_hidden(slot,row>=0);
++        return;
++    }
++    if (oso_party_has(slot)) return;
++    drawn = oso_line(name,length,x,y,cell,slot);
++    trace = getenv("OSO_LABEL_TRACE");
++    if (trace && *trace) {
++        FILE *out = fopen(trace,"a");
++        if (out) {
++            fprintf(out,"LABEL %d %.3f %.3f %.3f %.3f %.3f %.3f %.3f %d\n",
++                    slot,px,py,pz,screen[0],screen[1],x,y,drawn);
++            fclose(out);
++        }
++    }
++}
++
++static void oso_party_look(int local)
++{
++    unsigned long tick=oso_snapshot_tick();
++    const char *level=g_stEngineStructure.szLevelName;
++    double x,y,z;
++    int i;
++    oso_party.frame=oso_text_frame;
++    oso_party.list=oso_party.view=0;
++    if (oso_labels()!=1 || oso_team_wipe() || oso_local_presentation() || oso_bodiless() || !_stricmp(level,"Raycap") || !_stricmp(level,"Mapmonde")) return;
++#ifdef OSO_SKI_VIEW_H
++    if (oso_ski_local_hold()) return;
++#endif
++    if (oso_party.epoch!=oso_snapshot_epoch() || oso_party.visit!=oso_scene_visit() || tick<oso_party.tick ||
++        tick-oso_party.tick>30) { /* not looked for a while: shared/play/partyfresh.py */
++        oso_party.epoch=oso_snapshot_epoch();
++        oso_party.visit=oso_scene_visit();
++        oso_party.out=0;
++    }
++    oso_party.tick=tick;
++    for (i=1;i<=4;++i) {
++        unsigned bit=1u<<(i-1);
++        if (i==local || !(oso_roster()&bit)) {
++            oso_party.out&=~bit;
++            continue;
++        }
++        oso_party.seen=0;
++        oso_party.ask=1;
++        oso_draw_name(i);
++        oso_party.ask=0;
++        if (!oso_party.seen) {
++            oso_party.out|=bit;
++            oso_party.since[i-1]=0;
++            if ((oso_dead()&bit) || oso_player_position(i,&x,&y,&z)) oso_party.list|=bit;
++            continue;
++        }
++        oso_party.view|=bit;
++        if (!(oso_party.out&bit)) continue;
++        if (!oso_party.since[i-1]) oso_party.since[i-1]=tick;
++        if (tick-oso_party.since[i-1]<OSO_PARTY_WAIT) oso_party.list|=bit;
++        else oso_party.out&=~bit;
++    }
++}
++/* The biggest letters, 7 to 5, that keep this within the list's width. */
++static int oso_party_fit(GLD_tdstViewportAttributes *hud,const char *text,int length,int size,int *w,int *h)
++{
++    for (;size>=5;--size) {
++        if (!oso_native_line(hud,text,length,size,0,0,0,w,h)) return 0;
++        if (*w<=(int)hud->dwWidth*19/100) return size;
++    }
++    return 5;
++}
++static void oso_party_rows(OsoHudRect *at)
++{
++    GLD_tdstViewportAttributes *hud=&g_stEngineStructure.stFixViewportAttr;
++    struct { char state[16]; int slot,length,size,w,h,below,bw,bh,health,limit; } r[3];
++    int i,n=0,meter,pitch=(int)(hud->dwHeight*.041f+.5f),gap=(int)(hud->dwHeight*.005f+.5f);
++    float cell=hud->dwHeight*.04f; /* the bar is 3 of these long and a fifth high */
++    OsoHudRect box={0};
++    extern int oso_timer_seat(void);
++    if (oso_party.frame!=oso_text_frame || !oso_party.list) return;
++    if (pitch<23) pitch=23; /* a small picture: letters and bar don't shrink any more */
++    if (gap<3) gap=3;
++    meter=(int)(cell*3+.5f);
++    if (meter<24) meter=24;
++    if (meter>384) meter=384;
++    for (i=1;i<=4 && n<3;++i) {
++        const char *name=oso_name(i);
++        int left=oso_timer(),lost=oso_timer_seat()==i,out=!!(oso_dead()&(1u<<(i-1)));
++        if (!oso_party_has(i) || !name || !*name) continue;
++        memset(&r[n],0,sizeof r[n]);
++        r[n].slot=i;
++        for (r[n].length=0;r[n].length<15 && name[r[n].length];++r[n].length) {}
++        if (!(r[n].size=oso_party_fit(hud,name,r[n].length,7,&r[n].w,&r[n].h))) continue;
++        r[n].health=-1;
++        if (out || lost) {
++            /* The host's number is this one's only when nobody else is meant. */
++            if (!lost && (oso_timer_seat() || (oso_dead()&oso_roster())!=(1u<<(i-1)))) left=0;
++            if (left>=1 && left<=10) sprintf(r[n].state,"RESPAWN %d",left);
++            else strcpy(r[n].state,"SPECTATING");
++            r[n].below=oso_party_fit(hud,r[n].state,(int)strlen(r[n].state),6,&r[n].bw,&r[n].bh);
++            if (r[n].h+gap+r[n].bh>pitch) r[n].below=oso_party_fit(hud,r[n].state,(int)strlen(r[n].state),5,&r[n].bw,&r[n].bh);
++        } else {
++            r[n].health=oso_health(i,&r[n].limit);
++            if (r[n].limit<=0 || r[n].health>r[n].limit) r[n].health=-1;
++            if (r[n].health>=0) r[n].bw=meter;
++        }
++        if (r[n].w>box.w) box.w=r[n].w;
++        if (r[n].bw>box.w) box.w=r[n].bw;
++        ++n;
++    }
++    if (!n) return;
++    box.x=(int)(hud->dwHeight*.027f);
++    box.y=(int)(hud->dwHeight*.225f);
++    box.h=n*pitch;
++    /* Another text may push it down, never up over the row of icons. */
++    i=oso_text_layout.used[0].h;
++    oso_text_layout.used[0].h=box.y-2;
++    n=oso_hud_reserve(&oso_text_layout,&box) ? n : 0;
++    oso_text_layout.used[0].h=i;
++    if (!n) return;
++    *at=box;
++    for (i=0;i<n;++i) {
++        int y=box.y+i*pitch,w,h;
++        oso_native_line(hud,oso_name(r[i].slot),r[i].length,r[i].size,1,(float)box.x,(float)y,&w,&h);
++        if (r[i].below)
++            oso_native_line(hud,r[i].state,(int)strlen(r[i].state),r[i].below,3,(float)box.x,(float)(y+r[i].h+gap),&w,&h);
++#ifdef _WIN32
++        else if (r[i].health>=0) {
++            typedef int (__cdecl *Bar)(const char *,float,float,float,int,int,int);
++            HMODULE gl=GetModuleHandleA("GliGL3vf.dll");
++            Bar submit=gl ? (Bar)GetProcAddress(gl,"oso_hud_entry") : NULL;
++            int bar=(int)(cell*.2f+.5f);
++            if (bar<6) bar=6;
++            if (submit) submit(NULL,(box.x+meter*.5f)/hud->dwWidth,(float)(y+r[i].h+2+bar/2)/hud->dwHeight,
++                               cell/hud->dwHeight,r[i].slot,r[i].health,r[i].limit);
++        }
++#endif
++    }
++}
++static void oso_party_draw(void)
++{
++    OsoHudRect box={0};
++    oso_party_rows(&box);
++    if (oso_text_log) {
++        fprintf(oso_text_log,"PARTY %lu %lu %u %u %d %d %d %d\n",oso_text_frame,oso_snapshot_tick(),
++                oso_party.list,oso_party.view,box.x,box.y,box.w,box.h);
++        fflush(oso_text_log);
++    }
++}
++static void oso_draw_timer(int local)
++{
++    GLD_tdstViewportAttributes *hud = &g_stEngineStructure.stFixViewportAttr;
++    char text[24];
++    int dead = oso_dead(), seconds, drawn;
++    float x, y, cell;
++    const char *trace;
++    extern int oso_timer_seat(void);
++    int player = local, lost = oso_timer_seat();
++    { extern unsigned oso_fly_left(void);
++      unsigned left=oso_fly_left();
++      if (left) {
++        sprintf(text,left>3 ? "SLIDING TOGETHER IN %u" : "FLYING TOGETHER IN %u",left>3 ? left-3 : left);
++        cell=hud->dwHeight*0.044f;
++        drawn=oso_line(text,(int)strlen(text),hud->dwWidth*0.5f,hud->dwHeight*0.13f,cell,0);
++        trace=getenv("OSO_TIMER_TRACE");
++        if (trace && *trace) {
++            FILE *out=fopen(trace,"a");
++            if (out) {
++                fprintf(out,"TIMER %d %d %u 0 0 %d %s\n",local,dead,left,drawn,text);
++                fclose(out);
++            }
++        }
++        return;
++      } }
++    { extern unsigned oso_curtain_left(void);
++      unsigned left=oso_curtain_left();
++      if (left && !oso_encounter_held()) {
++        /* The same words and number in every window, and nothing else. */
++        cell=hud->dwHeight*0.052f;
++        drawn=oso_line("TEAM WIPE",9,hud->dwWidth*0.5f,hud->dwHeight*0.13f,cell,0);
++        strcpy(text,"-");
++        if (left<4) {
++            sprintf(text,"%u",left);
++            drawn&=oso_line(text,1,hud->dwWidth*0.5f,hud->dwHeight*0.13f+cell*1.6f,cell*1.4f,0);
++        }
++        trace=getenv("OSO_TIMER_TRACE");
++        if (trace && *trace) {
++            FILE *out=fopen(trace,"a");
++            if (out) {
++                fprintf(out,"TIMER %d %d %u 0 0 %d TEAM WIPE %s\n",local,dead,left,drawn,text);
++                fclose(out);
++            }
++        }
++        return;
++      } }
++    { extern int oso_film_on(void); if (oso_film_on()) return; }     /* not over a scene */
++    dead &= (int)oso_roster();
++    if (lost && !(oso_roster() & (1u << (lost-1)))) return;
++    if (!dead && !lost) return;
++    if (lost) player = lost;
++    else if (!(dead & (1 << (local-1)))) {
++        for (player=1;player<=4;++player) if (dead & (1 << (player-1))) break;
++    }
++    seconds = oso_timer();
++    if (oso_encounter_held()) {
++        strcpy(text,"WAITING FOR TEAMMATE");
++        seconds = 0;
++    } else if (oso_team_wipe()) {
++        strcpy(text,"TEAM WIPE");
++        seconds = 0;
++    } else if (seconds >= 1 && seconds <= 10) {
++        sprintf(text, "P%d RESPAWN %d", player, seconds);
++    } else if (seconds == 0) {
++        sprintf(text, "P%d SPECTATING", player);
++    } else return;
++    if (player!=local && oso_party_has(player) && !oso_encounter_held() && !oso_team_wipe()) return; /* in the list */
++    /* The host owns the clock. Do not extrapolate or respawn from client time. */
++    x = hud->dwWidth * 0.5f;
++    y = hud->dwHeight * 0.13f;
++    cell = hud->dwHeight * (oso_team_wipe() ? 0.052f : 0.044f);
++    drawn = oso_line(text,(int)strlen(text),x,y,cell,0);
++    trace = getenv("OSO_TIMER_TRACE");
++    if (trace && *trace) {
++        FILE *out = fopen(trace,"a");
++        if (out) {
++            fprintf(out,"TIMER %d %d %d %.3f %.3f %d %s\n",local,dead,seconds,x,y,drawn,text);
++            fclose(out);
++        }
++    }
++}
++
++/* < NAME > while there is somebody else to watch. See shared/play/watching.py. */
++extern unsigned oso_watch_name(void);
++extern void *GLI_pGetVisualMaterialForLetter(int);
++static void oso_draw_watch(int local)
++{
++    GLD_tdstViewportAttributes *hud=&g_stEngineStructure.stFixViewportAttr;
++    extern unsigned oso_curtain_left(void);
++    char text[32];
++    unsigned who=oso_watch_name();
++    const char *name;
++    int signs;
++    if (!who || who>4 || local<1 || local>4 || who==(unsigned)local || !(oso_watch_out()&(1u<<(local-1))) ||
++        oso_scene_active() || oso_team_wipe() || oso_curtain_left() || oso_encounter_held() || oso_party_paused()) return;
++    { extern int oso_film_on(void); if (oso_film_on()) return; }
++    name=oso_name((int)who);
++    signs=GLI_pGetVisualMaterialForLetter('<'-32) && GLI_pGetVisualMaterialForLetter('>'-32);
++    /* The game's own letters have no such signs: words. See shared/play/watchhint.py. */
++    if (name && *name) sprintf(text,signs ? "< %.15s >" : "LEFT - %.15s - RIGHT",name);
++    else sprintf(text,signs ? "< PLAYER %u >" : "LEFT - PLAYER %u - RIGHT",who);
++    oso_line(text,(int)strlen(text),hud->dwWidth*.5f,hud->dwHeight*.178f,hud->dwHeight*(signs ? .034f : .028f),0);
++}
++
++/* A native scene's spoken line, in this window's language. The host sends
++ * only its number. At most three rows in the five PC tables, 38 letters. */
++extern unsigned oso_spoken_line(unsigned long);
++extern unsigned oso_spoken_native(void);
++enum { OSO_SPOKEN_WAIT=12 }; /* ticks: a window that shows it itself goes first */
++static int oso_spoken_rows(const char *s,char rows[3][64])
++{
++    unsigned i=0,row=0,col=0,k,event=0,n;
++    memset(rows,0,3*sizeof rows[0]);
++    if (!s) return 0;
++    while (i<256 && s[i]) {
++        unsigned char c=(unsigned char)s[i++];
++        const char *put=NULL;
++        if (c=='/') {
++            char code=(char)(s[i]>='a' && s[i]<='z' ? s[i]-32 : s[i]);
++            if (!code || !strchr("LEDPOCH",code)) return 0;
++            for (k=1;k<8 && ((s[i+k]>='0' && s[i+k]<='9') || s[i+k]=='-');++k) {}
++            if (s[i+k]!=':') return 0;
++            if (code=='E' && k>1) event=1;
++            if (code=='E' && k==2 && s[i+1]>='1' && s[i+1]<='3') break; /* the page ends here, a shot note may follow: shared/play/shotnote.py */
++            if (code=='L' && col) {
++                if (++row>2) return 0;
++                col=0;
++            }
++            i+=k+1;
++            continue;
++        }
++        if (c==0x85) put="...";
++        else if (c==0x91 || c==0x92) put="'";
++        else if (c==0xa0) c=' ';
++        else if (c==0x9c || c==0x8c) put="oe";
++        else if (c<32 || (c>=127 && c<=160)) return 0;
++        if (c==' ' && !col) continue;
++        n=put ? (unsigned)strlen(put) : 1;
++        if (col+n>63) return 0;
++        for (k=0;k<n;++k) rows[row][col++]=put ? put[k] : (char)c;
++    }
++    if (i>=256 || !event) return 0;
++    for (k=0;k<3;++k)
++        for (n=(unsigned)strlen(rows[k]);n && rows[k][n-1]==' ';) rows[k][--n]=0;
++    return row && !*rows[row] ? (int)row : *rows[0] ? (int)row+1 : 0;
++}
++
++static int oso_spoken_text(char rows[3][64],int count)
++{
++    GLD_tdstViewportAttributes *hud=&g_stEngineStructure.stFixViewportAttr;
++    int i,size,width[3],height=0;
++    float top,step;
++    for (size=15;size>=7;--size) {
++        for (i=0;i<count;++i) {
++            if (!oso_native_line(hud,rows[i],(int)strlen(rows[i]),size,0,0,0,&width[i],&height)) return 0;
++            if (width[i]>(int)hud->dwWidth*9/10) break;
++        }
++        if (i==count) break;
++    }
++    if (size<7) return 0;
++    step=height*1.35f;
++    top=hud->dwHeight*.915f-height-step*(count-1);
++    for (i=0;i<count;++i)
++        if (!oso_native_line(hud,rows[i],(int)strlen(rows[i]),size,3,
++                             (hud->dwWidth-width[i])*.5f,top+i*step,&width[i],&height)) return 0;
++    return 1;
++}
++
++/* How long does the fallback wait for this window's own copy? -1: it has that line
++ * up already, its first letter may still be to come. See shared/play/barwords.py. */
++enum { OSO_BARWORDS_OWN=180 };
++static long oso_barwords_wait(unsigned who,unsigned handle,unsigned said)
++{
++    extern unsigned long oso_scene_call(unsigned long *);
++    extern unsigned oso_spoken_of(unsigned long);
++    unsigned line=who ? oso_spoken_of(who) : 0;
++    unsigned long id;
++    HIE_tdstSuperObject *so;
++    if (line && line==handle) return -1;
++    if (line || said) return OSO_BARWORDS_OWN;
++    if ((id=oso_scene_call(NULL))!=0 && gp_stDynamicWorld)
++        for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn)
++            if (oso_std(so) && (unsigned long)oso_std(so)->otObjectPersonalType+1ul==id)
++                return oso_ballot_shape(so)==1 && oso_ballot_step(so)==4 ? OSO_BARWORDS_OWN : OSO_SPOKEN_WAIT;
++    return OSO_SPOKEN_WAIT;
++}
++static void oso_draw_spoken(void)
++{
++    static struct { unsigned long token,epoch,tick; unsigned handle; } at;
++    static struct { unsigned long token,epoch; unsigned handle[16],count; } own;
++    static unsigned told;
++    unsigned long tick=oso_snapshot_tick(),token=oso_scene_id(),epoch=oso_snapshot_epoch();
++    unsigned native=oso_spoken_native(),handle=oso_spoken_line(tick),language=GAM_g_ucCurrentLanguage,i;
++    FON_tdstLanguage *table;
++    char rows[3][64];
++    int count,drawn=0;
++    if (own.token!=token || own.epoch!=epoch) {
++        memset(&own,0,sizeof own);
++        own.token=token;
++        own.epoch=epoch;
++    }
++    for (i=0;i<own.count && own.handle[i]!=native;++i) {}
++    if (native && i==own.count && i<16) own.handle[own.count++]=native;
++    if (!handle || !oso_scene_active() || oso_team_wipe() || oso_link_stalled() ||
++        !oso_level() || _stricmp(g_stEngineStructure.szLevelName,oso_level())) {
++        at.handle=told=0;
++        return;
++    }
++    if (at.token!=token || at.epoch!=epoch || at.handle!=handle || tick<at.tick) {
++        at.token=token;
++        at.epoch=epoch;
++        at.tick=tick;
++        at.handle=handle;
++        told=0;
++    }
++    { extern unsigned oso_spoken_who(unsigned long);
++      long wait=oso_barwords_wait(oso_spoken_who(tick),handle,own.count);
++      if (native || wait<0 || tick-at.tick<(unsigned long)wait) return; } /* shared/play/barwords.py */
++    for (i=0;i<own.count;++i) if (own.handle[i]==handle) return;
++    if (language>=OSO_CAPTION_LANGUAGES || language>=FON_g_stGeneral.uwNumberOfLanguages ||
++        !FON_g_stGeneral.d_sLanguageArray) return;
++    table=FON_g_stGeneral.d_sLanguageArray+language;
++    if (!table->d_pTextsArray || handle>=table->uwNumberOfTexts || handle>=table->uwMaxNumberOfTexts ||
++        (count=oso_spoken_rows(table->d_pTextsArray[handle],rows))<1) return;
++    drawn=oso_spoken_text(rows,count);
++    if (oso_text_log && told!=handle) {
++        fprintf(oso_text_log,"SPOKEN %lu %lu %lu %u %u %d %d\n",oso_text_frame,tick,token,
++                language,handle,count,drawn);
++        fflush(oso_text_log);
++        told=handle;
++    }
++}
++
++/* Resolve the current page locally on every draw. Do not retain a pointer
++ * across a map reload, transmit text or put strings in regression logs. */
++static void oso_draw_guide(int local)
++{
++#ifdef _WIN32
++    unsigned long token=oso_scene_id();
++    unsigned handle=oso_guide_handle(token), language=GAM_g_ucCurrentLanguage;
++    char lines[3][32];
++    int drawn=0;
++    if (!handle || !oso_scene_active() || oso_team_wipe() || oso_link_stalled() ||
++        _stricmp(g_stEngineStructure.szLevelName,"Learn_10") ||
++        _stricmp(oso_level(),"Learn_10")) return;
+     if (language<OSO_CAPTION_LANGUAGES &&
+-        language<FON_g_stGeneral.uwNumberOfLanguages && FON_g_stGeneral.d_sLanguageArray) {
+-        FON_tdstLanguage *table=FON_g_stGeneral.d_sLanguageArray+language;
+-        if (table->d_pTextsArray && handle<table->uwNumberOfTexts &&
+-            handle<table->uwMaxNumberOfTexts &&
+-            oso_guide_lines(table->d_pTextsArray[handle],lines)) {
++        language<FON_g_stGeneral.uwNumberOfLanguages && FON_g_stGeneral.d_sLanguageArray) {
++        FON_tdstLanguage *table=FON_g_stGeneral.d_sLanguageArray+language;
++        if (table->d_pTextsArray && handle<table->uwNumberOfTexts &&
++            handle<table->uwMaxNumberOfTexts &&
++            oso_guide_lines(table->d_pTextsArray[handle],lines)) {
+             if (token==oso_scene_id() && language==GAM_g_ucCurrentLanguage) {
+-                int native=oso_caption_native(token);
++                int boxed=0,native=oso_caption_native(token);
++#ifdef OSO_B115_GUEST
++                boxed=oso_sb_ask(token); /* shared/play/sharedbox.py */
++                if (native<0) oso_sb_note(token,language,handle,boxed,native,0);
++#endif
+                 /* The local typewriter may advance before the advertised page.
+                  * Never acknowledge a page that this viewer did not submit. */
+                 if (native<0) return;
+-                drawn=native || oso_native_guide(lines,.915f);
++                drawn=native || (!boxed && oso_native_guide(lines,.915f));
++#ifdef OSO_B115_GUEST
++                oso_sb_note(token,language,handle,boxed,native,drawn);
++#endif
+             }
+         }
+     }
+-    if (getenv("R2_REGRESS_OUT") && getenv("OSO_CAPTION_LOG")) {
+-        FILE *trace=fopen(getenv("OSO_CAPTION_LOG"),"a");
+-        if (trace) {
+-            fprintf(trace,"CAPTION %lu %d %lu %u %u %d\n",oso_snapshot_tick(),local,
+-                    token,language,handle,drawn);
+-            fclose(trace);
+-        }
+-    }
+-#endif
+-}
+-
++    if (getenv("R2_REGRESS_OUT") && getenv("OSO_CAPTION_LOG")) {
++        FILE *trace=fopen(getenv("OSO_CAPTION_LOG"),"a");
++        if (trace) {
++            fprintf(trace,"CAPTION %lu %d %lu %u %u %d\n",oso_snapshot_tick(),local,
++                    token,language,handle,drawn);
++            fclose(trace);
++        }
++    }
++#endif
++}
++
+ /* Start the two-second hint on successful submission after a scene, press or vote.
+  * Neither a roster update nor a brief loss of feedback restarts the hint. */
+ extern unsigned long oso_scene_visit(void);
+@@ -514,19 +1901,27 @@
+ #endif
+ }
+ 
+-static void oso_draw_vote(int local)
+-{
+-    GLD_tdstViewportAttributes *hud=&g_stEngineStructure.stFixViewportAttr;
++/* Who can't act: out, or no health left. See shared/play/voters.py. */
++static unsigned oso_voters_out(void)
++{
++    unsigned i,out=(unsigned)oso_dead();
++    int most=0;
++    for (i=1;i<=4;++i) if (oso_health((int)i,&most)==0) out|=1u<<(i-1);
++    return out&oso_roster();
++}
++static void oso_draw_vote(int local)
++{
++    GLD_tdstViewportAttributes *hud=&g_stEngineStructure.stFixViewportAttr;
+     unsigned members,accepted,i,yes=0,total=0;
+     unsigned long visit=oso_scene_visit(),token=oso_scene_id();
+     unsigned long session=oso_vote_session(),activity=oso_vote_activity();
+     int locked;
+     int fresh=session!=oso_hint_session || visit!=oso_hint_visit || token!=oso_hint_token;
+     unsigned long long now;
+-    char hint[24];
+-    char title[48],line[48];
+-    unsigned page=!_stricmp(g_stEngineStructure.szLevelName,"Learn_10") ?
+-                  oso_page_number(oso_scene_id()) : 0;
++    char hint[24];
++    char title[48],line[48];
++    unsigned page=!_stricmp(g_stEngineStructure.szLevelName,"Learn_10") ?
++                  oso_page_number(oso_scene_id()) : 0;
+     if (!_stricmp(g_stEngineStructure.szLevelName,"Vulca_20")) {
+         extern unsigned oso_jano_status(unsigned *);
+         unsigned driver=0,row=oso_jano_status(&driver);
+@@ -540,16 +1935,18 @@
+         }
+     }
+     if (!oso_scene_votes(&members,&accepted) || oso_party_paused() || oso_encounter_held()) return;
++    /* Who is out has no say, unless nobody is in play. */
++    if ((oso_voters_out()&(1u<<(local-1))) && oso_voters_out()!=oso_roster()) return;
+ #ifdef _WIN32
+     now=GetTickCount64();
+ #else
+     now=(unsigned long long)oso_snapshot_tick()*1000/60;
+ #endif
+-    if (activity!=oso_hint_activity) fresh=1;
+-    for (i=1;i<=8;i<<=1) {
+-        if (members&i) ++total;
+-        if (accepted&i) ++yes;
+-    }
++    if (activity!=oso_hint_activity) fresh=1;
++    for (i=1;i<=8;i<<=1) {
++        if (members&i) ++total;
++        if (accepted&i) ++yes;
++    }
+     if (page) snprintf(title,sizeof title,"PAGE %u",page);
+     {
+         const char *action=page ? title : oso_scene_vote_title();
+@@ -566,8 +1963,8 @@
+                      "%s %s %u OF %u" : "%s  %s  %u OF %u",action,hint,yes,total);
+         }
+     }
+-    if (!oso_line(line,(int)strlen(line),hud->dwWidth*.5f,hud->dwHeight*.09f,hud->dwHeight*.032f,0))
+-        return;
++    if (!oso_line(line,(int)strlen(line),hud->dwWidth*.5f,hud->dwHeight*.09f,hud->dwHeight*.032f,0))
++        return;
+     if (fresh) {
+         oso_hint_session=session;
+         oso_hint_visit=visit;
+@@ -585,23 +1982,245 @@
+         strcat(voters," VOTED");
+         oso_line(voters,(int)strlen(voters),hud->dwWidth*.5f,hud->dwHeight*.14f,hud->dwHeight*.028f,0);
+     }
+-    if (getenv("R2_REGRESS_OUT") && getenv("OSO_VOTE_LOG")) {
+-        FILE *trace=fopen(getenv("OSO_VOTE_LOG"),"a");
+-        if (trace) {
+-            fprintf(trace,"PROMPT %lu %d %lu %u %u %u\n",oso_snapshot_tick(),local,
+-                    oso_scene_id(),members,accepted,page);
+-            fclose(trace);
+-        }
+-    }
+-}
+-
+-static void oso_draw_label(void)
+-{
+-    int slot = oso_seat();
+-    int stalled = oso_link_stalled();
+-    const char *level = g_stEngineStructure.szLevelName;
+-    int i, row=0;
+-    GLD_tdstViewportAttributes *hud = &g_stEngineStructure.stFixViewportAttr;
++    if (getenv("R2_REGRESS_OUT") && getenv("OSO_VOTE_LOG")) {
++        FILE *trace=fopen(getenv("OSO_VOTE_LOG"),"a");
++        if (trace) {
++            fprintf(trace,"PROMPT %lu %d %lu %u %u %u\n",oso_snapshot_tick(),local,
++                    oso_scene_id(),members,accepted,page);
++            fclose(trace);
++        }
++    }
++}
++
++/* Is a cutscene on in this window? See shared/play/quiet.py. */
++extern void oso_quiet_wait(void);
++enum { OSO_QUIET_TAIL=12, OSO_QUIET_AFTER=90, OSO_QUIET_OPENING=900 };
++/* The game's own black bars, on the shared World object. */
++static int oso_quiet_bars(void)
++{
++    HIE_tdstSuperObject *world=oso_credit_world();
++    AI_tdstMind *m=world ? oso_key_mind(world) : NULL;
++    const unsigned char *wide,*open,*size;
++    float far_=0;
++    if (!m || !(wide=oso_key_field(m,68,57,eDsgVarType_Boolean,1)) ||
++        !(open=oso_key_field(m,68,58,eDsgVarType_Boolean,1)) ||
++        !(size=oso_key_field(m,68,60,eDsgVarType_Float,4))) return 0;
++    memcpy(&far_,size,sizeof far_);
++    return *wide || *open || far_>0;
++}
++/* The sign script's own question: are they on the picture? shared/play/signawake.py */
++int oso_sign_bars(void)
++{
++    HIE_tdstSuperObject *world=oso_credit_world();
++    AI_tdstMind *m=world ? oso_key_mind(world) : NULL;
++    const unsigned char *size=m ? oso_key_field(m,68,60,eDsgVarType_Float,4) : NULL;
++    float far_=0;
++    if (size) memcpy(&far_,size,sizeof far_);
++    return far_>0;
++}
++/* Jano's question: only one player's keys count, and only this line says whose. */
++static int oso_quiet_ask(void)
++{
++    extern unsigned oso_jano_status(unsigned *);
++    unsigned driver=0;
++    return !_stricmp(g_stEngineStructure.szLevelName,"Vulca_20") && oso_jano_status(&driver) && !oso_encounter_held();
++}
++/* Everybody is down: curtain.py's words, nothing else. During a shared scene
++ * the label pass ends before it gets here. */
++static int oso_quiet_wiped(void)
++{
++    extern int oso_quiet_count(void);
++    return oso_quiet_count() && !oso_encounter_held();
++}
++static int oso_quiet(void)
++{
++    static struct { unsigned long epoch,visit,tick,last,up; int film,on; } q;
++    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO;
++    unsigned long tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch(),visit=oso_scene_visit();
++    int seat=oso_seat(),why=0,on;
++    if (seat<1 || seat>4 || !tick) return 0;
++    if (q.epoch!=epoch || q.visit!=visit || tick<q.tick) {
++        on=q.on;
++        memset(&q,0,sizeof q);
++        q.on=on;
++        q.epoch=epoch;
++        q.visit=visit;
++    }
++    q.tick=tick;
++    if (oso_scene_active() && oso_guide_token_slot(oso_scene_id())>=0) q.last=q.up=0;
++    else {
++        if (oso_scene_active()) why=1;
++        else if (hero && hero==oso_player_actor(seat) && oso_std(hero) &&
++                 (oso_std(hero)->ulCustomBits&0x12000ul)==0x12000ul) why=2;
++        if (why) {
++            q.last=q.up=tick;
++            q.film=1;
++        } else if (!oso_quiet_bars()) q.up=0;
++        else {
++            if (!q.up) {
++                q.up=tick;
++                q.film=0;
++            }
++            if (tick-q.up<=(q.film ? OSO_QUIET_AFTER : OSO_QUIET_OPENING)) {
++                q.last=tick;
++                why=3;
++            }
++        }
++    }
++    on=q.last && tick-q.last<=OSO_QUIET_TAIL;
++    if (on!=q.on && oso_text_log) {
++        fprintf(oso_text_log,"QUIET %lu %lu %d %d\n",oso_text_frame,tick,on,why);
++        fflush(oso_text_log);
++    }
++    q.on=on;
++    return on;
++}
++
++/* A page that waits: the game's own arrow until this window has voted. A scene
++ * that can be skipped: one line for three seconds. See shared/play/asks.py. */
++enum { OSO_ASKS_LINE=180, OSO_ASKS_SENT=30 };
++/* The credits' film is over: how to leave stands there until this window
++ * has voted. By the host's film. See shared/play/endhint.py. */
++enum { OSO_ASKS_FILM_OVER=2760 };
++static int oso_asks_leave(unsigned long tick)
++{
++    extern int oso_movie_snapshot(unsigned long,unsigned long *);
++    unsigned long start=0;
++    return !_stricmp(g_stEngineStructure.szLevelName,"Staff_10") && oso_movie_snapshot(17,&start) &&
++           start && tick>=start && tick-start>=OSO_ASKS_FILM_OVER;
++}
++static void oso_draw_asks(int local)
++{
++    extern unsigned oso_asks_page(void);
++    extern int oso_asks_key(void);
++    extern void oso_asks_press(void);
++    extern unsigned long oso_asks_mine(void); /* not a teammate's */
++    static struct { unsigned long visit,token,epoch,since,sent,activity; unsigned page,yes,told; int down,open; } a;
++    GLD_tdstViewportAttributes *hud=&g_stEngineStructure.stFixViewportAttr;
++    unsigned long tick=oso_snapshot_tick(),token=oso_scene_id(),visit=oso_scene_visit(),epoch=oso_snapshot_epoch();
++    unsigned members=0,accepted=0,me=1u<<(local-1),page=oso_asks_page(),i,yes=0,total=0,shown=0,now;
++    int down=oso_asks_key(),went,polled=oso_scene_votes(&members,&accepted),voted=polled && (accepted&me);
++    const char *title;
++    char line[48];
++    if (a.visit!=visit || a.token!=token || a.epoch!=epoch) {
++        memset(&a,0,sizeof a);
++        a.visit=visit;
++        a.token=token;
++        a.epoch=epoch;
++        a.down=1;
++        a.activity=oso_asks_mine();
++    }
++    if (page!=a.page) { /* a new vote */
++        a.page=page;
++        a.down=1;
++        a.yes=0;
++        a.sent=0;
++        a.activity=oso_asks_mine();
++    }
++    went=down && !a.down;
++    a.down=down;
++    if (oso_asks_mine()!=a.activity) { /* Enter or the pad */
++        a.activity=oso_asks_mine();
++        a.sent=tick;
++    }
++    if (oso_party_paused() || oso_encounter_held() || oso_quiet_ask() || local<1 || local>4) return;
++    /* Who is out has no say, unless nobody is in play. */
++    if ((oso_voters_out()&me) && oso_voters_out()!=oso_roster()) return;
++    if (page) {
++        if (went && !voted && !(a.sent && tick-a.sent<OSO_ASKS_SENT)) {
++            oso_asks_press();
++            if (oso_asks_mine()!=a.activity) {
++                a.activity=oso_asks_mine();
++                a.sent=tick;
++            }
++        }
++        if (!voted && !(a.sent && tick-a.sent<OSO_ASKS_SENT))
++            shown=oso_native_arrow(hud,900,910,12) ? 1 :
++                  oso_line(oso_hint_button(),(int)strlen(oso_hint_button()),hud->dwWidth*.9f,hud->dwHeight*.91f,hud->dwHeight*.032f,0) ? 2 : 3;
++    } else if (polled && (title=oso_scene_vote_title())!=NULL && !strcmp(title,"SKIP")) {
++        for (i=1;i<=8;i<<=1) {
++            if (members&i) ++total;
++            if (accepted&i) ++yes;
++        }
++        if (!a.open || yes>a.yes) a.since=tick;
++        a.open=1;
++        a.yes=yes;
++        if (!voted && (tick-a.since<OSO_ASKS_LINE || oso_asks_leave(tick))) {
++            if (yes) snprintf(line,sizeof line,"PRESS %s TO SKIP  %u OF %u",oso_hint_button(),yes,total);
++            else snprintf(line,sizeof line,"PRESS %s TO SKIP",oso_hint_button());
++            if (oso_line(line,(int)strlen(line),hud->dwWidth*.5f,hud->dwHeight*.09f,hud->dwHeight*.032f,0)) shown=4;
++        }
++    }
++    now=1u|shown<<1|(unsigned)voted<<4|members<<5|accepted<<9;
++    if (now!=a.told && oso_text_log) {
++        fprintf(oso_text_log,"ASKS %lu %lu %u %u %u %d %u %u\n",oso_text_frame,tick,page>>16,page&32767u,shown,voted,members,accepted);
++        fflush(oso_text_log);
++    }
++    a.told=now;
++}
++
++/* What a boss calls out, at its script's own place (150, 840, size 16 of
++ * 1000). Formatting marks go. See shared/play/razorsay.py. */
++static int oso_say_plain(const char *s,char out[64])
++{
++    unsigned i=0,n=0,k;
++    if (!s) return 0;
++    while (i<256 && s[i]) {
++        unsigned char c=(unsigned char)s[i++];
++        if (c=='/') {
++            char code=(char)(s[i]>='a' && s[i]<='z' ? s[i]-32 : s[i]);
++            if (code<'A' || code>'Z') return 0;
++            for (k=1;k<8 && ((s[i+k]>='0' && s[i+k]<='9') || s[i+k]=='-');++k) {}
++            if (s[i+k]!=':') return 0;
++            if (code=='L' && n && n<63) out[n++]=' ';
++            i+=k+1;
++            continue;
++        }
++        if (c==0x91 || c==0x92) c='\'';
++        else if (c==0xa0) c=' ';
++        else if (c==0x85) c='.';
++        else if (c<32 || (c>=127 && c<=160)) return 0;
++        if (c==' ' && !n) continue;
++        if (n>=63) return 0;
++        out[n++]=(char)c;
++    }
++    if (i>=256) return 0;
++    while (n && out[n-1]==' ') --n;
++    out[n]=0;
++    return (int)n;
++}
++static void oso_draw_say(void)
++{
++    extern unsigned oso_say_now(void);
++    static unsigned told;
++    GLD_tdstViewportAttributes *hud=&g_stEngineStructure.stFixViewportAttr;
++    unsigned text=oso_say_now(),language=GAM_g_ucCurrentLanguage;
++    FON_tdstLanguage *table;
++    char line[64];
++    int n,size,w,h,drawn=0;
++    if (!text || oso_team_wipe()) { told=0; return; }
++    if (language>=FON_g_stGeneral.uwNumberOfLanguages || !FON_g_stGeneral.d_sLanguageArray) return;
++    table=FON_g_stGeneral.d_sLanguageArray+language;
++    if (!table->d_pTextsArray || text>=table->uwNumberOfTexts || text>=table->uwMaxNumberOfTexts ||
++        (n=oso_say_plain(table->d_pTextsArray[text],line))<1) return;
++    for (size=16;size>=7;--size) {
++        if (!oso_native_line(hud,line,n,size,0,0,0,&w,&h)) return;
++        if (w<=(int)hud->dwWidth*4/5) break;
++    }
++    if (size>=7) drawn=oso_native_line(hud,line,n,size,3,hud->dwWidth*.15f,hud->dwHeight*.84f,&w,&h);
++    if (oso_text_log && told!=text) {
++        fprintf(oso_text_log,"SAY %lu %lu %u %d\n",oso_text_frame,oso_snapshot_tick(),text,drawn);
++        fflush(oso_text_log);
++    }
++    told=text;
++}
++static void oso_draw_label(void)
++{
++    int slot = oso_seat();
++    int stalled = oso_link_stalled();
++    const char *level = g_stEngineStructure.szLevelName;
++    int i, row=0;
++    GLD_tdstViewportAttributes *hud = &g_stEngineStructure.stFixViewportAttr;
+ #if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_ADVANCED_SETTINGS)
+     if (!slot && !_stricmp(level,"Menu") && hud->p_vSpecificToXD &&
+         hud->dwWidth && hud->dwHeight && oso_version_return_notice()) {
+@@ -616,76 +2235,106 @@
+         return;
+     }
+ #endif
+-    if (GAM_g_bInGameMenu || fn_bIsEngineInPause() ||
+-        !level[0] || !_stricmp(level,"Menu") ||
+-        !hud->p_vSpecificToXD || !hud->dwHeight || !hud->dwWidth) return;
+-    int require_snapshot=!oso_reconnecting() && !stalled;
+-#ifdef OSO_CONTACT_GUEST
+-    int finale=oso_completed() && slot>=1 && slot<=4;
+-    if (finale) require_snapshot=0;
+-#endif
+-    if (require_snapshot && (slot<1 || slot>4 || !oso_snapshot_tick() ||
+-        _stricmp(level,oso_level()) || !(oso_roster() & (1u<<(slot-1))))) return;
+-#ifdef _WIN32
+-    {
+-        typedef void (__cdecl *BeginHud)(void);
+-        HMODULE gl = GetModuleHandleA("GliGL3vf.dll");
+-        BeginHud begin = gl ? (BeginHud)GetProcAddress(gl,"oso_hud_begin") : NULL;
+-        if (begin) begin();
+-    }
+-#endif
+-    oso_text_begin((int)hud->dwWidth,(int)hud->dwHeight);
+-#ifdef OSO_CONTACT_GUEST
+-    if (finale) {
+-        oso_line("CAMPAIGN COMPLETE",17,hud->dwWidth*0.5f,hud->dwHeight*0.2f,hud->dwHeight*0.046f,0);
+-        return;
+-    }
++    if (GAM_g_bInGameMenu || fn_bIsEngineInPause() ||
++        !level[0] || !_stricmp(level,"Menu") ||
++        !hud->p_vSpecificToXD || !hud->dwHeight || !hud->dwWidth) return;
++    int require_snapshot=!oso_reconnecting() && !stalled;
++#ifdef OSO_CONTACT_GUEST
++    int finale=oso_completed() && slot>=1 && slot<=4;
++    if (finale) require_snapshot=0;
+ #endif
+-    if (oso_reconnecting()) {
+-        const char *notice=oso_recovery_notice();
+-        oso_line(notice,(int)strlen(notice),hud->dwWidth*.5f,hud->dwHeight*.13f,hud->dwHeight*.034f,0);
+-        return;
+-    }
+-    if (stalled) {
+-        oso_line("WAITING FOR HOST",16,hud->dwWidth*.5f,hud->dwHeight*.15f,hud->dwHeight*.033f,0);
+-        if (!oso_snapshot_tick() || _stricmp(level,oso_level()) ||
+-            !(oso_roster() & (1u<<(slot-1)))) return;
+-    }
++    if (require_snapshot && (slot<1 || slot>4 || !oso_snapshot_tick() ||
++        _stricmp(level,oso_level()) || !(oso_roster() & (1u<<(slot-1))))) return;
++#ifdef _WIN32
++    {
++        typedef void (__cdecl *BeginHud)(void);
++        HMODULE gl = GetModuleHandleA("GliGL3vf.dll");
++        BeginHud begin = gl ? (BeginHud)GetProcAddress(gl,"oso_hud_begin") : NULL;
++        if (begin) begin();
++    }
++#endif
++    oso_text_begin((int)hud->dwWidth,(int)hud->dwHeight);
++#ifdef OSO_CONTACT_GUEST
++    if (finale) {
++        /* The credits are quiet to their last frame. See shared/play/endbanner.py. */
++        if (!oso_quiet() || !_stricmp(level,"Staff_10")) oso_line("CAMPAIGN COMPLETE",17,hud->dwWidth*0.5f,hud->dwHeight*0.2f,hud->dwHeight*0.046f,0);
++        return;
++    }
++#endif
++    if (oso_reconnecting()) {
++        const char *notice=oso_recovery_notice();
++        oso_line(notice,(int)strlen(notice),hud->dwWidth*.5f,hud->dwHeight*.13f,hud->dwHeight*.034f,0);
++        return;
++    }
++    if (stalled) {
++        const char *part=oso_part_notice();
++        if (!part) part="WAITING FOR HOST";
++        oso_line(part,(int)strlen(part),hud->dwWidth*.5f,hud->dwHeight*.15f,hud->dwHeight*.033f,0);
++        if (!oso_snapshot_tick() || _stricmp(level,oso_level()) ||
++            !(oso_roster() & (1u<<(slot-1)))) return;
++    }
+     /* Observe the camera during the shared interval too. */
+     (void)oso_local_presentation();
+-    if (oso_scene_active()) {
+-        oso_draw_vote(slot);
+-        oso_draw_guide(slot);
+-        return;
+-    }
++    int quiet=oso_quiet();
++    if (quiet) oso_quiet_wait();
++    if (oso_scene_active()) {
++        if (!quiet || oso_quiet_ask()) oso_draw_vote(slot);
++        oso_draw_guide(slot);
++        { extern void oso_barwords_cut(GLD_tdstViewportAttributes *,int); oso_barwords_cut(hud,1); } /* shared/play/barwords.py */
++        oso_draw_spoken();
++        if (quiet) oso_draw_asks(slot);
++        { extern void oso_barwords_cut(GLD_tdstViewportAttributes *,int); oso_barwords_cut(hud,0); }
++        return;
++    }
+ #if defined(OSO_B115_GUEST) && defined(_WIN32)
+     if (slot==1 && !stalled) (void)oso_court_caption();
++    if (slot>1 && !stalled) (void)oso_talk_caption();
+ #endif
+-    oso_draw_timer(slot);
+-    if (oso_completed())
+-        oso_line("CAMPAIGN COMPLETE",17,hud->dwWidth*0.5f,hud->dwHeight*0.2f,hud->dwHeight*0.046f,0);
+-    else if (!stalled && oso_just_saved())
+-        oso_line("CHECKPOINT SAVED",16,hud->dwWidth*.5f,hud->dwHeight*.09f,hud->dwHeight*.032f,0);
+-    else if (!stalled && oso_controls_delayed())
+-        oso_line("INPUT DELAY - WAIT",18,hud->dwWidth*.5f,hud->dwHeight*.09f,hud->dwHeight*.032f,0);
++    if (quiet) {
++        if (oso_quiet_wiped()) oso_draw_timer(slot);
++        return;
++    }
++    oso_party_look(slot);
++    oso_draw_timer(slot);
++    if (!stalled) oso_draw_watch(slot);
++    if (!stalled) oso_draw_say(); /* shared/play/razorsay.py */
++    if (!stalled) {
++        extern int oso_take_text(char [64],char [64]);
++        char asks[64],keys[64];
++        if (oso_take_text(asks,keys)) {
++            oso_line(asks,(int)strlen(asks),hud->dwWidth*.5f,hud->dwHeight*.16f,hud->dwHeight*.036f,0);
++            if (keys[0]) oso_line(keys,(int)strlen(keys),hud->dwWidth*.5f,hud->dwHeight*.21f,hud->dwHeight*.032f,0);
++        }
++        extern int oso_joinup_text(char [64]);
++        if (oso_joinup_text(asks)) oso_line(asks,(int)strlen(asks),hud->dwWidth*.5f,hud->dwHeight*.16f,hud->dwHeight*.036f,0);
++    }
++    if (oso_completed())
++        oso_line("CAMPAIGN COMPLETE",17,hud->dwWidth*0.5f,hud->dwHeight*0.2f,hud->dwHeight*0.046f,0);
++    else if (!stalled && oso_just_saved())
++        oso_line("CHECKPOINT SAVED",16,hud->dwWidth*.5f,hud->dwHeight*.09f,hud->dwHeight*.032f,0);
++    else if (!stalled && oso_controls_delayed())
++        oso_line("INPUT DELAY - WAIT",18,hud->dwWidth*.5f,hud->dwHeight*.09f,hud->dwHeight*.032f,0);
+     {
+         char air[24];
+         int length=oso_air_hud(air);
+         if (length>0)
+             oso_line(air,length,hud->dwWidth*.18f,hud->dwHeight*.25f,hud->dwHeight*.035f,0);
+     }
+-    /* Join notices use the HUD independently of nameplate preferences. */
+-    for (i=1;i<=4;++i) {
+-        const char *line=oso_join_notice(i);
+-        if (line) {
+-            float cell=hud->dwHeight*0.032f;
+-            int len=(int)strlen(line);
+-            float x=hud->dwWidth*0.96f - cell*0.36f*len;
+-            oso_line(line,len,x,hud->dwHeight*(0.23f+0.048f*row),cell,0);
+-            ++row;
+-        }
+-    }
+-    for (i=1;i<=4;++i) {
+-        if (i!=slot && !oso_local_presentation()) oso_draw_name(i);
+-    }
+-}
++    /* Join notices use the HUD independently of nameplate preferences. */
++    for (i=1;i<=4;++i) {
++        const char *line=oso_join_notice(i);
++        if (line) {
++            float cell=hud->dwHeight*0.032f;
++            int len=(int)strlen(line);
++            float x=hud->dwWidth*0.96f - cell*0.36f*len;
++            oso_line(line,len,x,hud->dwHeight*(0.23f+0.048f*row),cell,0);
++            ++row;
++        }
++    }
++    oso_party_draw();
++    for (i=1;i<=4;++i) {
++        /* Nobody has a body on the score screen and in the hub. shared/play/bodiless.py */
++        if (i!=slot && !oso_local_presentation() && !oso_bodiless() && _stricmp(g_stEngineStructure.szLevelName,"Raycap") &&
++            _stricmp(g_stEngineStructure.szLevelName,"Mapmonde")) oso_draw_name(i);
++    }
++}

@@ -1,5 +1,6 @@
-OPENSPACE   /   2-4 PLAYER ONLINE CO-OP
-Rayman 2 Online Windows playtest for the GOG PC edition of Rayman 2
+OPENSPACE   /   1-4 PLAYER ONLINE CO-OP
+Rayman 2 Online playtest for the GOG PC edition of Rayman 2
+Windows 10 or newer
 
 1   ALL PLAYERS
 Extract the same original ZIP on every PC in a short, writable folder
@@ -10,8 +11,8 @@ PATH. Use a supported release such as 3.12. No pip packages needed.
 Standalone scripts try python first, then py -3. Leave space for temporary
 copies of the game, two copies on the server PC.
 
-RayTogether.exe needs 64-bit Windows and .NET Framework 4.8. It can
-set up its own Python runtime and install the x86 redistributable.
+RayTogether.exe needs 64-bit Windows 10 or newer and .NET Framework 4.8.
+It can set up its own Python runtime and install the x86 redistributable.
 
 For standalone play, run Setup.cmd and paste
 the installed game folder or Rayman2.exe path.
@@ -37,7 +38,9 @@ Xbox, B on Switch) jumps or confirms a menu choice. Left face button shoots
 or answers prompts. Right face button goes back in menus; in play it acts
 like the right trigger. Use the shoulders or right stick for camera rotation.
 Start/Options pauses during play or votes to skip a movie. Each player votes.
-Press the right stick to cycle spectators after death.
+While you wait after death or spectate, left or right on the stick, D-pad
+or arrow keys picks the teammate to watch. F6 or pressing the right stick
+goes to the next one. This does not change where you return.
 
 For unusual layouts, close the game and run Controllers.cmd. Select the pad,
 calibrate, then follow the prompts. S skips optional buttons, Backspace goes
@@ -48,15 +51,17 @@ the default mappings again.
 
 2   HOST GAME OR JOIN GAME
 Open Play.cmd on every PC. After the launch checks the console closes.
-Select Multiplayer on the main menu or in Settings while offline.
+The main menu has Multiplayer, Options and Exit. Select Multiplayer.
 
 RayTogether dedicated server
 Choose the story slot or Quick Play once in the launcher. After READY,
 open Multiplayer > My Server to preview the lobby without taking a seat.
 Choose Join to connect locally. Friends use Join Game with the launcher's
-LAN or VPN address and port. Each player selects Ready. When at least
-two people are connected and everyone present is ready, the host selects
-Start Game. Empty seats can join later. Back leaves the lobby; closing
+LAN or VPN address and port. Each player selects Ready. When everyone
+present is ready, the host selects Start Game. Older RayTogether versions
+need at least two players. Versions with solo support also let the host
+start alone, after the same question as below. Empty seats can join
+later. Back leaves the lobby; closing
 the game leaves the dedicated server running. Stop it in RayTogether.
 
 Host PC without a launcher server
@@ -64,14 +69,17 @@ Check HOST IP. Press Enter on that row to cycle through local adapters.
 Use the address on your shared LAN or VPN. Use 127.0.0.1 only when
 all games run on one PC. Share the displayed address with your friend.
 Choose Host Game. Press Enter on MAX PLAYERS to cycle through 2, 3 or 4.
-This includes the host. The default is 2. Choose a co-op slot to start.
+This includes the host. The default is 2. Choose a co-op slot to open the
+lobby. Your friends join and select Ready, then you select Start Game.
 NEW GAME creates a separate campaign. Highlight a saved level to see
 where you will resume. CHECKPOINT uses the saved party positions. MAP
 ENTRY uses progress carried into the map. MAP START begins at its start.
 The percentage counts Yellow Lums out of 1,000 when known.
 Slot 1 uses the existing coop-saves/story.json. Slots 2 and 3 use
 story2.json and story3.json. CHECK SAVE means the slot needs attention.
-The host can start playing alone. A hidden server runs on TCP 28772.
+To play alone, select Start Game with nobody else in the lobby. Only then
+the game asks whether you want to play alone. No is preselected. Friends
+can still join later. A hidden server runs on TCP 28772.
 Keep the game open. Disconnect or exit the host game to end the session.
 Use the latest confirmed checkpoint when resuming.
 
@@ -83,10 +91,17 @@ Connect. Your game follows the host's campaign. Only the host chooses
 a save. A normal join starts with the host. A join during a boss fight
 can put you in spectator mode until the encounter releases the party.
 
-The original New Game and Load Game use the isolated single-player
-profile. Its solo progress disappears when you close this copy of the game.
-Starting Host Game in Settings leaves solo play and opens the selected
-co-op campaign. It does not convert your current solo progress.
+New Game and Load Game are no longer on the main menu. You start and
+continue every campaign, also alone, through Multiplayer > Host Game.
+Saves of the original game are not converted.
+
+During play
+After some cutscenes a player who is far away sees PRESS ENTER TO TELEPORT
+TO and a name for about seven seconds. Press Enter on the keyboard to go
+there, or do nothing and stay where you are.
+Multiplayer has three nameplate choices. HEAD AND PARTY is the standard and
+also lists teammates who are out of view. The others are HEAD ONLY and
+OFF.
 
 3   OPTIONAL STANDALONE SERVER
 Skip this section if you use Host Game. Do not start both at once.
@@ -148,10 +163,10 @@ checkpoint when both players join. CHECKPOINT SAVED appears when the
 server confirms a new checkpoint on disk during gameplay.
 Opening movies can take about 90 seconds. Release Jump before voting.
 Each player can vote with Enter, Start or the bottom face button,
-even after the two-second prompt disappears. CANNOT SKIP means the
+even after the prompt disappears. CANNOT SKIP means the
 scene must play. CONTINUE advances dialogue.
-The shared save route has reached the Fairy Glade.
-Full story completion, boss releases and separate-PC play are unverified.
+A continuous Story from New Game to the credits and play on separate PCs
+are unverified.
 After a standalone Play.cmd crash you can choose to open a draft in
 Rayman 2 Online Issues. The browser sends the build ID and exit code
 to GitHub. Posting is optional. Omit names, addresses, paths and saves.
@@ -182,8 +197,9 @@ check a complete backup. New saves can require a newer host. Keep saves
 and copy codes private. The launcher never imports another build's save.
 
 5   CONNECTION HELP
-BUILD DIFFERS or PROTOCOL means both players should extract the same
-ZIP in fresh folders and run Setup.cmd. For GAME DATA DIFFERS, check
+CANNOT JOIN with DIFFERENT MOD VERSIONS (v0.4.0 says BUILD DIFFERS) means
+both players should extract the same ZIP in fresh folders and run
+Setup.cmd. For GAME DATA DIFFERS, check
 that you selected the same PC game edition and compare the codes.
 For REFUSED, WRONG SERVER or NO REPLY, confirm the host reached READY.
 Check the IP and port printed in that window. For SERVER FULL, wait

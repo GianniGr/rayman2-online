@@ -7,6 +7,8 @@
 typedef struct {
     uint64_t session, revision, tick, lease[4];
     unsigned occupied, ready, dead, keys[4];
+    /* Host template guard: keep a pending identity without spawning. */
+    uint64_t deferred[4];
 } OsoSeatFrame;
 
 typedef struct {
@@ -126,6 +128,16 @@ static inline int oso_seats_open(OsoSeats *s, OsoSeatOps ops, void *hero,
     return 1;
 }
 
+/* A template hold may keep an absent guest's reconnect or refresh.
+ * The owner-change path removes the slot and reservation together. */
+static inline int oso_seat_can_defer(const OsoSeats *s, unsigned i, uint64_t lease)
+{
+    if (!s || s->local != 1 || !i || i >= 4 || !lease) return 0;
+    const OsoSeat *p = &s->slot[i];
+    if (p->actor || p->lease != lease) return 0;
+    return s->reserved[i] ? s->reserved[i] == lease : p->restore_hp && p->restore_max;
+}
+
 /* Return 1 for a complete update, 0 to skip, -1 for loss of local lease,
    -2 for allocation failure. Never step actors on a nonpositive result. */
 static inline int oso_seats_apply(OsoSeats *s, const OsoSeatFrame *f)
@@ -134,11 +146,14 @@ static inline int oso_seats_apply(OsoSeats *s, const OsoSeatFrame *f)
         f->revision != s->revision || (s->seen && f->tick <= s->tick) ||
         (f->occupied & ~15u) || ((f->ready | f->dead) & ~f->occupied))
         return 0;
+    uint64_t identity[4];
     for (unsigned i = 0; i < 4; ++i) {
         if (!!f->lease[i] != !!(f->occupied & (1u << i)) ||
             f->keys[i] > OSO_BUTTONS) return 0;
+        if (f->deferred[i] && (f->lease[i] || !oso_seat_can_defer(s, i, f->deferred[i]))) return 0;
+        identity[i] = f->lease[i] ? f->lease[i] : f->deferred[i];
         for (unsigned j = 0; j < i; ++j)
-            if (f->lease[i] && f->lease[i] == f->lease[j]) return 0;
+            if (identity[i] && identity[i] == identity[j]) return 0;
     }
     if (f->lease[s->local - 1] != s->localLease) {
         oso_seats_close(s);
@@ -149,7 +164,7 @@ static inline int oso_seats_apply(OsoSeats *s, const OsoSeatFrame *f)
     s->tick = f->tick;
     /* Free outgoing clones first so three native clone slots suffice. */
     for (unsigned i = 0; i < 4; ++i)
-        if (s->slot[i].lease != f->lease[i]) oso_seat_remove(s, i);
+        if (s->slot[i].lease != identity[i]) oso_seat_remove(s, i);
     for (unsigned i = 0; i < 4; ++i) {
         OsoSeat *p = &s->slot[i];
         if (!f->lease[i] || p->actor) continue;

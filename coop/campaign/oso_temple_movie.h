@@ -33,11 +33,19 @@ typedef struct {
     void *wp;
     uint64_t lease;
     unsigned long frame,owner,token,approved;
-    unsigned phase,from,skip,cleanup,interaction,paired,seat;
+    unsigned phase,from,skip,cleanup,interaction,paired,seat,proxy_idle;
 } OsoTempleMovie;
 static OsoTempleMovie oso_tm;
 
-static void oso_tm_reset(void) { oso_tm=(OsoTempleMovie){0}; }
+#if defined(OSO_DIRECTOR_H) && defined(RAYMAN2_REGRESS)
+static void oso_poloc_forget(void);
+static void oso_poloc_write(void *,void *,void *,unsigned);
+#endif
+static void oso_tm_reset(void) {
+#if defined(OSO_DIRECTOR_H) && defined(RAYMAN2_REGRESS)
+    oso_poloc_forget();
+#endif
+    oso_tm=(OsoTempleMovie){0}; }
 static unsigned long oso_tm_now(void) { return g_stEngineStructure.stEngineTimer.ulTrameNumber; }
 
 static const OsoTempleSite *oso_tm_site(const char *map)
@@ -273,6 +281,7 @@ float oso_tm_range(void *actor,void *origin,void *wp,void *next,float distance)
         !(s->owner=oso_owner_id(s->seat-1)) || !(s->lease=oso_actor_generation(s->seat)))
         return distance;
     s->frame=oso_tm_now();
+    s->proxy_idle=!(oso_std(s->proxy)->ucMiscFlags&7);
     s->phase=TM_NEAR;
     return distance;
 }
@@ -353,6 +362,33 @@ void oso_tm_active(void *actor,void *next,void *object)
         oso_tm_cast(s,0) && oso_ly_rule(s->movie,1) && s->proxy->hFatherDyn==s->root &&
         (oso_std(s->proxy)->ucMiscFlags&GAM_C_Active) &&
         object==HIE_fn_hGetSuperObjectObject(s->proxy)) s->phase=TM_ACTIVE;
+}
+
+/* Water #37 I2r6 retires itself even if #36's request was denied. Stop
+ * the completed I3 wait before Ray's first command. Leave the native
+ * predecessor and I3 intact for the next scheduled distance poll. */
+void *oso_tm_cancel_wait(void *actor,void *wait,void *next)
+{
+    OsoTempleMovie *s=&oso_tm;
+    AI_tdstNodeInterpret *g=s->gate;
+    if (s->phase!=TM_ACTIVE || s->token || s->site!=oso_temple_sites ||
+        s->from!=3 || !s->proxy_idle || actor!=s->controller || !g ||
+        wait!=g+186 || next!=g+188 || !s->frame || oso_tm_now()-s->frame!=1 ||
+        oso_cut || oso_movie_actor || oso_scene_id() || oso_scene_destination ||
+        !oso_tm_cast(s,0) || !oso_tm_ready(s) || !oso_tm_visitor_gate(s) ||
+        oso_ly_mind(actor,9,120,4147,1,3)!=s->movie || !oso_ly_rule(s->movie,1) ||
+        !oso_tm_arg(g+182,0,1) || !oso_tm_arg(g+183,1,56) ||
+        !oso_tm_ref(g+184,s->ray) || !oso_tm_arg(g+185,0,8) ||
+        !oso_tm_arg(g+186,5,0) || !oso_tm_arg(g+187,12,1) ||
+        !oso_tm_arg(g+188,2,24) || !oso_tm_arg(g+189,11,3) || !oso_tm_arg(g+190,4,72) ||
+        (oso_std(s->ray)->ulCustomBits&0x12000ul) || s->proxy->hFatherDyn!=s->root ||
+        (oso_std(s->proxy)->ucMiscFlags&7)!=6 || oso_std(s->proxy)->ucHitPointsMax ||
+        oso_tm_visitor(s,oso_campaign_survivors())) return NULL;
+    s->phase=TM_WAIT;
+    s->visitor=NULL;
+    s->seat=s->owner=s->frame=0;
+    s->lease=0;
+    return s->proxy_object;
 }
 
 static int oso_tm_locked(OsoTempleMovie *s)
@@ -494,6 +530,9 @@ static int oso_tm_proxy(OsoTempleMovie *s)
  * to 99; a matching field alone is never evidence of receipt. */
 void oso_tm_max(void *actor,void *next,void *object,unsigned value,int read)
 {
+#if defined(OSO_DIRECTOR_H) && defined(RAYMAN2_REGRESS)
+    if (!read) oso_poloc_write(actor,next,object,value);
+#endif
     OsoTempleMovie *s=&oso_tm;
     if (!s->token || s->phase<TM_EVENT || s->phase>TM_CLEAR) return;
     if (actor!=s->controller && actor!=s->proxy) {

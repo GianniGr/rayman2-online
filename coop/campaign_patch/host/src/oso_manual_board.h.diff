@@ -1,0 +1,36 @@
+--- a/src/oso_manual_board.h
++++ b/src/oso_manual_board.h
+@@ -15,7 +15,7 @@
+ {
+     const OsoShellProfile *p=oso_ride.profile;
+     MS_tdxHandleToStandardGame st;
+-    return p && !p->automatic && (p->id==19 || p->id==34 || p->id==15 || p->id==23 || p->id==17) &&
++    return p && !p->automatic && (p->id==19 || p->id==34 || p->id==15 || p->id==23 || p->id==17 || p->id==110) &&
+         so && (st=oso_std(so)) && st->otObjectPersonalType==p->id-1 &&
+         oso_shell_bound() && oso_director_host();
+ }
+@@ -83,6 +83,7 @@
+     for (unsigned seat=2;seat<=4;seat++) {
+         AI_tdstMind *guest;
+         int activity;
++        if (boarding && oso_stepoff_held(seat,p->controller)) continue; /* shared/play/stepoff.py */
+         if (!(active&oso_seat_bit(seat)) || oso_direct_measure(p,seat,&d,radius,0)!=1 ||
+             !oso_mushroom_private(p->recipient,p->fixed[0])) continue;
+         guest=oso_finish_mind(p->hero);
+@@ -113,6 +114,7 @@
+         !(m=oso_finish_mind(so)) || !(s=oso_manual_site(so,m,&n)) ||
+         next!=n+s->range+1) return target;
+     int player=(oso_campaign_live(1)&1u) && oso_player_actor(1)==target;
++    if (s->mount && oso_stepoff_held(1,so)) return NULL;
+     if (s->mount || oso_ride.phase!=OSO_SHELL_IDLE || !so->hGlobalMatrix || !oso_finish_object(target) ||
+         !oso_whale_tree(n,s->count,s->hash) || n[9].uParam.p_stEngObjValue!=oso_finish_object(target) ||
+         n[41].uParam.pComport!=oso_mushroom_table(m->p_stIntelligence,21)+4)
+@@ -228,7 +230,7 @@
+         !(s=oso_manual_site(so,m,&n)) || !s->mount || tree!=n || !so->hGlobalMatrix ||
+         !(r=oso_finish_mind(ray))) return 0;
+     p.primary=ray; p.fixed[0]=oso_finish_object(ray); p.controller=so;
+-    if (oso_manual_primary(&p,1.f) || !oso_manual_candidate(&p,1.f,1) ||
++    if ((oso_manual_primary(&p,1.f) && !oso_stepoff_held(1,so)) || !oso_manual_candidate(&p,1.f,1) ||
+         !(body=oso_manual_program(s,m,n,&p))) return 0;
+     dead=!!(oso_campaign_deaths()&1u);
+     if (dead) {

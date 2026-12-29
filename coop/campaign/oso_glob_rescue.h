@@ -60,8 +60,15 @@ typedef struct {
 } OsoGlobFlower;
 static OsoGlobFlower oso_flower;
 
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+static void oso_escort_reset(void);
+#endif
 static void oso_glob_reset(void)
 {
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+    oso_escort_reset();
+#endif
+    oso_glob_capture=OSO_GLOB_UNKNOWN;
     memset(&oso_glob,0,sizeof oso_glob);
     oso_flower=(OsoGlobFlower){0};
 }
@@ -550,7 +557,10 @@ static void oso_glob_route_bit(HIE_tdstSuperObject *so,void *next)
         next==n+k+3 && n[k].eType==4 && n[k].uParam.lValue==174 &&
         n[k+1].eType==12 && n[k+1].uParam.lValue==28 && n[k+2].eType==12 &&
         n[k+2].uParam.lValue==1 && (oso_std(so)->ulCustomBits&GAM_C_CustBitAIUser1))
+    {
+        if (id==23) oso_glob_capture=OSO_GLOB_CLOSED;
         oso_ai_observe(so,1,id==23 ? "GLOB_SWITCH_HIT" : "GLOB_CAGE_OPEN",28);
+    }
 }
 
 /* P174, after the engine setter. Require both native predicate reads and
@@ -751,6 +761,276 @@ static void oso_glob_evaluate(OsoGlobRun *run,AI_tdstNodeInterpret *tree,AI_tdst
     oso_glob_run=NULL;
 }
 
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+/* GLob_10 OSC8 records the cage award, but no escort path or fire state.
+ * Keep the two initialization rules together until the selected saved World
+ * has been applied. Do not initialize a second time on a backup attempt. */
+static struct {
+    HIE_tdstSuperObject *cage,*friend_actor,*switch_actor,*heroes[4];
+    AI_tdstMind *cage_mind,*friend_mind;
+    AI_tdstIntelligence *cage_ai,*friend_ai;
+    AI_tdstComport *cage_initial,*friend_initial;
+    AI_tdstNodeInterpret *trees[2];
+    unsigned rules,mask;
+    unsigned long owner[4];
+    uint64_t allocation[4];
+    uint64_t generation[4];
+    int lost;
+} oso_escort;
+
+static void oso_escort_reset(void) { memset(&oso_escort,0,sizeof oso_escort); }
+
+static int oso_escort_active(HIE_tdstSuperObject *so)
+{
+    MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
+    return st && st->h_SuperObject==so && so->hFatherDyn==gp_stDynamicWorld &&
+        (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))==GAM_C_Active &&
+        !(st->ulCustomBits&GAM_C_CustBitNoAI);
+}
+
+static int oso_escort_cast(void)
+{
+    AI_tdstMind *cage,*escort;
+    return oso_escort.cage && oso_escort.cage==oso_glob_find(36) &&
+        oso_escort.friend_actor && oso_escort.friend_actor==oso_glob_find(35) &&
+        oso_escort.switch_actor && oso_escort.switch_actor==oso_glob_find(23) &&
+        oso_escort_active(oso_escort.cage) && oso_escort_active(oso_escort.friend_actor) &&
+        (cage=oso_mine_movie_mind(oso_escort.cage,5,0,1,8,45)) &&
+        (escort=oso_mine_movie_mind(oso_escort.friend_actor,17,0,1,27,130)) &&
+        cage==oso_escort.cage_mind && escort==oso_escort.friend_mind &&
+        cage->p_stIntelligence && cage->p_stIntelligence==oso_escort.cage_ai &&
+        escort->p_stIntelligence && escort->p_stIntelligence==oso_escort.friend_ai &&
+        !oso_escort.cage_ai->p_stCurrentSchedule && !oso_escort.friend_ai->p_stCurrentSchedule &&
+        oso_escort.cage_initial && oso_escort.friend_initial &&
+        oso_escort.cage_ai->p_stCurrentComport==oso_escort.cage_initial &&
+        oso_escort.friend_ai->p_stCurrentComport==oso_escort.friend_initial &&
+        !oso_escort.cage_initial->p_stSchedule && !oso_escort.friend_initial->p_stSchedule &&
+        oso_escort.cage_initial->ucNbRules==2 && oso_escort.cage_initial->p_stRules &&
+        oso_escort.trees[0] && oso_escort.trees[1] && oso_escort.trees[0]!=oso_escort.trees[1] &&
+        oso_escort.cage_initial->p_stRules[0].p_stNodeInterpret==oso_escort.trees[0] &&
+        oso_escort.cage_initial->p_stRules[1].p_stNodeInterpret==oso_escort.trees[1] &&
+        oso_glob_link(cage,1,4,23) && oso_glob_links(35,escort) &&
+        oso_ly_value(cage,0,0,eDsgVarType_Integer,958);
+}
+
+static int oso_escort_same(void)
+{
+    unsigned i;
+    if (oso_escort.lost || !oso_cp_open_same() || !oso_escort_cast() ||
+        !oso_cp_roster(oso_escort.heroes,oso_escort.mask) ||
+        oso_escort.mask!=(oso_active_roster()&15u)) return 0;
+    for (i=0;i<4;i++) if (oso_escort.mask&(1u<<i)) {
+        if (i && (!oso_escort.allocation[i] ||
+            oso_escort.allocation[i]!=oso_clone_allocation(i+1))) return 0;
+        if (!oso_escort.owner[i] || !oso_escort.generation[i] ||
+            oso_escort.owner[i]!=oso_owner_id(i) ||
+            oso_escort.generation[i]!=oso_actor_generation(i+1)) return 0;
+    }
+    return 1;
+}
+
+static int oso_escort_hold(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
+                           AI_tdstNodeInterpret *tree,int start)
+{
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    unsigned i;
+    if (!oso_cp_opening.stage || oso_cp_opening.status!=oso_cp_glob_status) return 0;
+    m=oso_mine_movie_mind(so,5,0,1,8,45);
+    if (m && ai && ai==m->p_stReflex && ai!=m->p_stIntelligence) return 0;
+    if (!oso_glob_level() || !oso_director_host() || !ai || !tree ||
+        ai!=g_p_stIntelligence || g_ucIsInMacro || ucIsInSchedule ||
+        !start || g_ucNRule<1 || g_ucNRule>2 || so!=oso_glob_find(36) ||
+        !(m=oso_mine_movie_mind(so,5,0,1,8,45)) || m->p_stIntelligence!=ai ||
+        ai->p_stCurrentSchedule || !oso_glob_link(m,1,4,23) ||
+        !oso_ly_value(m,0,0,eDsgVarType_Integer,958) ||
+        !(c=ai->p_stCurrentComport) || c->ucNbRules!=2 || !c->p_stRules || c->p_stSchedule ||
+        c->p_stRules[g_ucNRule-1].p_stNodeInterpret!=tree ||
+        (oso_escort.cage && oso_escort.cage!=so)) {
+        oso_escort.lost=1;
+        return 0;
+    }
+    if (!oso_escort.cage) {
+        oso_escort.cage=so;
+        oso_escort.cage_mind=m;
+        oso_escort.cage_ai=ai;
+        oso_escort.cage_initial=c;
+        oso_escort.trees[0]=c->p_stRules[0].p_stNodeInterpret;
+        oso_escort.trees[1]=c->p_stRules[1].p_stNodeInterpret;
+        oso_escort.friend_actor=oso_glob_find(35);
+        oso_escort.friend_mind=oso_mine_movie_mind(oso_escort.friend_actor,17,0,1,27,130);
+        oso_escort.switch_actor=oso_glob_find(23);
+        if (oso_escort.friend_mind && (oso_escort.friend_ai=oso_escort.friend_mind->p_stIntelligence))
+            oso_escort.friend_initial=oso_escort.friend_ai->p_stCurrentComport;
+        oso_escort.mask=oso_active_roster()&15u;
+        for (i=0;i<4;i++) if (oso_escort.mask&(1u<<i)) {
+            oso_escort.heroes[i]=oso_player_actor(i+1);
+            oso_escort.owner[i]=oso_owner_id(i);
+            if (i) oso_escort.allocation[i]=oso_clone_allocation(i+1);
+            oso_escort.generation[i]=oso_actor_generation(i+1);
+        }
+    }
+    if (!oso_escort_same()) oso_escort.lost=1;
+    oso_escort.rules|=1u<<(g_ucNRule-1);
+    return 1;
+}
+
+/* Each candidate owns its placement plan. This only reads serialized
+ * fields; the regular actor, World, health and wipe checks still follow. */
+static int oso_escort_bit(const OsoSaved *data,unsigned key)
+{
+    unsigned i;
+    int found=-1;
+    for (i=0;i<data->scripts;i++) {
+        const OsoScriptField *s=data->script+i;
+        uint32_t word;
+        if (s->id!=3 || s->index!=42 || s->element!=1u+(key-1u)/32u) continue;
+        if (found!=-1 || s->family!=2 || s->model!=2 || s->width!=4 || s->memory!=1 || s->flags!=0x5084 ||
+            s->type!=eDsgVarType_IntegerArray) return -1;
+        memcpy(&word,s->value,sizeof word);
+        found=(int)((word>>((key-1u)%32u))&1u);
+    }
+    return found;
+}
+
+static int oso_replay_56(void)
+{
+    HIE_tdstSuperObject *roots[2],*so;
+    int i,found=0;
+    roots[0]=gp_stDynamicWorld;
+    roots[1]=gp_stInactiveDynamicWorld;
+    for (i=0;i<2;i++) {
+        if (!roots[i]) return 0;
+        for (so=roots[i]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+            MS_tdxHandleToStandardGame st=oso_std(so);
+            MTH3D_tdstVector a;
+            if (!st || st->otObjectPersonalType!=55) continue;
+            if (found || st->h_SuperObject!=so || so->hFatherDyn!=roots[i] ||
+                st->otObjectFamilyType!=29 || st->otObjectModelType!=41 ||
+                (st->ucMiscFlags&GAM_C_Always) || (i && (st->ucMiscFlags&GAM_C_Active)) ||
+                !so->hGlobalMatrix) return 0;
+            a=*POS_fn_p_stGetTranslationVector(so->hGlobalMatrix);
+            if (a.xX!=16730.6211f || a.xY!=-3356.79907f || a.xZ!=-18582.457f) return 0;
+            found=1;
+        }
+    }
+    return found;
+}
+
+static int oso_replay_76(void)
+{
+    HIE_tdstSuperObject *so=oso_ly_find(76,29,41,"DS1_CHR_CheckP_I2");
+    MTH3D_tdstVector a;
+    if (!so || !so->hGlobalMatrix) return 0;
+    a=*POS_fn_p_stGetTranslationVector(so->hGlobalMatrix);
+    return a.xX==16807.25f && a.xY==-3390.75195f && a.xZ==-18568.5234f;
+}
+
+/* Fixed GLob_10 Lum IDs in World key order, 271 through 285. Preserve native ordering,
+ * health, counters, retired actors and World; never synthesize an item. */
+static int oso_replay_ledger(const OsoSaved *d,unsigned uid)
+{
+    static const unsigned ids[]={51,52,53,54,39,40,41,42,43,44,58,59,60,61,62};
+    unsigned n=d->h.count,i,j,seen=0;
+    if ((uid!=56 && uid!=76) || !oso_director_host() || !oso_glob_level() ||
+        !oso_replay_76() || n>15 ||
+        (uid==56 && !oso_replay_56()) ||
+        !oso_saved_osc8(d) || d->h.lums!=n || d->h.cages ||
+        (n && d->h.yellow!=(int)n) || !oso_osc8_awards(d) || d->scripts!=52 ||
+        d->enemies!=1 || d->enemy[0].id!=31 || d->enemy[0].family!=21 ||
+        d->enemy[0].model!=30 || d->enemy[0].hp || !(d->enemy[0].max_hp&OSO_REMOVED) ||
+        (d->health[4]&3)!=3 || d->health[4]>15 || d->health[5]!=d->health[4] ||
+        oso_escort_bit(d,958)!=1 || oso_escort_bit(d,1143)!=0) return 0;
+    for (i=0;i<n;i++) {
+        if (d->items[i].family!=9 || d->items[i].model!=37 || d->awards[i]!=1) return 0;
+        for (j=0;j<15 && ids[j]!=d->items[i].id;j++) {}
+        if (j==15 || (seen&(1u<<j))) return 0;
+        seen|=1u<<j;
+    }
+    /* The other submaps share W43. Their bits affect the count but
+     * never turn into new local pickups or a minimum for this marker. */
+    {
+        unsigned remaining=50;
+        for (j=251;j<=300;j++) {
+            int owned=oso_escort_bit(d,j);
+            if (owned<0) return 0;
+            if (j>=271 && j<=285 && owned!=(int)((seen>>(j-271))&1u)) return 0;
+            remaining-=(unsigned)owned;
+        }
+        if (n) return d->yellow_counter[3]==remaining;
+        /* OSC8 has no counter bytes for zero awards. Validate the real
+         * initialized World slot separately without writing a baseline. */
+#ifdef OSO_CREDIT_H
+        {
+            OsoCreditVars vars;
+            HIE_tdstSuperObject *world=oso_credit_world();
+            MS_tdxHandleToStandardGame st=oso_std(world);
+            if (!st || st->otObjectPersonalType!=2 || (st->ucMiscFlags&GAM_C_Always)) return 0;
+            oso_credit_vars(world,&vars);
+            return vars.type[43]==eDsgVarType__128To127 && vars.width[43]==1 &&
+                   !vars.save[43] && vars.values[43]==remaining &&
+                   vars.type[45]==eDsgVarType_0To255 && vars.save[45]==128;
+        }
+#else
+        return 0;
+#endif
+    }
+}
+
+static int oso_replay_capture(const OsoSaved *d,unsigned uid)
+{
+    /* Held health survives departure. Contact still requires live P2. */
+    unsigned live=oso_active_roster();
+    return (live&3u)==3u && (d->health[4]&live)==live && oso_replay_ledger(d,uid);
+}
+
+static int oso_replay_restore(const OsoSaved *d,const MTH3D_tdstVector *p,int cp2,unsigned nearby)
+{
+    unsigned uid=nearby==4 ? 76 : 56;
+    /* CP1 stores only the live pair even with held guest health.
+     * CP2 requires upper-seat health and both serialized support slots. */
+    return (!nearby || nearby==4) && (!cp2 || (d->health[4]&12u)) &&
+           oso_replay_shape(uid,p,cp2) && oso_replay_ledger(d,uid);
+}
+
+static int oso_escort_plan(const OsoSaved *data,OsoEscortPlan *plan)
+{
+    HIE_tdstSuperObject *marker;
+    MTH3D_tdstVector anchor;
+    OsoStand floor={0};
+    unsigned i,nearby=0;
+    int freed;
+    if (!oso_glob_level() || !oso_saved_osc8(data)) return 1;
+    if (!plan || !plan->pos || !plan->heroes || !plan->heroes[0] || !oso_director_host() ||
+        oso_cp_opening.status!=oso_cp_glob_status || oso_cp_opening.stage ||
+        oso_cp_glob_status()!=1 || !oso_escort_same() ||
+        !oso_cp_roster(plan->heroes,oso_escort.mask) ||
+        !oso_escort.cage || oso_escort.rules!=3 || oso_escort.cage!=oso_glob_find(36) ||
+        !oso_mine_movie_mind(oso_escort.cage,5,0,1,8,45) ||
+        !oso_mine_movie_mind(oso_glob_find(35),17,0,1,27,130) ||
+        !(marker=oso_ly_find(76,29,41,"DS1_CHR_CheckP_I2")) || !marker->hGlobalMatrix)
+        return 0;
+    anchor=*POS_fn_p_stGetTranslationVector(marker->hGlobalMatrix);
+    if (!oso_cp_valid(anchor)) return 0;
+    for (i=0;i<4;i++) {
+        if (!oso_cp_valid(plan->pos[i])) return 0;
+        if (oso_cp_distance(anchor,plan->pos[i])<=3.5*3.5) nearby++;
+    }
+    freed=oso_escort_bit(data,958);
+    if (oso_escort_bit(data,1143)!=0) return 0;
+    if (!freed && !nearby) return oso_escort_ordinary(plan->pos,plan->cp2);
+    /* A mixture of saved locations is ambiguous. Never move a split
+     * party, or a save lacking the cage award, into the bridge hazard. */
+    if (freed!=1 || !oso_replay_restore(data,plan->pos,plan->cp2,nearby) ||
+        !oso_life_floor(plan->heroes[0],&floor) || !oso_cp_target(floor.pos) ||
+        !floor.sector || floor.sector!=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&floor.pos))
+        return 0;
+    plan->origin=floor.pos;
+    plan->replay=1;
+    return 1;
+}
+
+#endif
 /* 0 pass through, -1 leave this poll pending, 1 evaluated once. */
 int oso_glob_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
                   AI_tdstNodeInterpret *tree,AI_tdstGetSetParam *value,int start)
@@ -764,6 +1044,11 @@ int oso_glob_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *ai,
     OsoGlobRun run={0};
     unsigned i;
     int id,phase=0;
+#ifdef OSO_HAS_CHECKPOINT_HEALTH
+    if (oso_cp_opening.stage && oso_cp_opening.status==oso_cp_glob_status && so &&
+        (so==oso_escort.cage || ((st=oso_std(so)) && st->otObjectPersonalType==35)) &&
+        oso_escort_hold(so,ai,tree,start)) return -1;
+#endif
     if (so && so==oso_flower.child) {
         if (!start || !tree || !ai || ai!=g_p_stIntelligence || oso_glob_run ||
             !oso_flower_wait(&oso_flower,tree)) {

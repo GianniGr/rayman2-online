@@ -1,0 +1,238 @@
+--- a/src/AI/Function.c
++++ b/src/AI/Function.c
+@@ -98,6 +98,16 @@
+ 	p_SuperObjTarget=M_GetSetParam_p_stSupObjValue(p_stValue);
+     p_SuperObjTarget = oso_aim_at(p_SuperObjPerso, p_SuperObjTarget);
+ 
++#ifdef RAYMAN2_REGRESS
++        { /* the script names Rayman, see shared/play/triggers.py */
++            extern int oso_trigger_place(void *,void *,void *,int,float *);
++            float oso_near_by;
++            if (oso_trigger_place(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,3,&oso_near_by)) {
++                M_Full_GetSetParam_Float(p_stValue,oso_near_by);
++                return p_stTree;
++            }
++        }
++#endif
+ 
+     {
+         extern int oso_portal_choices(void *, void *, void *, void **, int);
+@@ -186,6 +196,56 @@
+     p_SuperObjTarget=M_GetSetParam_p_stSupObjValue(p_stValue);
+ 
+     {
++#ifdef RAYMAN2_REGRESS
++        { /* a laser door, see shared/play/laserdoor.py */
++            extern int oso_beam_range(void *,void *,void *,int,float *);
++            float oso_beam_far;
++            if (oso_beam_range(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,0,&oso_beam_far)) {
++                M_Full_GetSetParam_Float(p_stValue,oso_beam_far);
++                return p_stTree;
++            }
++        }
++        { /* triggers that wait for somebody near, see shared/play/triggers.py */
++            extern int oso_trigger_range(void *,void *,void *,float *);
++            float oso_near_by;
++            if (oso_trigger_range(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,&oso_near_by)) {
++                M_Full_GetSetParam_Float(p_stValue,oso_near_by);
++                return p_stTree;
++            }
++        }
++#endif
++#ifdef RAYMAN2_REGRESS
++        { /* the script names Rayman, see shared/play/triggers.py */
++            extern int oso_trigger_place(void *,void *,void *,int,float *);
++            float oso_near_by;
++            if (oso_trigger_place(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,1,&oso_near_by)) {
++                M_Full_GetSetParam_Float(p_stValue,oso_near_by);
++                return p_stTree;
++            }
++        }
++#endif
++#ifdef RAYMAN2_REGRESS
++        { /* the counter of Lums, see shared/play/toll.py */
++            extern int oso_toll_range(void *,void *,void *,float *);
++            float oso_toll_by;
++            if (oso_toll_range(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,&oso_toll_by)) {
++                M_Full_GetSetParam_Float(p_stValue,oso_toll_by);
++                return p_stTree;
++            }
++        }
++#endif
++#ifdef RAYMAN2_REGRESS
++        { /* a Lum of the race after Ly, see shared/play/course.py */
++            extern int oso_course_range(void *,void *,void *,float *);
++            float oso_course_far;
++            extern int oso_race_range(void *,void *,void *,float *); /* shared/play/onerace.py */
++            if (oso_race_range(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,&oso_course_far) ||
++                oso_course_range(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,&oso_course_far)) {
++                M_Full_GetSetParam_Float(p_stValue,oso_course_far);
++                return p_stTree;
++            }
++        }
++#endif
+         if (oso_ball_running) {
+             p_SuperObjTarget=oso_ball_target(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,p_stTree);
+             if (!p_SuperObjTarget) {
+@@ -405,6 +465,8 @@
+             hAimedPerso = M_GetSetParam_p_stSupObjValue(p_stValue);
+             hAimedPerso=oso_clark_movie_target(p_SuperObjPerso,hNewSuperObjPerso,hAimedPerso,p_stTree);
+     hAimedPerso = oso_aim_at(p_SuperObjPerso, hAimedPerso);
++            { extern void *oso_jano_facing(void *,void *,int); /* shared/play/facing.py */
++              hAimedPerso=oso_jano_facing(p_SuperObjPerso,hAimedPerso,0); }
+ 
+             MTH3D_M_vSetVectorElements(&stVector1, 0.0f, -1.0f, 0.0f);
+ 
+@@ -445,9 +507,17 @@
+             { extern float oso_g20_range(void *,void *,void *,void *,float);
+               xReal=oso_g20_range(p_SuperObjPerso,hNewSuperObjPerso,
+                   p_stValue->uParam.p_stEngObjValue,p_stTree,xReal); }
+-              { extern void oso_lm_range(void *,void *,void *,void *,float); oso_lm_range(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,p_stTree,xReal); }
++              { extern void oso_lm_range(void *,void *,void *,void *,float); /* shared/play/firstfilm.py */
++                extern float oso_first_range(void *,void *,void *,float),oso_first_taken(void *,float,float);
++                float first=oso_first_range(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,xReal);
++                oso_lm_range(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,p_stTree,first);
++                xReal=oso_first_taken(p_SuperObjPerso,first,xReal); }
+             { extern float oso_jail_range(void *,void *,void *,void *,float);
+               xReal=oso_jail_range(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,p_stTree,xReal); }
++            { extern float oso_relief_reach(void *,void *,void *,float);
++              xReal=oso_relief_reach(p_SuperObjPerso,hNewSuperObjPerso,p_stValue->uParam.p_stEngObjValue,xReal); }
++            { extern float oso_oneplay_reach(void *,void *,float); /* shared/play/oneplay.py */
++              xReal=oso_oneplay_reach(p_SuperObjPerso,p_stValue->uParam.p_stEngObjValue,xReal); }
+             if (p_SuperObjPerso==oso_finish_controller) {
+                 extern int oso_finish_distance(void *,void *,void *,void *,float,int);
+                 if (!oso_finish_distance(p_SuperObjPerso,hNewSuperObjPerso,
+@@ -490,7 +560,63 @@
+                 hNewSuperObjPerso=oso_fall_read(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,p_stTree,1);
+             }
+ #endif
++#ifdef RAYMAN2_REGRESS
++        if (eFuncId==eFunc_DistanceZToPerso) { /* the script names Rayman, see shared/play/triggers.py */
++            extern int oso_trigger_place(void *,void *,void *,int,float *);
++            float oso_near_by;
++            if (oso_trigger_place(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,2,&oso_near_by)) {
++                M_Full_GetSetParam_Float(p_stValue,oso_near_by);
++                return p_stTree;
++            }
++        }
++#endif
++#ifdef RAYMAN2_REGRESS
++            if (eFuncId==eFunc_DistanceXToPerso) { /* the drawbridge, see shared/play/drawbridge.py */
++                extern int oso_bridge_range(void *,void *,void *,float *);
++                float oso_along;
++                if (oso_bridge_range(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,&oso_along)) {
++                    M_Full_GetSetParam_Float(p_stValue,oso_along);
++                    return p_stTree;
++                }
++            }
++#endif
++#ifdef RAYMAN2_REGRESS
++            if (eFuncId==eFunc_DistanceXYToPerso) { /* the script names Rayman, see shared/play/anyone.py */
++                extern int oso_trigger_place(void *,void *,void *,int,float *);
++                float oso_near_by;
++                if (oso_trigger_place(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,4,&oso_near_by)) {
++                    M_Full_GetSetParam_Float(p_stValue,oso_near_by);
++                    return p_stTree;
++                }
++            }
++#endif
++#ifdef RAYMAN2_REGRESS
++            if (eFuncId==eFunc_DistanceYToPerso) { /* a gate that shuts for good, see shared/play/noreturn.py */
++                extern int oso_noreturn_range(void *,void *,void *,float *);
++                float oso_beyond;
++                if (oso_noreturn_range(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,&oso_beyond)) {
++                    M_Full_GetSetParam_Float(p_stValue,oso_beyond);
++                    return p_stTree;
++                }
++            }
++#endif
++#ifdef RAYMAN2_REGRESS
++            if (eFuncId==eFunc_DistanceXYToPerso) { /* a laser door, see shared/play/laserdoor.py */
++                extern int oso_beam_range(void *,void *,void *,int,float *);
++                float oso_beam_far;
++                if (oso_beam_range(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,1,&oso_beam_far)) {
++                    M_Full_GetSetParam_Float(p_stValue,oso_beam_far);
++                    return p_stTree;
++                }
++            }
++#endif
+             xReal = fn_xExtendedDistanceBetweenPerso(hNewSuperObjPerso, p_SuperObjTarget, ucFlags);
++#ifdef RAYMAN2_REGRESS
++            if (eFuncId==eFunc_DistanceYToPerso) { /* a ship that flies ahead, see shared/play/shipahead.py */
++                extern float oso_ship_along(void *,void *,void *,float);
++                xReal=oso_ship_along(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,xReal);
++            }
++#endif
+             if (oso_eco_running && eFuncId==eFunc_DistanceYToPerso)
+                 oso_eco_sample(p_SuperObjPerso,hNewSuperObjPerso,p_SuperObjTarget,p_stTree,1,xReal);
+             if (oso_morb_fade_running && eFuncId==eFunc_DistanceYToPerso) {
+@@ -781,9 +907,12 @@
+         fn_ucGetFunctionUltraOperator(eFuncId), p_SuperObjPerso, &hNewSuperObjPerso);
+ 
+     p_stTree = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, p_stValue);
+-    MTH3D_M_vMulMatrixVector(p_stVector,
+-        &HIE_fn_hGetSuperObjectGlobalMatrix(hNewSuperObjPerso)->stRotationMatrix,
+-        p_stVector);
++    {
++        extern int oso_thicket_view(void *,void *,void *);
++        MTH3D_tdstMatrix own,*turn=&HIE_fn_hGetSuperObjectGlobalMatrix(hNewSuperObjPerso)->stRotationMatrix;
++        if (oso_thicket_view(p_SuperObjPerso,hNewSuperObjPerso,&own)) turn=&own;
++        MTH3D_M_vMulMatrixVector(p_stVector,turn,p_stVector);
++    }
+     return (p_stTree);
+ }
+ 
+@@ -801,8 +930,12 @@
+ 
+     p_stTree = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, p_stValue);
+ 
+-    MTH3D_M_vTranspMatrixWithoutBuffer(&stTransposedMatrix,
+-        &HIE_fn_hGetSuperObjectGlobalMatrix(hNewSuperObjPerso)->stRotationMatrix);
++    {
++        extern int oso_thicket_view(void *,void *,void *);
++        MTH3D_tdstMatrix own,*turn=&HIE_fn_hGetSuperObjectGlobalMatrix(hNewSuperObjPerso)->stRotationMatrix;
++        if (oso_thicket_view(p_SuperObjPerso,hNewSuperObjPerso,&own)) turn=&own;
++        MTH3D_M_vTranspMatrixWithoutBuffer(&stTransposedMatrix,turn);
++    }
+     MTH3D_M_vMulMatrixVector(p_stVector, &stTransposedMatrix, p_stVector);
+     return (p_stTree);
+ }
+@@ -844,6 +977,10 @@
+             lValue=oso_razor_launch_read(p_SuperObjPerso,p_stTree,p_stObject,lValue,0);
+         }
+ #endif
++        { extern long oso_relief_health(void *,const void *,void *,long);
++          lValue=oso_relief_health(p_SuperObjPerso,p_stTree,p_stObject,lValue); }
++        { extern long oso_need_health(void *,const void *,void *,long);
++          lValue=oso_need_health(p_SuperObjPerso,p_stTree,p_stObject,lValue); }
+         if (oso_eco_running) oso_eco_read(p_SuperObjPerso,p_stTree,p_stObject,lValue);
+         if (oso_ball_running) oso_ball_read(p_SuperObjPerso,p_stTree,p_stObject,lValue);
+         if (oso_tp_running) oso_tp_read(p_SuperObjPerso,p_stTree,p_stObject,lValue);
+@@ -878,7 +1015,16 @@
+             oso_token=oso_operand_end(p_SuperObjPerso,oso_target,oso_amount,oso_token);
+             if (oso_token >= 0) {
+                 unsigned rf_before=p_SuperObjPerso==oso_target && oso_token>0 ? fn_ucGetHitPoints(p_stObject) : 0;
++
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++                unsigned cp46_before=p_SuperObjPerso==oso_target ? fn_ucGetHitPoints(p_stObject) : 0;
++#endif
+                 lValue = (long)fn_ucSubHitPoints(p_stObject, oso_amount);
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_loss(void *,void *,void *,unsigned,unsigned,long,int);
++      oso_cpb_loss(p_SuperObjPerso,oso_target,p_stTree,cp46_before,oso_amount,lValue,oso_token); }
++#endif
++
+                 if (!lValue && rf_before) {
+                     extern void oso_rf_loss(void *,void *,void *,unsigned,unsigned);
+                     oso_rf_loss(p_SuperObjPerso,oso_target,p_stTree,rf_before,oso_amount);
+@@ -1428,6 +1574,10 @@
+                                       p_stTree,oso_rolling_epoch); }
+ #endif
+ #ifdef RAYMAN2_REGRESS
++                    { extern void p1216_return(void *,void *,void *,void *,void *,uint64_t);
++                      p1216_return(p_SuperObjPerso,p_stEngineObject,p_SuperObjPersoGenerated,p_stTree,
++                          g_ucNRule==1 && !ucIsInSchedule && !g_ucIsInMacro ? g_p_stIntelligence : NULL,
++                          oso_rolling_epoch); }
+                     oso_rolling_spawn(p_SuperObjPerso,p_stEngineObject,p_SuperObjPersoGenerated,
+                                       p_stTree,oso_rolling_epoch);
+ #endif

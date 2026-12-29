@@ -1,0 +1,47 @@
+--- a/src/AI/AI_Proto.c
++++ b/src/AI/AI_Proto.c
+@@ -334,6 +334,14 @@
+ 
+ void __cdecl fn_vReinitDesignerVariablesWithFlags(AI_tdstMind *p_stMind, tdeObjectTreeInit eObjIniType)
+ {
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cps_reinit(void *); oso_cps_reinit(p_stMind); }
++#endif
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_reinit(void *);
++      oso_cpb_reinit(p_stMind); }
++#endif
++
+     if (p_stMind != NULL)
+     {
+ 
+@@ -410,6 +418,14 @@
+ 
+ void __cdecl ReinitDesignerVariables(AI_tdstMind *p_stMind)
+ {
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cps_reinit(void *); oso_cps_reinit(p_stMind); }
++#endif
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_reinit(void *);
++      oso_cpb_reinit(p_stMind); }
++#endif
++
+     if (p_stMind != NULL)
+     {
+ 
+@@ -550,6 +566,14 @@
+ 
+ void __cdecl fn_vReinitAIComport(AI_tdstMind *p_stMind)
+ {
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cps_reinit(void *); oso_cps_reinit(p_stMind); }
++#endif
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_reinit(void *);
++      oso_cpb_reinit(p_stMind); }
++#endif
++
+ 
+     fn_vSetUltraOperatorPerso(NULL, NULL);
+ 

@@ -1,0 +1,576 @@
+--- a/src/oso_shell_ride.h
++++ b/src/oso_shell_ride.h
+@@ -18,6 +18,7 @@
+ void *oso_shell_vehicle(void);
+ unsigned oso_shell_pilot(void);
+ int oso_shell_connection(unsigned seat,unsigned long owner,unsigned long generation);
++int oso_shell_waiting(unsigned seat);
+ int oso_shell_native_loss(void *actor);
+ #endif
+ 
+@@ -55,6 +56,8 @@
+     AI_tdstNodeInterpret *loss_rule;
+ #endif
+     OsoStand floor;
++    OsoNewDriver hand;
++    uint64_t waiting; /* the ticket of a good reading that doesn't steer yet */
+ } OsoShellRide;
+ static OsoShellRide oso_ride;
+ 
+@@ -174,6 +177,88 @@
+            (i ? !!(st->ucMiscFlags&GAM_C_Always) : so==s->hero);
+ }
+ 
++/* Whoever was only a passenger when the driver jumped off stands somewhere
++ * before they can climb on that shell again. See shared/play/stepoff.py. */
++static struct {
++    HIE_tdstSuperObject *shell;
++    void *world;
++    uint64_t session;
++    unsigned long owner[4];
++    unsigned seats,firm[4];
++} oso_stepoff;
++static int oso_stepoff_held(unsigned seat,const HIE_tdstSuperObject *so)
++{
++    return seat>=1 && seat<=4 && (oso_stepoff.seats&(1u<<(seat-1))) && so && so==oso_stepoff.shell &&
++           oso_stepoff.world==gp_stDynamicWorld;
++}
++static void oso_stepoff_mark(const OsoShellRide *s)
++{
++    static int on=-1;
++    unsigned i;
++    if (on<0) {
++        const char *v=getenv("OSO_STEPOFF");
++        on=!v || strcmp(v,"0");
++    }
++    memset(&oso_stepoff,0,sizeof oso_stepoff);
++    if (!on || !s->pilot || !s->native) return;
++    for (i=0;i<4;i++) if (i+1!=s->pilot && oso_shell_alive(i)) {
++        oso_stepoff.seats|=1u<<i;
++        oso_stepoff.owner[i]=s->owner[i];
++    }
++    oso_stepoff.shell=s->shell;
++    oso_stepoff.world=gp_stDynamicWorld;
++    oso_stepoff.session=s->native->session;
++    if (oso_stepoff.seats && oso_life_log)
++        fprintf(oso_life_log,"STEPOFF %lu %u %d\n",(unsigned long)oso_sim,oso_stepoff.seats,(int)oso_std(s->shell)->otObjectPersonalType+1);
++}
++/* On anything but that shell: ground, a platform, a ledge, water. */
++static int oso_stepoff_firm(HIE_tdstSuperObject *so)
++{
++    DNM_tdstDynamics *dyn=oso_life_dyn(so);
++    HIE_tdstSuperObject *shell=oso_stepoff.shell;
++    MTH3D_tdstVector *a,*b;
++    float x,y,z;
++    if (!dyn || !so->hGlobalMatrix || so->hFatherDyn==shell ||
++        (DNM_M_bDynamicsIsComplexSize(dyn) && DNM_M_hDynamicsGetPlatformSO(dyn)==shell)) return 0;
++    if (!DNM_M_bDynamicsIsOnGround(dyn) && !DNM_M_bDynamicsIsSwim(dyn) && !DNM_M_bDynamicsIsHanging(dyn) &&
++        (!so->hFatherDyn || so->hFatherDyn==gp_stDynamicWorld)) return 0;
++    if (!shell->hGlobalMatrix) return 1;
++    a=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    b=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(shell));
++    x=a->xX-b->xX; y=a->xY-b->xY; z=a->xZ-b->xZ;
++    return x*x+y*y+z*z>1.44f;
++}
++/* Once a tick, before the scripts. */
++static void oso_stepoff_tick(const OsoSeats *n)
++{
++    unsigned i;
++    if (!oso_stepoff.seats) return;
++    if (oso_stepoff.world!=gp_stDynamicWorld || oso_stepoff.session!=n->session || oso_life_wiped() ||
++        ((oso_ride.phase==OSO_SHELL_PENDING || oso_ride.phase==OSO_SHELL_RIDING) && !oso_ride.handback)) {
++        oso_stepoff.seats=0;
++        return;
++    }
++    for (i=0;i<4;i++) {
++        HIE_tdstSuperObject *so;
++        unsigned b=1u<<i;
++        if (!(oso_stepoff.seats&b)) continue;
++        if (!(oso_active_roster()&b) || oso_stepoff.owner[i]!=oso_owner_id(i) ||
++            ((oso_campaign_deaths()|oso_spared)&b)) {
++            oso_stepoff.seats&=~b;
++            continue;
++        }
++        /* Not in a body of their own yet: it says nothing. */
++        if (!(so=oso_player_actor(i+1)) || (i ? oso_shell_staged(so) : g_stEngineStructure.g_hMainActor!=so) ||
++            !oso_stepoff_firm(so)) {
++            oso_stepoff.firm[i]=0;
++            continue;
++        }
++        if (++oso_stepoff.firm[i]<3) continue;
++        oso_stepoff.seats&=~b;
++        if (oso_life_log) fprintf(oso_life_log,"STEPOFF_ON %lu %u\n",(unsigned long)oso_sim,i+1);
++    }
++}
++
+ /* Called only from the director's validated, non-clone edge path. The
+  * native SetMainActor procedure queues g_hNextMainActor: do not claim
+  * success until GameEng actually installs this exact object next step. */
+@@ -207,6 +292,7 @@
+              !oso_shell_behavior(actor,s->profile,1)) {
+             s->handback=now;
+             s->authorized=0;
++            oso_stepoff_mark(s); /* shared/play/stepoff.py */
+             return;
+         }
+         /* A loose I5/I7 shell can also explode in this traversal. I12
+@@ -393,8 +479,260 @@
+     }
+ }
+ 
++/* Everybody gets off a ride together. See shared/play/offride.py. */
++extern long __cdecl PLA_fn_vInitNewState(HIE_tdstSuperObject *,tdxHandleToState);
++enum { OSO_OFF_LATE=90, OSO_OFF_FALL=300 };
++static struct {
++    HIE_tdstSuperObject *hero;
++    uint64_t session,tick;
++    unsigned seats,waits,lost;
++    void *world;
++    unsigned near_;
++    unsigned long until;
++} oso_off;
++/* Player 1's step of the script, 0 while they aren't themselves again. */
++static int oso_off_step(HIE_tdstSuperObject *hero)
++{
++    tdstEngineObject *obj;
++    MS_tdxHandleToStandardGame st;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    long i;
++    if (!hero || g_stEngineStructure.g_hMainActor!=hero || g_stEngineStructure.g_hNextMainActor ||
++        oso_scene_active() || oso_control_sequence() || oso_life_wiped() ||
++        ((oso_campaign_deaths()|oso_spared)&1u) || !(st=oso_std(hero)) || !st->ucHitPoints ||
++        !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&GAM_C_DesactivateAtAll) || oso_hero_terminal(hero) ||
++        !(obj=HIE_fn_hGetSuperObjectObject(hero)) || !obj->h_Brain || !obj->h_Brain->p_stMind ||
++        !(ai=obj->h_Brain->p_stMind->p_stIntelligence) || !ai->p_p_stScriptAI ||
++        !(table=*ai->p_p_stScriptAI) || table->ulNbComport!=46 || !table->p_stComport) return 0;
++    i=(long)((AI_tdstComport *)ai->p_stCurrentComport-(AI_tdstComport *)table->p_stComport)+1;
++    return i>=1 && i<=46 ? (int)i : 0;
++}
++static int oso_off_free(HIE_tdstSuperObject *so)
++{
++    DNM_tdstDynamics *dyn=oso_life_dyn(so);
++    return dyn && so->hFatherDyn==gp_stDynamicWorld && !HIE_fn_SO_bIsSuperimposed(so) &&
++           !oso_rider_linked(dyn) && !oso_has_interaction(so);
++}
++static int oso_off_ordinary(HIE_tdstSuperObject *hero,int step)
++{
++    return (step==2 || step==3 || step==4 || step==5 || step==27 || step==41) && oso_off_free(hero);
++}
++/* Where they are, falling or not. 0: no area there. */
++static int oso_off_stand(HIE_tdstSuperObject *so,OsoStand *to)
++{
++    MTH3D_tdstVector check;
++    memset(to,0,sizeof *to);
++    to->pos=check=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    if (!SECT_hFatherSector || !(to->sector=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&check))) return 0;
++    to->tick=oso_sim;
++    to->hp=1;
++    return 1;
++}
++/* Beside somebody: on the ground, or in the air over good ground (abreast.py).
++ * 0: no such place, nobody was moved. */
++static int oso_off_beside(HIE_tdstSuperObject *so,HIE_tdstSuperObject *mate)
++{
++    MTH3D_tdstVector spot;
++    OsoStand now;
++    float high;
++    int pass,k;
++    if (oso_life_floor(mate,&now) && now.tick) return oso_aside_place(so,&now) ? 20 : 0;
++    if (!oso_off_stand(mate,&now) || !((high=oso_abreast_high(&now))>0)) return 0;
++    for (pass=0;pass<2;++pass) for (k=0;k<5;++k) {
++        float wide=pass ? 1.1f : 1.65f,room=pass ? 1.0f : 2.25f,x,y,to[3];
++        if (!oso_abreast_way(mate,k,&x,&y)) return 0;
++        spot=now.pos;
++        spot.xX+=wide*x;
++        spot.xY+=wide*y;
++        if (oso_aside_room(so,&spot,NULL)<room || !oso_abreast_fall(&now,high,&spot) ||
++            !oso_aside_fits(so,&now,&spot,room)) continue;
++        to[0]=spot.xX; to[1]=spot.xY; to[2]=spot.xZ;
++        if (oso_view_place(so,to)) return pass*5+k+1;
++    }
++    return 0;
++}
++/* Placing clears the speeds; whoever is in the air keeps falling with these. */
++static void oso_off_speed(DNM_tdstDynamics *to,const MTH3D_tdstVector speed[3])
++{
++    *DNM_M_pDynamicsGetPreviousSpeed(to)=speed[0];
++    *DNM_M_pDynamicsGetAddTranslation(to)=speed[1];
++    if (DNM_M_bDynamicsIsAdvancedSize(to)) *DNM_M_pDynamicsGetInertiaTranslation(to)=speed[2];
++}
++static void oso_off_speeds(DNM_tdstDynamics *of,MTH3D_tdstVector speed[3])
++{
++    memset(speed,0,3*sizeof *speed);
++    speed[0]=*DNM_M_pDynamicsGetPreviousSpeed(of);
++    speed[1]=*DNM_M_pDynamicsGetAddTranslation(of);
++    if (DNM_M_bDynamicsIsAdvancedSize(of)) speed[2]=*DNM_M_pDynamicsGetInertiaTranslation(of);
++}
++/* No ground beside player 1 yet, so they jumped in one place: apart as soon
++ * as there is, in the air or on landing. Once a tick, before the scripts. */
++static void oso_off_follow(OsoSeats *n)
++{
++    unsigned i;
++    if (!oso_off.near_) return;
++    if (oso_off.world!=gp_stDynamicWorld || oso_sim>oso_off.until || oso_life_wiped()) {
++        oso_off.near_=0;
++        return;
++    }
++    if (oso_scene_active() || oso_control_sequence() || g_stEngineStructure.g_hNextMainActor) return;
++    for (i=1;i<4;i++) {
++        HIE_tdstSuperObject *so=n->slot[i].actor,*mate;
++        MTH3D_tdstVector speed[3];
++        DNM_tdstDynamics *dyn;
++        int who=-1,how;
++        if (!(oso_off.near_&(1u<<i))) continue;
++        if (!so || so!=oso_player_actor(i+1) || !oso_std(so)->ucHitPoints ||
++            ((oso_campaign_deaths()|oso_spared)&(1u<<i)) || !(dyn=oso_life_dyn(so)) || !oso_off_free(so) ||
++            oso_aside_room(so,POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),&who)>.64f ||
++            who<0 || !(mate=oso_player_actor(who+1))) {
++            oso_off.near_&=~(1u<<i);
++            continue;
++        }
++        oso_off_speeds(dyn,speed);
++        if (!(how=oso_off_beside(so,mate))) continue;
++        if (how!=20) oso_off_speed(dyn,speed);
++        oso_off.near_&=~(1u<<i);
++        if (oso_life_log) fprintf(oso_life_log,"OFFRIDE_AT %lu %u %d\n",oso_sim,i+1,how);
++    }
++}
++/* The new bodies are ordered: who gets one? */
++static void oso_off_note(OsoSeats *n,const OsoSeatFrame *frame,HIE_tdstSuperObject *hero)
++{
++    unsigned i,seats=0;
++    for (i=1;i<4;i++) if (!n->slot[i].actor && n->slot[i].restore_hp) seats|=1u<<i;
++    memset(&oso_off,0,sizeof oso_off);
++    oso_off.hero=hero;
++    oso_off.session=n->session;
++    oso_off.tick=frame->tick;
++    oso_off.seats=seats;
++    if (oso_life_log) fprintf(oso_life_log,"OFFRIDE %lu 2 %u %d\n",oso_sim,seats,oso_off_step(hero));
++}
++static int oso_off_ready(HIE_tdstSuperObject *hero)
++{
++    int step=oso_off_step(hero);
++    return step && oso_off_ordinary(hero,step);
++}
++/* Not themselves yet: the parked bodies wait with player 1, never where
++ * they got on. */
++static void oso_off_wait(OsoSeats *n,const OsoSeatFrame *frame,HIE_tdstSuperObject *hero)
++{
++    unsigned i,seats=0,live=frame->ready & oso_active_roster() & oso_combat_roster() &
++                            ~frame->dead & ~oso_campaign_deaths() & ~oso_spared & 14u;
++    int step=oso_off_step(hero);
++    if (!step) return;
++    for (i=1;i<4;i++) {
++        HIE_tdstSuperObject *so=n->slot[i].actor;
++        MTH3D_tdstVector *at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero)),*own;
++        float x,y,z,to[3];
++        if (!(live&(1u<<i)) || !so || so!=oso_player_actor(i+1) || !frame->lease[i] ||
++            frame->lease[i]!=oso_actor_generation(i+1) || !oso_std(so)->ucHitPoints || !oso_off_free(so)) continue;
++        seats|=1u<<i;
++        own=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        x=own->xX-at->xX; y=own->xY-at->xY; z=own->xZ-at->xZ;
++        if (x*x+y*y>=.64f && x*x+y*y<=9.f && z*z<=2.25f) continue; /* they are beside them */
++        if (oso_off_beside(so,hero)) continue;
++        to[0]=at->xX; to[1]=at->xY; to[2]=at->xZ;
++        (void)oso_view_place(so,to);
++    }
++    if (oso_life_log && oso_off.waits!=(seats|16u)) fprintf(oso_life_log,"OFFRIDE %lu 1 %u %d\n",oso_sim,seats,step);
++    oso_off.waits=seats|16u;
++}
++/* The ride is over and nobody crashed. 1: the bodies are ordered, the ride
++ * can be forgotten. 0: they wait beside player 1. */
++static int oso_shell_release(OsoSeats *n,const OsoSeatFrame *frame);
++static int oso_off_leave(OsoSeats *n,const OsoSeatFrame *frame,HIE_tdstSuperObject *hero)
++{
++    if (n->hero!=hero) return 0;
++    if (oso_off_ready(hero) && oso_shell_release(n,frame)) {
++        oso_off_note(n,frame,hero);
++        return 1;
++    }
++    oso_off_wait(n,frame,hero);
++    return 0;
++}
++/* The last good ground the ride came over, looked for five times a second. */
++static struct { OsoStand at; void *world; uint64_t session; } oso_off_way;
++static void oso_off_ride(OsoSeats *n)
++{
++    HIE_tdstSuperObject *so=g_stEngineStructure.g_hMainActor;
++    OsoStand to;
++    float deep;
++    if (oso_sim%12 || !so || !so->hGlobalMatrix || !oso_off_stand(so,&to) || !((deep=oso_abreast_deep(&to))>=0)) return;
++    to.pos.xZ-=deep;
++    oso_off_way.at=to;
++    oso_off_way.world=gp_stDynamicWorld;
++    oso_off_way.session=n->session;
++}
++/* Player 1 is out at the end, or was the whole ride: whoever lives goes on
++ * in their own body from where the ride ended, on the ground below it, else
++ * (half a second later) on the last ground it came over; never where they
++ * got on. 0: not yet. */
++static void oso_landing_leave(OsoSeats *n,const OsoSeatFrame *frame,const OsoStand *last);
++static int oso_off_lost(OsoSeats *n,const OsoSeatFrame *frame,HIE_tdstSuperObject *hero,const OsoStand *last)
++{
++    OsoStand to;
++    float deep;
++    if (!(last->tick && oso_sim-last->tick<90 && last->hp && last->sector)) {
++        if (oso_off_stand(hero,&to) && (deep=oso_abreast_deep(&to))>=0) {
++            to.pos.xZ-=deep;
++            last=&to;
++        } else if (++oso_off.lost<=30) return 0;
++        else if (oso_off_way.at.sector && oso_off_way.world==gp_stDynamicWorld && oso_off_way.session==n->session) {
++            to=oso_off_way.at;
++            to.tick=oso_sim;
++            last=&to;
++        }
++    }
++    oso_off.lost=0;
++    oso_landing_leave(n,frame,last);
++    return 1;
++}
++/* The new bodies are there, all in player 1's place: put them beside, and
++ * give them the rest of what player 1 has. */
++static void oso_off_spread(OsoSeats *n,const OsoSeatFrame *frame,unsigned fresh)
++{
++    HIE_tdstSuperObject *hero=oso_off.hero;
++    unsigned i,j;
++    if (!oso_off.seats) return;
++    if (!frame || n->hero!=hero || n->session!=oso_off.session || frame->tick<oso_off.tick ||
++        frame->tick-oso_off.tick>OSO_OFF_LATE || !oso_off_ordinary(hero,oso_off_step(hero))) {
++        oso_off.seats=0;
++        return;
++    }
++    for (i=1;i<4;i++) {
++        HIE_tdstSuperObject *so=n->slot[i].actor;
++        DNM_tdstDynamics *from=oso_life_dyn(hero),*to;
++        MS_tdxHandleTo3dData mine,theirs;
++        tdxHandleToState state;
++        MTH3D_tdstVector speed[3];
++        int how;
++        if (!(oso_off.seats&fresh&(1u<<i))) continue;
++        oso_off.seats&=~(1u<<i);
++        if (!so || so==hero || so!=oso_player_actor(i+1) || !(to=oso_life_dyn(so)) || to==from || !oso_off_free(so)) continue;
++        oso_off_speeds(from,speed);
++        how=oso_off_beside(so,hero);
++        oso_off_speed(to,speed);
++        if (!how) {
++            oso_off.near_|=1u<<i;
++            oso_off.world=gp_stDynamicWorld;
++            oso_off.until=oso_sim+OSO_OFF_FALL;
++        }
++        mine=M_GetMSHandle(hero,3dData);
++        theirs=M_GetMSHandle(so,3dData);
++        if (mine && theirs && mine!=theirs && fn_h3dDataGetFamily(mine) &&
++            fn_h3dDataGetFamily(mine)==fn_h3dDataGetFamily(theirs) &&
++            (state=fn_h3dDataGetCurrentState(mine))!=NULL && fn_p_stGetAnimInState(state))
++            (void)PLA_fn_vInitNewState(so,state);
++        /* Held before and held now: no new press. */
++        for (j=0;j<15;j++) if (n->slot[i].duration[j]==1) n->slot[i].duration[j]=2;
++        if (oso_life_log) fprintf(oso_life_log,"OFFRIDE_AT %lu %u %d\n",oso_sim,i+1,how);
++    }
++}
+ void oso_shell_landing_clones(OsoSeats *native,const OsoSeatFrame *frame,unsigned fresh)
+ {
++    oso_off_spread(native,frame,fresh);
+     OsoShellRide *s=&oso_ride;
+     if (s->phase==OSO_SHELL_LANDING && s->handback && !s->crash &&
+         native==s->native && oso_shell_bound() && oso_director_host())
+@@ -439,12 +777,121 @@
+     return 1;
+ }
+ 
++/* Player 1 was lost between a ride and safe ground: reported dead, or in
++ * a step of the script that ends in death. They will not stand again
++ * before their return, and that waits for the end of the ride. The same
++ * for who was lost with health left (oso_life.h, if it knows of them). */
++static unsigned oso_spared;
++static int oso_landing_lost(HIE_tdstSuperObject *hero)
++{
++    tdstEngineObject *obj;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    if (!hero || g_stEngineStructure.g_hMainActor!=hero || g_stEngineStructure.g_hNextMainActor ||
++        oso_scene_active() || oso_control_sequence() || oso_life_wiped()) return 0;
++    if (((oso_campaign_deaths()|oso_spared)&1u) || oso_hero_terminal(hero)) return 1;
++    /* I24, the long fall. */
++    return (obj=HIE_fn_hGetSuperObjectObject(hero)) && obj->h_Brain && obj->h_Brain->p_stMind &&
++           (ai=obj->h_Brain->p_stMind->p_stIntelligence) && ai->p_p_stScriptAI &&
++           (table=*ai->p_p_stScriptAI) && table->ulNbComport==46 && table->p_stComport &&
++           ai->p_stCurrentComport==(AI_tdstComport *)table->p_stComport+23;
++}
++
++/* The living go on from the last ground player 1 had after the ride, or
++ * stay where they are. The same guests as in oso_shell_release, but their
++ * own bodies: never a copy of a corpse. */
++static void oso_landing_leave(OsoSeats *n,const OsoSeatFrame *frame,const OsoStand *last)
++{
++    unsigned i,placed=0,live=frame->ready & oso_active_roster() & oso_combat_roster() &
++                             ~frame->dead & ~oso_campaign_deaths() & ~oso_spared;
++    for (i=1;i<4;i++) {
++        HIE_tdstSuperObject *so=n->slot[i].actor;
++        MS_tdxHandleToStandardGame st;
++        DNM_tdstDynamics *dyn;
++        if (!(live&(1u<<i)) || !so || so!=oso_player_actor(i+1) || !frame->lease[i] ||
++            frame->lease[i]!=oso_actor_generation(i+1) || !(st=oso_std(so)) ||
++            st->otObjectFamilyType || st->otObjectModelType || !(st->ucMiscFlags&GAM_C_Always) ||
++            !st->ucHitPoints || !(dyn=oso_life_dyn(so)) || so->hFatherDyn!=gp_stDynamicWorld ||
++            HIE_fn_SO_bIsSuperimposed(so) || oso_rider_linked(dyn) || oso_has_interaction(so) ||
++            oso_hero_terminal(so) || !oso_return_to_support(so,last)) continue;
++        memset(oso_stands[i],0,sizeof oso_stands[i]);
++        placed|=1u<<i;
++    }
++    if (oso_life_log) fprintf(oso_life_log,"RIDE_LEFT %lu %u %lu\n",oso_sim,placed,last->tick);
++}
++
++/* A script fills Rayman up, not a Lum (the mask's friend, a won bonus): then
++ * everybody who lives is full. After the accepted SetHitPoints; next is the
++ * node behind "GetHitPointsMax Rayman". */
++void oso_refill_all(void *source,void *target,void *next,unsigned before,unsigned amount)
++{
++    AI_tdstNodeInterpret *n=next;
++    HIE_tdstSuperObject *hero=target;
++    MS_tdxHandleToStandardGame st;
++    unsigned i,seats=0,live;
++    if (oso_seat() || !source || !hero || !n || source==target || source==(void *)oso_running_pickup ||
++        hero!=g_stEngineStructure.g_hMainActor || !(st=oso_std(hero)) ||
++        st->otObjectFamilyType || st->otObjectModelType ||
++        amount<=before || amount!=st->ucHitPointsMax ||
++        n[-2].eType!=3 || n[-2].uParam.lValue!=46 || n[-1].eType!=E_ti_PersoRef ||
++        n[-1].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(hero)) return;
++    live=oso_active_roster() & ~oso_campaign_deaths() & ~oso_spared & 15u;
++    for (i=1;i<4;i++) {
++        HIE_tdstSuperObject *so=oso_player_actor(i+1);
++        if (!(live&(1u<<i)) || !so || so==hero || so==source || !(st=oso_std(so)) || !st->ucHitPoints ||
++            st->ucHitPoints>=st->ucHitPointsMax) continue;
++        fn_vStandardGameSetHitPoints(st,st->ucHitPointsMax);
++        seats|=1u<<i;
++    }
++    if (oso_life_log) fprintf(oso_life_log,"REFILL_ALL %lu %u %u\n",oso_sim,seats,amount);
++}
++/* Off a shell player 1 didn't ride, because they are out: its order to stand
++ * up and jump isn't for them. They stay as they fell, so that the ordinary
++ * return knows them. See shared/play/bodystay.py. */
++int oso_shell_still(void *actor,void *target)
++{
++    OsoShellRide *s=&oso_ride;
++    HIE_tdstSuperObject *hero=target;
++    if (oso_seat() || !actor || actor!=s->shell || s->phase!=OSO_SHELL_RIDING || s->crash || s->owner[0] ||
++        !hero || hero!=s->hero || hero!=oso_player_actor(1) || !oso_std(hero) || oso_std(hero)->ucHitPoints ||
++        !(oso_campaign_deaths()&1u) || !oso_reflex(hero,1)) return 0;
++    if (oso_life_log) fprintf(oso_life_log,"STAYS %lu %ld %u\n",(unsigned long)oso_sim,
++                              oso_std((HIE_tdstSuperObject *)actor) ? (long)oso_std((HIE_tdstSuperObject *)actor)->otObjectPersonalType+1 : 0l,
++                              oso_hero_terminal(hero));
++    return 1;
++}
++
++/* A red Lum taken on a shared ride is for everybody aboard. 0: player 1 is
++ * dead and gets none. See shared/play/offride.py. */
++int oso_ride_heal(void *taker,unsigned health)
++{
++    unsigned i,live,seats=0;
++    HIE_tdstSuperObject *hero=oso_player_actor(1);
++    if (oso_seat() || !taker || taker!=hero || (!oso_shell_vehicle() && !oso_ski_vehicle())) return 1;
++    live=oso_active_roster() & oso_combat_roster() & ~oso_campaign_deaths() & ~oso_spared & 15u;
++    for (i=1;i<4;i++) {
++        HIE_tdstSuperObject *so=oso_player_actor(i+1);
++        MS_tdxHandleToStandardGame st;
++        if (!(live&(1u<<i)) || !so || !(st=oso_std(so)) || !st->ucHitPoints ||
++            (!oso_shell_staged(so) && !oso_ski_staged(so)) || st->ucHitPoints>=st->ucHitPointsMax) continue;
++        fn_vStandardGameSetHitPoints(st,(unsigned char)(health>=(unsigned)(st->ucHitPointsMax-st->ucHitPoints) ?
++                                                        st->ucHitPointsMax : st->ucHitPoints+health));
++        seats|=1u<<i;
++    }
++    if (oso_life_log) fprintf(oso_life_log,"RIDE_LUM %lu %u %u\n",oso_sim,seats|(live&1u),health);
++    return (live&1u) && oso_std(hero)->ucHitPoints;
++}
++
+ /* Immediately after oso_actor_frame. While true skip generic handoff and
+  * chair recovery. Do not skip presence, input polling or seats_apply. */
+ int oso_shell_prepare(OsoSeats *native,const OsoSeatFrame *frame)
+ {
+     OsoShellRide *s=&oso_ride;
+     unsigned eligible=0;
++#ifdef OSO_DIRECTOR_H
++    if (native) oso_off_follow(native);
++    if (native) oso_stepoff_tick(native);
++#endif
+     if (!s->native || native!=s->native) return 0;
+     if (s->phase==OSO_SHELL_IDLE) {
+         s->session=native->session;
+@@ -459,7 +906,10 @@
+     if (s->phase==OSO_SHELL_LANDING && s->manual_zero && s->handback &&
+         !s->crash && !s->awaiting_loss && g_stEngineStructure.g_hMainActor==s->hero &&
+         !g_stEngineStructure.g_hNextMainActor && !oso_std(s->hero)->ucHitPoints) {
+-        /* No living floor source: resume guests in place, never clone a corpse. */
++        /* Never clone a corpse. */
++#ifdef OSO_DIRECTOR_H
++        if (!oso_off_lost(native,frame,s->hero,&s->floor)) return 1;
++#endif
+         oso_shell_idle(s);
+         return 0;
+     }
+@@ -473,12 +923,28 @@
+         return 0;
+     }
+ #endif
++    if (s->phase==OSO_SHELL_LANDING && s->handback && !s->crash && !s->awaiting_loss &&
++        oso_landing_lost(s->hero)) {
++        if (!oso_off_lost(native,frame,s->hero,&s->floor)) return 1;
++        oso_shell_idle(s);
++        return 0;
++    }
++#ifdef OSO_DIRECTOR_H
++    if (s->phase==OSO_SHELL_LANDING && s->handback && !s->crash && !s->awaiting_loss &&
++        oso_off_leave(native,frame,s->hero)) {
++        oso_shell_idle(s);
++        return 0;
++    }
++#endif
+     if (s->phase==OSO_SHELL_LANDING && !s->awaiting_loss &&
+         oso_shell_floor(s) && oso_shell_release(native,frame)) {
+         oso_shell_idle(s);
+         return 0;
+     }
+     if (s->phase!=OSO_SHELL_RIDING) return 1;
++#ifdef OSO_DIRECTOR_H
++    oso_off_ride(native);
++#endif
+     s->ticket=frame->tick;
+     for (unsigned i=0;i<4;i++) {
+         unsigned b=1u<<i;
+@@ -491,7 +957,15 @@
+     if (!(eligible&oso_seat_bit(s->pilot))) {
+         s->pilot=0;
+         for (unsigned i=0;i<4;i++) if (eligible&(1u<<i)) { s->pilot=i+1; break; }
+-    }
++    } else if (!s->boarding && !s->handback && !s->crash && oso_shell_pilot()==s->pilot) {
++        extern unsigned oso_takeover(unsigned,unsigned);
++        unsigned next=oso_takeover(s->pilot,eligible);
++        if (next) {
++            s->pilot=next;
++            s->primary_pad=0;
++        }
++    }
++    oso_driver_change(&s->hand,s->pilot,g_stEngineStructure.stEngineTimer.ulTrameNumber);
+     return 1;
+ }
+ 
+@@ -557,8 +1031,17 @@
+         a->raw<=OSO_BUTTONS && (!i || frame->keys[i]==a->raw)) {
+         s->sequence[i]=a->seq;
+         s->keys[i]=a->raw;
+-        s->authorized=pilot;
++        if (oso_driver_released(&s->hand,a,s->generation[i],OSO_BUTTONS)==1) s->authorized=pilot;
++        else s->waiting=s->ticket;
+     } else frame->ready&=~bit;
++}
++
++/* The driver is there and heard, but has not let go since the change. */
++int oso_shell_waiting(unsigned seat)
++{
++    OsoShellRide *s=&oso_ride;
++    return seat && oso_shell_active() && s->waiting && s->waiting==s->ticket &&
++           s->native->tick==s->ticket && oso_shell_pilot()==seat;
+ }
+ 
+ /* Replace the extra-seat lookup in oso_actor_enter. -1 skips staged

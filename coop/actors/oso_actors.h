@@ -1,12 +1,16 @@
 #ifndef OSO_ACTORS_H
 #define OSO_ACTORS_H
 #include <stdint.h>
+uint64_t oso_clone_allocation(unsigned seat);
 uint64_t oso_actor_generation(int seat);
 uint64_t oso_reserved_main_generation(void *actor);
 void *oso_player_actor(int seat);
 unsigned oso_active_roster(void);
 unsigned oso_fresh_clones(void);
 unsigned oso_new_guests(void);
+#ifdef RAYMAN2_REGRESS
+uint64_t oso_plum_allocation(unsigned *pending);
+#endif
 unsigned long oso_owner_id(unsigned index);
 unsigned oso_actor_keys(int seat);
 unsigned oso_bound_key(void *entry);
@@ -110,6 +114,12 @@ static unsigned long oso_owners[4];
 static int oso_presence_seen;
 unsigned long oso_owner_id(unsigned index) { return index<4 ? oso_owners[index] : 0; }
 unsigned oso_active_roster(void) { return oso_connected; }
+/* A zero mask after the first presence or seat update is meaningful.
+ * Before either update leave the native startup fallback alone. */
+int oso_pickup_roster_known(void)
+{
+    return oso_connected || oso_presence_seen || oso_native.seen;
+}
 #ifdef RAYMAN2_REGRESS
 #include "oso_plum_presence.h"
 #endif
@@ -126,6 +136,14 @@ void oso_take_clone_sample(int seat, unsigned long *generation, unsigned long *s
     }
 }
 static uint64_t oso_serial;
+#ifdef RAYMAN2_REGRESS
+/* Synchronous read at the two host callbacks. No seat storage escapes. */
+uint64_t oso_plum_allocation(unsigned *pending)
+{
+    *pending=oso_native.joining;
+    return oso_serial;
+}
+#endif
 static unsigned oso_stepping;
 
 static const OsoInputAge *oso_axis_sample(unsigned seat)
@@ -243,12 +261,71 @@ void *oso_player_actor(int seat)
     return oso_seat_actor(&oso_native, (unsigned)seat);
 }
 
+/* Per-seat allocation counters survive pool teardown and lease reuse.
+ * Removal clears the seat binding; zero also means counter exhausted. */
+static uint64_t oso_clone_serial[4];
+static void oso_clone_created(unsigned seat)
+{
+    uint64_t *serial=&oso_clone_serial[seat-1];
+    if (*serial!=UINT64_MAX) ++*serial;
+}
+
+uint64_t oso_clone_allocation(unsigned seat)
+{
+    uint64_t serial;
+    if (!oso_seat_bit(seat) || seat==oso_native.local || !oso_player_actor((int)seat)) return 0;
+    serial=oso_clone_serial[seat-1];
+    return serial==UINT64_MAX ? 0 : serial;
+}
+
 uint64_t oso_actor_generation(int seat)
 {
     if (!oso_player_actor(seat)) return 0;
     return oso_native.slot[seat - 1].lease;
 }
 
+#ifdef OSO_CONTACT_GUEST
+/* A relay generation alone cannot distinguish a reallocated local hero. */
+/* A current table can be temporarily invisible to oso_player_actor.
+ * Otherwise only the very next seats_open allocation may qualify. */
+uint64_t oso_water_opening_lease(unsigned long epoch)
+{
+    if (!epoch || oso_seat()!=1) return 0;
+    if (oso_actor_epoch==epoch && oso_native.hero && oso_native.local==1)
+        return oso_native.localLease;
+    return oso_serial+1;
+}
+
+uint64_t oso_pending_local_lease(int local,unsigned long epoch,const char *map)
+{
+    if (local<1 || local>4 || local!=oso_seat() || !epoch || oso_actor_epoch!=epoch ||
+        oso_native.local!=(unsigned)local || !oso_native.hero ||
+        oso_native.hero!=g_stEngineStructure.g_hMainActor ||
+        oso_native.hero!=oso_player_actor(local) ||
+        oso_native.localLease!=oso_actor_generation(local) ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.xDemoMode ||
+        GAM_g_bInGameMenu || GAM_g_bEngineFrozen || !map ||
+        _stricmp(g_stEngineStructure.szLevelName,map)) return 0;
+    return oso_native.localLease;
+}
+#endif
+
+#ifdef OSO_GUIDE_DISPLAY_TRANSPORT
+/* Reject a previous epoch's still-allocated main actor before actor_tick
+ * has reopened its seats. A reserved template is never a guest lease. */
+uint64_t oso_guide_local_lease(int seat,unsigned long epoch)
+{
+    if (seat<1 || seat>4 || seat!=oso_seat() || !epoch || oso_actor_epoch!=epoch ||
+        oso_native.local!=(unsigned)seat || !oso_native.hero ||
+        oso_native.hero!=g_stEngineStructure.g_hMainActor ||
+        oso_native.hero!=oso_player_actor(seat) ||
+        oso_native.localLease!=oso_actor_generation(seat) ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.xDemoMode ||
+        GAM_g_bInGameMenu || GAM_g_bEngineFrozen ||
+        _stricmp(g_stEngineStructure.szLevelName,"Learn_10")) return 0;
+    return oso_native.localLease;
+}
+#endif
 /* Identity only. During a relay reservation P1's native template keeps
  * its lease but is neither a player nor a survivor until ready again. */
 uint64_t oso_reserved_main_generation(void *actor)
@@ -298,6 +375,37 @@ unsigned oso_actor_anim(int seat)
 {
     return oso_pose(oso_player_actor(seat));
 }
+
+/* Only for KEYS. PlayAnim publishes the next cursor after computing the
+ * current matrices. On the final step that cursor is the frame count.
+ * Use the final decoded pose only when it belongs to this exact clip.
+ * Leave simulation, local animation, events and vehicle sampling alone. */
+unsigned oso_actor_wire_anim(int seat)
+{
+    HIE_tdstSuperObject *actor=oso_player_actor(seat);
+    unsigned ordinary=oso_pose(actor);
+    MS_tdxHandleTo3dData data;
+    tdxHandleToState state;
+    tdstAnim3d *clip;
+    tdstFrame3d *decoded;
+    unsigned count;
+    if (ordinary || !actor || !HIE_fn_hGetSuperObjectObject(actor)) return ordinary;
+    data=M_GetMSHandle(actor,3dData);
+    if (!data || data->ucFlagEndOfAnim!=1 || data->ucFlagEndState ||
+        data->bStateJustModified || data->bSkipCurrentFrame ||
+        !(state=fn_h3dDataGetCurrentState(data)) ||
+        !(clip=fn_p_stGetAnimInState(state))) return 0;
+    count=clip->uwNumberOfFrames;
+    if (count<2 || fn_uw3dDataGetCurrentFrame(data)!=count || data->sLastFrame<0 ||
+        (unsigned)data->sLastFrame!=count-1) return 0;
+    decoded=fn_p_st3dDataGetCurrentFrame(data);
+    if (!decoded || decoded->p_stAnim!=clip || decoded->ucMatrixUpdated!=1 ||
+        decoded->uwFrameNumber!=count-1) return 0;
+    /* An absent air or swim sample is meaningful to guest prediction. */
+    if (clip->uwNumOfA3dGENERAL<30 || clip->uwNumOfA3dGENERAL>42) return 0;
+    return oso_pack_anim(clip->uwNumOfA3dGENERAL,decoded->uwFrameNumber,count);
+}
+
 
 unsigned oso_vehicle_anim(void *actor)
 {
@@ -443,11 +551,283 @@ static int oso_busy(HIE_tdstSuperObject *actor)
     return (oso_movement_flags(actor) & ~1u) || oso_has_interaction(actor);
 }
 
+/* The guide disables walking/jumping on the fixed hero. Its release writes
+ * only to that same hero, never to a private DSG copied during the lesson.
+ * Defer creation while the template carries that lock. Never pause, reset
+ * or write a movement flag on an existing player. */
+typedef struct {
+    const char *map;
+    long id,family,model;
+} OsoGuideSource;
+static const OsoGuideSource oso_guide_sources[]={
+    {"Bast_20",115,39,58},{"Learn_10",54,23,32},{"Learn_10",63,23,32},
+    {"Learn_10",79,23,32},{"Learn_60",49,20,26},{"Plum_00",114,31,41},
+    {"Rodeo_10",43,27,37},{"Water_10",91,30,41},{"Water_10",92,30,41},
+    {"Water_20",56,21,27},{"Whale_05",48,26,35}
+};
+typedef struct {
+    const OsoGuideSource *source;
+    void *world,*ray,*guide;
+} OsoGuideTemplate;
+static OsoGuideTemplate oso_lesson;
+
+static int oso_walk_locked(HIE_tdstSuperObject *so)
+{
+    struct tdstEngineObject_ *obj;
+    AI_tdstMind *mind;
+    AI_tdstDsgMem *mem;
+    AI_tdstDsgVar *vars;
+    AI_tdstDsgVarInfo *f;
+    if (!so || !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_StandardGame ||
+        obj->h_StandardGame->otObjectPersonalType || obj->h_StandardGame->otObjectFamilyType ||
+        obj->h_StandardGame->otObjectModelType || !obj->h_Brain ||
+        !(mind=obj->h_Brain->p_stMind) || !mind->p_stAIModel ||
+        !(mem=mind->p_stDsgMem) || !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar ||
+        !(vars=*mem->p_p_stDsgVar) || vars!=mind->p_stAIModel->p_stDsgVar ||
+        !vars->p_stDsgVarInfo || vars->ucNbDsgVar!=115 || vars->ulSize!=523) return 0;
+    f=vars->p_stDsgVarInfo+16;
+    return f->ulOffsetInDsgMem==515 && f->eDsgVarTypeId==eDsgVarType_Boolean &&
+           !f->eSaveType && !mem->p_cDsgMemBuffer[515];
+}
+
+static void oso_lesson_edge(void *actor,const char *level,long id,long family,long model,
+                            int reflex,unsigned long from,unsigned long to,unsigned long count)
+{
+    if (reflex || count!=11 || !actor || oso_seat()) return;
+    if (actor==oso_lesson.guide && (to==5 || to==1 || to==6 || to==2))
+        oso_lesson=(OsoGuideTemplate){0};
+    if (from!=2 || to!=3 || !gp_stDynamicWorld) return;
+    for (unsigned j=0;j<sizeof oso_guide_sources/sizeof *oso_guide_sources;j++) {
+        const OsoGuideSource *p=oso_guide_sources+j;
+        if (p->id==id && p->family==family && p->model==model && !_stricmp(level,p->map) &&
+            oso_walk_locked(g_stEngineStructure.g_hMainActor)) {
+            oso_lesson=(OsoGuideTemplate){p,gp_stDynamicWorld,g_stEngineStructure.g_hMainActor,actor};
+            break;
+        }
+    }
+}
+
+static int oso_guide_template_busy(void)
+{
+    if (!oso_lesson.source) return 0;
+    if (!oso_seat() && oso_lesson.world==gp_stDynamicWorld &&
+        oso_lesson.ray==g_stEngineStructure.g_hMainActor &&
+        !_stricmp(oso_lesson.source->map,g_stEngineStructure.szLevelName) &&
+        oso_walk_locked(g_stEngineStructure.g_hMainActor)) return 1;
+    oso_lesson=(OsoGuideTemplate){0};
+    return 0;
+}
+
+#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST) && !defined(OSO_DIRECTOR_TEST)
+#define OSO_BAST_HAND_BACK
+#include "MEC/mbase.h"
+#include "AI/GSParam.h"
+#include "AI/StrIntel.h"
+/* On the unlabelled #102 replay Ray stays I2/R4. I6 sets NoAI and
+ * NoAnimPlayer on fixed Ray. An Always born here copies both; I4r3
+ * releases only fixed Ray. Keep the reservation playable on the relay
+ * throughout. Never enrol an existing actor by appearance alone. */
+typedef struct {
+    HIE_tdstSuperObject *so;
+    MS_tdxHandleToStandardGame st;
+    MS_tdxHandleTo3dData draw;
+    DNM_tdstDynamics *dyn;
+    AI_tdstMind *mind;
+    uint64_t lease;
+    unsigned long owner,connection;
+} OsoBastCopy;
+typedef struct {
+    void *world,*controller;
+    uint64_t session;
+    unsigned phase;
+    unsigned long release;
+    OsoBastCopy seat[4];
+} OsoBastHand;
+static OsoBastHand oso_bh;
+enum { BH_HELD=1, BH_I10, BH_R14, BH_RETURN, BH_I2, BH_DONE };
+
+static void oso_bh_free(void *actor)
+{
+    if (!oso_bh.phase || !actor) return;
+    if (actor==oso_bh.seat[0].so ||
+        (actor==oso_bh.controller && oso_bh.phase<BH_RETURN)) oso_bh.phase=0;
+    for (unsigned i=1;i<4;i++) if (oso_bh.seat[i].so==actor)
+        oso_bh.seat[i]=(OsoBastCopy){0};
+}
+
+/* PC Ray I10r1, d8==0: use the action operand at n91 only if the
+ * actual released Ray is running that very state with its ground card. */
+static tdxHandleToState oso_bh_action(AI_tdstMind *mind)
+{
+    AI_tdstIntelligence *ai=mind->p_stIntelligence;
+    AI_tdstScriptAI *table;
+    AI_tdstComport *actions;
+    AI_tdstNodeInterpret *rule;
+    if (!ai || !ai->p_p_stScriptAI || !(table=*ai->p_p_stScriptAI) ||
+        table->ulNbComport!=46 || !(actions=table->p_stComport) ||
+        ai->p_stCurrentComport!=actions+1 || actions[9].ucNbRules!=1 ||
+        !actions[9].p_stRules || !(rule=actions[9].p_stRules->p_stNodeInterpret)) return NULL;
+    for (unsigned j=0;j<=91;j++) if (!rule[j].ucDepth) return NULL;
+    if (rule[90].eType!=E_ti_Procedure || M_eProcedureIdInterpret(rule+90)!=eProc_ChangeAction ||
+        rule[91].eType!=E_ti_ActionRef) return NULL;
+    return M_ActionInterpret(rule+91);
+}
+
+#define OSO_BH_LOCK (GAM_C_CustBitNoAI|GAM_C_CustBitNoAnimPlayer)
+static int oso_bh_body(unsigned i,OsoBastCopy *p,int bind,int released)
+{
+    HIE_tdstSuperObject *so=oso_player_actor(i+1);
+    struct tdstEngineObject_ *obj;
+    AI_tdstDsgMem *mem;
+    AI_tdstDsgVar *vars;
+    OsoBastCopy q={0};
+    q.so=so;
+    q.lease=oso_actor_generation(i+1);
+    q.owner=oso_owner_id(i);
+    q.connection=oso_socket_generation[i];
+    if (!so || !q.lease || !q.owner || so->hFatherDyn!=gp_stDynamicWorld ||
+        !so->hGlobalMatrix || !(obj=HIE_fn_hGetSuperObjectObject(so)) ||
+        !(q.st=obj->h_StandardGame) || q.st->h_SuperObject!=so ||
+        q.st->otObjectFamilyType || q.st->otObjectModelType ||
+        !q.st->ucHitPoints || !q.st->ucHitPointsMax ||
+        (q.st->ucMiscFlags&(GAM_C_Always|GAM_C_Active|GAM_C_DesactivateAtAll))!=
+            (i ? GAM_C_Always|GAM_C_Active : GAM_C_Active) ||
+        (q.st->ulCustomBits&(OSO_BH_LOCK|GAM_C_CustBitActorHasShadow|GAM_C_CustBitNoMechanic))!=
+            (released ? GAM_C_CustBitActorHasShadow : OSO_BH_LOCK) ||
+        !(q.draw=obj->h_3dData) || !obj->h_Dynam || !(q.dyn=fn_p_stDynamGetDynamics(obj->h_Dynam)) ||
+        !obj->h_Brain || !(q.mind=obj->h_Brain->p_stMind) || !q.mind->p_stAIModel ||
+        !(mem=q.mind->p_stDsgMem) || !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar ||
+        !(vars=*mem->p_p_stDsgVar) || vars!=q.mind->p_stAIModel->p_stDsgVar ||
+        vars->ulSize!=523 || vars->ucNbDsgVar!=115 || !vars->p_stDsgVarInfo ||
+        vars->p_stDsgVarInfo[10].ulOffsetInDsgMem!=518 || vars->p_stDsgVarInfo[16].ulOffsetInDsgMem!=515 ||
+        vars->p_stDsgVarInfo[10].eDsgVarTypeId!=eDsgVarType_Boolean ||
+        vars->p_stDsgVarInfo[16].eDsgVarTypeId!=eDsgVarType_Boolean ||
+        mem->p_cDsgMemBuffer[518]!=1 || mem->p_cDsgMemBuffer[515]!=1 ||
+        !oso_reflex(so,4) || !oso_bh_action(q.mind) || oso_has_interaction(so) ||
+        (oso_campaign_deaths()&(1u<<i))) return 0;
+    if (!released && (oso_pose(so)!=oso_pack_anim(105,0,1) || oso_movement_flags(so))) return 0;
+    if (i) {
+        OsoClone *c=oso_clones+i;
+        tdxHandleToState initial=q.draw->h_InitialState;
+        DNM_tdstMecBaseIdCard *base;
+        if (q.st->otObjectPersonalType<C_AlwaysObjectType ||
+            obj->h_Brain!=&c->brain || q.mind!=&c->mind || mem!=&c->dsg ||
+            mem->p_cDsgMemBuffer!=c->vars.data || q.mind->p_stIntelligence!=c->intel ||
+            q.mind->p_stReflex!=c->intel+1 || q.mind->p_stAIModel!=oso_bh.seat[0].mind->p_stAIModel ||
+            q.draw==oso_bh.seat[0].draw || q.dyn==oso_bh.seat[0].dyn ||
+            q.st==oso_bh.seat[0].st || !fn_h3dDataGetFamily(q.draw) ||
+            fn_h3dDataGetFamily(q.draw)!=fn_h3dDataGetFamily(oso_bh.seat[0].draw) ||
+            !initial || initial!=oso_bh.seat[0].draw->h_InitialState || initial->h_NextState!=initial ||
+            !(base=initial->h_LinkedMechanicsIdCard) || base->m_eIdentity!=DNM_eBase || base->ulFlags ||
+            fn_h3dDataGetCurrentState(q.draw)!=initial || fn_h3dDataGetWantedState(q.draw)!=initial ||
+            fn_h3dDataGetFirstStateOfAction(q.draw)!=initial) return 0;
+    } else if (q.st->otObjectPersonalType || so!=g_stEngineStructure.g_hMainActor ||
+               so!=oso_native.hero || q.lease!=oso_native.localLease) return 0;
+    if (bind) *p=q;
+    /* A split drivers/presence read does not prove a generation change.
+     * Bind only to a complete row, and require it again for handback. */
+    if (p->so!=so || p->st!=q.st || p->draw!=q.draw || p->dyn!=q.dyn || p->mind!=q.mind ||
+        p->lease!=q.lease || p->owner!=q.owner ||
+        (p->connection && q.connection && p->connection!=q.connection)) return 0;
+    if (!p->connection) p->connection=q.connection;
+    return 1;
+}
+
+static int oso_bh_visit(void)
+{
+    return !oso_seat() && oso_native.local==1 && gp_stDynamicWorld &&
+        !_stricmp(g_stEngineStructure.szLevelName,"Bast_20") &&
+        !g_stEngineStructure.g_hNextMainActor && !oso_control_sequence() && !oso_scene_active();
+}
+
+static void oso_bh_edge(void *actor,long id,long family,long model,int reflex,
+                        unsigned long from,unsigned long to,unsigned long count)
+{
+    OsoBastHand *s=&oso_bh;
+    if (id==102 && !reflex && family==35 && model==50 && count==9) {
+        if (from==6 && to==4 && actor && oso_bh_visit()) {
+            *s=(OsoBastHand){0};
+            if (!oso_bh_body(0,s->seat,1,0)) return;
+            s->world=gp_stDynamicWorld;
+            s->controller=actor;
+            s->session=oso_native.session;
+            s->phase=BH_HELD;
+        } else if (s->phase==BH_R14 && s->release==oso_steps &&
+                   actor==s->controller && from==4 && to==2 &&
+                   s->world==gp_stDynamicWorld && s->seat[0].so==oso_player_actor(1) &&
+                   oso_reflex(s->seat[0].so,14)) {
+            s->phase=BH_RETURN;
+        } else s->phase=0;
+    } else if (s->phase && actor==s->seat[0].so) {
+        if (id!=1 || family || model || count!=(reflex?16:46)) s->phase=0;
+        else if (s->phase==BH_HELD && !reflex && from==2 && to==10) {
+            s->release=oso_steps;
+            s->phase=BH_I10;
+        } else if (s->release!=oso_steps) s->phase=0;
+        else if (s->phase==BH_I10 && reflex && from==4 && to==14) s->phase=BH_R14;
+        else if (s->phase==BH_RETURN && !reflex && from==10 && to==2) s->phase=BH_I2;
+        else if (s->phase==BH_I2 && reflex && from==14 && to==4) s->phase=BH_DONE;
+        else s->phase=0;
+    }
+}
+
+/* Successful host batches only. Consume the release once, before the next
+ * native AI pass; no input, lease, health, transform or DSG writes. */
+static void oso_bh_batch(void)
+{
+    OsoBastHand *s=&oso_bh;
+    OsoBastCopy *hero=s->seat;
+    tdxHandleToState action=NULL;
+    DNM_tdstMecBaseIdCard *card=NULL;
+    int release=s->phase==BH_DONE;
+    if (!s->phase) return;
+    if (!oso_bh_visit() || s->world!=gp_stDynamicWorld || s->session!=oso_native.session ||
+        (!release && s->phase!=BH_HELD) || (release && !hero->connection) ||
+        !oso_bh_body(0,hero,0,release)) { s->phase=0; return; }
+    if (release) {
+        s->phase=0;
+        if (oso_steps!=s->release+1 || !oso_socket_generation[0] ||
+            oso_movement_flags(hero->so)!=1 || !(action=oso_bh_action(hero->mind)) ||
+            action!=fn_h3dDataGetCurrentState(hero->draw) || !action->p_stAnim ||
+            action->p_stAnim->uwNumOfA3dGENERAL!=0 || action->p_stAnim->uwNumberOfFrames!=15 ||
+            !(card=action->h_LinkedMechanicsIdCard) || card->m_eIdentity!=DNM_eBase ||
+            card->ulFlags!=0x2825 || card!=DNM_M_pDynamicsGetCurrentIdCard(hero->dyn)) return;
+    }
+    for (unsigned i=1;i<4;i++) {
+        OsoBastCopy *p=s->seat+i;
+        int fresh=!!(oso_allocated&(1u<<i));
+        if (fresh) *p=(OsoBastCopy){0};
+        if ((!p->so && !fresh) || (release && !p->connection)) continue;
+        if (!oso_bh_body(i,p,fresh,0)) { *p=(OsoBastCopy){0}; continue; }
+        if (!release || !oso_socket_generation[i] ||
+            DNM_M_pDynamicsGetCurrentIdCard(p->dyn)!=p->draw->h_InitialState->h_LinkedMechanicsIdCard ||
+            oso_bh_action(p->mind)!=action) continue;
+        /* The base card initializes ground. Only use it at the same
+         * point as the grounded source, never to recover a displaced body. */
+        const MTH3D_tdstVector *a=POS_fn_vGetTranslationVectorReadOnly(hero->so->hGlobalMatrix);
+        const MTH3D_tdstVector *b=POS_fn_vGetTranslationVectorReadOnly(p->so->hGlobalMatrix);
+        if (a->xX!=b->xX || a->xY!=b->xY || a->xZ!=b->xZ) continue;
+        /* Match native ChangeAction; a failed or redirected transition
+         * gives no authority to change the card or release the bits. */
+        if (PLA_fn_bSetNewState(p->so,action,FALSE,FALSE,FALSE) &&
+            fn_h3dDataGetCurrentState(p->draw)==action) {
+            if (DNM_M_pDynamicsGetCurrentIdCard(p->dyn)!=card) DNM_fn_vChangeIdCard(p->dyn,card);
+            fn_vStandardGameSetCustomBits(p->st,(p->st->ulCustomBits&~OSO_BH_LOCK)|GAM_C_CustBitActorHasShadow);
+        }
+    }
+}
+#undef OSO_BH_LOCK
+#endif
+
 static OsoGuideLead oso_lead;
 
 void oso_lead_edge(void *actor,const char *level,long id,long family,long model,
                    int reflex,unsigned long from,unsigned long to,unsigned long count)
 {
+    oso_lesson_edge(actor,level,id,family,model,reflex,from,to,count);
+#ifdef OSO_BAST_HAND_BACK
+    oso_bh_edge(actor,id,family,model,reflex,from,to,count);
+#endif
     if (_stricmp(level,"Learn_10")) {
         oso_lead=(OsoGuideLead){0};
         return;
@@ -517,7 +897,8 @@ int oso_actor_enter(void *actor)
     /* Ray writes FieldPadHorizontalAxis; #20 reads it in another actor
        step. Keep a single pad for these two readers, separate from both
        P1 and the staged clone. oso_pad_leave restores the outer context. */
-    static OSO_Pad chair_pad;
+    static OSO_Pad chair_pad,mine_pad;
+    unsigned mine=0,previous=0;
     unsigned chair,keys=0,press=0,reset=0;
     unsigned long i;
     unsigned mode;
@@ -528,6 +909,7 @@ int oso_actor_enter(void *actor)
     unsigned seat;
     route=oso_ski_route(actor,route);
     route=oso_mine_route(actor,route);
+    if (!route && oso_mine_primary(actor)) route=mine=1;
     route=oso_razor_driver_route(actor,route,&mode);
     if (!oso_stepping && !hub && !extra && oso_shell_primary_rearm(actor,route))
         AI_PAD_xPrevX=AI_PAD_xPrevY=0.0f;
@@ -544,7 +926,13 @@ int oso_actor_enter(void *actor)
         sizeof oso_saved / sizeof oso_saved[0]) return -1;
     oso_stepping = seat;
     if (chair && reset) oso_reset_pad(&chair_pad);
-    oso_borrowed_pad=chair ? &chair_pad :
+    /* P1's external table may still contain the last pilot's edges and
+       P346 history. Borrow only for #19; leave the keyboard and votes intact. */
+    if (mine) {
+        mine=oso_mine_pad(oso_axis_sample(1),oso_socket_generation[0],&keys,&previous,&reset);
+        if (mine && reset) oso_reset_pad(&mine_pad);
+    }
+    oso_borrowed_pad=mine ? &mine_pad : chair ? &chair_pad :
         extra ? &oso_clones[seat-1].pad : oso_razor_driver_borrow(actor,seat,mode);
     oso_swap_pad(oso_borrowed_pad);
     if (chair && actor!=oso_native.hero) {
@@ -559,7 +947,10 @@ int oso_actor_enter(void *actor)
         unsigned bit = oso_key(e);
         oso_saved[i] = *e;
         e->xAnalogicValue = 0;
-        if (chair) {
+        if (mine) {
+            e->lState=(bit&keys) ? ((bit&previous) ? 2 : 1) :
+                       (bit&previous) ? -1 : -2;
+        } else if (chair) {
             /* Only X and the I26 JustPressed action (Fix entry 11). */
             e->lState=(bit&keys&12u) ? 1 :
                 (i==11 && bit==32 && (keys&32u)) ? (press ? 1 : 2) : -2;
@@ -597,6 +988,10 @@ void oso_pad_leave(void)
 static void oso_actor_freed(void *actor)
 {
     unsigned seat = oso_extra_seat(&oso_native, actor);
+    if (actor==oso_lesson.guide) oso_lesson=(OsoGuideTemplate){0};
+#ifdef OSO_BAST_HAND_BACK
+    oso_bh_free(actor);
+#endif
     if (actor==oso_lead.guide || actor==oso_lead.camera) oso_lead=(OsoGuideLead){0};
     if (seat) {
         oso_forget_dialogue(actor);
@@ -614,12 +1009,20 @@ static void oso_clear_handoff(void)
 
 static void oso_actor_teardown(void)
 {
+#ifdef OSO_BAST_HAND_BACK
+    oso_bh=(OsoBastHand){0};
+#endif
     oso_driver_reset();
     oso_shell_reset();
     oso_ski_reset();
     oso_mine_reset();
     oso_lead=(OsoGuideLead){0};
     oso_clear_handoff();
+#ifdef OSO_GUIDE_DISPLAY_TRANSPORT
+    extern void oso_guide_invalidate(void);
+    oso_guide_invalidate();
+#endif
+    oso_lesson=(OsoGuideTemplate){0};
     /* The engine owns pool destruction. Invalidate all borrowed handles. */
     oso_native = (OsoSeats){0};
     oso_connected = 0;
@@ -753,6 +1156,17 @@ static void *oso_spawn_clone(void *context, unsigned seat, uint64_t lease)
     if (!obj || !obj->h_3dData || !obj->h_StandardGame || !obj->h_SectInfo ||
         !obj->h_Dynam || !GAM_fn_hGetCurrentSector(hero) ||
         !oso_copy_brain(c, obj->h_Brain)) return NULL;
+#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS) && !defined(OSO_DIRECTOR_TEST)
+    /* A remote roster change can rebuild every clone during P1's private
+     * Bast_20 lesson. Only seed this unpublished copy; never edit a seat. */
+    if (seat>=2 && seat<=4 && oso_seat()==1 && !oso_native.slot[seat-1].actor &&
+        hero==oso_native.hero && oso_native.local==1 && oso_walk_locked(hero) &&
+        c->mind.p_stDsgMem==&c->dsg && c->dsg.p_cDsgMemBuffer==c->vars.data) {
+        extern int oso_b115_copy_walk(void *,void *);
+        int before=oso_b115_copy_walk(hero,obj->h_Brain->p_stMind);
+        if (before==1) c->vars.data[515]=(char)before;
+    }
+#endif
     oso_reset_pad(&c->pad);
     model = *g_stAlways.ALW_h_LstAlwaysModel.hFirstElementDyn;
     model.p_stAlwaysObject = obj;
@@ -762,6 +1176,7 @@ static void *oso_spawn_clone(void *context, unsigned seat, uint64_t lease)
     actor = fn_p_stAllocateAlways(model.otObjectModelType, gp_stDynamicWorld, hero, 0, &transform);
     oso_source = NULL;
     oso_allocating = NULL;
+    if (actor) oso_clone_created(seat);
     oso_seed_swimmer(actor,hero,0);
     if (actor && !oso_seat()) oso_allocated |= oso_seat_bit(seat);
     return actor;
@@ -816,8 +1231,32 @@ void oso_actor_tick(void *main)
     if (online) {
         unsigned long epoch = oso_snapshot_epoch();
         if (epoch != oso_actor_epoch) {
+#ifdef OSO_CONTACT_GUEST
+            /* Keep only the existing Water guest table across one proven
+             * peer edge. seats_apply still drops departed slots before
+             * spawning arrivals. Do not retain motion or camera history. */
+            extern int oso_water_roster_edge(unsigned long,unsigned);
+            extern void oso_water_kept(unsigned long);
+            unsigned long previous=oso_actor_epoch;
+            int keep=oso_native.seen && oso_native.hero==main && main==g_stEngineStructure.g_hMainActor &&
+                oso_native.local==local && oso_seat_actor(&oso_native,local)==main &&
+                oso_native.localLease && oso_native.slot[local-1].lease==oso_native.localLease &&
+                !_stricmp(level,"Water_10") && !GAM_g_bInGameMenu && !GAM_g_bEngineFrozen &&
+                !oso_control_sequence() && oso_water_roster_edge(oso_actor_epoch,oso_connected);
+#endif
             oso_actor_epoch = epoch;
-            oso_seats_close(&oso_native);
+#ifdef OSO_CONTACT_GUEST
+            if (keep) {
+                extern unsigned oso_water_reused(void);
+                unsigned replaced=oso_water_reused();
+                /* A same-mask reconnect must retire the old clone even
+                 * when a new ACTIVE arrived before this actor step. */
+                for (unsigned j=1;j<4;j++) if (replaced&(1u<<j))
+                    oso_seat_remove(&oso_native,j);
+                oso_water_kept(previous);
+            } else
+#endif
+                oso_seats_close(&oso_native);
         }
         mask = oso_roster() & limit;
         oso_connected = mask;
@@ -865,6 +1304,10 @@ void oso_actor_tick(void *main)
         return;
     }
     if (oso_native.hero != main || oso_native.local != local) {
+#ifdef OSO_BAST_HAND_BACK
+        oso_bh=(OsoBastHand){0};
+#endif
+        oso_lesson=(OsoGuideTemplate){0};
         oso_lead=(OsoGuideLead){0};
         oso_clear_handoff();
         oso_razor_flight_reset();
@@ -983,9 +1426,12 @@ void oso_actor_tick(void *main)
         extern int oso_teensie_template_busy(void);
         extern int oso_tp_template_busy(void);
         extern int oso_cask_template_busy(void);
-        if (oso_teensie_template_busy() || oso_tp_template_busy() || oso_cask_template_busy()) {
+        if (oso_teensie_template_busy() || oso_tp_template_busy() || oso_cask_template_busy() ||
+            oso_guide_template_busy()) {
             for (unsigned i=1;i<4;i++) {
                 if (oso_native.slot[i].actor && frame.lease[i]==oso_native.slot[i].lease) continue;
+                if ((frame.occupied&(1u<<i)) && oso_seat_can_defer(&oso_native,i,frame.lease[i]))
+                    frame.deferred[i]=frame.lease[i];
                 frame.occupied&=~(1u<<i);
                 frame.ready&=~(1u<<i);
                 frame.dead&=~(1u<<i);
@@ -1009,6 +1455,9 @@ void oso_actor_tick(void *main)
     }
     oso_departure_inputs(&frame,oso_inputs);
     oso_joined = oso_joined_now(&oso_native,oso_allocated);
+#ifdef OSO_BAST_HAND_BACK
+    oso_bh_batch();
+#endif
     for (unsigned i=1;i<4;i++) {
         OsoSeat *seat = &oso_native.slot[i];
         if (seat->actor && (frame.ready & (1u<<i)) && seat->current == frame.keys[i] && !(frame.dead & (1u<<i)))

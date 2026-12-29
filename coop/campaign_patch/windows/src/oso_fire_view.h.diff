@@ -1,0 +1,2170 @@
+--- a/src/oso_fire_view.h
++++ b/src/oso_fire_view.h
+@@ -633,6 +633,115 @@
+     }
+ }
+ #endif
++#ifdef OSO_BAST_BODY
++/* E05: the parts drawn for standing guard #27 or #81 in place of his own, in the pose
++ * and frame kept by oso_guard_show. Private and rebuilt for each draw: never in the
++ * engine lists or the PLA heap. HieDraw.c has already culled, lit and placed the live
++ * actor, and only takes the children of this root. His own parts, hit zones, clock and
++ * events stay as they are. NULL leaves him to his own parts. */
++static struct {
++    HIE_tdstSuperObject root,part[20];
++    tdstEngineObject object;
++    struct tdstStandardGame_ st;
++    tdst3dData data;
++    tdstAChannel channel[33];
++    POS_tdstCompletePosition global,place[20][2];
++} oso_guard_body[2];
++
++static HIE_tdstSuperObject *oso_guard_modules(HIE_tdstSuperObject *so)
++{
++    const OsoPoseSite *p=oso_pose_sites;
++    unsigned k=0,frame,spare;
++    OsoGuardView *v;
++    MS_tdxHandleTo3dData d;
++    tdxHandleToObjectsTablesList objects;
++    tdstAnim3d *anim;
++    const tdstA3dGENERAL *g;
++    const tdstOnlyFrame *f;
++    const tdstA3dChannel *parts;
++    HIE_tdstSuperObject *root,*nodes;
++    while (k<2 && (oso_guard_view[k].so!=so || !so)) ++k;
++    if (k==2) return NULL;
++    v=oso_guard_view+k;
++    while (p<oso_pose_sites+OSO_POSE_SITES && (p->kind!=OSO_AP_GUARD || (p->uid==81)!=k)) ++p;
++    if (p==oso_pose_sites+OSO_POSE_SITES || v->world!=gp_stDynamicWorld ||
++        v->epoch!=oso_snapshot_epoch() || oso_seat()<1 || oso_seat()>4 || !oso_level() ||
++        _stricmp(oso_level(),p->level) || oso_world_transition_pending() ||
++        !(d=oso_guard_actor(so,p)) || !oso_guard_known(d,v) ||
++        /* Late rows leave him in the last pose the host named, not asleep. */
++        (!oso_std(so)->ucHitPoints && !oso_enemy_driven(so))) return NULL;
++    oso_guard_run(v);
++    anim=v->state->p_stAnim;
++    frame=v->frame;
++    objects=d->h_CurrentObjectsTable;
++    if (!objects || !objects->d_stObjectsTable || objects->wNumberOfElement!=p->objects ||
++        anim->d_stMorphDataArray || anim->ucMaxNumberOfElements>p->capacity ||
++        !oso_pose_layout(p,anim,frame)) return NULL;
++    g=fn_p_GetA3dGENERAL(anim->uwNumOfA3dGENERAL,frame);
++    f=p_stOnlyFrames+g->uwNumOfFirstOnlyFrame+frame;
++    parts=p_stChannels+g->uwNumOfFirstChannel;
++    memset(oso_guard_body+k,0,sizeof *oso_guard_body);
++    root=&oso_guard_body[k].root;
++    nodes=oso_guard_body[k].part;
++    oso_guard_body[k].global=*(POS_tdstCompletePosition *)so->hGlobalMatrix;
++    root->ulTypeOfLinkedObject=HIE_C_ulActor;
++    root->hLinkedObject.p_stCharacter=&oso_guard_body[k].object;
++    root->hGlobalMatrix=root->hLocalMatrix=&oso_guard_body[k].global;
++    oso_guard_body[k].object.h_3dData=&oso_guard_body[k].data;
++    oso_guard_body[k].object.h_StandardGame=&oso_guard_body[k].st;
++    oso_guard_body[k].st=*oso_std(so);
++    oso_guard_body[k].st.h_SuperObject=root;
++    /* The QA receipt reads the drawn clip and frame here. */
++    oso_guard_body[k].data.h_CurrentState=v->state;
++    oso_guard_body[k].data.uwCurrentFrame=(unsigned short)frame;
++    oso_guard_body[k].data.stFrame3d.p_stAnim=anim;
++    oso_guard_body[k].data.stFrame3d.uwFrameNumber=(unsigned short)frame;
++    for (unsigned i=0;i<20;i++) {
++        HIE_tdstSuperObject *node=nodes+i;
++        node->hLocalMatrix=oso_guard_body[k].place[i];
++        node->hGlobalMatrix=oso_guard_body[k].place[i]+1;
++        node->lLastComputeFrame=HIE_gs_lCurrentFrame ? 0 : 1;
++        node->lDrawModeMask=GLI_C_lAllIsEnable;
++        node->fTransparenceLevel=so->fTransparenceLevel;
++        node->ulTypeOfLinkedObject=HIE_C_ulSuperObject;
++        POS_fn_vSetIdentityMatrix(node->hLocalMatrix);
++    }
++    spare=g->uwNumberOfChannels;
++    for (unsigned i=0;i<g->uwNumberOfChannels;i++) {
++        HIE_tdstSuperObject *node=nodes+i;
++        unsigned index=p_stFrames[parts[i].uwNumOfFirstFrame+f->uwNumOfSavedFrame].uwNumOfNTTO;
++        const tdstNTTO *nt=index==SEB_Invalid ? NULL : p_stNTTO+index;
++        const tdstObjectsTableElement *entry;
++        if (!oso_pose_inputs(parts+i,frame,g->uwNumberOfFrames) || (nt && nt->ucTransparency!=255)) return NULL;
++        oso_guard_body[k].channel[parts[i].uwChannelNumber].hSupObject=node;
++        if (!nt || (nt->uwTypeOfObject&255)!=TE_GraphicObject) continue;
++        entry=objects->d_stObjectsTable+nt->ucNumberInTable;
++        if (entry->wTypeOfTarget!=C_wTdO_PhysicalObject || !entry->h_Target ||
++            !((PO_tdstPhysicalObject *)entry->h_Target)->_hVisualSet) return NULL;
++        if (entry->p_stCustomZoom) {
++            const MTH3D_tdstVector *z=entry->p_stCustomZoom;
++            MTH3D_tdstVector x={0},y={0},up={0};
++            if (spare==20) return NULL;
++            x.xX=z->xX; y.xY=z->xY; up.xZ=z->xZ;
++            oso_bast_child(node,nodes+spare);
++            node=nodes+spare++;
++            POS_fn_vSetScaleMatrix(node->hLocalMatrix,&x,&y,&up);
++            if (z->xX*z->xY*z->xZ<0) node->lDrawModeMask&=~GLI_C_lNotInvertBackfaces;
++        }
++        node->ulTypeOfLinkedObject=HIE_C_ulPO;
++        node->hLinkedObject.p_Void=entry->h_Target;
++    }
++    /* oso_pose_layout has checked channels, parents and cycles. */
++    for (unsigned i=0;i<f->uwHierarchyNbCouples;i++) {
++        const tdstCouple *edge=p_stHierarchies+f->uwNumOfFirstHierarchyCouple+i;
++        oso_bast_child(oso_guard_body[k].channel[edge->wFather].hSupObject,
++                       oso_guard_body[k].channel[edge->wChild].hSupObject);
++    }
++    for (unsigned i=0;i<g->uwNumberOfChannels;i++) if (!nodes[i].hFatherDyn) oso_bast_child(root,nodes+i);
++    fn_vUpdateFrameMatrix(NULL,&oso_guard_body[k].data.stFrame3d,anim,(unsigned short)frame,1,oso_guard_body[k].channel);
++    return oso_guard_body[k].data.stFrame3d.ucMatrixUpdated && root->lNumberOfElementsDyn>0 ? root : NULL;
++}
++#endif
+ #if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
+ /* Only substitute the child list after native culling of a positioned proxy. */
+ HIE_tdstSuperObject *oso_bast_modules(HIE_tdstSuperObject *so)
+@@ -640,6 +749,8 @@
+ #ifdef OSO_BAST_BODY
+     if (so && so==oso_bast_body.live && oso_bast_body_current() && oso_enemy_driven(so))
+         return &oso_bast_body.root;
++    HIE_tdstSuperObject *guard=oso_guard_modules(so);
++    if (guard) return guard;
+ #endif
+     return so;
+ }
+@@ -711,7 +822,7 @@
+  * that can be compared exactly after the publisher and decoder conversions. */
+ static int oso_fire_view_axis(double v,float received)
+ {
+-    if (!(v>=-10000.0 && v<=10000.0)) return 0;
++    if (!(v>=-100000.0 && v<=100000.0)) return 0; /* shared/play/farfire.py */
+     return (float)(long)(v*1000.0+(v<0 ? -0.5 : 0.5))/1000.f==received;
+ }
+ 
+@@ -781,6 +892,32 @@
+     }
+     return matched;
+ }
++
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
++/* Asked by GenerateObject. These two pirates run their own script in a
++ * window; the host sends their shots. The script takes "none" for an answer.
++ * Names of 15 letters: OLD_SBIRE_shoot_sol and OLD_SBIRE_alarme. */
++int oso_beam_refused(void *maker,void *shot)
++{
++    char family[16],model[16];
++    HIE_tdstSuperObject *so=maker;
++    tdstEngineObject *obj=shot;
++    MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL,m=obj ? obj->h_StandardGame : NULL;
++    if (oso_seat()<1 || !oso_snapshot_tick() || !s || !m || !(m->ucMiscFlags&GAM_C_Always) ||
++        (s->ucMiscFlags&GAM_C_Always) || s->otObjectPersonalType<0 || s->otObjectPersonalType>=C_AlwaysObjectType ||
++        s->otObjectFamilyType<0 || s->otObjectModelType<0 || m->otObjectFamilyType<0 || m->otObjectModelType<0) return 0;
++    oso_type_label(family,m->otObjectFamilyType,0);
++    oso_type_label(model,m->otObjectModelType,1);
++    if (strcmp(family,"faisceau") || strcmp(model,"SUN_basic")) return 0;
++    oso_type_label(family,s->otObjectFamilyType,0);
++    oso_type_label(model,s->otObjectModelType,1);
++    if (strcmp(family,"pirate_sbire") || (strcmp(model,"OLD_SBIRE_shoot") && strcmp(model,"OLD_SBIRE_alarm"))) return 0;
++    for (int i=1;i<=4;++i) if (so==oso_player_actor(i)) return 0;
++    if (oso_guest_visibility)
++        fprintf(oso_guest_visibility,"BEAM_REFUSED %lu %lu %ld\n",oso_snapshot_epoch(),oso_snapshot_tick(),(long)s->otObjectPersonalType+1);
++    return 1;
++}
++#endif
+ 
+ static void oso_fire_view_pose(POS_tdstCompletePosition *pose,MTH3D_tdstVector *to,unsigned kind)
+ {
+@@ -863,6 +1000,2000 @@
+     }
+ }
+ 
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
++/* The host's explosions. A window makes its own Flash only for a script it
++ * runs; for the rest take a copy of the model, with that script off. */
++typedef struct { unsigned long serial,born; unsigned source; float xyz[3]; int done; } OsoBlastSeen;
++static OsoBlastSeen oso_blast_seen[32];
++static struct { MTH3D_tdstVector at; unsigned long frame; int own; } oso_blast_pool[64];
++static struct { HIE_tdstSuperObject *so; unsigned long born; } oso_blast_mine[16];
++static unsigned oso_blast_next,oso_blast_turn;
++
++static int oso_blast_is(tdstEngineObject *obj)
++{
++    char family[16],model[16];
++    MS_tdxHandleToStandardGame s=obj ? obj->h_StandardGame : NULL;
++    if (!s || !(s->ucMiscFlags&GAM_C_Always) || s->otObjectFamilyType<0 || s->otObjectModelType<0) return 0;
++    oso_type_label(family,s->otObjectFamilyType,0);
++    oso_type_label(model,s->otObjectModelType,1);
++    return !strcmp(family,"Flash") && !strncmp(model,"Alw_Explosion_m",15);
++}
++
++static HIE_tdstSuperObject *oso_blast_root(unsigned id,int any)
++{
++    HIE_tdstSuperObject *roots[]={gp_stDynamicWorld,gp_stInactiveDynamicWorld};
++    for (int r=0;r<2;++r) {
++        long left=roots[r] ? roots[r]->lNumberOfElementsDyn : 0;
++        HIE_tdstSuperObject *so=roots[r] ? roots[r]->hFirstElementDyn : NULL;
++        for (;so && left-->0;so=so->hNextBrotherDyn) {
++            MS_tdxHandleToStandardGame s=oso_std(so);
++            HIE_tdstSuperObject *sector;
++            int player=0;
++            if (!s || (s->ucMiscFlags&GAM_C_Always) || s->otObjectPersonalType<0 ||
++                s->otObjectPersonalType>=C_AlwaysObjectType ||
++                (!any && s->otObjectPersonalType+1!=(long)id)) continue;
++            for (int i=1;i<=4;++i) player|=so==oso_player_actor(i);
++            if (player || so==g_stEngineStructure.g_hMainActor) continue;
++            if (any && (!(sector=GAM_fn_hGetCurrentSector(so)) || !HIE_fn_hGetSuperObjectObject(sector) ||
++                        (s->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active)) continue;
++            return so;
++        }
++    }
++    return NULL;
++}
++
++/* Rides that only the host runs: no window makes their explosion itself.
++ * See shared/play/boom.py. */
++static int oso_boom_ride(HIE_tdstSuperObject *root)
++{
++    return root && (oso_shell_proxy_guard(root) || oso_razor_view_guard(root) ||
++                    oso_mine_view_guard(root) || oso_ski_view_guard(root));
++}
++/* The shell's own lines before its Flash, behaviour 12: sounds and smoke. */
++static void oso_boom_shell(HIE_tdstSuperObject *flash,HIE_tdstSuperObject *root)
++{
++    static const unsigned sounds[4]={5,7,9,11};
++    MS_tdxHandleToStandardGame s=root ? oso_std(root) : NULL;
++    tdstEngineObject *shell;
++    char model[16];
++    int ran=0;
++    if (!s || !oso_boom_ride(root) || !(shell=HIE_fn_hGetSuperObjectObject(root))) return;
++    oso_type_label(model,s->otObjectModelType,1);
++    if (strcmp(model,"MIC_Obus_Comple")) return;
++    for (int i=0;i<4;++i) ran+=oso_effect_run(flash,oso_effect_node(shell,12,1,sounds[i]),eProc_SendSoundRequest);
++    ran+=oso_effect_run(flash,oso_effect_node(shell,12,1,29),eProc_LaunchAGO);
++    if (oso_guest_visibility)
++        fprintf(oso_guest_visibility,"BOOM %lu %lu %ld %d\n",oso_snapshot_epoch(),oso_snapshot_tick(),
++                (long)s->otObjectPersonalType+1,ran);
++}
++
++static int oso_blast_make(const OsoBlastSeen *b,HIE_tdstSuperObject *root)
++{
++    static const unsigned actions[4]={25,43,60,70};
++    ALW_tdxHandleToModelList node;
++    tdstEngineObject *model=NULL,*obj,*keg;
++    HIE_tdstSuperObject *maker=root,*so,*sector;
++    MS_tdxHandleToStandardGame s;
++    AI_tdstDsgMem *m;
++    POS_tdstCompletePosition pose;
++    MTH3D_tdstVector at={b->xyz[0],b->xyz[1],b->xyz[2]};
++    unsigned kind=b->source>>8&3u,big=b->source>>10&1u,budget=1024;
++    for (node=g_stAlways.ALW_h_LstAlwaysModel.hFirstElementDyn;node && budget--;node=node->hNextBrotherDyn)
++        if (oso_blast_is(node->p_stAlwaysObject)) { model=node->p_stAlwaysObject; break; }
++    if (!model || !(sector=maker ? GAM_fn_hGetCurrentSector(maker) : NULL) ||
++        !HIE_fn_hGetSuperObjectObject(sector)) maker=oso_blast_root(0,1);
++    if (!model || !maker) return 0;
++    POS_fn_vSetIdentityMatrix(&pose);
++    POS_fn_vSetTranslationVector(&pose,&at);
++    so=fn_p_stAllocateAlways(model->h_StandardGame->otObjectModelType,gp_stDynamicWorld,maker,0,&pose);
++    if (!so || !(s=oso_std(so)) || !(obj=HIE_fn_hGetSuperObjectObject(so))) return 0;
++    /* The script's own end: no mechanics, no script, gone with its animation. */
++    s->ulCustomBits|=GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAI|GAM_C_CustBitDestroyWhenAnimEnded;
++    oso_blast_mine[oso_blast_turn].so=so;
++    /* Its first animation step would set its clock, and that comes only after
++     * the action below: it would end at once. See shared/play/flashlife.py. */
++    if (obj->h_3dData && !obj->h_3dData->lLastComputeFrame)
++        obj->h_3dData->lLastComputeFrame=HIE_gs_lCurrentFrame>1 ? HIE_gs_lCurrentFrame-1 : 1;
++    oso_blast_mine[oso_blast_turn].born=(unsigned long)GAM_g_ulEngineTrameNumber;
++    oso_blast_turn=(oso_blast_turn+1)&15u;
++    if ((m=oso_cage_lum_mem(so)) && (*m->p_p_stDsgVar)->ulSize==77) {
++        m->p_cDsgMemBuffer[0]=(char)kind;
++        m->p_cDsgMemBuffer[76]=(char)big;
++    }
++    if (kind<2) oso_effect_run(so,oso_effect_node(obj,1,1,kind ? 39 : 5),eProc_RotatePersoAroundZ);
++    if (!oso_effect_run(so,oso_effect_node(obj,1,1,!kind && big ? 18 : actions[kind]),eProc_ChangeAction)) {
++        fn_vKillEngineObjectOrAlwaysByPointer(obj);
++        return 1;
++    }
++    /* A thrown keg's last two lines before its Flash: the bang and the puff. */
++    if ((b->source>>11&1u) && (keg=oso_fire_view_template(2))) {
++        oso_effect_run(so,oso_effect_node(keg,2,3,3),eProc_SendSoundRequest);
++        oso_effect_run(so,oso_effect_node(keg,2,3,5),eProc_LaunchAGO);
++    }
++    if (big) oso_boom_shell(so,root);
++    return 1;
++}
++
++static int oso_blast_near(const OsoBlastSeen *b,unsigned long frame)
++{
++    for (unsigned i=0;i<64;++i) {
++        double x=oso_blast_pool[i].at.xX-b->xyz[0],y=oso_blast_pool[i].at.xY-b->xyz[1],
++               z=oso_blast_pool[i].at.xZ-b->xyz[2];
++        if (oso_blast_pool[i].own && frame-oso_blast_pool[i].frame<=90ul && x*x+y*y+z*z<=16.0) return 1;
++    }
++    return 0;
++}
++
++/* Before the actors' turns, once per engine step. */
++static int oso_hunted_lance(HIE_tdstSuperObject *);
++void oso_blast_tick(void)
++{
++    static unsigned long visit;
++    static HIE_tdstSuperObject *world;
++    unsigned long frame=(unsigned long)GAM_g_ulEngineTrameNumber,i;
++    OsoFire rows[16];
++    unsigned n,j;
++    if (oso_seat()<1 || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !gp_stDynamicWorld ||
++        !g_stAlways.d_stAlwaysSuperObject || !g_stAlways.d_hAlwaysGenerator) return;
++    if (visit!=oso_scene_visit() || world!=gp_stDynamicWorld) {
++        memset(oso_blast_seen,0,sizeof oso_blast_seen);
++        memset(oso_blast_pool,0,sizeof oso_blast_pool);
++        memset(oso_blast_mine,0,sizeof oso_blast_mine);
++        visit=oso_scene_visit();
++        world=gp_stDynamicWorld;
++    }
++    for (i=0;i<g_stAlways.ulMaxNumberOfAlways && i<64;++i) {
++        HIE_tdstSuperObject *so=g_stAlways.d_stAlwaysSuperObject+i;
++        int mine=0;
++        if (!g_stAlways.d_hAlwaysGenerator[i] || !so->hGlobalMatrix || !oso_std(so) ||
++            !oso_blast_is(HIE_fn_hGetSuperObjectObject(so))) continue;
++        for (j=0;j<16;++j) if (oso_blast_mine[j].so==so && (oso_std(so)->ulCustomBits&GAM_C_CustBitNoAI)) {
++            mine=1;
++            if (frame-oso_blast_mine[j].born>300ul) {
++                fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(so));
++                oso_blast_mine[j].so=NULL;
++                break;
++            }
++        }
++        if (mine) continue;
++        oso_blast_pool[i].at=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        oso_blast_pool[i].frame=frame;
++        oso_blast_pool[i].own=1;
++    }
++    n=oso_effect_snapshot(rows);
++    for (i=0;i<n;++i) {
++        if (rows[i].source>=0xC000u) continue;
++        for (j=0;j<32 && oso_blast_seen[j].serial!=rows[i].serial;++j) {}
++        if (j<32) continue;
++        oso_blast_seen[oso_blast_next]=(OsoBlastSeen){rows[i].serial,frame,rows[i].source,
++            {rows[i].xyz[0],rows[i].xyz[1],rows[i].xyz[2]},0};
++        oso_blast_next=(oso_blast_next+1)&31u;
++    }
++    for (j=0;j<32;++j) {
++        OsoBlastSeen *b=oso_blast_seen+j;
++        HIE_tdstSuperObject *root;
++        if (!b->serial || b->done) continue;
++        if (frame-b->born>60ul) { b->done=1; continue; }
++        root=oso_blast_root(b->source&255u,0);
++        /* No window makes the spear pirate's explosion itself: shared/play/hunted.py. */
++        if (!oso_boom_ride(root) && !(root && oso_hunted_lance(root)) && (!root || !(oso_actor_permissions(root)&OSO_PROXY_AI))) {
++            if (oso_blast_near(b,frame)) { b->done=1; continue; }
++            if (frame-b->born<20ul) continue;
++        }
++        b->done=oso_blast_make(b,root);
++    }
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
++/* A flying barrel's own step (I3) sets the camera, every tick and for that
++ * tick only: look at Ray, without lag. Its script doesn't run in a window,
++ * so carry out that one macro here. Before the actors' turns. */
++static AI_tdstNodeInterpret *oso_kegcam_macro(HIE_tdstSuperObject *keg)
++{
++    AI_tdstNodeInterpret *n=oso_effect_node(HIE_fn_hGetSuperObjectObject(keg),3,0,42),*body;
++    if (!n || n->eType!=E_ti_MacroRef || !n->uParam.p_stMacro || !AI_M_GetMacroInitTree(n->uParam.p_stMacro) ||
++        !(body=AI_M_GetNodeInterpret(AI_M_GetMacroInitTree(n->uParam.p_stMacro)))) return NULL;
++    for (int i=0;i<=65;++i) if (!body[i].ucDepth) return NULL;
++    if (body[14].eType!=E_ti_Procedure || body[14].uId.eProcedureId!=eProc_Cam_ChangeConstants ||
++        body[15].eType!=E_ti_Constant || body[15].uParam.lValue!=39 ||
++        body[34].eType!=E_ti_Procedure || body[34].uId.eProcedureId!=eProc_Cam_ChangeShiftTarget ||
++        body[58].eType!=E_ti_Procedure || body[58].uId.eProcedureId!=eProc_Cam_SetFlagNoTargetInertia ||
++        body[63].eType!=E_ti_Procedure || body[63].uId.eProcedureId!=eProc_Cam_SetFlagNoTargetParsing) return NULL;
++    return n;
++}
++void oso_kegcam_tick(void)
++{
++    static unsigned long said;
++    int seat=oso_seat();
++    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO,*keg;
++    AI_tdstNodeInterpret *n;
++    OsoSwimBody b;
++    if (seat<1 || seat>4 || !hero || !gp_stDynamicWorld || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
++        oso_watch.mode!=OSO_CAM_LOCAL || oso_watch.target!=(unsigned)seat || hero!=oso_player_actor(seat) ||
++        (oso_dead()&(1u<<(seat-1))) || !oso_swim_body(hero,&b) || b.now!=20 || !b.st->ucHitPoints) return;
++    keg=oso_hands_tagged(seat);
++    if (!keg) keg=oso_hands[seat-1].item;
++    if (!keg || !oso_hands_here(keg) || oso_hands_kind(keg)!=1 || !(n=oso_kegcam_macro(keg))) return;
++    oso_effect_run(keg,n,-1);
++    if (oso_guest_visibility && oso_snapshot_tick()/60!=said) {
++        said=oso_snapshot_tick()/60;
++        fprintf(oso_guest_visibility,"KEGCAM %lu %lu %d\n",oso_snapshot_epoch(),oso_snapshot_tick(),seat);
++    }
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
++static void oso_ownview_drop(int seat,const char *why)
++{
++    HIE_tdstSuperObject *so=oso_ownview[seat-1].so,*mine=oso_ownview_keg(seat);
++    static HIE_tdstSuperObject *const none=NULL;
++    tdstEngineObject *o=mine ? HIE_fn_hGetSuperObjectObject(mine) : NULL;
++    for (int i=0;i<4;++i) {
++        HIE_tdstSuperObject *hero=oso_player_actor(i+1);
++        const unsigned char *held;
++        OsoSwimBody b;
++        if (oso_hands[i].item==so) oso_hands[i].item=NULL;
++        if (oso_hands_put[i].so==so) oso_hands_put[i].so=NULL;
++        if (oso_kegfly[i].keg==so) oso_kegfly[i].keg=NULL;
++        if (hero && oso_swim_body(hero,&b) && (held=oso_key_field(b.mind,115,59,eDsgVarType_Perso,sizeof none))!=NULL &&
++            !memcmp(held,&so,sizeof so)) memcpy((void *)held,&none,sizeof none);
++    }
++    if (o) fn_vKillAlwaysByPersonalType(M_ObjectGetPersonalType(o));
++    if (oso_guest_visibility) fprintf(oso_guest_visibility,"OWNVIEW %lu %lu %d gone %s\n",oso_snapshot_epoch(),oso_snapshot_tick(),seat,mine ? why : "freed by the engine");
++    oso_ownview[seat-1].so=NULL;
++}
++static HIE_tdstSuperObject *oso_ownview_source(int seat,HIE_tdstSuperObject *hero)
++{
++    HIE_tdstSuperObject *root[2],*so,*best=NULL;
++    float d,most=0.f;
++    for (int i=1;i<=4;++i) {
++        unsigned clip=oso_player_anim(i)>>16;
++        so=oso_hand_item(i);
++        if (i!=seat && so && (clip==OSO_HAND_FLY || clip==OSO_KEGFLY_IN || clip==OSO_KEGFLY_LAST) &&
++            oso_hands_here(so) && oso_hands_kind(so)==1 && GAM_fn_hGetCurrentSector(so)) return so;
++    }
++    root[0]=gp_stDynamicWorld;
++    root[1]=gp_stInactiveDynamicWorld;
++    for (int i=0;i<2;++i) for (so=root[i] ? root[i]->hFirstElementDyn : NULL;so;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame s=oso_std(so);
++        MTH3D_tdstVector v;
++        if (!s || (s->ucMiscFlags&GAM_C_Always) || oso_hands_kind(so)!=1 || !so->hGlobalMatrix || !GAM_fn_hGetCurrentSector(so)) continue;
++        MTH3D_M_vSubVector(&v,POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),
++                              POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero)));
++        d=MTH3D_M_xSqrVector(&v);
++        if (!best || d<most) { best=so; most=d; }
++    }
++    return best;
++}
++/* Before the actors' turns, once per engine step. */
++void oso_ownview_tick(void)
++{
++    unsigned long epoch=oso_snapshot_epoch(),tick=oso_snapshot_tick();
++    if (oso_seat()<1 || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !gp_stDynamicWorld || !tick) return;
++    for (int seat=1;seat<=4;++seat) {
++        HIE_tdstSuperObject *hero=oso_player_actor(seat),*real=oso_hand_item(seat),*so,*from;
++        unsigned clip=oso_player_anim(seat)>>16;
++        int maximum=0,alive,fly;
++        POS_tdstCompletePosition at;
++#define V oso_ownview[seat-1]
++        if (V.so && V.epoch!=epoch) oso_ownview_drop(seat,"new level");
++        if (V.so && !oso_ownview_keg(seat)) oso_ownview_drop(seat,"");
++        if (V.epoch!=epoch) { V.epoch=epoch; V.tick=0; V.on=V.off=0; }
++        if (V.tick==tick) continue;
++        V.tick=tick;
++        alive=hero && hero->hGlobalMatrix && !(oso_dead()&(1u<<(seat-1))) && oso_health(seat,&maximum)>0;
++        fly=alive && !real && (clip==OSO_HAND_FLY || clip==OSO_KEGFLY_IN || (clip==OSO_KEGFLY_LAST && V.so));
++        if (!fly) {
++            V.on=0;
++            if (V.so && (!alive || real || clip || ++V.off>=OSO_KEGFLY_GONE))
++                oso_ownview_drop(seat,!alive ? "player lost" : real ? "a real one" : "over");
++            continue;
++        }
++        V.off=0;
++        if (V.so || ++V.on<OSO_KEGFLY_GONE) continue;
++        if (!(from=oso_ownview_source(seat,hero))) continue;
++        at=*HIE_fn_hGetSuperObjectGlobalMatrix(from);
++        POS_fn_vSetTranslationVector(&at,POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero)));
++        if (!(so=oso_own_copy((unsigned)seat-1,from,&at))) continue;
++        oso_std(so)->ulCustomBits=(oso_std(so)->ulCustomBits|GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAI)&~(unsigned long)GAM_C_CustBitCollectable;
++        V.so=so;
++        if (oso_guest_visibility) fprintf(oso_guest_visibility,"OWNVIEW %lu %lu %d made %d\n",epoch,tick,seat,(int)oso_std(from)->otObjectPersonalType+1);
++#undef V
++    }
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
++/* A teammate who hides this window's own flyer is drawn see-through. */
++#define OSO_SEE_ALPHA .35f
++/* Is mate between the eye and own, and close enough to the line to cover him? */
++static int oso_see_between(const float eye[3],const float own[3],const float mate[3],int was)
++{
++    float u[3],m[3],deep=0.f,along=0.f,away=0.f,r;
++    int i;
++    for (i=0;i<3;++i) {
++        u[i]=own[i]-eye[i];
++        m[i]=mate[i]-eye[i];
++        deep+=u[i]*u[i];
++        along+=u[i]*m[i];
++        away+=m[i]*m[i];
++    }
++    if (!(deep>4.f && deep<1600.f && away<1600.f)) return 0;
++    along/=deep;
++    if (!(along>0.f && along<(was ? .95f : .9f))) return 0;
++    r=(1.3f+1.2f*along)*(was ? 1.25f : 1.f);
++    return away-along*along*deep<r*r;
++}
++static int oso_see_flies(int seat,HIE_tdstSuperObject *so)
++{
++    OsoSwimBody b;
++    int most;
++    return so && so->hGlobalMatrix && !(oso_dead()&(1u<<(seat-1))) && oso_health(seat,&most)>0 && oso_swim_body(so,&b) && b.now==20;
++}
++static int oso_see_hides(int seat,int i,HIE_tdstSuperObject *mate,int was)
++{
++    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO;
++    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)g_stEngineStructure.a_hViewportArray;
++    MTH3D_tdstVector *e,*o,*m;
++    float eye[3],own[3],at[3];
++    if (i+1==seat || mate==hero || !gp_stDynamicWorld || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
++        oso_watch.mode!=OSO_CAM_LOCAL || oso_watch.target!=(unsigned)seat || hero!=oso_player_actor(seat) ||
++        !oso_see_flies(seat,hero) || !oso_see_flies(i+1,mate) ||
++        !view || !view->bValid || !view->hCamera || !view->hCamera->hGlobalMatrix) return 0;
++    e=POS_fn_p_stGetTranslationVector(view->hCamera->hGlobalMatrix);
++    o=POS_fn_p_stGetTranslationVector(hero->hGlobalMatrix);
++    m=POS_fn_p_stGetTranslationVector(mate->hGlobalMatrix);
++    eye[0]=e->xX; eye[1]=e->xY; eye[2]=e->xZ;
++    own[0]=o->xX; own[1]=o->xY; own[2]=o->xZ;
++    at[0]=m->xX; at[1]=m->xY; at[2]=m->xZ;
++    return oso_see_between(eye,own,at,was);
++}
++/* Asked by HieDraw.c for every character that it draws: 1 is solid. */
++float oso_see_alpha(void *actor)
++{
++    static int on=-1,was[4];
++    int i,now,seat=oso_seat();
++    if (on<0) { const char *s=getenv("OSO_SEE_THROUGH"); on=s && *s ? atoi(s)!=0 : 1; }
++    if (!on || !actor || seat<1 || seat>4) return 1.f;
++    for (i=0;i<4;++i) {
++        HIE_tdstSuperObject *mate=oso_player_actor(i+1),*keg;
++        if (i+1==seat || !mate) { was[i]=0; continue; }
++        if (actor!=(void *)mate) {
++            keg=oso_hands_tagged(i+1);
++            if (!keg) keg=oso_hands[i].item;
++            if (actor!=(void *)keg || !oso_hands_here(keg) || oso_hands_kind(keg)!=1) continue;
++        }
++        now=oso_see_hides(seat,i,mate,was[i]);
++        if (now!=was[i] && oso_guest_visibility)
++            fprintf(oso_guest_visibility,"SEETHROUGH %lu %lu %d %d\n",oso_snapshot_epoch(),oso_snapshot_tick(),i+1,now);
++        was[i]=now;
++        return now ? OSO_SEE_ALPHA : 1.f;
++    }
++    return 1.f;
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
++/* GO! once for each take-off: only after half a second out of the flight, and
++ * never for a flight that was already on when we first look. */
++typedef struct { unsigned long epoch,visit,tick,until,off; int ready; } OsoGoSign;
++static int oso_go_due(OsoGoSign *g,unsigned long epoch,unsigned long visit,unsigned long tick,int step)
++{
++    if (g->epoch!=epoch || g->visit!=visit || tick<g->tick || tick-g->tick>60) {
++        memset(g,0,sizeof *g);
++        g->epoch=epoch;
++        g->visit=visit;
++    }
++    g->tick=tick;
++    if (step!=20) {
++        if (step<=0) g->off=g->ready=0;
++        else if (!g->off) g->off=tick;
++        else if (tick-g->off>=30) g->ready=1;
++        g->until=0;
++        return 0;
++    }
++    g->off=0;
++    if (g->ready) { g->ready=0; g->until=tick+30; }
++    return g->until && tick<=g->until;
++}
++static void oso_go_done(OsoGoSign *g) { g->until=0; }
++/* The same for an actor that is shown from the host's rows: 20 while it moves,
++ * 2 while it stands, 0 when it isn't there or was put somewhere else. */
++typedef struct { unsigned long tick; float at[3]; int step; } OsoGoPlace;
++static int oso_go_moves(OsoGoPlace *p,unsigned long tick,const float at[3])
++{
++    float x,y,z,d;
++    if (!at) { p->tick=0; return p->step=0; }
++    if (tick==p->tick) return p->step;
++    x=at[0]-p->at[0]; y=at[1]-p->at[1]; z=at[2]-p->at[2];
++    d=x*x+y*y+z*z;
++    if (!p->tick || !(d<9.f)) p->step=0;
++    else p->step=d<.0025f ? 2 : 20;
++    p->tick=tick;
++    if (p->step!=2) memcpy(p->at,at,sizeof p->at);
++    return p->step;
++}
++/* The two lines that make the letters and give them their word: the same 19
++ * nodes in the scripts of the barrel, the snake and the chair. */
++static AI_tdstNodeInterpret *oso_go_lines(HIE_tdstSuperObject *so,unsigned step,unsigned rule,unsigned at)
++{
++    AI_tdstNodeInterpret *n=oso_effect_node(HIE_fn_hGetSuperObjectObject(so),step,rule,at);
++    if (!n) return NULL;
++    for (int i=0;i<=18;++i) if (!n[i].ucDepth) return NULL;
++    if (n[0].eType!=E_ti_Operator || n[0].uId.eOperatorId!=eOperator_Affect ||
++        n[2].eType!=E_ti_Function || n[2].uId.eFuncId!=eFunc_GenerateObject || n[3].eType!=E_ti_PersoRef ||
++        n[5].eType!=E_ti_KeyWord || n[5].uId.eKeyWordId!=eKeyWord_If ||
++        n[6].eType!=E_ti_Condition || n[6].uId.eCondId!=eCond_Alw_IsMine ||
++        n[9].eType!=E_ti_Procedure || n[9].uId.eProcedureId!=eProc_ChangeComport ||
++        n[12].eType!=E_ti_Operator || n[12].uId.eOperatorId!=eOperator_Affect ||
++        n[18].eType!=E_ti_Constant || n[18].uParam.lValue!=1) return NULL;
++    return n;
++}
++/* Made letters, any actor's. */
++static int oso_go_letters(unsigned long i)
++{
++    char model[16];
++    MS_tdxHandleToStandardGame s;
++    if (!g_stAlways.d_stAlwaysSuperObject || !g_stAlways.d_hAlwaysGenerator || i>=g_stAlways.ulMaxNumberOfAlways ||
++        !g_stAlways.d_hAlwaysGenerator[i] || !(s=oso_std(g_stAlways.d_stAlwaysSuperObject+i)) ||
++        !(s->ucMiscFlags&GAM_C_Always) || s->otObjectModelType<0) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    return !strcmp(model,"CHG_TexteMenu");
++}
++static AI_tdstMind *oso_go_mind(HIE_tdstSuperObject *it)
++{
++    tdstEngineObject *o=HIE_fn_hGetSuperObjectObject(it);
++    return o && o->h_Brain ? o->h_Brain->p_stMind : NULL;
++}
++/* Their word, the third of their own fields: 1 is GO!. */
++static int oso_go_word(AI_tdstMind *m)
++{
++    AI_tdstDsgMem *mem=m ? m->p_stDsgMem : NULL;
++    AI_tdstDsgVar *v=mem && mem->p_cDsgMemBuffer && mem->p_p_stDsgVar ? *mem->p_p_stDsgVar : NULL;
++    if (!v || !v->p_stDsgVarInfo || v->ucNbDsgVar<3 || v->p_stDsgVarInfo[2].ulOffsetInDsgMem>=v->ulSize) return -1;
++    return (unsigned char)mem->p_cDsgMemBuffer[v->p_stDsgVarInfo[2].ulOffsetInDsgMem];
++}
++static int oso_go_step(AI_tdstMind *m)
++{
++    AI_tdstIntelligence *ai=m ? m->p_stIntelligence : NULL;
++    AI_tdstScriptAI *t=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++    return t && t->p_stComport && ai->p_stCurrentComport ? (int)((AI_tdstComport *)ai->p_stCurrentComport-(AI_tdstComport *)t->p_stComport)+1 : 0;
++}
++/* This actor's own letters are on the screen already. */
++static HIE_tdstSuperObject *oso_go_there(HIE_tdstSuperObject *so)
++{
++    for (unsigned long i=0;i<g_stAlways.ulMaxNumberOfAlways;++i)
++        if (oso_go_letters(i) && fn_ucIsAlwaysGeneratedByMe(g_stAlways.d_stAlwaysSuperObject+i,so)) return g_stAlways.d_stAlwaysSuperObject+i;
++    return NULL;
++}
++/* "If ... Then" is a line of its own: oso_effect_run asks the question and
++ * comes back, the lines below it belong to the engine's loop. So the question
++ * is asked here, and the two lines below it are carried out one by one. */
++static void oso_go_make(OsoGoSign *sign,HIE_tdstSuperObject *so,AI_tdstNodeInterpret *n,const char *what)
++{
++    HIE_tdstSuperObject *it=oso_go_there(so);
++    AI_tdstMind *m;
++    int there=it!=NULL,set=0;
++    if (!there) {
++        oso_effect_run(so,n,-1);
++        if ((it=oso_go_there(so))!=NULL) {
++            oso_effect_run(so,n+9,-1);
++            oso_effect_run(so,n+12,-1);
++        }
++    }
++    if (it && (m=oso_go_mind(it))!=NULL && m->p_stIntelligence)
++        set=(void *)m->p_stIntelligence->p_stCurrentComport==(void *)n[11].uParam.lValue && oso_go_word(m)==1;
++    oso_go_done(sign);
++    if (oso_guest_visibility)
++        fprintf(oso_guest_visibility,"GOSIGN %lu %lu %d %s %s\n",oso_snapshot_epoch(),oso_snapshot_tick(),oso_seat(),what,
++                there ? "was there" : !it ? "refused" : set ? "made" : "no word");
++}
++/* HieDraw.c: the picture's fixed layer has sent this one off. */
++static struct { void *so; unsigned n; } oso_go_sent[8];
++void oso_go_drawn(void *so)
++{
++    unsigned i;
++    for (i=0;i<8 && oso_go_sent[i].so && oso_go_sent[i].so!=so;++i) ;
++    if (i<8) { oso_go_sent[i].so=so; ++oso_go_sent[i].n; }
++}
++/* One line for each tick that letters exist: slot, whose, step, word, the bits
++ * superimposed 1 / hidden 2 / active 4, their place in the fixed layer's list
++ * of how many, how often drawn since the last line, action, frame, where. */
++static void oso_go_seen(void)
++{
++    extern HIE_tdstSuperObject *HIE_gd_hFixSPO[];
++    extern short HIE_g_xFixIndex;
++    if (oso_guest_visibility) for (unsigned long i=0;i<g_stAlways.ulMaxNumberOfAlways;++i) {
++        HIE_tdstSuperObject *it,*of;
++        MS_tdxHandleToStandardGame s,g;
++        tdstEngineObject *o;
++        AI_tdstMind *m;
++        MTH3D_tdstVector v={0};
++        unsigned k,drawn=0;
++        short at;
++        if (!oso_go_letters(i)) continue;
++        it=g_stAlways.d_stAlwaysSuperObject+i;
++        of=g_stAlways.d_hAlwaysGenerator[i];
++        s=oso_std(it); g=oso_std(of); o=HIE_fn_hGetSuperObjectObject(it); m=oso_go_mind(it);
++        for (at=0;at<HIE_g_xFixIndex && HIE_gd_hFixSPO[at]!=it;++at) ;
++        for (k=0;k<8;++k) if (oso_go_sent[k].so==it) drawn=oso_go_sent[k].n;
++        if (it->hGlobalMatrix) POS_fn_vGetTranslationVector(it->hGlobalMatrix,&v);
++        fprintf(oso_guest_visibility,"GOSEEN %lu %lu %d %lu %ld %d %d %d %d/%d %u %p %d %.3f %.3f %.3f %lx %ld\n",oso_snapshot_epoch(),oso_snapshot_tick(),oso_seat(),
++                i,g ? (long)g->otObjectPersonalType+1 : -1L,oso_go_step(m),oso_go_word(m),
++                (HIE_fn_SO_bIsSuperimposed(it) ? 1 : 0)|(HIE_fn_SO_bIsHidden(it) ? 2 : 0)|(s->ucMiscFlags&GAM_C_Active ? 4 : 0),
++                at<HIE_g_xFixIndex ? (int)at+1 : 0,(int)HIE_g_xFixIndex,drawn,
++                o->h_3dData ? (void *)fn_h3dDataGetCurrentState(o->h_3dData) : NULL,o->h_3dData ? (int)o->h_3dData->uwCurrentFrame : -1,
++                v.xX,v.xY,v.xZ,(unsigned long)s->ulCustomBits,(long)it->lNumberOfElementsDyn);
++    }
++    memset(oso_go_sent,0,sizeof oso_go_sent);
++}
++/* The ski's snake and the walking chair, one each at most, awake or not. The
++ * name is looked for twice a second until it is known for this visit. */
++static struct { unsigned long visit,look; long type[2]; } oso_go_rides;
++static HIE_tdstSuperObject *oso_go_ride(int which)
++{
++    static const char *const names[2]={"MIC_NewSerpentSki","YLT_SiegeRusse"};
++    HIE_tdstSuperObject *root[2];
++    unsigned long tick=oso_snapshot_tick();
++    int look=0;
++    root[0]=gp_stDynamicWorld; root[1]=gp_stInactiveDynamicWorld;
++    if (oso_go_rides.visit!=oso_scene_visit()) {
++        oso_go_rides.visit=oso_scene_visit();
++        oso_go_rides.look=0;
++        oso_go_rides.type[0]=oso_go_rides.type[1]=-1;
++    }
++    if (oso_go_rides.type[which]<0) {
++        if (which==0 && (!oso_go_rides.look || tick<oso_go_rides.look || tick-oso_go_rides.look>=30)) oso_go_rides.look=tick;
++        if (oso_go_rides.look!=tick) return NULL;
++        look=1;
++    }
++    for (int r=0;r<2;++r) {
++        int left=1024;
++        for (HIE_tdstSuperObject *so=root[r] ? root[r]->hFirstElementDyn : NULL;so && left--;so=so->hNextBrotherDyn) {
++            MS_tdxHandleToStandardGame s=oso_std(so);
++            char model[32];
++            if (!s || (s->ucMiscFlags&GAM_C_Always) || s->otObjectModelType<0) continue;
++            if (look) {
++                oso_type_label(model,s->otObjectModelType,1);
++                if (strncmp(model,names[which],strlen(model)) || strlen(model)<14) continue;
++                oso_go_rides.type[which]=s->otObjectModelType;
++            }
++            if (s->otObjectModelType==oso_go_rides.type[which]) return so;
++        }
++    }
++    return NULL;
++}
++static void oso_go_shared(void)
++{
++    static OsoGoSign ski,chair;
++    static OsoGoPlace place;
++    unsigned long epoch=oso_snapshot_epoch(),visit=oso_scene_visit(),tick=oso_snapshot_tick();
++    HIE_tdstSuperObject *so;
++    AI_tdstNodeInterpret *n;
++    const OsoVehicleFrame *f;
++    int step=0;
++    if ((so=oso_go_ride(0))!=NULL && (f=oso_vehicle_frame(tick))!=NULL) {
++        char model[32]="";
++        if (f->phase) oso_type_label(model,(long)f->model,1);
++        step=!f->phase ? 2 : f->phase==2 && !strncmp(model,"MIC_NewRaymanSki",strlen(model)) && strlen(model)>=14 ? 20 : 0;
++        if (oso_go_due(&ski,epoch,visit,tick,step) && (n=oso_go_lines(so,3,1,32))!=NULL) oso_go_make(&ski,so,n,"ski");
++    }
++    so=oso_go_ride(1);
++    if (so && so->hGlobalMatrix) {
++        MTH3D_tdstVector v;
++        float at[3];
++        POS_fn_vGetTranslationVector(so->hGlobalMatrix,&v);
++        at[0]=v.xX; at[1]=v.xY; at[2]=v.xZ;
++        step=oso_go_moves(&place,tick,at);
++    } else step=oso_go_moves(&place,tick,NULL);
++    if (oso_go_due(&chair,epoch,visit,tick,step) && so && (n=oso_go_lines(so,1,2,94))!=NULL) oso_go_make(&chair,so,n,"chair");
++}
++void oso_go_tick(void)
++{
++    static OsoGoSign sign;
++    int seat=oso_seat();
++    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO,*keg;
++    AI_tdstNodeInterpret *n;
++    OsoSwimBody b;
++    int here;
++    oso_go_seen();
++    if (seat<1 || seat>4 || !gp_stDynamicWorld || !oso_snapshot_tick() || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return;
++    oso_go_shared();
++    here=hero && hero==oso_player_actor(seat) && !(oso_dead()&(1u<<(seat-1))) && oso_swim_body(hero,&b) && b.st->ucHitPoints;
++    if (!oso_go_due(&sign,oso_snapshot_epoch(),oso_scene_visit(),oso_snapshot_tick(),here ? (int)b.now : 0)) return;
++    keg=oso_hands_tagged(seat);
++    if (!keg) keg=oso_hands[seat-1].item;
++    if (!keg || !oso_hands_here(keg) || oso_hands_kind(keg)!=1 || !(n=oso_go_lines(keg,4,1,76))) return;
++    oso_go_make(&sign,keg,n,"barrel");
++}
++#endif
++
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
++/* Rope, spray and wake of the ski ride: the lines of the two scripts that a
++ * window doesn't run. See shared/play/towline.py. */
++typedef struct { unsigned at,type,id; } OsoTowSign;
++enum { OSO_TOW_MAKE,OSO_TOW_LAY,OSO_TOW_WAKE,OSO_TOW_SPRAY,OSO_TOW_HUSH };
++static const struct { unsigned size; OsoTowSign n[3]; } oso_tow_text[5]={
++    {18,{{2,E_ti_Function,eFunc_GenerateObject},{11,E_ti_Procedure,eProc_ChangeOneCustomBit},{16,E_ti_Procedure,eProc_ChangeAction}}},
++    {63,{{24,E_ti_Procedure,eProc_SetPersoAbsolutePosition},{28,E_ti_Procedure,eProc_ChangePersoAnySighting},{53,E_ti_Procedure,eProc_ZoomPerso}}},
++    {9,{{3,E_ti_Procedure,eProc_LaunchAGO},{3,E_ti_Procedure,eProc_LaunchAGO},{3,E_ti_Procedure,eProc_LaunchAGO}}},
++    {32,{{0,E_ti_Procedure,eProc_SendSoundRequest},{4,E_ti_Function,eFunc_GenerateObject},{13,E_ti_Procedure,eProc_ZoomPerso}}},
++    {22,{{8,E_ti_Procedure,eProc_KillPerso},{10,E_ti_Procedure,eProc_ChangeAction},{16,E_ti_Procedure,eProc_SendSoundRequest}}}
++};
++typedef struct { HIE_tdstSuperObject *so; unsigned long slot,asked; long model; } OsoTowThing;
++static struct {
++    HIE_tdstSuperObject *world,*snake,*skier;
++    unsigned long epoch,seen,tick,wake,told;
++    float at[3],was[2];
++    unsigned level,said;
++    OsoTowThing rope,spray;
++} oso_tow;
++
++/* As oso_effect_node: vibration calls put in after loading don't count. */
++static AI_tdstNodeInterpret *oso_tow_node(AI_tdstNodeInterpret *node,unsigned at)
++{
++    if (node) for (;;++node,--at) {
++#ifdef GAM_C_uwProcedureRumble
++        while (node->ucDepth && node->eType==E_ti_Procedure && (unsigned)node->uId.eProcedureId==GAM_C_uwProcedureRumble) {
++            unsigned depth=node->ucDepth;
++            do ++node; while (node->ucDepth>depth);
++        }
++#endif
++        if (!at) return node;
++        if (!node->ucDepth) break;
++    }
++    return NULL;
++}
++/* The subroutine of this actor that has exactly these commands. */
++static AI_tdstNodeInterpret *oso_tow_lines(HIE_tdstSuperObject *so,int which)
++{
++    AI_tdstMind *m=oso_key_mind(so);
++    AI_tdstListOfMacro *all=m && m->p_stAIModel ? m->p_stAIModel->p_stListOfMacro : NULL;
++    unsigned i,k;
++    if (all && all->p_stMacro) for (i=0;i<all->ucNbMacro;++i) {
++        AI_tdstMacro *one=(AI_tdstMacro *)all->p_stMacro+i;
++        AI_tdstNodeInterpret *t=one->p_stCurrentTree ? one->p_stCurrentTree->p_stNodeInterpret : NULL,*n;
++        if (!(n=oso_tow_node(t,oso_tow_text[which].size)) || n->ucDepth) continue;
++        for (k=0;k<3;++k) {
++            const OsoTowSign *s=oso_tow_text[which].n+k;
++            n=oso_tow_node(t,s->at);
++            if (n->eType!=s->type || (unsigned)n->uParam.lValue!=s->id) break;
++        }
++        if (k==3 && (which!=OSO_TOW_WAKE || oso_tow_node(t,4)->uParam.lValue==8)) return t;
++    }
++    return NULL;
++}
++static void oso_tow_say(const char *what,const char *how)
++{
++    if (oso_guest_visibility)
++        fprintf(oso_guest_visibility,"TOW %lu %lu %d %s %s\n",oso_snapshot_epoch(),oso_snapshot_tick(),oso_seat(),what,how);
++}
++static void oso_tow_none(const char *what,unsigned bit)
++{
++    if (!(oso_tow.said&bit)) oso_tow_say(what,"no lines");
++    oso_tow.said|=bit;
++}
++static int oso_tow_alive(const OsoTowThing *g,HIE_tdstSuperObject *maker)
++{
++    MS_tdxHandleToStandardGame s;
++    return g->so && maker && g_stAlways.d_stAlwaysSuperObject && g_stAlways.d_hAlwaysGenerator && g->slot<g_stAlways.ulMaxNumberOfAlways &&
++        g->so==g_stAlways.d_stAlwaysSuperObject+g->slot && g_stAlways.d_hAlwaysGenerator[g->slot]==maker &&
++        (s=oso_std(g->so))!=NULL && s->otObjectModelType==g->model;
++}
++/* Runs the line that makes it; field: where the script keeps it. */
++static int oso_tow_make(OsoTowThing *g,HIE_tdstSuperObject *maker,AI_tdstNodeInterpret *line,unsigned field)
++{
++    HIE_tdstSuperObject *const *kept=(HIE_tdstSuperObject *const *)oso_poloc_field_at(oso_key_mind(maker),field,eDsgVarType_Perso,sizeof *kept);
++    MS_tdxHandleToStandardGame s;
++    unsigned long i;
++    g->so=NULL;
++    g->asked=oso_snapshot_tick();
++    if (!kept || !line || !g_stAlways.d_stAlwaysSuperObject || !g_stAlways.d_hAlwaysGenerator) return 0;
++    *(HIE_tdstSuperObject **)kept=NULL;
++    oso_effect_run(maker,line,-1);
++    for (i=0;*kept && i<g_stAlways.ulMaxNumberOfAlways;++i)
++        if (g_stAlways.d_stAlwaysSuperObject+i==*kept && g_stAlways.d_hAlwaysGenerator[i]==maker && (s=oso_std(*kept))!=NULL) {
++            g->so=*kept;
++            g->slot=i;
++            g->model=(long)s->otObjectModelType;
++            return 1;
++        }
++    return 0;
++}
++static void oso_tow_drop(OsoTowThing *g,HIE_tdstSuperObject *maker,const char *what)
++{
++    if (!g->so) return;
++    if (oso_tow_alive(g,maker)) fn_vKillAlwaysByPersonalType((tdObjectType)(C_AlwaysObjectType+g->slot));
++    memset(g,0,sizeof *g);
++    oso_tow_say(what,"gone");
++}
++static void oso_tow_dry(void)
++{
++    AI_tdstNodeInterpret *t;
++    if (!oso_tow.spray.so) return;
++    oso_tow_drop(&oso_tow.spray,oso_tow.skier,"spray");
++    if (oso_ski_view_profile() && oso_ski_view_match(oso_tow.skier,oso_ski_view_profile()) && (t=oso_tow_lines(oso_tow.skier,OSO_TOW_HUSH))!=NULL)
++        oso_effect_run(oso_tow.skier,oso_tow_node(t,16),eProc_SendSoundRequest);
++}
++/* The ride as this window shows it now. */
++static const OsoSkiView *oso_tow_ride(void)
++{
++    const OsoSkiView *s=&oso_ski_view;
++    return s->valid && s->frame.phase==2 && s->epoch==oso_snapshot_epoch() && s->frame.tick==oso_snapshot_tick() &&
++        s->world==gp_stDynamicWorld && s->body[0].actor && s->body[1].actor ? s : NULL;
++}
++/* After both have been put at the host's places: rope and spray with them.
++ * d16 is where the skier was when their parts were placed: here, now. */
++void oso_tow_lay(void)
++{
++    static const unsigned line[5]={22,26,30,34,51};
++    const OsoSkiView *s=oso_tow_ride();
++    HIE_tdstSuperObject **kept;
++    AI_tdstNodeInterpret *t;
++    AI_tdstMind *m;
++    const float *d;
++    float n=0;
++    unsigned i;
++    if (!s || oso_tow.world!=s->world || oso_tow.epoch!=s->epoch) return;
++    if (oso_tow_alive(&oso_tow.rope,s->body[1].actor) && (t=oso_tow_lines(s->body[1].actor,OSO_TOW_LAY))!=NULL) {
++        m=oso_key_mind(s->body[1].actor);
++        kept=(HIE_tdstSuperObject **)oso_poloc_field_at(m,4,eDsgVarType_Perso,sizeof *kept);
++        d=(const float *)oso_poloc_field_at(m,11,eDsgVarType_Vector,12);
++        if (kept && d) {
++            *kept=oso_tow.rope.so;
++            oso_effect_run(s->body[1].actor,oso_tow_node(t,58),-1);
++            oso_effect_run(s->body[1].actor,oso_tow_node(t,0),-1);
++            oso_effect_run(s->body[1].actor,oso_tow_node(t,12),-1);
++            n=sqrtf(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
++            if (n>.1f && n<60.f) for (i=0;i<5;++i) oso_effect_run(s->body[1].actor,oso_tow_node(t,line[i]),-1);
++        }
++    }
++    if (oso_tow_alive(&oso_tow.spray,s->body[0].actor)) {
++        tdstEngineObject *o=HIE_fn_hGetSuperObjectObject(oso_tow.spray.so);
++        oso_effect_run(oso_tow.spray.so,oso_effect_node(o,3,1,0),eProc_SetPersoAbsolutePosition);
++        oso_effect_run(oso_tow.spray.so,oso_effect_node(o,3,1,4),eProc_ChangePersoSighting);
++    }
++    if (oso_guest_visibility && oso_snapshot_tick()-oso_tow.told>=30) {
++        oso_tow.told=oso_snapshot_tick();
++        fprintf(oso_guest_visibility,"TOWSEEN %lu %lu %d %.2f %d %d %.2f %.2f %.2f %.0f\n",oso_snapshot_epoch(),oso_snapshot_tick(),oso_seat(),n,
++                oso_tow.level>=3,oso_tow_alive(&oso_tow.spray,s->body[0].actor),s->body[1].to.xX,s->body[1].to.xY,s->body[1].to.xZ,
++                atan2f(oso_tow_way.to[1],oso_tow_way.to[0])*57.29578f);
++    }
++}
++void oso_tow_tick(void)
++{
++    const OsoSkiView *s;
++    AI_tdstNodeInterpret *t;
++    unsigned long tick=oso_snapshot_tick();
++    int seat=oso_seat(),on=0,goes=0;
++    float x,y,z;
++    if (oso_tow.world!=gp_stDynamicWorld || oso_tow.epoch!=oso_snapshot_epoch() || tick<oso_tow.tick) {
++        memset(&oso_tow,0,sizeof oso_tow); /* another copy of the map: its things went with it */
++        oso_tow.world=gp_stDynamicWorld;
++        oso_tow.epoch=oso_snapshot_epoch();
++    }
++    if (seat<1 || seat>4 || !gp_stDynamicWorld || !tick || tick==oso_tow.tick || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return;
++    if (!(s=oso_tow_ride())) {
++        if (oso_tow.seen && (tick-oso_tow.seen>30 || (oso_ski_view.valid && !oso_ski_view.frame.phase))) {
++            oso_tow_drop(&oso_tow.rope,oso_tow.snake,"rope");
++            oso_tow_dry();
++            oso_tow.seen=0;
++            oso_tow.level=0;
++        }
++        return;
++    }
++    if (oso_tow.snake!=s->body[1].actor || oso_tow.skier!=s->body[0].actor) {
++        oso_tow_drop(&oso_tow.rope,oso_tow.snake,"rope");
++        oso_tow_dry();
++        oso_tow.snake=s->body[1].actor;
++        oso_tow.skier=s->body[0].actor;
++    }
++    x=s->frame.xyz[0]-oso_tow.at[0]; y=s->frame.xyz[1]-oso_tow.at[1]; z=s->frame.xyz[2]-oso_tow.at[2];
++    if (oso_tow.seen) {
++        unsigned long span=tick-oso_tow.seen;
++        on=fabsf(z)<.002f && x*x+y*y>.0025f*span*span;
++        x=s->body[1].to.xX-oso_tow.was[0]; y=s->body[1].to.xY-oso_tow.was[1];
++        goes=x*x+y*y>.0025f*span*span;
++    }
++    oso_tow.level=on ? oso_tow.level+1 : 0;
++    memcpy(oso_tow.at,s->frame.xyz,sizeof oso_tow.at);
++    oso_tow.was[0]=s->body[1].to.xX; oso_tow.was[1]=s->body[1].to.xY;
++    oso_tow.seen=oso_tow.tick=tick;
++    if (!oso_tow_alive(&oso_tow.rope,oso_tow.snake) && (!oso_tow.rope.asked || tick-oso_tow.rope.asked>=30)) {
++        if (!(t=oso_tow_lines(oso_tow.snake,OSO_TOW_MAKE)) || !oso_tow_lines(oso_tow.snake,OSO_TOW_LAY)) oso_tow_none("rope",1);
++        else if (!oso_tow_make(&oso_tow.rope,oso_tow.snake,oso_tow_node(t,0),4)) oso_tow_say("rope","refused");
++        else {
++            int *wear=(int *)oso_poloc_field_at(oso_key_mind(oso_tow.snake),15,eDsgVarType_Integer,4);
++            if (wear) *wear=500; /* as the snake's second step: how thick it is */
++            oso_effect_run(oso_tow.snake,oso_tow_node(t,9),-1);
++            oso_effect_run(oso_tow.snake,oso_tow_node(t,14),-1);
++            oso_tow_say("rope","made");
++            oso_tow_lay();
++        }
++    }
++    if (oso_tow.level<3) oso_tow_dry();
++    else if (!oso_tow_alive(&oso_tow.spray,oso_tow.skier) && (!oso_tow.spray.asked || tick-oso_tow.spray.asked>=30)) {
++        if (!(t=oso_tow_lines(oso_tow.skier,OSO_TOW_SPRAY)) || !oso_tow_lines(oso_tow.skier,OSO_TOW_HUSH)) oso_tow_none("spray",2);
++        else if (!oso_tow_make(&oso_tow.spray,oso_tow.skier,oso_tow_node(t,2),11)) oso_tow_say("spray","refused");
++        else {
++            oso_effect_run(oso_tow.skier,oso_tow_node(t,0),eProc_SendSoundRequest);
++            oso_effect_run(oso_tow.skier,oso_tow_node(t,11),-1);
++            oso_effect_run(oso_tow.skier,oso_tow_node(t,18),-1);
++            oso_effect_run(oso_tow.skier,oso_tow_node(t,25),-1);
++            oso_tow_say("spray","made");
++        }
++    }
++    if (tick-oso_tow.wake<2) return;
++    oso_tow.wake=tick;
++    if (oso_tow.level>=3) {
++        if ((t=oso_tow_lines(oso_tow.skier,OSO_TOW_WAKE))!=NULL) oso_effect_run(oso_tow.skier,oso_tow_node(t,3),eProc_LaunchAGO);
++        else oso_tow_none("wake",4);
++    }
++    if (goes) {
++        if ((t=oso_tow_lines(oso_tow.snake,OSO_TOW_WAKE))!=NULL) oso_effect_run(oso_tow.snake,oso_tow_node(t,3),eProc_LaunchAGO);
++        else oso_tow_none("wash",8);
++    }
++}
++
++/* The host's bombs. The makers' scripts run in a window as well, but aim at
++ * this window's player. What they make is stopped at birth and removed; for
++ * each bomb of the host there is a copy of the model, with its script off. */
++typedef struct {
++    unsigned long serial,seen;
++    HIE_tdstSuperObject *so;
++    uint64_t own;
++    unsigned shot,done,armed,hand,born;
++    float xyz[3],rise,way[3];
++} OsoBombSeen;
++static OsoBombSeen oso_bomb_seen[32];
++static int oso_bomb_making;
++
++/* Test evidence only, in the log of oso_guest_return_trace. */
++static void oso_bomb_log(const char *what,const OsoBombSeen *b)
++{
++    if (oso_guest_visibility)
++        fprintf(oso_guest_visibility,"BOMB %lu %lu %s %lu %.2f %.2f %.2f\n",oso_snapshot_epoch(),
++                oso_snapshot_tick(),what,b ? b->serial : 0ul,b ? b->xyz[0] : 0.f,b ? b->xyz[1] : 0.f,b ? b->xyz[2] : 0.f);
++}
++
++static unsigned oso_bomb_shot(tdstEngineObject *obj)
++{
++    static const char *const shots[]={"Alw_Bombe_Model","BNT_ThePrune","STN_kapoueh","STN_boulet_mout","OLD_crane_shoot","STN_Stalac_shoo","OLD_nenuphar","Alw_Feu_model","Alw_Projectile_","ARG_Tonneau_Don","DS1_Missile_dir","DS1_Missile_Chr","OLD_alw_tonneau","OLP_PlateForme_"}; /* 3, 4: shared/play/made.py; 5: skulls.py; 6: stalac.py */
++    char model[16];
++    MS_tdxHandleToStandardGame s=obj ? obj->h_StandardGame : NULL;
++    if (!s || !(s->ucMiscFlags&GAM_C_Always) || s->otObjectModelType<0) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    if (!strcmp(model,shots[8])) { /* not a player's shot: shared/play/cannon.py */
++        oso_type_label(model,s->otObjectFamilyType,0);
++        return strcmp(model,"projectiles") ? 9u : 0;
++    }
++    for (unsigned n=0;n<sizeof shots/sizeof *shots;++n) if (!strcmp(model,shots[n])) return n+1;
++    return 0;
++}
++
++/* The makers whose shots the host sends: the same test as there. */
++static int oso_bomb_maker(HIE_tdstSuperObject *so)
++{
++    char model[16];
++    MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL;
++    if (!s || (s->ucMiscFlags&GAM_C_Always) || s->otObjectPersonalType<0 || s->otObjectModelType<0 ||
++        s->otObjectPersonalType>=C_AlwaysObjectType) return 0;
++    for (int i=1;i<=4;++i) if (so==oso_player_actor(i)) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    return strcmp(model,"SUN_Rhop_MK1")!=0;
++}
++
++/* Fire comes from many: only the fire-spitter's is in the host's line. See shared/play/grip.py. */
++static int oso_grip_spits(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL;
++    char model[16];
++    if (!s || s->otObjectModelType<0) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    return !strcmp(model,"OLD_janold");
++}
++static int oso_grip_other(HIE_tdstSuperObject *so,HIE_tdstSuperObject *generator)
++{
++    return oso_bomb_shot(HIE_fn_hGetSuperObjectObject(so))==8 && !oso_grip_spits(generator);
++}
++
++/* Is this one the window's own business? The missiles' maker is a thing from
++ * the pool; barrels come from many, only the spear pirate's are in the line. */
++static int oso_hunted_lance(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL;
++    char model[16];
++    if (!s || s->otObjectModelType<0) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    return !strcmp(model,"OLD_SBIRE_lance");
++}
++static int oso_hunted_other(HIE_tdstSuperObject *so,HIE_tdstSuperObject *generator)
++{
++    unsigned shot=oso_bomb_shot(HIE_fn_hGetSuperObjectObject(so));
++    int i;
++    if (shot==14) return 1; /* the flower lift stays the window's own */
++    if (shot==11 || shot==12) {
++        for (i=1;i<=4;++i) if (generator==oso_player_actor(i)) return 1;
++        return !generator;
++    }
++    if (shot==13) return !oso_hunted_lance(generator);
++    return !oso_bomb_maker(generator) || oso_grip_other(so,generator);
++}
++
++/* From the allocator, when the new actor is complete. */
++void oso_bomb_born(void *actor,void *generator)
++{
++    HIE_tdstSuperObject *so=actor;
++    if (oso_seat()<1 || oso_bomb_making || !so || !oso_std(so) ||
++        !oso_bomb_shot(HIE_fn_hGetSuperObjectObject(so)) || oso_hunted_other(so,generator)) return;
++    oso_std(so)->ulCustomBits|=GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAI;
++    so->ulFlags|=HIE_C_Flag_ulHidden;
++}
++
++static uint64_t oso_bomb_serial(HIE_tdstSuperObject *so)
++{
++    void *generator=NULL;
++    unsigned long i=so ? (unsigned long)(so-g_stAlways.d_stAlwaysSuperObject) : ~0ul;
++    if (i>=g_stAlways.ulMaxNumberOfAlways || !g_stAlways.d_hAlwaysGenerator[i]) return 0;
++    return oso_rebound_serial(so,i,&generator);
++}
++
++static void oso_bomb_drop(OsoBombSeen *b)
++{
++    if (b->so && b->own && oso_bomb_serial(b->so)==b->own)
++        fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(b->so));
++    b->so=NULL;
++    b->own=0;
++    b->armed=0;
++}
++
++/* Spirits (3) and mustard balls (4): the lines of their own scripts.
++ * See shared/play/made.py. */
++static void oso_made_look(OsoBombSeen *b)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    if (b->shot==4) {
++        oso_effect_run(b->so,oso_effect_node(obj,1,1,0),eProc_ChangeAction);
++        return;
++    }
++    oso_effect_run(b->so,oso_effect_node(obj,1,2,0),eProc_ChangeOneCustomBit);
++    oso_effect_run(b->so,oso_effect_node(obj,1,2,3),eProc_ChangeOneCustomBit);
++    oso_effect_run(b->so,oso_effect_node(obj,1,2,6),eProc_ChangeAction);
++    oso_effect_run(b->so,oso_effect_node(obj,1,2,8),eProc_ChangeOneCustomBit);
++    if (!b->born++) oso_effect_run(b->so,oso_effect_node(obj,1,3,0),eProc_SendSoundRequest);
++}
++
++static void oso_made_move(OsoBombSeen *b,const float to[3])
++{
++    float n=0,*way;
++    int k;
++    for (k=0;k<3;++k) {
++        b->way[k]=b->way[k]*.9f+(to[k]-b->xyz[k])*.1f;
++        n+=b->way[k]*b->way[k];
++    }
++    memcpy(b->xyz,to,sizeof b->xyz);
++    (void)oso_view_place(b->so,to);
++    if (b->shot!=3 || n<.0001f || !(way=(float *)oso_poloc_field_at(oso_key_mind(b->so),4,eDsgVarType_Vector,12))) return;
++    n=(float)sqrt(n);
++    for (k=0;k<3;++k) way[k]=b->way[k]/n;
++    oso_effect_run(b->so,oso_effect_node(HIE_fn_hGetSuperObjectObject(b->so),3,2,22),eProc_ChangePersoSighting);
++}
++
++static void oso_made_end(OsoBombSeen *b)
++{
++    static const unsigned char amounts[]={25,32,39,46};
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    HIE_tdstSuperObject **smoke;
++    unsigned i;
++    if (b->shot==3) {
++        oso_effect_run(b->so,oso_effect_node(obj,3,4,3),eProc_LaunchAGO);
++        oso_effect_run(b->so,oso_effect_node(obj,3,4,17),eProc_SendSoundRequest);
++        oso_effect_run(b->so,oso_effect_node(obj,3,4,19),eProc_SendSoundRequest);
++        return;
++    }
++    oso_effect_run(b->so,oso_effect_node(obj,2,1,8),eProc_LaunchAGO);
++    oso_effect_run(b->so,oso_effect_node(obj,2,1,53),eProc_SendSoundRequest);
++    if (!(smoke=(HIE_tdstSuperObject **)oso_poloc_field_at(oso_key_mind(b->so),0,eDsgVarType_Perso,sizeof *smoke))) return;
++    *smoke=NULL;
++    oso_effect_run(b->so,oso_effect_node(obj,2,1,16),-1);
++    if (*smoke && oso_std(*smoke)) for (i=0;i<sizeof amounts;++i) oso_effect_run(b->so,oso_effect_node(obj,2,1,amounts[i]),-1);
++}
++
++/* Jano's skull (5): the lines of its own script, by the host's step.
++ * armed: the step shown last. hand: ticks in it. See shared/play/skulls.py. */
++static void oso_skull_move(OsoBombSeen *b,const float to[3],unsigned phase)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    const float *spin;
++    char step[16];
++#define RUN(behaviour,rule,at) oso_effect_run(b->so,oso_effect_node(obj,behaviour,rule,at),-1)
++    memcpy(b->xyz,to,sizeof b->xyz);
++    (void)oso_view_place(b->so,to);
++    if (!phase) return;
++    if (!b->armed) {
++        RUN(1,1,0); RUN(1,1,2); RUN(1,1,4); RUN(1,1,7); RUN(1,1,10);
++        b->armed=1;
++        b->hand=0;
++    }
++    if (phase!=b->armed) {
++        if (phase!=1 && phase!=5 && (b->armed==1 || b->armed==5)) {
++            RUN(5,2,18); RUN(5,2,20); RUN(5,2,23); RUN(5,2,36);
++        }
++        if ((phase==3 || phase==4 || phase==8) && (b->armed==1 || b->armed==2 || b->armed==5)) {
++            if (b->armed==2) { RUN(2,1,53); RUN(2,1,54); }
++            RUN(2,1,55); RUN(2,1,60); RUN(2,1,70); RUN(2,1,73);
++        }
++        if (phase==6) RUN(3,1,4);
++        if (phase==4 || phase==6) {
++            RUN(8,2,5); RUN(8,2,7); RUN(8,2,9);
++        }
++        b->armed=phase;
++        b->hand=0;
++        sprintf(step,"STEP%u",phase);
++        oso_bomb_log(step,b);
++    }
++    ++b->hand;
++    if (phase==5) {
++        if (b->hand%4==1) RUN(5,1,3);
++        RUN(5,2,0); RUN(5,2,5); RUN(5,2,7);
++    } else if (phase==3) {
++        spin=(const float *)oso_poloc_field_at(oso_key_mind(b->so),5,eDsgVarType_Float,sizeof *spin);
++        if (spin && *spin>1.f) { RUN(3,2,5); RUN(3,2,8); }
++    } else if (phase==8) RUN(8,1,0);
++    else if (phase==4) {
++        RUN(4,1,0); RUN(4,1,1); RUN(4,1,3);
++    } else if (phase==6) {
++        RUN(6,1,0); RUN(6,2,0); RUN(6,2,2);
++        if (b->hand==30) RUN(6,1,18);
++    }
++#undef RUN
++}
++
++/* Axel's ice (6): the lines of its own script. See shared/play/stalac.py. */
++static void oso_stalac_line(OsoBombSeen *b,unsigned step,unsigned at,int procedure)
++{
++    oso_effect_run(b->so,oso_effect_node(HIE_fn_hGetSuperObjectObject(b->so),step,1,at),procedure);
++}
++static void oso_stalac_look(OsoBombSeen *b)
++{
++    oso_stalac_line(b,1,0,eProc_ChangeActionForce);
++    oso_stalac_line(b,1,2,eProc_ChangeOneCustomBit);
++    oso_stalac_line(b,1,5,eProc_ChangeOneCustomBit);
++    oso_stalac_line(b,1,8,eProc_ZoomPerso);
++    if (b->born++) return;
++    oso_stalac_line(b,1,13,eProc_LaunchAGO);
++    oso_stalac_line(b,1,19,eProc_LaunchAGO);
++}
++static void oso_stalac_move(OsoBombSeen *b,const float to[3])
++{
++    float d[3],n=0,*way;
++    int k;
++    for (k=0;k<3;++k) {
++        d[k]=to[k]-b->xyz[k];
++        n+=d[k]*d[k];
++    }
++    memcpy(b->xyz,to,sizeof b->xyz);
++    (void)oso_view_place(b->so,to);
++    /* It flies straight: turned once, as soon as its way is known. */
++    if (b->armed || n<.0025f || !(way=(float *)oso_poloc_field_at(oso_key_mind(b->so),0,eDsgVarType_Vector,12))) return;
++    b->armed=1;
++    memcpy(way,d,sizeof d);
++    oso_stalac_line(b,1,62,eProc_SetFullPersoOrientation);
++    oso_stalac_line(b,1,66,eProc_RotatePersoAroundZ);
++}
++static void oso_stalac_end(OsoBombSeen *b)
++{
++    oso_stalac_line(b,2,13,eProc_LaunchAGO);
++    oso_stalac_line(b,2,19,eProc_LaunchAGO);
++    oso_stalac_line(b,2,25,eProc_LaunchAGO);
++    oso_stalac_line(b,2,48,eProc_SendSoundRequest);
++}
++
++/* Its look, and its direction: he turns it as he stands, in his own line. */
++static void oso_grip_fire(OsoBombSeen *b)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    HIE_tdstSuperObject *so,*best=NULL,**mine;
++    const MTH3D_tdstVector *at;
++    float x,y,z,low=0;
++    oso_effect_run(b->so,oso_effect_node(obj,1,1,84),eProc_ChangeAction);
++    oso_effect_run(b->so,oso_effect_node(obj,1,1,88),eProc_ChangeOneCustomBit);
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
++        if (so->ulTypeOfLinkedObject!=HIE_C_ulActor || !so->hGlobalMatrix || !oso_grip_spits(so)) continue;
++        at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        x=at->xX-b->xyz[0]; y=at->xY-b->xyz[1]; z=at->xZ-b->xyz[2];
++        x=x*x+y*y+z*z;
++        if (!best || x<low) { best=so; low=x; }
++    }
++    if (!best || !(mine=(HIE_tdstSuperObject **)oso_poloc_field_at(oso_key_mind(best),26,eDsgVarType_Perso,sizeof *mine))) return;
++    *mine=b->so;
++    (void)oso_grip_sum(best,oso_effect_node(HIE_fn_hGetSuperObjectObject(best),7,1,36));
++    *mine=NULL;
++}
++
++/* A ship's or tower's ball: the lines of its own script. See shared/play/cannon.py. */
++static void oso_cannon_look(OsoBombSeen *b)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    if (!b->born++) oso_effect_run(b->so,oso_effect_node(obj,1,1,6),eProc_SendSoundRequest);
++    oso_effect_run(b->so,oso_effect_node(obj,1,1,8),eProc_ChangeAction);
++}
++static void oso_cannon_end(OsoBombSeen *b)
++{
++    static const unsigned char effects[]={2,11,20,29};
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    unsigned i;
++    oso_effect_run(b->so,oso_effect_node(obj,3,1,0),eProc_SendSoundRequest);
++    for (i=0;i<sizeof effects;++i) oso_effect_run(b->so,oso_effect_node(obj,3,1,effects[i]),eProc_LaunchAGO);
++}
++
++/* The rolling barrels: the lines of their own script and of their maker's.
++ * See shared/play/rollbarrel.py. */
++static int oso_roll_maker(HIE_tdstSuperObject *so)
++{
++    char model[16];
++    if (oso_harm_kind(so)!=3) return 0;
++    oso_type_label(model,oso_std(so)->otObjectModelType,1);
++    return !strcmp(model,"ARG_Gen_Tono_Ro");
++}
++
++/* Only the host's makers make barrels. */
++static void oso_roll_makers(void)
++{
++    HIE_tdstSuperObject *so;
++    long left=gp_stDynamicWorld->lNumberOfElementsDyn;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so && left-->0;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame s=oso_std(so);
++        if (!s || (s->ucMiscFlags&GAM_C_Always) || (s->ulCustomBits&GAM_C_CustBitNoAI) || !oso_roll_maker(so)) continue;
++        oso_effect_run(so,oso_effect_node(HIE_fn_hGetSuperObjectObject(so),1,1,0),eProc_ChangeAction);
++        s->ulCustomBits|=GAM_C_CustBitNoAI;
++    }
++}
++
++static void oso_roll_look(OsoBombSeen *b)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    /* Nobody stands on a copy: who is on the barrel is the host's. */
++    oso_std(b->so)->ucPlatFormType=0;
++    HIE_fn_vChangeFather(b->so,b->so->hFatherDyn,0);
++    oso_effect_run(b->so,oso_effect_node(obj,1,1,0),eProc_ActChangeSpoFlag);
++    oso_effect_run(b->so,oso_effect_node(obj,1,1,3),eProc_ActChangeSpoFlag);
++    oso_effect_run(b->so,oso_effect_node(obj,1,1,6),eProc_ActChangeSpoFlag);
++    oso_effect_run(b->so,oso_effect_node(obj,1,1,14),eProc_ChangeAction);
++}
++
++/* A new one: its maker moves, and every other time there is a sound. */
++static void oso_roll_new(OsoBombSeen *b,int sound)
++{
++    HIE_tdstSuperObject *so,*best=NULL;
++    const MTH3D_tdstVector *at;
++    float x,y,z,least=900.f;
++    long left=gp_stDynamicWorld->lNumberOfElementsDyn;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so && left-->0;so=so->hNextBrotherDyn) {
++        if (!oso_std(so) || (oso_std(so)->ucMiscFlags&GAM_C_Always) || !so->hGlobalMatrix || !oso_roll_maker(so)) continue;
++        at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        x=at->xX-b->xyz[0];
++        y=at->xY-b->xyz[1];
++        z=at->xZ-b->xyz[2];
++        if (x*x+y*y+z*z<least) { least=x*x+y*y+z*z; best=so; }
++    }
++    if (!best) return;
++    oso_effect_run(best,oso_effect_node(HIE_fn_hGetSuperObjectObject(best),2,1,9),eProc_ChangeAction);
++    oso_effect_run(best,oso_effect_node(HIE_fn_hGetSuperObjectObject(best),2,1,11),eProc_ChangeCurrFrame);
++    if (sound) oso_effect_run(b->so,oso_effect_node(HIE_fn_hGetSuperObjectObject(best),3,1,15),eProc_SendSoundRequest);
++}
++
++/* Missiles and the spear pirate's barrels. See shared/play/hunted.py. */
++static void oso_hunted_line(OsoBombSeen *b,unsigned step,unsigned rule,unsigned at,int procedure)
++{
++    oso_effect_run(b->so,oso_effect_node(HIE_fn_hGetSuperObjectObject(b->so),step,rule,at),procedure);
++}
++static void oso_hunted_look(OsoBombSeen *b)
++{
++    if (b->shot==13) {
++        oso_hunted_line(b,1,1,0,eProc_ActChangeSpoFlag);
++        oso_hunted_line(b,1,1,3,eProc_ChangeAction);
++        if (!b->born++) oso_hunted_line(b,1,1,5,eProc_SendSoundRequest);
++        return;
++    }
++    oso_hunted_line(b,1,1,0,eProc_ChangeCurrentObjectTable);
++    oso_hunted_line(b,1,1,2,eProc_ActChangeSpoFlag);
++    oso_hunted_line(b,1,1,b->shot==11 ? 7 : 11,eProc_ChangeAction);
++}
++/* An actor looks along its second axis, backwards. Kept upright. */
++static void oso_hunted_turn(HIE_tdstSuperObject *so,const float d[3])
++{
++    MS_tdxHandleToDynam handle=M_GetMSHandle(so,Dynam);
++    DNM_tdstDynamics *dyn=handle ? fn_p_stDynamGetDynamics(handle) : NULL;
++    MTH3D_tdstVector a[3];
++    float n=(float)sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]),f;
++    a[1].xX=-d[0]/n; a[1].xY=-d[1]/n; a[1].xZ=-d[2]/n;
++    f=(float)sqrt(a[1].xX*a[1].xX+a[1].xY*a[1].xY);
++    if (f<.001f) { a[0].xX=1; a[0].xY=0; }
++    else { a[0].xX=a[1].xY/f; a[0].xY=-a[1].xX/f; }
++    a[0].xZ=0;
++    a[2].xX=a[0].xY*a[1].xZ;
++    a[2].xY=-a[0].xX*a[1].xZ;
++    a[2].xZ=a[0].xX*a[1].xY-a[0].xY*a[1].xX;
++    if (!so->hGlobalMatrix) return;
++    POS_fn_vSetRotationMatrix(so->hGlobalMatrix,a,a+1,a+2);
++    if (dyn) MEC_vImposeRotationVector(dyn,a,a+1,a+2);
++}
++static void oso_hunted_move(OsoBombSeen *b,const float to[3],unsigned smokes)
++{
++    float d[3];
++    int k;
++    for (k=0;k<3;++k) d[k]=to[k]-b->xyz[k];
++    memcpy(b->xyz,to,sizeof b->xyz);
++    if (!b->armed && d[0]*d[0]+d[1]*d[1]+d[2]*d[2]>.0025f) {
++        b->armed=1;
++        oso_hunted_turn(b->so,d); /* before the place: that takes the turn along */
++    }
++    (void)oso_view_place(b->so,to);
++    if (b->shot!=13) return;
++    oso_hunted_line(b,2,2,0,eProc_RotatePersoAroundY);
++    if (smokes && b->hand++%4==0) oso_hunted_line(b,2,1,3,eProc_LaunchAGO);
++}
++
++/* The flower lift: this window's own one. See shared/play/lilylift.py. */
++static HIE_tdstSuperObject *oso_lift_find(const float at[3])
++{
++    HIE_tdstSuperObject *best=NULL;
++    float near2=0;
++    unsigned long i;
++    for (i=0;i<g_stAlways.ulMaxNumberOfAlways && i<1024;++i) {
++        HIE_tdstSuperObject *so=g_stAlways.d_stAlwaysSuperObject+i;
++        const MTH3D_tdstVector *p;
++        float x,y,z;
++        if (!g_stAlways.d_hAlwaysGenerator[i] || !oso_std(so) || !so->hGlobalMatrix ||
++            oso_bomb_shot(HIE_fn_hGetSuperObjectObject(so))!=14) continue;
++        p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        x=p->xX-at[0]; y=p->xY-at[1]; z=p->xZ-at[2];
++        x=x*x+y*y+z*z;
++        if (!best || x<near2) { best=so; near2=x; }
++    }
++    return best;
++}
++/* What the script itself sets on its way into a step. */
++static int oso_lift_go(HIE_tdstSuperObject *so,AI_tdstMind *m,unsigned step)
++{
++    /* step before, its line, procedure or -1 for a sum */
++    static const short to2[][3]={{3,38,-1},{3,42,-1},{3,45,-1},{3,51,eProc_ChangeOneCustomBit},{0,0,0}},
++        to8[][3]={{2,17,-1},{2,20,-1},{2,23,-1},{2,26,eProc_ChangeOneCustomBit},{0,0,0}},
++        to6[][3]={{8,32,-1},{8,35,-1},{8,39,-1},{8,44,eProc_ChangeOneCustomBit},{0,0,0}},
++        to3[][3]={{6,20,-1},{6,23,-1},{6,26,-1},{6,29,eProc_ChangeOneCustomBit},{3,38,-1},{0,0,0}};
++    const short (*l)[3]=step==2 ? to2 : step==8 ? to8 : step==6 ? to6 : step==3 ? to3 : NULL;
++    if (!l) return 0;
++    for (;(*l)[0];++l) {
++        AI_tdstNodeInterpret *n=oso_effect_node(HIE_fn_hGetSuperObjectObject(so),(unsigned)(*l)[0],1,(unsigned)(*l)[1]);
++        if (!((*l)[2]<0 ? oso_grip_sum(so,n) : oso_effect_run(so,n,(*l)[2]))) return 0;
++    }
++    return oso_act_go(m->p_stIntelligence,step);
++}
++static void oso_lift_follow(OsoBombSeen *b,const float to[3],unsigned step)
++{
++    static HIE_tdstSuperObject *lift;
++    static unsigned long since,ridden,serial;
++    unsigned long frame=(unsigned long)GAM_g_ulEngineTrameNumber;
++    HIE_tdstSuperObject *so=oso_lift_find(to),*hero=GAM_g_hMainCharacterSO;
++    AI_tdstMind *m=so ? oso_act_mind(so) : NULL;
++    const MTH3D_tdstVector *p;
++    float x,y,z,*pace;
++    unsigned own;
++    int on,leaves;
++    memcpy(b->xyz,to,sizeof b->xyz);
++    if (so!=lift || serial!=b->serial) {
++        lift=so;
++        serial=b->serial;
++        since=0;
++        ridden=0;
++    }
++    if (!so || !m || !m->p_stIntelligence || oso_scene_active()) return;
++    on=hero && hero->hFatherDyn==so;
++    if (on) ridden=frame;
++    own=oso_act_step(m->p_stIntelligence);
++    if ((own!=2 && own!=3 && own!=6 && own!=8) || (step!=2 && step!=3 && step!=6 && step!=8)) {
++        since=0;
++        return;
++    }
++    p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    x=p->xX-to[0]; y=p->xY-to[1]; z=p->xZ-to[2];
++    x=x*x+y*y+z*z;
++    leaves=step==2 && own==3 && x<=9.f;
++    if (!leaves) {
++        if (on || (ridden && frame-ridden<240ul)) { since=0; return; }
++        if (own==step && x<=9.f) { since=0; return; }
++        if (!since) since=frame;
++        if (frame-since<30ul) return;
++        if (x>9.f) (void)oso_view_place(so,to);
++    }
++    since=0;
++    if (own!=step && !oso_lift_go(so,m,step)) return;
++    /* Joined on its way: it is at full pace there. */
++    if (!leaves && x>9.f && (step==2 || step==6) && (pace=(float *)oso_act_var(m,7,eDsgVarType_Float,sizeof *pace))!=NULL) *pace=1.f;
++    oso_bomb_log(step==2 ? "LIFT2" : step==3 ? "LIFT3" : step==6 ? "LIFT6" : "LIFT8",b);
++}
++
++static int oso_bomb_make(OsoBombSeen *b)
++{
++    ALW_tdxHandleToModelList node;
++    tdstEngineObject *model=NULL,*obj;
++    HIE_tdstSuperObject *maker=oso_blast_root(0,1),*so;
++    POS_tdstCompletePosition pose;
++    MTH3D_tdstVector at={b->xyz[0],b->xyz[1],b->xyz[2]};
++    unsigned budget=1024;
++    for (node=g_stAlways.ALW_h_LstAlwaysModel.hFirstElementDyn;node && budget--;node=node->hNextBrotherDyn)
++        if (oso_bomb_shot(node->p_stAlwaysObject)==b->shot) { model=node->p_stAlwaysObject; break; }
++    if (!model || !maker) return 0;
++    POS_fn_vSetIdentityMatrix(&pose);
++    POS_fn_vSetTranslationVector(&pose,&at);
++    oso_bomb_making=1;
++    so=fn_p_stAllocateAlways(model->h_StandardGame->otObjectModelType,gp_stDynamicWorld,maker,0,&pose);
++    oso_bomb_making=0;
++    if (!so || !oso_std(so) || !(obj=HIE_fn_hGetSuperObjectObject(so))) return 0;
++    oso_std(so)->ulCustomBits|=GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAI;
++    b->so=so;
++    b->own=oso_bomb_serial(so);
++    b->armed=0;
++    if (!b->own) {
++        fn_vKillEngineObjectOrAlwaysByPointer(obj);
++        b->so=NULL;
++        return 0;
++    }
++    if (b->shot==2) return 1;
++    if (b->shot==11 || b->shot==12 || b->shot==13) {
++        oso_hunted_look(b);
++        return 1;
++    }
++    if (b->shot==10) {
++        oso_roll_look(b);
++        return 1;
++    }
++    if (b->shot==9) {
++        oso_cannon_look(b);
++        return 1;
++    }
++    if (b->shot==8) {
++        oso_grip_fire(b);
++        return 1;
++    }
++    if (b->shot==7) { /* a lily pad, shared/play/anyone.py: its script's look */
++        oso_effect_run(so,oso_effect_node(obj,1,1,12),eProc_ChangeAction);
++        return 1;
++    }
++    if (b->shot==5) return 1;
++    if (b->shot==6) {
++        oso_stalac_look(b);
++        return 1;
++    }
++    if (b->shot>2) {
++        oso_made_look(b);
++        return 1;
++    }
++    /* Its script's opening lines: what it is to others, and its look. */
++    oso_effect_run(so,oso_effect_node(obj,1,1,0),eProc_ChangeOneCustomBit);
++    oso_effect_run(so,oso_effect_node(obj,1,1,3),eProc_ChangeOneCustomBit);
++    oso_effect_run(so,oso_effect_node(obj,1,1,6),eProc_ActChangeSpoFlag);
++    oso_effect_run(so,oso_effect_node(obj,1,1,12),eProc_ChangeAction);
++    oso_effect_run(so,oso_effect_node(obj,1,1,14),eProc_ActChangeSpoFlag);
++    return 1;
++}
++
++static void oso_bomb_move(OsoBombSeen *b,const float to[3],unsigned phase)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    AI_tdstDsgMem *m=oso_cage_lum_mem(b->so);
++    float d[3]={to[0]-b->xyz[0],to[1]-b->xyz[1],to[2]-b->xyz[2]};
++    float n=(float)sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
++    memcpy(b->xyz,to,sizeof b->xyz);
++    (void)oso_view_place(b->so,to);
++    /* It looks where it goes: the script's own line, with d23 from its way. */
++    if ((phase==4 || phase==5) && n>.01f && m && (*m->p_p_stDsgVar)->ulSize==137) {
++        for (int k=0;k<3;++k) d[k]/=n;
++        memcpy(m->p_cDsgMemBuffer+96,d,sizeof d);
++        oso_effect_run(b->so,oso_effect_node(obj,4,2,21),eProc_ChangePersoSighting);
++    }
++    if (!b->armed && (phase==3 || phase==5)) {
++        b->armed=1;
++        if (phase==5) oso_effect_run(b->so,oso_effect_node(obj,4,1,41),eProc_ChangeAction);
++        else oso_effect_run(b->so,oso_effect_node(obj,1,2,76),eProc_ChangeAction);
++    }
++}
++
++static void oso_bomb_explode(OsoBombSeen *b)
++{
++    static const unsigned char effects[]={2,16,30,44};
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    oso_effect_run(b->so,oso_effect_node(obj,6,1,0),eProc_SendSoundRequest);
++    for (unsigned i=0;i<sizeof effects;++i)
++        oso_effect_run(b->so,oso_effect_node(obj,6,1,effects[i]),eProc_LaunchAGO);
++}
++
++/* The host's fruits, by the way of the bombs. See shared/play/fruit.py. */
++#define OSO_SHOT_FRUIT 2u
++static int oso_fruit_here(unsigned seat,HIE_tdstSuperObject *so);
++
++/* For hands.py: the seat that the host says has it. */
++static unsigned oso_fruit_hand(HIE_tdstSuperObject *so)
++{
++    for (unsigned j=0;j<32;++j)
++        if (oso_bomb_seen[j].shot==OSO_SHOT_FRUIT && oso_bomb_seen[j].so==so) return oso_bomb_seen[j].hand;
++    return 0;
++}
++
++/* One line of the fruit's or the bush's own script. inside: a line of the
++ * macro that stands at `at`. */
++static void oso_fruit_line(HIE_tdstSuperObject *so,int reflex,unsigned step,unsigned rule,unsigned at,int inside,int procedure)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++    AI_tdstMind *m=obj && obj->h_Brain ? obj->h_Brain->p_stMind : NULL;
++    AI_tdstIntelligence *ai=m ? reflex ? m->p_stReflex : m->p_stIntelligence : NULL;
++    AI_tdstScriptAI *table=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++    AI_tdstComport *c=table ? (AI_tdstComport *)table->p_stComport : NULL;
++    AI_tdstNodeInterpret *n;
++    unsigned i;
++    if (!c || step>table->ulNbComport) return;
++    c+=step-1;
++    if (rule>c->ucNbRules || !c->p_stRules || !(n=c->p_stRules[rule-1].p_stNodeInterpret)) return;
++    for (i=0;i<at;++i) if (!n[i].ucDepth) return;
++    n+=at;
++    if (inside>=0) {
++        if (n->eType!=39 || !n->uParam.p_stMacro || !n->uParam.p_stMacro->p_stInitTree ||
++            !(n=n->uParam.p_stMacro->p_stInitTree->p_stNodeInterpret)) return;
++        for (i=0;i<(unsigned)inside;++i) if (!n[i].ucDepth) return;
++        n+=inside;
++    }
++    oso_effect_run(so,n,procedure);
++}
++
++/* Lifted, it is nothing to stand on. */
++static void oso_fruit_solid(HIE_tdstSuperObject *so,int solid)
++{
++    if (solid) {
++        oso_fruit_line(so,0,1,1,0,1,eProc_HierSetPlatformType);
++        oso_fruit_line(so,0,1,1,0,21,eProc_ChangeAction);
++    } else {
++        oso_fruit_line(so,1,4,1,1,15,eProc_HierSetPlatformType);
++        oso_fruit_line(so,1,4,1,1,19,eProc_ChangeAction);
++    }
++}
++
++/* A missile's end: its macro's two effects and the sound. */
++static void oso_hunted_end(OsoBombSeen *b)
++{
++    oso_fruit_line(b->so,0,2,3,5,0,eProc_LaunchAGO);
++    oso_fruit_line(b->so,0,2,3,5,14,eProc_LaunchAGO);
++    oso_fruit_line(b->so,0,2,3,5,28,eProc_SendSoundRequest);
++}
++
++/* The bush above a new fruit shakes. */
++static void oso_fruit_bush(const float xyz[3])
++{
++    HIE_tdstSuperObject *so,*best=NULL;
++    float least=100.0f;
++    long left=gp_stDynamicWorld->lNumberOfElementsDyn;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so && left-->0;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame s=oso_std(so);
++        const MTH3D_tdstVector *at;
++        char model[16];
++        float x,y;
++        if (!s || (s->ucMiscFlags&GAM_C_Always) || s->otObjectModelType<0 || !so->hGlobalMatrix) continue;
++        oso_type_label(model,s->otObjectModelType,1);
++        if (strcmp(model,"VCT_GenPrune")) continue;
++        at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        x=at->xX-xyz[0];
++        y=at->xY-xyz[1];
++        if (x*x+y*y<least && at->xZ>xyz[2]-1.0f) { least=x*x+y*y; best=so; }
++    }
++    if (!best) return;
++    oso_fruit_line(best,0,2,1,6,-1,eProc_ChangeAction);
++    oso_fruit_line(best,0,2,1,8,-1,eProc_SendSoundRequest);
++    oso_fruit_line(best,0,2,1,51,-1,eProc_LaunchAGO);
++}
++
++static void oso_fruit_move(OsoBombSeen *b,const float to[3],unsigned hand)
++{
++    float rise=to[2]-b->xyz[2];
++    if (b->hand!=hand || !b->armed) oso_fruit_solid(b->so,!hand);
++    /* It came down and goes up again: the script's own bump. */
++    if (b->armed && !hand && b->rise<-.04f && rise>.02f) oso_fruit_line(b->so,0,5,3,58,-1,eProc_SendSoundRequest);
++    b->armed=1;
++    b->hand=hand;
++    b->rise=rise;
++    memcpy(b->xyz,to,sizeof b->xyz);
++    if (!hand || !oso_fruit_here(hand,b->so)) (void)oso_view_place(b->so,to);
++}
++
++static void oso_fruit_end(OsoBombSeen *b,unsigned end)
++{
++    if (end==1) {
++        oso_fruit_line(b->so,1,4,4,1,25,eProc_LaunchAGO);
++        oso_fruit_line(b->so,1,4,4,1,34,eProc_LaunchAGO);
++        oso_fruit_line(b->so,1,4,4,1,43,eProc_LaunchAGO);
++        oso_fruit_line(b->so,1,4,4,1,52,eProc_SendSoundRequest);
++    } else if (end==3) {
++        oso_fruit_line(b->so,0,5,1,1,10,eProc_SendSoundRequest);
++        oso_fruit_line(b->so,0,5,1,1,12,eProc_LaunchAGO);
++    }
++}
++
++static void oso_fruit_mark(void *v,int value) { if (v) *(unsigned char *)v=(unsigned char)value; }
++
++/* On top of a fruit he only turns, and the camera knows. The script of the
++ * fruit says so, and that is off here. It puts him .899 above its middle. */
++static void oso_fruit_ride(void)
++{
++    static HIE_tdstSuperObject *rider;
++    static unsigned ticks,off;
++    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO;
++    AI_tdstMind *m=oso_key_mind(hero),*c=oso_key_mind(g_stEngineStructure.h_StdCamCaracter);
++    const MTH3D_tdstVector *at;
++    int on=0,seat=oso_seat();
++    unsigned j;
++    if (rider && rider!=hero) { rider=NULL; ticks=0; }
++    if (!m || !hero->hGlobalMatrix) return;
++    at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++    if (!(oso_dead()&(1u<<(seat-1))) && !oso_scene_active()) for (j=0;j<32 && !on;++j) {
++        const OsoBombSeen *b=oso_bomb_seen+j;
++        float x=at->xX-b->xyz[0],y=at->xY-b->xyz[1],z=at->xZ-b->xyz[2];
++        on=b->shot==OSO_SHOT_FRUIT && b->so && !b->hand && x*x+y*y<.09f && z>.7f && z<1.1f;
++    }
++    if (on) {
++        off=0;
++        if (ticks<4 && ++ticks<4) return;
++        rider=hero;
++    } else {
++        ticks=0;
++        if (!rider || ++off<4) return;
++        rider=NULL;
++    }
++    oso_fruit_mark((void *)oso_poloc_field_at(m,10,eDsgVarType_Boolean,1),!on);
++    oso_fruit_mark((void *)oso_poloc_field_at(c,0,eDsgVarType_Boolean,1),on);
++}
++
++/* This window's own player was thrown: the script's lines for Rayman, all but
++ * his place, which is the host's. */
++static void oso_roll_throw(OsoBombSeen *b)
++{
++    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO;
++    int seat=oso_seat();
++    if (!hero || hero!=oso_player_actor(seat) || !oso_std(hero) || !oso_std(hero)->ucHitPoints ||
++        (oso_dead()&(1u<<(seat-1))) || oso_scene_active()) return;
++    oso_bomb_log("THROW",b);
++    oso_fruit_line(b->so,0,2,1,0,14,-1);
++    oso_fruit_line(b->so,0,2,1,0,19,-1);
++    oso_fruit_line(b->so,0,2,1,0,27,-1);
++    oso_fruit_line(b->so,0,2,1,0,32,eProc_ChangeComport);
++    oso_fruit_line(b->so,0,2,1,0,35,eProc_ChangeComportReflex);
++}
++
++/* armed: it has been turned to its way. rise: the frame it has rolled to. */
++static void oso_roll_move(OsoBombSeen *b,const float to[3],unsigned sign,unsigned hand)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    AI_tdstMind *m=oso_key_mind(b->so);
++    float d[3],n=0,*speed,*face,*turned;
++    int k;
++    for (k=0;k<3;++k) {
++        d[k]=to[k]-b->xyz[k];
++        n+=d[k]*d[k];
++    }
++    n=(float)sqrt(n);
++    if (!b->born++) {
++        if (sign&4u) oso_roll_new(b,(sign&2u)!=0);
++        b->hand=hand;
++        if (hand && hand==(unsigned)oso_seat()) oso_roll_throw(b);
++    }
++    memcpy(b->xyz,to,sizeof b->xyz);
++    (void)oso_view_place(b->so,to);
++    speed=(float *)oso_poloc_field_at(m,9,eDsgVarType_Vector,12);
++    face=(float *)oso_poloc_field_at(m,8,eDsgVarType_Vector,12);
++    turned=(float *)oso_poloc_field_at(m,10,eDsgVarType_Float,sizeof *turned);
++    if (n>.001f && speed && face && turned) {
++        b->rise=(float)fmod(b->rise+n*4.f,25.);
++        *turned=b->rise;
++        oso_effect_run(b->so,oso_effect_node(obj,4,2,37),eProc_ChangeCurrFrame);
++        if (b->armed) { /* the script turns it a little every step */
++            for (k=0;k<3;++k) speed[k]=d[k]*60.f;
++            oso_effect_run(b->so,oso_effect_node(obj,4,2,16),-1);
++        } else for (k=0;k<3;++k) face[k]=d[k]/n;
++        /* Its birth is at the maker, its way begins at the first waypoint. */
++        if (n<2.f) {
++            oso_effect_run(b->so,oso_effect_node(obj,4,2,22),eProc_ChangePersoSighting);
++            b->armed=1;
++        }
++    }
++    if (hand!=b->hand && hand && hand==(unsigned)oso_seat()) oso_roll_throw(b);
++    b->hand=hand;
++}
++
++static void oso_roll_end(OsoBombSeen *b,unsigned sign)
++{
++    static const unsigned char effects[]={14,28,42,48,60,69,78,87};
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->so);
++    unsigned i;
++    for (i=0;i<(sign&1u ? 8u : 4u);++i) oso_effect_run(b->so,oso_effect_node(obj,2,1,effects[i]),eProc_LaunchAGO);
++    oso_effect_run(b->so,oso_effect_node(obj,2,1,54),eProc_SendSoundRequest);
++    if (sign&1u) oso_effect_run(b->so,oso_effect_node(obj,2,1,96),eProc_SendSoundRequest);
++}
++
++/* Before the actors' turns, once per engine step. */
++/* The small Globoxes: d0 says which movement is theirs, and the first step of
++ * their script asks for it. That script never runs in a window. The same one
++ * again changes nothing. See shared/play/samelook.py. */
++static void oso_look_globoxes(void)
++{
++    HIE_tdstSuperObject *so;
++    long left=gp_stDynamicWorld->lNumberOfElementsDyn;
++    if (GAM_g_ulEngineTrameNumber&31) return;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so && left-->0;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame s=oso_std(so);
++        AI_tdstMind *m;
++        const unsigned char *which;
++        char model[16];
++        if (!s || !(s->ucMiscFlags&GAM_C_Active) || (s->ucMiscFlags&GAM_C_Always) || s->otObjectModelType<0) continue;
++        oso_type_label(model,s->otObjectModelType,1);
++        if (strcmp(model,"OLD_bebe_globox") || !(m=oso_act_mind(so)) || oso_act_step(m->p_stIntelligence)!=1 ||
++            !(which=(const unsigned char *)oso_poloc_field_at(m,0,eDsgVarType_0To255,1)) || *which>6) continue;
++        oso_effect_run(so,oso_effect_node(HIE_fn_hGetSuperObjectObject(so),1,*which+1u,*which ? 5 : 7),eProc_ChangeAction);
++    }
++}
++
++void oso_bomb_tick(void)
++{
++    static unsigned long visit,epoch;
++    static HIE_tdstSuperObject *world;
++    unsigned long frame=(unsigned long)GAM_g_ulEngineTrameNumber,i;
++    OsoFire rows[16];
++    unsigned n,j;
++    if (oso_seat()<1 || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !gp_stDynamicWorld ||
++        !g_stAlways.d_stAlwaysSuperObject || !g_stAlways.d_hAlwaysGenerator) return;
++    if (visit!=oso_scene_visit() || world!=gp_stDynamicWorld || epoch!=oso_snapshot_epoch()) {
++        /* Another level has another pool: only the same one is tidied. */
++        if (visit==oso_scene_visit() && world==gp_stDynamicWorld)
++            for (j=0;j<32;++j) oso_bomb_drop(oso_bomb_seen+j);
++        memset(oso_bomb_seen,0,sizeof oso_bomb_seen);
++        visit=oso_scene_visit();
++        world=gp_stDynamicWorld;
++        epoch=oso_snapshot_epoch();
++    }
++    oso_look_globoxes();
++    oso_roll_makers();
++    for (i=0;i<g_stAlways.ulMaxNumberOfAlways && i<1024;++i) {
++        HIE_tdstSuperObject *so=g_stAlways.d_stAlwaysSuperObject+i;
++        if (!g_stAlways.d_hAlwaysGenerator[i] || !oso_std(so) ||
++            !oso_bomb_shot(HIE_fn_hGetSuperObjectObject(so)) ||
++            oso_hunted_other(so,g_stAlways.d_hAlwaysGenerator[i])) continue;
++        for (j=0;j<32;++j) if (oso_bomb_seen[j].so==so && oso_bomb_seen[j].own==oso_bomb_serial(so)) break;
++        /* A bush counts its fruits. Asleep and unseen, this one keeps it quiet. */
++        if (j<32 || oso_bomb_shot(HIE_fn_hGetSuperObjectObject(so))==OSO_SHOT_FRUIT) continue;
++        oso_bomb_log("OWN",NULL);
++        fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(so));
++    }
++    n=oso_bomb_snapshot(rows);
++    for (i=0;i<n;++i) {
++        unsigned end=rows[i].source>>12&3u,phase=rows[i].source>>8&15u,pick=0;
++        OsoBombSeen *b;
++        for (j=0;j<32 && oso_bomb_seen[j].serial!=rows[i].serial;++j) {
++            if (!oso_bomb_seen[pick].serial) continue;
++            if (!oso_bomb_seen[j].serial || oso_bomb_seen[j].seen<oso_bomb_seen[pick].seen) pick=j;
++        }
++        if (j==32) {
++            b=oso_bomb_seen+pick;
++            oso_bomb_drop(b);
++            *b=(OsoBombSeen){rows[i].serial};
++            b->shot=rows[i].source&15u;
++            memcpy(b->xyz,rows[i].xyz,sizeof b->xyz);
++        } else b=oso_bomb_seen+j;
++        b->seen=frame;
++        if (b->done) continue;
++        if (b->shot==14) {
++            if (!end) oso_lift_follow(b,rows[i].xyz,phase);
++            continue;
++        }
++        if (b->so && oso_bomb_serial(b->so)!=b->own) b->so=NULL;
++        if (!b->so && end!=2) {
++            memcpy(b->xyz,rows[i].xyz,sizeof b->xyz);
++            if (oso_bomb_make(b)) {
++                oso_bomb_log("MAKE",b);
++                if (b->shot==OSO_SHOT_FRUIT && !b->born++ && phase!=3) oso_fruit_bush(b->xyz);
++            }
++        }
++        if (b->so && b->shot==OSO_SHOT_FRUIT) oso_fruit_move(b,rows[i].xyz,rows[i].source>>4&7u);
++        else if (b->so && b->shot==8) {
++            memcpy(b->xyz,rows[i].xyz,sizeof b->xyz);
++            (void)oso_view_place(b->so,b->xyz);
++        }
++        else if (b->so && b->shot==9) {
++            memcpy(b->xyz,rows[i].xyz,sizeof b->xyz);
++            (void)oso_view_place(b->so,b->xyz);
++        }
++        else if (b->so && b->shot==10) oso_roll_move(b,rows[i].xyz,phase,rows[i].source>>4&7u);
++        else if (b->so && (b->shot==11 || b->shot==12 || b->shot==13)) oso_hunted_move(b,rows[i].xyz,rows[i].source>>4&1u);
++        else if (b->so && b->shot==6) oso_stalac_move(b,rows[i].xyz);
++        else if (b->so && b->shot==5) oso_skull_move(b,rows[i].xyz,phase);
++        else if (b->so && b->shot>2) oso_made_move(b,rows[i].xyz);
++        else if (b->so) oso_bomb_move(b,rows[i].xyz,phase);
++        if (!end) continue;
++        oso_bomb_log(end==1 ? b->so ? "BANG" : "WAIT" : "GONE",b);
++        if (b->so && b->shot==OSO_SHOT_FRUIT) oso_fruit_end(b,end);
++        else if (b->so && end==1 && b->shot==9) oso_cannon_end(b);
++        else if (b->so && end==1 && b->shot==10) oso_roll_end(b,phase);
++        else if (b->so && end==1 && (b->shot==11 || b->shot==12)) oso_hunted_end(b);
++        else if (b->so && b->shot==13) ; /* the host's explosion */
++        else if (b->so && end==1 && b->shot==6) oso_stalac_end(b);
++        else if (b->so && end==1 && b->shot>2 && b->shot!=5) oso_made_end(b);
++        else if (b->so && end==1) oso_bomb_explode(b);
++        if (b->so || end==2) b->done=1;
++        oso_bomb_drop(b);
++    }
++    /* Not in the line: it may only have found no room there. Wait, and
++     * never take silence for an explosion. */
++    for (j=0;j<32;++j) {
++        OsoBombSeen *b=oso_bomb_seen+j;
++        if (!b->serial || frame-b->seen<=30ul) continue;
++        if (b->so) oso_bomb_log("LOST",b);
++        oso_bomb_drop(b);
++        if (frame-b->seen>300ul) memset(b,0,sizeof *b);
++    }
++    oso_fruit_ride();
++}
++
++/* Effects and single sounds of a creature whose script this window doesn't run.
++ * See shared/play/smoke.py. */
++/* The trees of an actor's script in one fixed order: per behaviour its rules, then
++ * its schedule; reflexes after them; then the subroutines. more 0: past the last. */
++static AI_tdstNodeInterpret *oso_smoke_tree(tdstEngineObject *obj,unsigned want,int *more)
++{
++    AI_tdstMind *m=obj && obj->h_Brain ? obj->h_Brain->p_stMind : NULL;
++    AI_tdstListOfMacro *own=m && m->p_stAIModel ? m->p_stAIModel->p_stListOfMacro : NULL;
++    int side;
++    *more=1;
++    for (side=0;m && side<2;++side) {
++        AI_tdstIntelligence *ai=side ? m->p_stReflex : m->p_stIntelligence;
++        AI_tdstScriptAI *table=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++        AI_tdstComport *c=table ? (AI_tdstComport *)table->p_stComport : NULL;
++        unsigned long k;
++        for (k=0;c && k<table->ulNbComport;++k,++c) {
++            unsigned n=c->ucNbRules;
++            if (want<n) return c->p_stRules ? c->p_stRules[want].p_stNodeInterpret : NULL;
++            if (want==n) return c->p_stSchedule ? c->p_stSchedule->p_stNodeInterpret : NULL;
++            want-=n+1u;
++        }
++    }
++    if (own && own->p_stMacro && want<own->ucNbMacro) {
++        AI_tdstTreeInterpret *t=own->p_stMacro[want].p_stInitTree;
++        return t ? t->p_stNodeInterpret : NULL;
++    }
++    *more=0;
++    return NULL;
++}
++
++/* The vibration calls that GAM/Specif/Rumble.c puts in after loading don't count. */
++static AI_tdstNodeInterpret *oso_smoke_skip(AI_tdstNodeInterpret *node)
++{
++#ifdef GAM_C_uwProcedureRumble
++    while (node->ucDepth && node->eType==E_ti_Procedure && (unsigned)node->uId.eProcedureId==GAM_C_uwProcedureRumble) {
++        unsigned depth=node->ucDepth;
++        do ++node; while (node->ucDepth>depth);
++    }
++#endif
++    return node;
++}
++
++#define OSO_SMOKE_OWN 30ul    /* steps since its last turn here: it plays its own */
++#define OSO_SMOKE_SAME 40ul   /* the same line from a module: only once */
++#define OSO_SMOKE_QUIET 20ul  /* after a map change or a return */
++typedef struct { void *so,*node; unsigned long at; int by,pooled; } OsoSmokeLine; /* by 1 a module, 2 this rule */
++static OsoSmokeLine oso_smoke_lines[128];
++static struct { unsigned long serial,at; unsigned source; } oso_smoke_seen[64];
++static unsigned long oso_smoke_turns[4096];
++static unsigned oso_smoke_next,oso_smoke_mark;
++static void *oso_smoke_turn;
++static int oso_smoke_busy;
++static MTH3D_tdstVector oso_smoke_at;
++
++/* From GAM/ia_dnm.c, around every turn. NULL: it is over. */
++void oso_smoke_think(void *actor) { oso_smoke_turn=actor; }
++/* Its script really runs in this turn. */
++void oso_smoke_runs(void *actor)
++{
++    MS_tdxHandleToStandardGame s=actor ? oso_std((HIE_tdstSuperObject *)actor) : NULL;
++    if (s && !(s->ucMiscFlags&GAM_C_Always) && s->otObjectPersonalType>=0 && s->otObjectPersonalType<4095)
++        oso_smoke_turns[s->otObjectPersonalType+1]=(unsigned long)GAM_g_ulEngineTrameNumber+1ul;
++}
++
++static void oso_smoke_keep(void *so,void *node,int by,int pooled)
++{
++    OsoSmokeLine *r=oso_smoke_lines+(oso_smoke_next++&127u);
++    r->so=so;
++    r->node=node;
++    r->at=(unsigned long)GAM_g_ulEngineTrameNumber;
++    r->by=by;
++    r->pooled=pooled;
++}
++
++/* The same line, still to be answered for. A module may lend it to a pooled
++ * thing (boom.py: the shell's lines on its Flash). */
++static int oso_smoke_spend(void *so,void *node,int by,int pooled)
++{
++    int i,pick=-1;
++    for (i=0;i<128;++i) {
++        OsoSmokeLine *r=oso_smoke_lines+i;
++        if (r->by!=by || r->node!=node || (unsigned long)GAM_g_ulEngineTrameNumber-r->at>OSO_SMOKE_SAME) continue;
++        if (r->so==so) { pick=i; break; }
++        if (pick<0 && (pooled || r->pooled)) pick=i;
++    }
++    if (pick<0) return 0;
++    oso_smoke_lines[pick].by=0;
++    return 1;
++}
++
++/* From AI/Procedur.c, before an effect (at: its place) or a sound is made. 0: not again. */
++int oso_smoke_call(void *actor,void *node,void *at)
++{
++    MS_tdxHandleToStandardGame s;
++    int pooled;
++    if (oso_seat()<1 || !actor || !node) return 1;
++    if (oso_smoke_busy) {
++        if (at) *(MTH3D_tdstVector *)at=oso_smoke_at;
++        return 1;
++    }
++    if (oso_smoke_turn || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return 1; /* its own script */
++    s=oso_std((HIE_tdstSuperObject *)actor);
++    pooled=s && s->otObjectPersonalType>=C_AlwaysObjectType;
++    if (oso_smoke_spend(actor,node,2,pooled)) {
++        if (oso_guest_visibility)
++            fprintf(oso_guest_visibility,"SMOKE_SKIP %lu %lu %ld\n",oso_snapshot_epoch(),oso_snapshot_tick(),
++                    s ? (long)s->otObjectPersonalType+1 : 0l);
++        return 0;
++    }
++    oso_smoke_keep(actor,node,1,pooled);
++    return 1;
++}
++
++/* Also one that has just been taken away: its last puff often comes with that. */
++static HIE_tdstSuperObject *oso_smoke_actor(long number)
++{
++    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld},*so;
++    int k;
++    for (k=0;k<2;++k) {
++        long left=roots[k] ? roots[k]->lNumberOfElementsDyn : 0;
++        for (so=roots[k] ? roots[k]->hFirstElementDyn : NULL;so && left-->0;so=so->hNextBrotherDyn) {
++            MS_tdxHandleToStandardGame s=oso_std(so);
++            if (s && s->otObjectPersonalType==number-1 && !(s->ucMiscFlags&GAM_C_Always) && so->hGlobalMatrix) return so;
++        }
++    }
++    return NULL;
++}
++
++static AI_tdstNodeInterpret *oso_smoke_node(tdstEngineObject *obj,unsigned tree,unsigned at)
++{
++    int more=1;
++    AI_tdstNodeInterpret *t=oso_smoke_tree(obj,tree,&more);
++    if (!more || !t) return NULL;
++    for (;;++t,--at) {
++        t=oso_smoke_skip(t);
++        if (!at) return t->ucDepth ? t : NULL;
++        if (!t->ucDepth) return NULL;
++    }
++}
++
++/* Which parts of an effect's call have a script variable in them: 1 direction,
++ * 2 size. The place always comes from the host. See shared/play/smokewho.py. */
++static unsigned oso_smoke_lacks(const AI_tdstNodeInterpret *node)
++{
++    unsigned depth=node->ucDepth,part=0,lacks=0;
++    for (++node;node->ucDepth>depth;++node) {
++        if (node->ucDepth==depth+1u) ++part;
++        if (node->eType==E_ti_DsgVarRef || node->eType==E_ti_DsgVar) lacks|=part==3 ? 1u : part==5 ? 2u : 0u;
++    }
++    return lacks;
++}
++
++/* What the host says about the line that is being played. */
++static MTH3D_tdstVector oso_smoke_way;
++static float oso_smoke_size;
++static unsigned oso_smoke_has;
++/* From AI/Procedur.c: 1 place, 2 direction, 3 size of an effect. 1: it is given,
++ * the line's own isn't asked. */
++int oso_smoke_part(int part,void *to)
++{
++    if (!oso_smoke_busy) return 0;
++    if (part==1) *(MTH3D_tdstVector *)to=oso_smoke_at;
++    else if (part==2 && (oso_smoke_has&1u)) *(MTH3D_tdstVector *)to=oso_smoke_way;
++    else if (part==3 && (oso_smoke_has&2u)) *(float *)to=oso_smoke_size;
++    else return 0;
++    return 1;
++}
++
++static const char *oso_smoke_play(const OsoFire *r,unsigned long frame,const OsoFire *rows,unsigned n)
++{
++    unsigned lacks;
++    long number=(long)(r->source&0xFFFu);
++    HIE_tdstSuperObject *so=oso_smoke_actor(number);
++    AI_tdstNodeInterpret *node;
++    int procedure=r->kind==1 ? eProc_LaunchAGO : eProc_SendSoundRequest,ran;
++    unsigned long turn=oso_smoke_turns[number];
++    if (!so) return "NONE";
++    if (turn && frame+1ul-turn<=OSO_SMOKE_OWN) return "OWN";
++    if (r->kind==2 && oso_flag_address(so,"OSO_DIALOGUES",NULL)) return "TALK";
++    node=oso_smoke_node(HIE_fn_hGetSuperObjectObject(so),(unsigned)(r->serial>>10)&4095u,(unsigned)r->serial&1023u);
++    if (!node || M_GetTypeInterpret(node)!=E_ti_Procedure || node->uParam.lValue!=procedure) return "LINE";
++    oso_smoke_has=0;
++    if (r->kind==1 && (lacks=oso_smoke_lacks(node))) { /* shared/play/smokewho.py */
++        for (unsigned i=0;i<n;++i) {
++            if (rows[i].source!=r->source || rows[i].kind!=1) continue;
++            if (rows[i].serial==(r->serial^1ul<<30)) {
++                oso_smoke_way.xX=rows[i].xyz[0];
++                oso_smoke_way.xY=rows[i].xyz[1];
++                oso_smoke_way.xZ=rows[i].xyz[2];
++                oso_smoke_has|=1u;
++            } else if (rows[i].serial==(r->serial^1ul<<31)) {
++                oso_smoke_size=rows[i].xyz[0];
++                oso_smoke_has|=2u;
++            }
++        }
++        if ((oso_smoke_has&lacks)!=lacks) return "PART";
++    }
++    if (oso_smoke_spend(so,node,1,0)) return "DONE";
++    oso_smoke_at.xX=r->xyz[0];
++    oso_smoke_at.xY=r->xyz[1];
++    oso_smoke_at.xZ=r->xyz[2];
++    oso_smoke_busy=1;
++    ran=oso_effect_run(so,node,procedure);
++    oso_smoke_busy=0;
++    if (!ran) return "LINE";
++    oso_smoke_keep(so,node,2,0);
++    return "PLAY";
++}
++
++void oso_smoke_tick(void)
++{
++    static unsigned long visit,epoch,since;
++    static uint64_t lease;
++    static HIE_tdstSuperObject *world;
++    static int out;
++    unsigned long frame=(unsigned long)GAM_g_ulEngineTrameNumber;
++    OsoFire rows[16];
++    unsigned n,i,k;
++    int seat=oso_seat(),dead;
++    oso_smoke_turn=NULL;
++    if (seat<1 || seat>4 || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !gp_stDynamicWorld) return;
++    dead=!!(oso_dead()&(1u<<(seat-1)));
++    if (visit!=oso_scene_visit() || world!=gp_stDynamicWorld || epoch!=oso_snapshot_epoch()) {
++        memset(oso_smoke_lines,0,sizeof oso_smoke_lines);
++        memset(oso_smoke_seen,0,sizeof oso_smoke_seen);
++        memset(oso_smoke_turns,0,sizeof oso_smoke_turns);
++        visit=oso_scene_visit();
++        world=gp_stDynamicWorld;
++        epoch=oso_snapshot_epoch();
++        since=frame;
++    }
++    if (lease!=oso_actor_generation(seat) || (out && !dead)) since=frame;
++    lease=oso_actor_generation(seat);
++    out=dead;
++    n=oso_effect_snapshot(rows);
++    for (i=0;i<n;++i) {
++        const OsoFire *r=rows+i;
++        const char *said;
++        if (r->source>>12!=14u || r->serial>>30!=3ul) continue;
++        for (k=0;k<64;++k) if (oso_smoke_seen[k].serial==r->serial && oso_smoke_seen[k].source==r->source &&
++                               frame-oso_smoke_seen[k].at<=30ul) break;
++        if (k<64) { oso_smoke_seen[k].at=frame; continue; }
++        k=oso_smoke_mark++&63u;
++        oso_smoke_seen[k].serial=r->serial;
++        oso_smoke_seen[k].source=r->source;
++        oso_smoke_seen[k].at=frame;
++        said=frame-since<OSO_SMOKE_QUIET ? "EARLY" : oso_smoke_play(r,frame,rows,n);
++        if (oso_guest_visibility)
++            fprintf(oso_guest_visibility,"SMOKE %lu %lu %u %u %u %u %s\n",oso_snapshot_epoch(),oso_snapshot_tick(),
++                    r->source&0xFFFu,r->kind,(unsigned)(r->serial>>10)&4095u,(unsigned)r->serial&1023u,said);
++    }
++}
++#endif
++
+ /* Exactly once in the shot's visible sector, with its normal fog, lights,
+  * depth and draw mask. HIE's module path skips the actor visibility writes. */
+ void oso_fire_view_send(void *viewport,void *sector,long mask)

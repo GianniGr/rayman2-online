@@ -19,11 +19,11 @@ def install(checkout):
         (game, b'#include "../oso_director.h"', b'\n#include "../oso_bast_playback.h"'),
         (cond, b"        *p_lValue = MTH_M_bLess(xParam1, xParam2);", b"""
 #if defined(OSO_BAST_PLAYBACK) && OSO_BAST_PLAYBACK == 1
-        if (!*p_lValue && lIsFloat==E_vt_Float && M_GetSetParam_Type(&stParam2)==E_vt_Float &&
+        if (lIsFloat==E_vt_Float && M_GetSetParam_Type(&stParam2)==E_vt_Float &&
             xParam2==7.5f && M_GetTypeInterpret(oso_water_args)==E_ti_Function) {
-            extern int oso_bast_playback_start(void *,void *,void *,float,float);
-            if (oso_bast_playback_start(p_SuperObjPerso,oso_water_args,p_stTree,xParam1,xParam2))
-                *p_lValue=1;
+            extern long oso_bast_playback_compare(void *,void *,void *,float,float,long);
+            *p_lValue=oso_bast_playback_compare(p_SuperObjPerso,oso_water_args,p_stTree,
+                                                xParam1,xParam2,*p_lValue);
         }
 #endif"""),
     ):

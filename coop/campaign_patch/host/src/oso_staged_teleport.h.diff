@@ -1,0 +1,91 @@
+--- a/src/oso_staged_teleport.h
++++ b/src/oso_staged_teleport.h
+@@ -159,6 +159,15 @@
+ static void oso_whale_wait_confirm(OsoStaged *);
+ static int oso_whale_wait_cancel(OsoStaged *);
+ static int oso_whale_wait_closing(OsoStaged *);
++static void oso_exitback_touch(OsoStaged *); /* oso_exit_back.h, shared/play/lock/beamback.py */
++static void oso_exitback_begun(OsoStaged *);
++static void oso_exitback_commit(OsoStaged *);
++static void oso_exitback_before_lit(OsoStaged *);
++static void oso_exitback_lit(OsoStaged *);
++static void oso_exitback_child(OsoStaged *);
++static void oso_exitback_taken(void *);
++static int oso_exitback_holds(OsoStaged *,AI_tdstIntelligence *);
++static int oso_exitback_unread(OsoStaged *);
+ #endif
+ 
+ /* The four copied rules contain no actions, macros, schedules or gotos.
+@@ -438,6 +447,9 @@
+ void oso_staged_allocated(void *child,void *creator)
+ {
+     OsoStagedRun *r=oso_staged_run;
++#ifdef RAYMAN2_REGRESS
++    if (child) oso_exitback_taken(child);
++#endif
+     if (!child || creator!=oso_staged.controller) return;
+     if (oso_staged.child==child) oso_staged.reused=1;
+     if (r && r->generated && !r->owned) {
+@@ -621,6 +633,9 @@
+ {
+     OsoStaged *s=&oso_staged;
+     OsoStagedRun *r=oso_staged_run;
++#ifdef RAYMAN2_REGRESS
++    if (r && s->phase==2) oso_exitback_commit(s); /* a health is written: before anything that may fail */
++#endif
+     if (!r || r->failed || s->phase!=2 || !r->hp) return;
+     if (s->hp || object!=s->object || !oso_staged_live(s) ||
+         hp!=oso_std(s->hero)->ucHitPoints || hp!=oso_std(s->hero)->ucSaveHitPoints) r->failed=1;
+@@ -648,6 +663,8 @@
+ #ifdef RAYMAN2_REGRESS
+         if (node==r->copy+6) oso_whale_wait_begin(s);
+         if (node==r->copy+6) oso_prison_entry(s);
++        if (node==r->copy+6) oso_exitback_touch(s);
++        if (node==r->copy+34) oso_exitback_lit(s);
+         if (node==r->copy+34 && oso_whale_wait.ai) oso_whale_wait_confirm(s);
+ #endif
+         if (node==r->copy+34 && s->connection &&
+@@ -666,7 +683,14 @@
+             if (!r->generated || !r->spawn || link!=r->spawn) goto fail;
+             s->child=link;
+             r->owned=1;
++#ifdef RAYMAN2_REGRESS
++            oso_exitback_child(s);
++#endif
+         }
++#ifdef RAYMAN2_REGRESS
++        if (node==r->copy+43) oso_exitback_before_lit(s);
++        if (node==r->copy+48) oso_exitback_lit(s);
++#endif
+         if (r->owned && oso_staged_owned(s,link)!=1) goto fail;
+         if (node==r->copy+76) {
+             m=oso_staged_mind(s->object);
+@@ -724,6 +748,9 @@
+             ai->p_stCurrentComport!=s->table+run.next-1) goto fail;
+         if (s->phase==3 && run.next==5)
+             oso_ai_observe(s->controller,1,"PORTAL_RANGE_SEAT",s->seat);
++#ifdef RAYMAN2_REGRESS
++        if (s->phase==3 && run.next==5) oso_exitback_begun(s);
++#endif
+         s->phase=run.next;
+     } else if (ai->p_stCurrentComport!=s->table+s->phase-1 || (run.owned && s->phase==5)) {
+         goto fail;
+@@ -783,6 +810,10 @@
+         s->actions=oso_staged_table(s->base->p_stIntelligence,46);
+         s->reflex=oso_staged_table(s->base->p_stReflex,16);
+     }
++#ifdef RAYMAN2_REGRESS
++    if (s->phase && s->controller==actor && p==s->profile && c==s->table &&
++        oso_exitback_holds(s,ai)) return -1;
++#endif
+     if (!s->phase || s->controller!=actor || p!=s->profile || c!=s->table ||
+         mind!=s->mind || ai->p_stCurrentComport!=c+s->phase-1 ||
+         (s->phase!=2 && g_ucNRule!=1) ||
+@@ -825,6 +856,7 @@
+         }
+         if (!connection || s->connection!=connection) {
+ #ifdef RAYMAN2_REGRESS
++            if (!connection && oso_exitback_unread(s)) return -1;
+             /* Keep the entry witness until the next poll outside traversal. */
+             if (oso_prison_pending(s)) return -1;
+ #endif

@@ -46,7 +46,12 @@ int main(void)
     fixture_air="1";
     strcpy(pref,"FifteenLettersX");
     subscribe(0);
-    assert(strstr(tx,"MOVIES\nCAST1\nJANO1\n") && strstr(tx,"NAME FifteenLettersX\nBASELINE\n"));
+    static const char expected[]=
+        "CLAIM\nROSTER\nGENERATIONS\nCREDITS\nFLAGS\nCELLS\nPLATFORMS\nRIDERS\nHEALTH\n"
+        "SCENES\nMOVIES\nCAST1\nPOSE1\nJANO1\nVOTES\nGATES\nEXTRA\nVEHICLE\nKEYS\n"
+        "PAUSE\nCOMPLETE\nSAVED\nACTIVE\nDETAILS\nWREF\nTIMED\nHEADING\nJUMPEDGES\n"
+        "AIRHUD 1\nSAMPLES\nNAME FifteenLettersX\nBASELINE\n";
+    assert(sizeof expected<=sizeof tx && !strcmp(tx,expected));
     row("LEVEL 9 Learn_10");
     row("SCENE 10 9");
     for (unsigned i=0;i<sizeof bad/sizeof *bad;++i) {
@@ -96,7 +101,7 @@ int main(void)
     pose(20); drop();
     assert(!oso_movie_pose(19,51,50) && !pending_movie.count);
     subscribe(1);
-    assert(strstr(tx,"CAST1\n"));
+    assert(!strcmp(tx,expected+strlen("CLAIM\n")));
     row("LEVEL 9 Learn_10");
     row("SCENE 20 9"); frame(20,3,0,0);
     assert(oso_restarted() && !oso_movie_pose(20,51,50));

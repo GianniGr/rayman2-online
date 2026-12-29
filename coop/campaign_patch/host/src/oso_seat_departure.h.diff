@@ -1,0 +1,320 @@
+--- a/src/oso_seat_departure.h
++++ b/src/oso_seat_departure.h
+@@ -3,6 +3,130 @@
+ #ifndef OSO_SEAT_DEPARTURE_H
+ #define OSO_SEAT_DEPARTURE_H
+ #include "oso_actor_io.h"
++#ifndef OSO_INPUT_GAP_H
++#define OSO_INPUT_GAP_H
++/* A driver whose reading fails to come for a moment. See shared/play/helm.py. After oso_actor_io.h; host only. */
++typedef struct {
++    uint64_t lease;
++    unsigned long owner,connection;
++    void *craft;
++    unsigned seat;
++} OsoGapWho;
++typedef struct {
++    OsoGapWho who;
++    uint64_t tick,good; /* good: clock of the last usable reading */
++    unsigned long seq,pause;
++    unsigned count,keys,latch,carry;
++    unsigned hold; /* the vehicle's own script holds it, and this driver steered up to then */
++} OsoInputGap;
++
++static inline OsoGapWho oso_gap_who(unsigned seat,unsigned long owner,uint64_t lease,
++                                    unsigned long connection,void *craft)
++{
++    OsoGapWho w={0};
++    w.seat=seat;
++    w.owner=owner;
++    w.lease=lease;
++    w.connection=connection;
++    w.craft=craft;
++    return w;
++}
++static inline int oso_gap_same(const OsoGapWho *a,const OsoGapWho *b)
++{
++    return b->seat && b->owner && b->lease && b->connection && b->craft && a->seat==b->seat &&
++           a->owner==b->owner && a->lease==b->lease && a->connection==b->connection && a->craft==b->craft;
++}
++/* Same driver, connection and craft, no step and no pause in between. */
++static inline int oso_gap_chain(const OsoInputGap *g,const OsoGapWho *w,uint64_t tick)
++{
++    extern unsigned long oso_pause_count(void);
++    return oso_gap_same(&g->who,w) && tick==g->tick+1 && g->pause==oso_pause_count();
++}
++
++/* This step has no usable reading. 1: the guard may keep the driver, who
++ * steers nothing in this step. Only for a reading that is absent; one that
++ * contradicts the last or names another connection is no gap. */
++static inline int oso_gap_missing(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a,int armed)
++{
++    /* out of order, or the packet of before with other keys */
++    int wrong=a && a->valid && a->generation && (a->seq<g->seq || (a->seq==g->seq && a->raw!=g->keys));
++    if (a && !wrong && !g->hold && armed && oso_gap_chain(g,&w,tick) &&
++        !(a->valid && a->sampled) && (!a->generation || a->generation==w.connection) &&
++        a->seen && a->seq && a->age<15 && g->count+1<15) {
++        ++g->count;
++        g->tick=tick;
++        return 1;
++    }
++    *g=(OsoInputGap){0};
++    return 0;
++}
++
++/* A usable reading, and the driver steered before. 1: steer. -1: a gap is on
++ * and this is no fresh packet yet: nothing is steered. 0: too late, or
++ * somebody else: the guard starts anew. */
++static inline int oso_gap_back(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a)
++{
++    if (!g->count) return 1;
++    if (oso_gap_chain(g,&w,tick) && oso_mailbox_ns()-g->good<350000000ull) {
++        if (!a->age && a->seq>g->seq) return 1;
++        if (g->count+1<15) {
++            ++g->count;
++            g->tick=tick;
++            return -1;
++        }
++    }
++    *g=(OsoInputGap){0};
++    return 0;
++}
++
++/* A step in which the vehicle's own script holds it. The caller has made
++ * sure of that. armed: this driver steered in the step before. */
++static inline void oso_gap_hold(OsoInputGap *g,OsoGapWho w,uint64_t tick,int armed)
++{
++    if ((g->hold || (armed && g->good && !g->count)) && oso_gap_chain(g,&w,tick)) {
++        g->hold=1;
++        g->tick=tick;
++    } else *g=(OsoInputGap){0};
++}
++/* The first step after the hold, with a current reading: it needn't be the
++ * first of its packet. The caller still wants nothing pressed in it. */
++static inline int oso_gap_free(const OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a)
++{
++    return g->hold && oso_gap_chain(g,&w,tick) && a->seen && a->valid && a->sampled && a->age<15 &&
++           a->generation==w.connection;
++}
++
++/* The driver steers in this step. buttons: those that need a release of
++ * their own when they were down on both sides of a gap. carry: what was
++ * down on both sides isn't newly pressed. */
++static inline void oso_gap_good(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a,unsigned buttons)
++{
++    extern unsigned long oso_pause_count(void);
++    if (!oso_gap_same(&g->who,&w)) *g=(OsoInputGap){0};
++    g->carry=g->count ? g->keys&a->raw : 0;
++    if (g->count) {
++#ifdef RAYMAN2_REGRESS
++        extern void oso_ai_observe(void *,unsigned,const char *,int);
++        oso_ai_observe(w.craft,0,"INPUT_GAP",(int)g->count);
++#endif
++        g->latch|=g->carry&buttons;
++    }
++    g->latch&=a->raw;
++    g->who=w;
++    g->tick=tick;
++    g->seq=a->seq;
++    g->pause=oso_pause_count();
++    g->keys=a->raw;
++    g->count=g->hold=0;
++    g->good=oso_mailbox_ns();
++}
++
++/* Buttons that this vehicle must not see yet; from bit 16 on: keys that are
++ * down in this step without being newly pressed. */
++unsigned oso_mine_latched(void *actor);
++unsigned oso_ski_latched(void *actor);
++unsigned oso_razor_latched(void *actor);
++#endif
+ #include <stdlib.h>
+ 
+ /* PC (tag, depth, operand) spans audited by qa.seat_departure_profiles.
+@@ -82,6 +206,7 @@
+     uint64_t applied;
+     unsigned keys,press,armed,delegated,reset_pad,party,crash;
+     unsigned piloted,vacant;
++    OsoInputGap gap;
+     unsigned long resumed;
+     unsigned hurt,ride_hp;
+     unsigned long exit_tick;
+@@ -397,6 +522,61 @@
+ extern ACP_tdxBool __cdecl fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(
+     HIE_tdstSuperObject *,unsigned char,unsigned char,HIE_tdstSuperObject *);
+ 
++/* Player 1 is out and a living guest touches the chair: when it can start,
++ * their touch comes first. One unbroken touch of one body on one connection,
++ * seen at every question of the chair. See shared/play/chairfirst.py. */
++enum { OSO_CHAIRFIRST_GAP=2 };
++static struct {
++    HIE_tdstSuperObject *world,*actor;
++    unsigned long owner,connection,at;
++    uint64_t lease;
++    unsigned seat;
++} oso_chairfirst;
++
++static int oso_chairfirst_touches(OsoDeparture *s,unsigned i)
++{
++    return (s->mask&(1u<<i)) && (oso_campaign_live(1)&(1u<<i)) && !(oso_fresh_clones()&(1u<<i)) &&
++        oso_departure_guest(s,i,1) &&
++        fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(s->chair,0,1,s->guests[i].actor);
++}
++
++/* The one who waits, asked at every question. Once they miss it, or are not
++ * the same body, owner, lease or connection, this wait is over for good. */
++static unsigned oso_chairfirst_seat(OsoDeparture *s)
++{
++    unsigned i=oso_chairfirst.seat-1;
++    unsigned long now=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++    if (!oso_chairfirst.seat) return 0;
++    if (oso_chairfirst.world!=gp_stDynamicWorld || now-oso_chairfirst.at>OSO_CHAIRFIRST_GAP ||
++        oso_chairfirst.actor!=oso_player_actor(i+1) || oso_chairfirst.owner!=oso_owner_id(i) ||
++        oso_chairfirst.lease!=oso_actor_generation(i+1) ||
++        oso_chairfirst.connection!=oso_direct_connection(i+1) || !oso_chairfirst_touches(s,i)) {
++        oso_chairfirst.seat=0;
++        return 0;
++    }
++    oso_chairfirst.at=now;
++    return i+1;
++}
++
++/* A wait begins only while player 1 is out. Whoever came first keeps it. */
++static unsigned oso_chairfirst_note(OsoDeparture *s)
++{
++    unsigned i,seat;
++    if (!oso_departure_fixed(s->chair,19,13,18)) return 0;
++    if ((seat=oso_chairfirst_seat(s))!=0) return seat;
++    if (!(oso_active_roster()&oso_campaign_deaths()&1u) || !oso_departure_ready()) return 0;
++    for (i=1;i<4;i++) if (oso_chairfirst_touches(s,i) &&
++        (oso_chairfirst.connection=oso_direct_connection(i+1))!=0) break;
++    if (i==4) return 0;
++    oso_chairfirst.world=gp_stDynamicWorld;
++    oso_chairfirst.seat=i+1;
++    oso_chairfirst.actor=s->guests[i].actor;
++    oso_chairfirst.owner=s->guests[i].owner;
++    oso_chairfirst.lease=s->guests[i].lease;
++    oso_chairfirst.at=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++    return i+1;
++}
++
+ /* Cond.c, only AFTER the unmodified fixed-Ray test missed. No redirection
+  * of any PersoRef, including later occurrences in the very same rule. */
+ int oso_departure_contact(void *actor,void *body,void *target,unsigned channel,void *next)
+@@ -414,9 +594,11 @@
+         return oso_departure_reject(0,"frame");
+     if (s->tick!=s->native->tick) return oso_departure_reject(0,"batch");
+     s->chair=actor;
++    unsigned first=oso_chairfirst_note(s);
+     oso_departure_attempt();
+     if (!oso_departure_profile(s,next,1)) return oso_departure_explain(0);
+     for (unsigned i=1;i<4;i++) {
++        if (first && first!=i+1) { oso_departure_reject(i+1,"first"); continue; }
+         if (!(s->mask&(1u<<i))) { oso_departure_reject(i+1,"mask"); continue; }
+         if (oso_fresh_clones()&(1u<<i)) { oso_departure_reject(i+1,"fresh"); continue; }
+         oso_departure_attempt();
+@@ -429,6 +611,7 @@
+             return oso_departure_reject(i+1,"native-hit-unbound");
+         s->initiator=i;
+         s->phase=OSO_DEP_WAIT;
++        oso_chairfirst.seat=0;
+         oso_departure_site=s->rule+43;
+         oso_departure_log("CONTACT");
+         return 1;
+@@ -436,6 +619,18 @@
+     return 0;
+ }
+ 
++/* Cond.c, when the game's own test says player 1 touches it as well. */
++void oso_departure_first(void *actor,void *body,void *target,unsigned channel,void *next)
++{
++    OsoDeparture *s=&oso_departure;
++    MS_tdxHandleToStandardGame st;
++    if (!oso_chairfirst.seat || channel!=1 || s->phase || !s->native || !actor || actor!=body ||
++        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Seat_10") ||
++        !(st=oso_std(actor)) || st->otObjectPersonalType!=18) return;
++    s->chair=actor;
++    if (oso_chairfirst_seat(s) && oso_departure_contact(actor,body,target,channel,next)) oso_departure_log("OVER_P1");
++}
++
+ static int oso_departure_current(OsoDeparture *s)
+ {
+     return !s->invalid && oso_departure_ready() && oso_departure_ray(s) &&
+@@ -461,7 +656,7 @@
+ {
+     OsoDeparture *s=&oso_departure;
+     unsigned i=s->initiator;
+-    const OsoInputAge *a;
++    const OsoInputAge *a=NULL;
+     if (s->phase!=OSO_DEP_RIDE || !s->linked || s->applied==s->tick) return;
+     if (s->applied+1!=s->tick) { s->armed=0; s->reset_pad=1; }
+     s->press=0;
+@@ -474,10 +669,22 @@
+         (a->seq!=s->seq && a->age) ||
+         a->generation!=s->guests[i].connection || a->raw!=f->keys[i] ||
+         a->seq<s->seq || (a->seq==s->seq && a->raw!=s->keys)) goto invalid;
++    if (s->armed) {
++        int back=oso_gap_back(&s->gap,oso_gap_who(i+1,s->guests[i].owner,s->guests[i].lease,s->guests[i].connection,s->chair),s->tick,a);
++        if (back<0) {
++            s->applied=s->tick;
++            s->reset_pad=1;
++            return;
++        }
++        s->armed=back>0;
++        if (!back) s->reset_pad=1;
++    }
+     if (!s->armed && (a->seq==s->seq || a->age || a->raw)) {
+         s->seq=a->seq; s->keys=a->raw;
+         goto invalid;
+     }
++    if (!s->armed) s->gap=(OsoInputGap){0};
++    oso_gap_good(&s->gap,oso_gap_who(i+1,s->guests[i].owner,s->guests[i].lease,s->guests[i].connection,s->chair),s->tick,a,32u);
+     s->press=!!(a->raw&~s->keys&32u);
+     /* A neutral boarding guest leaves native P1 in control. A fresh
+      * steering/shot edge IN the ride claims this trip, never an approach
+@@ -490,6 +697,11 @@
+     s->applied=s->tick;
+     return;
+ invalid:
++    if (oso_gap_missing(&s->gap,oso_gap_who(i+1,s->guests[i].owner,s->guests[i].lease,s->guests[i].connection,s->chair),s->tick,a,s->armed)) {
++        s->applied=s->tick; /* seen, but nothing steered: oso_departure_route */
++        s->reset_pad=1;
++        return;
++    }
+     s->armed=0;
+     s->reset_pad=1;
+ }
+@@ -555,10 +767,11 @@
+         s->reset_pad=1;
+         return 1;
+     }
++    if (s->gap.count) return 1;
+     *reset=s->reset_pad;
+     s->reset_pad=0;
+     if (actor==s->ray) {
+-        *keys=s->keys&44u;
++        *keys=s->keys&44u&~s->gap.latch;
+         *press=s->press;
+         if ((*keys&12u) || *press) s->piloted=1;
+         s->press=0;
+@@ -767,7 +980,7 @@
+         s->hero_edge!=8 || s->chair_edge!=2 || s->support_edge!=1 ||
+         (s->phase==OSO_DEP_RIDE && s->input_frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber) ||
+         (!(oso_active_roster()&1u) && (!s->vacant || !s->piloted || !s->delegated ||
+-            !s->armed || s->applied!=s->tick)) ||
++            !s->armed || s->gap.count || s->applied!=s->tick)) ||
+         !oso_departure_identities(s,1) || !oso_departure_ray(s) || !oso_departure_link(s) ||
+         (oso_std(s->support)->ulCustomBits&(1ul<<30)) ||
+         GAM_PC_g_ulNbFixObject!=10 ||
+@@ -1017,6 +1230,11 @@
+         return s->mask;
+     }
+     if (!oso_departure_free(s->ray)) goto cancel;
++    if (oso_off_leave(n,f,s->ray)) { /* shared/play/offride.py */
++        oso_departure_log("TOGETHER");
++        oso_departure_reset();
++        return 0;
++    }
+     s->landing.main=s->ray;
+     if (s->hero_edge!=OSO_DEP_LANDED || !oso_chair_floor(&s->landing)) return s->mask;
+     for (unsigned i=1;i<4;i++) if (s->mask&(1u<<i)) {

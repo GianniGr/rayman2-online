@@ -293,6 +293,138 @@ static int oso_council_defer(HIE_tdstSuperObject *actor,AI_tdstNodeInterpret *n)
            oso_tm_arg(n+155,1,4) && oso_tm_arg(n+156,11,0) && oso_tm_arg(n+157,12,99);
 }
 
+/* Poloc's I2r1 consumes the final 99 before ChangeMap can reject an empty
+ * party. Leave that single poll to the next occupied turn. The controller,
+ * votes, mask grant and map request all remain native. */
+    static const struct {
+        const char *map,*name;
+        long id,family,model;
+        unsigned grant,key,change;
+    } oso_poloc_sites[]={
+        {"Poloc_10","NIK_Cine_Polochus",15,12,14,38,1112,308},
+        {"Poloc_20","NIK_Cine_Poloc",14,11,13,142,1113,308},
+        {"Poloc_30","NIK_cine_poloc2",14,11,13,30,1114,309},
+        {"Poloc_40","NIK_cine_poloc2",13,11,12,53,1115,309}
+    };
+static int oso_poloc_exit_site(HIE_tdstSuperObject *actor,AI_tdstNodeInterpret *n,int poll)
+{
+    if (!actor || !n || (poll && g_ucNRule!=1) || !oso_visit_started) return 0;
+    for (unsigned i=0;i<sizeof oso_poloc_sites/sizeof oso_poloc_sites[0];++i) {
+        const char *expected;
+        MS_tdxHandleToStandardGame st;
+        AI_tdstMind *m;
+        unsigned x=oso_poloc_sites[i].change;
+        if (!oso_director_map_equal(g_stEngineStructure.szLevelName,oso_poloc_sites[i].map)) continue;
+        if (!oso_director_host() || !(expected=getenv("OSO_EXPECT_MAP")) || !*expected ||
+            !(st=oso_std(actor)) || st->ucHitPointsMax!=99 ||
+            actor!=oso_ly_find(oso_poloc_sites[i].id,oso_poloc_sites[i].family,oso_poloc_sites[i].model,oso_poloc_sites[i].name) ||
+            !(m=oso_ly_mind(actor,2,7,25,1,2)) || (poll && n!=oso_clark_nodes(m,1,1)) ||
+            oso_poloc_field(m,0,eDsgVarType_0To255,1)!=m->p_stDsgMem->p_cDsgMemBuffer+24)
+            return 0;
+        /* TreeInterpret has no length. Walk the native terminated stream
+         * before indexing its tail, stopping even on a premature end. */
+        for (unsigned j=0;j<=x+1;++j)
+            if (!n[j].ucDepth || n[j].eType==E_ti_EndTree) return 0;
+        return oso_tm_arg(n,2,11) && oso_tm_arg(n+1,11,0) && oso_tm_arg(n+2,3,46) &&
+            oso_tm_arg(n+3,0,11) && oso_tm_arg(n+9,4,6) && oso_tm_arg(n+10,0,11) &&
+            oso_tm_arg(n+11,12,0) && oso_tm_arg(n+oso_poloc_sites[i].grant,12,oso_poloc_sites[i].key) &&
+            oso_tm_arg(n+x-11,1,4) && oso_tm_arg(n+x-10,11,0) && oso_tm_arg(n+x-9,12,99) &&
+            oso_tm_arg(n+x-3,4,343) && oso_tm_arg(n+x-2,11,5) && oso_tm_arg(n+x-1,11,6) &&
+            oso_tm_arg(n+x,4,eProc_ChangeMap) && n[x+1].eType==E_ti_String &&
+            n[x+1].uParam.szString && !strncmp(n[x+1].uParam.szString,"raycap",sizeof "raycap") &&
+            oso_clark_bit(oso_poloc_sites[i].key)==1;
+    }
+    return 0;
+}
+
+static int oso_poloc_hold_exit(HIE_tdstSuperObject *actor,AI_tdstNodeInterpret *n)
+{
+    return oso_poloc_exit_site(actor,n,1);
+}
+
+/* Only a completed PC P6 send can suspend the six-rule cleanup. The
+ * receiver still owns the read, clear and request, including P667. */
+static struct {
+    HIE_tdstSuperObject *movie,*body,*world;
+    AI_tdstMind *sender,*receiver;
+    void *object;
+    unsigned phase;
+} oso_poloc_pending;
+
+static void oso_poloc_forget(void)
+{
+    memset(&oso_poloc_pending,0,sizeof oso_poloc_pending);
+}
+
+static int oso_poloc_nodes_to(AI_tdstNodeInterpret *n,unsigned last)
+{
+    if (!n) return 0;
+    for (unsigned j=0;j<=last;j++)
+        if (!n[j].ucDepth || n[j].eType==E_ti_EndTree) return 0;
+    return 1;
+}
+
+static int oso_poloc_pair(void *actor,void *cursor,void *object,unsigned phase,int cleanup)
+{
+    AI_tdstMind *m,*receiver;
+    AI_tdstNodeInterpret *n,*poll;
+    HIE_tdstSuperObject *body;
+    unsigned id,send=phase==8 ? 782 : 810;
+    if (!actor || !cursor || !object || !oso_visit_started || oso_life_wiped()) return 0;
+    for (unsigned i=0;i<4;i++) {
+        if (!oso_director_map_equal(g_stEngineStructure.szLevelName,oso_poloc_sites[i].map)) continue;
+        id=(i==0 || i==3) ? 12 : 13;
+        if (actor!=oso_ly_find(id,10,id-1,"NIK_OLD_THX") ||
+            !(m=oso_ly_mind(actor,9,120,4147,cleanup ? phase : phase==8 ? 4 : 6,cleanup ? 2 : phase)) ||
+            !oso_ly_value(m,49,2384,eDsgVarType_Integer,oso_poloc_sites[i].key) ||
+            !(body=oso_ly_find(oso_poloc_sites[i].id,oso_poloc_sites[i].family,oso_poloc_sites[i].model,oso_poloc_sites[i].name)) ||
+            !oso_ly_link(m,4,100,body) || object!=HIE_fn_hGetSuperObjectObject(body) ||
+            !(receiver=oso_ly_mind(body,2,7,25,1,2))) return 0;
+        AI_tdstComport *c=receiver->p_stIntelligence->p_stCurrentComport;
+        if (c->ucNbRules!=1 || !c->p_stRules || !(poll=c->p_stRules->p_stNodeInterpret) ||
+            !oso_poloc_exit_site(body,poll,0)) return 0;
+        if (cleanup) {
+            n=oso_clark_nodes(m,1,6);
+            return actor==oso_poloc_pending.movie && body==oso_poloc_pending.body &&
+                m==oso_poloc_pending.sender && receiver==oso_poloc_pending.receiver &&
+                gp_stDynamicWorld==oso_poloc_pending.world && cursor==n &&
+                oso_ly_value(m,110,2608,eDsgVarType_Integer,1) && oso_poloc_nodes_to(n,47) &&
+                oso_tm_arg(n+41,4,6) && oso_tm_arg(n+42,11,4) && oso_tm_arg(n+43,12,1) &&
+                oso_tm_arg(n+44,5,0) && oso_tm_arg(n+45,12,30) &&
+                oso_tm_arg(n+46,4,85) && oso_tm_arg(n+47,11,4);
+        }
+        n=phase==8 ? oso_clark_nodes(m,2,5) : oso_clark_nodes(m,3,6);
+        if (!oso_poloc_nodes_to(n,send+2) || cursor!=n+send+3 ||
+            !oso_tm_arg(n+send,4,6) || !oso_tm_arg(n+send+1,11,4) ||
+            !oso_tm_arg(n+send+2,11,96) || !oso_ly_value(m,96,2520,eDsgVarType_Integer,99)) return 0;
+        oso_poloc_pending.movie=actor;
+        oso_poloc_pending.body=body;
+        oso_poloc_pending.world=gp_stDynamicWorld;
+        oso_poloc_pending.sender=m;
+        oso_poloc_pending.receiver=receiver;
+        oso_poloc_pending.object=object;
+        oso_poloc_pending.phase=phase;
+        return 1;
+    }
+    return 0;
+}
+
+static void oso_poloc_write(void *actor,void *next,void *object,unsigned value)
+{
+    if (object && object==oso_poloc_pending.object) oso_poloc_forget();
+    if (value==99 && (g_ucNRule==2 || g_ucNRule==3))
+        oso_poloc_pair(actor,next,object,g_ucNRule==2 ? 8 : 4,0);
+}
+
+static int oso_poloc_cleanup(void *actor,void *root)
+{
+    if (!actor || actor!=oso_poloc_pending.movie) return 0;
+    if (oso_poloc_pair(actor,root,oso_poloc_pending.object,oso_poloc_pending.phase,1)) return 1;
+    oso_poloc_forget();
+    return 0;
+}
+
+
 /* The main sector can stay active with only a dead or vacant Ray inside.
  * Falling back to his literal can pass #13's height test, or let #25 I6
  * clear d16 and deactivate itself (P85) before a survivor arrives. Skip
@@ -300,7 +432,8 @@ static int oso_council_defer(HIE_tdstSuperObject *actor,AI_tdstNodeInterpret *n)
 int oso_guardian_defer(void *actor,void *tree)
 {
     HIE_tdstSuperObject *arena;
-    if (!oso_active_roster() && oso_council_defer(actor,tree)) return 1;
+    if (!oso_active_roster() &&
+        (oso_council_defer(actor,tree) || oso_poloc_hold_exit(actor,tree))) return 1;
     if (oso_axel_defer(actor,tree)) return 1;
     if (!oso_guardian_fight.token || !actor || !tree) return 0;
 #if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)

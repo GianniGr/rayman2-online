@@ -136,7 +136,7 @@ static int oso_g20_paired(int bind)
     if (!oso_seat() || !epoch || !tick || !scene || !oso_level() ||
         !oso_director_map_equal(oso_level(),"GLob_20") ||
         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
-        !oso_movie_snapshot(63,&start) || !start || scene>start || tick<start || tick-start>=20 ||
+        !oso_movie_opening(63,&start) || !start || scene>start || tick<start || tick-start>=20 ||
         (epoch==oso_g20_view.used_epoch && scene==oso_g20_view.used_scene)) return 0;
     if (bind) {
         oso_g20_view.epoch=epoch; oso_g20_view.tick=tick;

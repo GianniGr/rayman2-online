@@ -28,10 +28,204 @@ typedef struct {
     unsigned before,want,setting,dispatch,stored;
 } OsoWipeCharge;
 static OsoWipeCharge oso_wipe_charge;
+#ifdef OSO_WIPE_RUNTIME_H
+/* Only a complete, uninterrupted Mine_10 crash may supply ride health.
+ * The ordinary wipe codec still verifies the selected save and all owners.
+ * The ship never substitutes for the parked adult, even for the pilot. */
+typedef struct {
+    OsoWipeTrace anchor;
+    HIE_tdstSuperObject *root,*ship,*adult[4];
+    MS_tdxHandleToStandardGame st[4];
+    OsoHealthRow rows[4];
+    uint64_t session,revision,lease[4];
+    unsigned long connection[4],marked;
+    unsigned phase,active,pilot,prior,zero,sampled;
+} OsoMineRetry;
+static OsoMineRetry oso_mine_retry;
+
+enum { OSO_MR_IMPACT=1, OSO_MR_PAID, OSO_MR_CHARGED, OSO_MR_CALLBACK, OSO_MR_MARKED };
+
+static void oso_retry_cancel_loss(void)
+{
+    if (oso_mine_retry.phase<OSO_MR_CALLBACK) oso_mine_retry.phase=0;
+}
+
+/* The successful callback immediately resets the shared death queue once.
+ * A second source of party loss, or a later reset, invalidates the proof. */
+static void oso_retry_death_reset(void)
+{
+    OsoMineRetry *r=&oso_mine_retry;
+    r->phase=(r->phase==OSO_MR_CALLBACK && oso_sim==r->marked &&
+              !oso_new_deaths && !oso_life.dead) ? OSO_MR_MARKED : 0;
+}
+
+static int oso_retry_bound(OsoMineRetry *r,int final)
+{
+    unsigned i;
+    if (!r->phase || r->root!=gp_stDynamicWorld || !r->anchor.valid ||
+        oso_wipe_charge.trace!=&oso_wipe_trace ||
+        memcmp(&r->anchor,&oso_wipe_trace,sizeof r->anchor) ||
+        r->anchor.base.health.epoch!=oso_health_context(final) ||
+        !r->anchor.base.health.epoch || !oso_mine_map() || !oso_mine_bound() ||
+        oso_mine.ship!=r->ship || oso_mine.hero!=r->adult[0] || oso_mine.pilot!=r->pilot ||
+        oso_mine.session!=r->session || oso_mine.revision!=r->revision ||
+        (r->active&(oso_mine.loss_departures|oso_mine.vacant)) ||
+        r->active!=oso_active_roster() || r->active!=oso_life.roster ||
+        (g_stEngineStructure.g_hNextMainActor && final)) return 0;
+    if (final && g_stEngineStructure.g_hMainActor!=r->adult[0]) return 0;
+    for (i=0;i<4;i++) if (r->active&(1u<<i)) {
+        HIE_tdstSuperObject *a=oso_player_actor(i+1);
+        if (!a || a!=r->adult[i] || a!=oso_mine.native->slot[i].actor ||
+            oso_mine.connection[i]!=r->connection[i] ||
+            oso_mine.owner[i]!=r->rows[i].owner || oso_mine.lease[i]!=r->lease[i] ||
+            r->rows[i].owner!=oso_owner_id(i) ||
+            r->lease[i]!=oso_actor_generation(i+1) || oso_std(a)!=r->st[i] ||
+            !oso_health_shape(a,r->st[i]) || !oso_mine_loss_member(a)) return 0;
+    }
+    return 1;
+}
+
+static int oso_retry_ride(OsoMineRetry *r)
+{
+    OsoMineLoss *p=&oso_mine_loss;
+    if (!oso_retry_bound(r,0) ||
+        p->ship!=r->ship || p->hero!=r->adult[0] || p->seat!=r->pilot ||
+        p->session!=r->session || p->revision!=r->revision ||
+        oso_life.dead || oso_new_deaths || oso_life_wiped()) return 0;
+    return 1;
+}
+
+static void oso_retry_impact(void)
+{
+    OsoMineLoss *p=&oso_mine_loss;
+    OsoMineRetry r={0};
+    unsigned i;
+    oso_mine_retry=r;
+    r.active=oso_active_roster();
+    if (!(r.active&1u) || r.active>15 || !p->seat || p->seat>4 ||
+        !(r.active&(1u<<(p->seat-1))) || !oso_wipe_trace.valid ||
+        (r.active&~oso_wipe_trace.base.health.continuation)) return;
+    r.anchor=oso_wipe_trace;
+    r.phase=OSO_MR_IMPACT;
+    r.session=p->session;
+    r.revision=p->revision;
+    r.root=p->root;
+    r.ship=p->ship;
+    r.pilot=p->seat;
+    for (i=0;i<4;i++) if (r.active&(1u<<i)) {
+        if (!(r.adult[i]=oso_player_actor(i+1)) || !(r.st[i]=oso_std(r.adult[i])) ||
+            !(r.lease[i]=oso_actor_generation(i+1)) ||
+            !(r.connection[i]=oso_mine.connection[i]) ||
+            !(r.rows[i].owner=oso_owner_id(i)) ||
+            r.rows[i].owner!=r.anchor.base.health.row[i].owner ||
+            !oso_mine_alive(i,oso_campaign_live(0))) return;
+        if (i+1==r.pilot) {
+            if (p->holder!=r.adult[i] || p->connection!=r.connection[i]) return;
+        } else if (p->passenger[i]!=r.adult[i] || p->socket[i]!=r.connection[i]) return;
+        r.rows[i].health=oso_health_read(r.st[i]);
+        if (!oso_health_valid(&r.rows[i].health)) return;
+    }
+    r.prior=r.rows[0].health.h;
+    if (oso_retry_ride(&r)) oso_mine_retry=r;
+}
+
+/* After the actual saturating subtraction, before any charge setter. */
+static void oso_retry_sub(void *actor,void *target,void *next,unsigned amount,unsigned prior)
+{
+    OsoMineRetry *r=&oso_mine_retry;
+    OsoMineLoss *p=&oso_mine_loss;
+    if (!r->phase || target!=r->adult[0]) return;
+    if (r->phase!=OSO_MR_IMPACT || p->state!=OSO_ML_SWAP || p->before_hp ||
+        actor!=r->ship || !p->wait_rule || next!=p->wait_rule+6 || amount!=3 ||
+        prior!=r->prior || p->hp!=(prior>3 ? prior-3 : 0) ||
+        p->swap!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        !oso_retry_ride(r) || r->st[0]->ucHitPoints!=p->hp) {
+        r->phase=0;
+        return;
+    }
+    r->rows[0].health.h=(uint8_t)p->hp;
+    r->zero=!p->hp;
+    r->phase=OSO_MR_PAID;
+}
+
+/* Only called after all setters, their order, and I6's return were verified. */
+static void oso_retry_charge(unsigned before,unsigned after)
+{
+    OsoMineRetry *r=&oso_mine_retry;
+    if (r->phase!=OSO_MR_PAID || before!=oso_mine_loss.before_word ||
+        !oso_wipe_change(&r->anchor,before,after,(before&6u)!=(after&6u)) ||
+        !oso_retry_ride(r)) {
+        r->phase=0;
+        return;
+    }
+    r->phase=OSO_MR_CHARGED;
+}
+
+static void oso_retry_callback(int matched)
+{
+    OsoMineRetry *r=&oso_mine_retry;
+    if (!matched || r->phase!=OSO_MR_CHARGED || !oso_retry_ride(r) ||
+        !oso_retry_bound(r,1) || !oso_sim || oso_sim==~0ul ||
+        r->rows[0].health.h!=oso_mine_loss.hp ||
+        oso_wipe_bits(&r->anchor)!=2u*oso_mine_loss.inventory) {
+        r->phase=0;
+        return;
+    }
+    r->phase=OSO_MR_CALLBACK;
+    r->marked=oso_sim;
+}
+
+/* Life zeroes all adults on this step. Require each pre-zero value to
+ * match the ride; only a genuinely lethal P5 may select restart HP. */
+static void oso_retry_zero(unsigned i,void *actor)
+{
+    OsoMineRetry *r=&oso_mine_retry;
+    OsoHealth hp;
+    if (r->phase!=OSO_MR_MARKED) return;
+    if (i>=4 || !(r->active&(1u<<i)) || (r->sampled&(1u<<i)) ||
+        oso_sim!=r->marked+1ul || oso_life.dead || oso_new_deaths!=r->active ||
+        actor!=r->adult[i] || !oso_retry_bound(r,1)) goto discard;
+    hp=oso_health_read(r->st[i]);
+    if (memcmp(&hp,&r->rows[i].health,sizeof hp)) goto discard;
+    if (!i && r->zero) hp.h=hp.b;
+    if (!oso_health_valid(&hp)) goto discard;
+    r->rows[i].health=hp;
+    r->sampled|=1u<<i;
+    return;
+discard:
+    r->phase=0;
+}
+
+/* Read twice on the same step, once at checkpoint sampling and once at
+ * final publication. The existing publish stamp and supervisor are single-use. */
+static int oso_retry_wipe(OsoHealthRow rows[4],unsigned *zero)
+{
+    OsoMineRetry *r=&oso_mine_retry;
+    unsigned i;
+    if (r->phase!=OSO_MR_MARKED || r->sampled!=r->active ||
+        oso_sim!=r->marked+1ul || !oso_life_wiped() || oso_new_deaths ||
+        oso_life.dead!=r->active || oso_life.pending!=OSO_CONTINUE ||
+        !oso_retry_bound(r,1)) return 0;
+    for (i=0;i<4;i++) if (r->active&(1u<<i)) {
+        OsoHealth hp=oso_health_read(r->st[i]);
+        if (hp.h) return 0;
+        hp.h=r->rows[i].health.h;
+        if (memcmp(&hp,&r->rows[i].health,sizeof hp)) return 0;
+    }
+    memcpy(rows,r->rows,sizeof r->rows);
+    *zero=r->zero;
+    return 1;
+}
+
+#endif
+
 
 static void oso_wipe_charge_reset(void)
 {
     if (oso_wipe_charge.trace) oso_wipe_charge.trace->valid=0;
+#ifdef OSO_WIPE_RUNTIME_H
+    oso_mine_retry.phase=0;
+#endif
     oso_wipe_charge=(OsoWipeCharge){0};
 }
 
@@ -276,6 +470,9 @@ static void oso_wipe_charge_finish(void *actor,void *next,int finished)
         oso_wipe_charge_reset();
         return;
     }
+#ifdef OSO_WIPE_RUNTIME_H
+    if (p->kind==OSO_WCH_MINE) oso_retry_charge(p->before,word);
+#endif
     *p=(OsoWipeChargeOp){0};
 }
 

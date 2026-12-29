@@ -1,0 +1,219 @@
+--- a/src/oso_razor_view.h
++++ b/src/oso_razor_view.h
+@@ -249,6 +249,63 @@
+         HIE_fn_hGetSuperObjectObject(s->shell)==s->object && oso_razor_view_hull(s->object)==s->hull;
+ }
+ 
++/* The ball's own effects while the shell carries it. 0: not now. The first
++ * is changed into its script's flash. See shared/play/ballstars.py. */
++static struct { unsigned long tick,epoch; void *flash; int on; } oso_ballstars_at;
++static void oso_ballstars_note(const char *what,unsigned long tick)
++{
++    static FILE *f;
++    static int tried;
++    const char *path;
++    if (!tried) {
++        tried=1;
++        path=getenv("OSO_CAMERA_LOG");
++        if (path && *path && getenv("R2_REGRESS_OUT")) f=fopen(path,"ab");
++    }
++    if (!f) return;
++    fprintf(f,"BALLSTARS %lu %s\n",tick,what);
++    fflush(f);
++}
++int oso_ballstars(void *actor,MTH3D_tdstVector *at,MTH3D_tdstVector *how,void **material,float *value)
++{
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)actor;
++    MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
++    OsoRazorView *s=&oso_razor_view;
++    unsigned long now=oso_snapshot_tick(),since;
++    char model[16];
++    MTH3D_tdstVector *shell;
++    float x,y,z;
++    int on,first;
++    if (!st || st->otObjectPersonalType!=24 || !oso_razor_view_map()) return 1;
++    oso_type_label(model,st->otObjectModelType,1);
++    if (strcmp(model,"OLD_boule_energ")) return 1;
++    if (*value==15.f) { oso_ballstars_at.flash=*material; return 1; } /* put out again */
++    since=oso_ballstars_at.epoch==oso_snapshot_epoch() && now>=oso_ballstars_at.tick ?
++        now-oso_ballstars_at.tick : 9999;
++    if (s->frame.phase && s->frame.pilot && oso_razor_view_rider(s->frame.pilot)) {
++        shell=POS_fn_p_stGetTranslationVector(&s->pose);
++        x=at->xX-shell->xX; y=at->xY-shell->xY; z=at->xZ-shell->xZ;
++        on=x*x+y*y+z*z<4.f*4.f;
++    } else on=oso_ballstars_at.on && since<=20;
++    if (!on) {
++        if (oso_ballstars_at.on) oso_ballstars_note("FREE",now);
++        oso_ballstars_at.on=0;
++        return 1;
++    }
++    first=!oso_ballstars_at.on && since>60;
++    if (first || (s->frame.phase && s->frame.tick==now)) {
++        oso_ballstars_at.tick=now;
++        oso_ballstars_at.epoch=oso_snapshot_epoch();
++    }
++    oso_ballstars_at.on=1;
++    if (!first) return 0;
++    how->xX=0.f; how->xY=2.5f; how->xZ=15.f;
++    if (oso_ballstars_at.flash) *material=oso_ballstars_at.flash;
++    *value=15.f;
++    oso_ballstars_note("FLASH",now);
++    return 1;
++}
++
+ static int oso_razor_view_blocked(void)
+ {
+     return GAM_g_bInGameMenu || GAM_g_bEngineFrozen || oso_party_paused() || oso_encounter_held();
+@@ -272,7 +329,12 @@
+     OsoRazorView *s=&oso_razor_view;
+     if (!oso_razor_view_map()) return 1;
+     *vehicle=0;
+-    if (!s->frame.phase) return oso_razor_view_physical();
++    if (!s->frame.phase) {
++        /* Health 0 comes some 105 ticks before the host counts somebody as
++         * out. The camera's own question is another. shared/play/survivor.py */
++        int maximum;
++        return oso_razor_view_physical() && oso_health((int)s->local,&maximum)>0;
++    }
+     if (s->frame.pilot!=s->local || !oso_razor_view_subject(s->local)) return 0;
+     *vehicle=s->frame.owner;
+     return 1;
+@@ -342,6 +404,130 @@
+     return 1;
+ }
+ 
++/* All parts the shell's movement draws, the seated Rayman among them. See
++ * shared/play/razorseat.py. */
++#ifndef OSO_RAZOR_VIEW_TEST
++#include "GAM/A3d.h"
++#include "GAM/ChanList.h"
++#include "TMP/TmpMem.h"
++#endif
++enum { OSO_RAZOR_PARTS=32, OSO_RAZOR_GAP=6 };
++static HIE_tdstSuperObject oso_razor_part[OSO_RAZOR_PARTS]; /* stable, like the hull's */
++static POS_tdstCompletePosition oso_razor_part_at[OSO_RAZOR_PARTS];
++static int oso_razor_parts(tdstAnim3d *anim,unsigned frame,tdxHandleToObjectsTablesList table,
++                           POS_tdstCompletePosition *root,long shown,int *riders)
++{
++    static tdstElement3d parts[OSO_RAZOR_PARTS];
++    static tdstAChannel channel[OSO_RAZOR_PARTS];
++    static HIE_tdstSuperObject node[OSO_RAZOR_PARTS];
++    static POS_tdstCompletePosition local[OSO_RAZOR_PARTS];
++    tdstFrame3d at={0};
++    tdstA3dGENERAL *g=fn_p_GetA3dGENERAL(anim->uwNumOfA3dGENERAL,frame);
++    unsigned i,k,n=0,hull=0;
++    *riders=0;
++    if (!g || !g->uwNumberOfChannels || g->uwNumberOfChannels>OSO_RAZOR_PARTS) return 0;
++    for (i=0;i<g->uwNumberOfChannels;++i)
++        if (p_stChannels[g->uwNumOfFirstChannel+i].uwChannelNumber>=OSO_RAZOR_PARTS) return 0;
++    memset(channel,0,sizeof channel);
++    for (i=0;i<OSO_RAZOR_PARTS;++i) {
++        POS_fn_vSetIdentityMatrix(local+i);
++        node[i].hLocalMatrix=local+i;
++        channel[i].hSupObject=node+i;
++    }
++    at.p_stArrayOfElts3d=parts;
++    fn_vUpdateFrame(NULL,&at,anim,(unsigned short)frame);
++    fn_vUpdateFrameMatrix(NULL,&at,anim,(unsigned short)frame,TRUE,channel);
++    if (at.p_stAngularSpeedMatrix) TMP_fn_vFree(&at.p_stAngularSpeedMatrix);
++    for (k=0;k<at.stHierarchy.ulNbOfCouples && at.stHierarchy.d_stCouples;++k) {
++        tdstCouple *c=at.stHierarchy.d_stCouples+k;
++        if (c->wChild<OSO_RAZOR_PARTS && c->wFather<OSO_RAZOR_PARTS && c->wChild!=c->wFather)
++            channel[c->wChild].p_stFatherChannel=channel+c->wFather;
++    }
++    for (i=0;i<g->uwNumberOfChannels;++i) {
++        tdstElement3d *p=parts+i;
++        tdstObjectsTableElement *e;
++        PO_tdstPhysicalObject *po;
++        POS_tdstCompletePosition *to=oso_razor_part_at+n;
++        tdstAChannel *c;
++        HIE_tdstSuperObject *m=oso_razor_part+n;
++        long mask=shown;
++        if (p->eTypeOfElement!=TE_GraphicObject || !p->bf1ActiveStatus) continue;
++        if (p->wElement>=(unsigned)table->wNumberOfElement) return 0;
++        e=table->d_stObjectsTable+p->wElement;
++        if (e->wTypeOfTarget!=C_wTdO_PhysicalObject || !(po=e->h_Target) || !po->_hVisualSet) return 0;
++        POS_fn_vCopyMatrix(to,local+p->ucChannelNumber);
++        for (c=channel[p->ucChannelNumber].p_stFatherChannel,k=0;c;c=c->p_stFatherChannel) {
++            if (++k>OSO_RAZOR_PARTS) return 0;
++            POS_fn_vMulMatrixMatrix(to,c->hSupObject->hLocalMatrix,to);
++        }
++        POS_fn_vMulMatrixMatrix(to,root,to);
++        if (e->p_stCustomZoom) { /* as PLA_fn_vDoFrame */
++            MTH3D_tdstVector x={0},y={0},z={0};
++            POS_tdstCompletePosition zoom;
++            x.xX=e->p_stCustomZoom->xX;
++            y.xY=e->p_stCustomZoom->xY;
++            z.xZ=e->p_stCustomZoom->xZ;
++            POS_fn_vSetIdentityMatrix(&zoom);
++            POS_fn_vSetScaleMatrix(&zoom,&x,&y,&z);
++            POS_fn_vMulMatrixMatrix(to,to,&zoom);
++            if (x.xX*y.xY*z.xZ<0.f) mask&=~(long)GLI_C_lNotInvertBackfaces;
++        }
++        m->ulTypeOfLinkedObject=HIE_C_ulPO;
++        m->hLinkedObject.p_Void=po;
++        m->hGlobalMatrix=m->hLocalMatrix=to;
++        m->lDrawModeMask=mask;
++        m->fTransparenceLevel=255.f;
++        if (!p->wElement) hull=1;
++        if (p->wElement>=12 && p->wElement<=24) ++*riders;
++        ++n;
++    }
++    return hull ? (int)n : 0;
++}
++static void oso_razor_seat_note(unsigned long tick,unsigned clip,int parts,int riders)
++{
++    static unsigned told;
++    static int had=-1;
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *f;
++    if (told==clip && had==parts) return;
++    told=clip;
++    had=parts;
++    if (!path || !*path || !(f=fopen(path,"ab"))) return;
++    fprintf(f,"RAZORSEAT %lu %u %d %d\n",tick,clip,parts,riders);
++    fclose(f);
++}
++static int oso_razor_seat_send(void *viewport,long mask)
++{
++    static struct { unsigned long tick,epoch; HIE_tdstSuperObject *shell; unsigned animation; } last;
++    OsoRazorView *s=&oso_razor_view;
++    MS_tdxHandleTo3dData d=s->object->h_3dData;
++    tdxHandleToState state=NULL;
++    unsigned clip,frame;
++    int i,n=0,riders=0;
++    if (s->frame.animation) {
++        last.tick=s->frame.tick;
++        last.epoch=s->epoch;
++        last.shell=s->shell;
++        last.animation=s->frame.animation;
++    } else if (last.shell!=s->shell || last.epoch!=s->epoch || s->frame.tick<last.tick ||
++               s->frame.tick-last.tick>OSO_RAZOR_GAP) return 0;
++    clip=last.animation>>16;
++    frame=last.animation&65535u;
++    if (clip && frame && d->h_Family)
++        for (state=LST2_M_StaticGetFirstElement(&d->h_Family->hForStateArray);state;state=LST2_M_StaticGetNextElement(state))
++            if (state->p_stAnim && state->p_stAnim->uwNumOfA3dGENERAL==clip) break;
++    if (state && frame<=state->p_stAnim->uwNumberOfFrames)
++        n=oso_razor_parts(state->p_stAnim,frame-1,d->h_InitialObjectsTable,&s->pose,
++                          HIE_fn_lGetSuperObjectDrawMask(s->shell),&riders);
++    oso_razor_seat_note(s->frame.tick,clip,n,riders);
++    for (i=0;i<n;++i) {
++        HIE_fn_vValidateGlobalMatrix(oso_razor_part+i);
++        HIE_fn_vSendCharacterModulesToViewPort(viewport,oso_razor_part+i,mask);
++        oso_razor_part[i].hLinkedObject.p_Void=NULL;
++    }
++    return n;
++}
++
+ /* SCT dynamic sector pass, after fog/lights, including mirrors. Sending
+  * only a visual module skips the native character culling-bit writes. */
+ void oso_razor_view_send(void *viewport,void *sector,long mask)
+@@ -350,6 +536,7 @@
+     HIE_tdstSuperObject *module=&oso_razor_module;
+     if (!viewport || !sector || sector!=s->sector || GAM_g_bInGameMenu ||
+         !oso_razor_view_rider(s->frame.pilot)) return;
++    if (oso_razor_seat_send(viewport,mask)) return; /* shared/play/razorseat.py */
+     module->ulTypeOfLinkedObject=HIE_C_ulPO;
+     module->hLinkedObject.p_Void=s->hull;
+     module->hGlobalMatrix=module->hLocalMatrix=&s->visual;

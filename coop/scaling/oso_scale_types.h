@@ -81,6 +81,50 @@ static inline unsigned oso_script_max(const char *level, long personal,
     return 0;
 }
 
+/* PC I1 initializes a combat maximum independently of the saved
+ * spawn bytes. Active guest WORLD only: do not infer a dormant death,
+ * change native scaling or give another pirate these tiers. */
+static inline unsigned oso_pirate_pool(const char *level,long personal,
+                                      const char *family,const char *model,
+                                      long family_id,long model_id,unsigned spawn)
+{
+    static const struct {
+        const char *map, *model;
+        long wire, family_id, model_id;
+        unsigned spawn, base;
+    } sites[]={
+        /* Zero maximum at native startup. */
+        {"Bast_20","FRH_sbire_gnak",53,18,38,0,9},
+        {"Bast_20","FRH_sbire_gnak",59,18,38,0,6},
+        {"GLob_20","FRH_sbire_gnak",47,21,38,0,9},
+        {"Learn_31","FRH_sbire_gnak",33,20,26,0,6},
+        {"Plum_00","FRH_sbire_gnak",37,22,28,0,9},
+        {"Plum_00","FRH_sbire_gnak",38,22,28,0,9},
+        {"Plum_00","FRH_sbire_gnak",77,22,28,0,6},
+        {"Water_10","FRH_sbire_gnak",24,16,22,0,6},
+        {"Whale_00","FRH_sbire_gnak",37,18,26,0,6},
+        {"GLob_20","ARG_SimpleSbire",28,21,27,0,6},
+        /* Active positive spawn maxima only. Exclude OI_Always and platforms. */
+        {"Learn_40","FRH_sbire_gnak",60,20,36,45,9},
+        {"Learn_40","FRH_sbire_gnak",61,20,36,45,9},
+        {"Learn_40","FRH_sbire_gnak",63,20,36,45,9},
+        {"Chase_22","ARG_SimpleSbire",22,13,18,5,6},
+        {"GLob_10","ARG_SimpleSbire",32,21,30,5,6},
+        {"Learn_40","ARG_SimpleSbire",38,20,28,8,6},
+        {"Learn_40","ARG_SimpleSbire",43,20,28,8,6},
+        {"Morb_00","ARG_SimpleSbire",31,20,24,5,6},
+        {"Morb_00","ARG_SimpleSbire",32,20,24,5,6},
+        {"Water_10","ARG_SimpleSbire",34,16,31,5,6}
+    };
+    unsigned i;
+    if (!level || !family || !model || strcmp(family,"pirate_sbire")) return 0;
+    for (i=0;i<sizeof sites/sizeof sites[0];++i)
+        if (spawn==sites[i].spawn && personal==sites[i].wire-1 && family_id==sites[i].family_id &&
+            model_id==sites[i].model_id && !strcmp(level,sites[i].map) &&
+            !strcmp(model,sites[i].model)) return sites[i].base;
+    return 0;
+}
+
 /* Pose and spatial targeting never grant authority over scripted phases. */
 enum { OSO_POSE=1, OSO_AIM=2, OSO_PROXY_AI=4, OSO_SPATIAL_ONLY=8, OSO_BOSS_ACTOR=16 };
 static inline unsigned oso_enemy_permissions(const char *level, long personal,

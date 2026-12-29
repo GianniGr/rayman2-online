@@ -1,5 +1,6 @@
 """Offline x86 fixture. python -B campaign/jail_recovery_fixture.py [--reference KIT]"""
 import argparse
+import ctypes
 import json
 import math
 import os
@@ -46,6 +47,7 @@ def presence(work):
     snapshot("vacant")
     connect(seats.join())
     snapshot("replace")
+    (work/"four").write_text("15 1 2 3 4\n", encoding="ascii")
 
 
 def archive(folder):
@@ -109,7 +111,13 @@ def headers(work, root):
     clark = "campaign/oso_clark_movie.h"
     director = "campaign/oso_director.h"
     helpers = part(actors, "unsigned long oso_owner_id(unsigned index) {", "#ifdef RAYMAN2_REGRESS")
-    helpers += part(actors, "void *oso_player_actor(int seat)\n{", "unsigned oso_actor_keys(")
+    helpers += part(actors, "void *oso_player_actor(int seat)\n{", "/* Encode the azimuth")
+    helpers += part("actors/oso_driver_pad.h", "int oso_actor_key_state(", "/* Only P1's native")
+    helpers += part("campaign/oso_morb_change.h", "static HIE_tdstSuperObject *oso_morb_hero(",
+                    "static float oso_morb_square(")
+    temple = "campaign/oso_temple_movie.h"
+    helpers += part(temple, "static unsigned long oso_tm_now(", "static const OsoTempleSite *oso_tm_site(")
+    helpers += part(temple, "static int oso_tm_ref(", "static int oso_tm_world_arg(")
     helpers += part(director, "static unsigned oso_campaign_live(", "/* Personal IDs")
     helpers += part(clark, "static int oso_clark_bit(", "/* Mirror only")
     helpers += part(clark, "static HIE_tdstSuperObject *oso_clark_ray(", "static int oso_clark_visit(")
@@ -126,6 +134,8 @@ def headers(work, root):
 
 
 def main():
+    if not ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 64):
+        raise OSError("Unable to select Idle priority")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, default=KIT)
     parser.add_argument("--evidence", type=Path, help="new-game-2p-appn95p7 plus installed PC definitions")
@@ -145,6 +155,7 @@ def main():
             f'/I"{KIT}/campaign" /I"{root}/actors" "{KIT}/campaign/test_jail_recovery.c"\n'
             f'if errorlevel 1 exit /b 1\ntest_jail_recovery.exe {distance:.6f}\n')
         subprocess.run(["cmd", "/d", "/c", "fixture.cmd"], cwd=work, check=True,
+                       creationflags=subprocess.IDLE_PRIORITY_CLASS,
                        env=dict(os.environ, TEMP=temp, TMP=temp))
 
 

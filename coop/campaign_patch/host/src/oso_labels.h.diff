@@ -1,0 +1,102 @@
+--- a/src/oso_labels.h
++++ b/src/oso_labels.h
+@@ -125,6 +125,99 @@
+     return 0;
+ }
+ #endif
++
++/* A map whose own script puts Rayman away in its first step: nobody has a body
++ * there. See shared/play/nobody.py. */
++static struct { void *world; unsigned long frame; char level[32]; int none,film,list[2]; unsigned said; } oso_nobody;
++static int oso_nobody_script(HIE_tdstSuperObject *so)
++{
++    AI_tdstMind *m=oso_key_mind(so);
++    AI_tdstScriptAI *table;
++    AI_tdstComport *first;
++    void *ray=HIE_fn_hGetSuperObjectObject(g_stEngineStructure.g_hMainActor);
++    unsigned r,k;
++    int off=0;
++    if (!ray || !m || !m->p_stIntelligence || !m->p_stIntelligence->p_p_stScriptAI ||
++        !(table=*m->p_stIntelligence->p_p_stScriptAI) || !table->ulNbComport ||
++        !(first=(AI_tdstComport *)table->p_stComport) || !first->p_stRules) return 0;
++    for (r=0;r<first->ucNbRules;++r) {
++        AI_tdstNodeInterpret *n=first->p_stRules[r].p_stNodeInterpret;
++        for (k=0;n && k<4096 && n[k].ucDepth;++k) {
++            if (n[k].eType!=E_ti_Procedure) continue;
++            if (n[k].uId.eProcedureId==eProc_SetMainActor) return 0; /* somebody else plays on */
++            if (n[k+1].ucDepth!=n[k].ucDepth+1 || n[k+1].eType!=E_ti_PersoRef ||
++                (void *)n[k+1].uParam.p_stEngObjValue!=ray) continue;
++            if (n[k].uId.eProcedureId==eProc_ActivateObject) return 0;
++            if (n[k].uId.eProcedureId==eProc_DesactivateObject && n[k].ucDepth==1) off=1;
++        }
++    }
++    return off;
++}
++int oso_bodiless(void)
++{
++    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld},*so;
++    MS_tdxHandleToStandardGame st;
++    char name[16];
++    int i;
++    unsigned long now=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++    if (!gp_stDynamicWorld || !g_stEngineStructure.g_hMainActor || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return 0;
++    if (oso_nobody.world!=(void *)gp_stDynamicWorld || now<oso_nobody.frame ||
++        strncmp(oso_nobody.level,g_stEngineStructure.szLevelName,sizeof oso_nobody.level-1)) {
++        memset(&oso_nobody,0,sizeof oso_nobody);
++        oso_nobody.world=(void *)gp_stDynamicWorld;
++        strncpy(oso_nobody.level,g_stEngineStructure.szLevelName,sizeof oso_nobody.level-1);
++        if (!oso_health_hub())
++            for (i=0;i<2;++i) for (so=roots[i] ? roots[i]->hFirstElementDyn : NULL;so;so=so->hNextBrotherDyn) {
++                if (so->ulTypeOfLinkedObject!=HIE_C_ulActor || !(st=oso_std(so)) || st->otObjectModelType<0) continue;
++                oso_type_label(name,st->otObjectModelType,1);
++                if (!_strnicmp(name,"Level",5) && oso_nobody_script(so)) oso_nobody.none=1;
++            }
++    }
++    oso_nobody.frame=now;
++    return oso_nobody.none;
++}
++/* GAM/ia_dnm.c: this player's body takes no turn. */
++int oso_nobody_holds(void *actor)
++{
++    MS_tdxHandleToStandardGame st;
++    int seat;
++    if (!actor || !oso_bodiless()) return 0;
++    if (oso_scene_active()) { oso_nobody.film=1; return 0; }
++    for (seat=1;seat<=4 && actor!=oso_player_actor(seat);++seat) {}
++    if (seat>4) return 0;
++    if (oso_seat()) return oso_nobody.film;
++    if (seat==1 || !(st=oso_std((HIE_tdstSuperObject *)g_stEngineStructure.g_hMainActor)) ||
++        (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))) return 0;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    if (oso_life_log && !(oso_nobody.said&(1u<<seat))) {
++        oso_nobody.said|=1u<<seat;
++        fprintf(oso_life_log,"NOBODY %lu %d\n",oso_sim,seat);
++        fflush(oso_life_log);
++    }
++#endif
++    return 1;
++}
++/* oso_checkpoint_state.h: in which list World was found. 0: in neither. */
++void oso_nobody_world(int what,int list,int active,int asleep)
++{
++    int all=1+list+10*active+100*asleep,k=what=='C';
++    if (!oso_bodiless() || oso_nobody.list[k]==all) return;
++    oso_nobody.list[k]=all;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    if (oso_life_log) {
++        fprintf(oso_life_log,"NOBODYWORLD %lu 0 %c %d %d %d\n",oso_sim,what,list,active,asleep);
++        fflush(oso_life_log);
++    }
++#elif defined(OSO_CONTACT_GUEST)
++    {
++        const char *path=getenv("OSO_CAMERA_LOG");
++        FILE *f=path && *path ? fopen(path,"ab") : NULL;
++        if (!f) return;
++        fprintf(f,"NOBODYWORLD %lu %d %c %d %d %d\n",oso_snapshot_tick(),oso_seat(),what,list,active,asleep);
++        fclose(f);
++    }
++#endif
++}
+ 
+ static int oso_local_presentation(void)
+ {

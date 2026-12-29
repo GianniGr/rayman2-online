@@ -1,0 +1,146 @@
+--- a/src/oso_water_school.h
++++ b/src/oso_water_school.h
+@@ -1,6 +1,6 @@
+ #ifndef OSO_WATER_SCHOOL_H
+ #define OSO_WATER_SCHOOL_H
+-/* Water_10 actor 41 only, after life and combat in GameEng.c.
++/* Every shoal of this model, after life and combat in GameEng.c.
+  * The native school has one mutable timer and no transition back to
+  * waiting. Keep its threshold test and run the effect per eligible hero. */
+ #ifdef RAYMAN2_REGRESS
+@@ -21,6 +21,30 @@
+     unsigned hp;
+ } OsoWaterJoin;
+ static OsoWaterJoin oso_water_joins[4];
++/* The shoal the original set on player 1 (only during a ski ride). */
++static struct { HIE_tdstSuperObject *so,*world; unsigned long since; } oso_shoal_loose;
++
++static int oso_shoal_is(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
++    char model[16];
++    if (!st || st->otObjectModelType<0) return 0;
++    oso_type_label(model,st->otObjectModelType,1);
++    return !strcmp(model,"MIC_BancDePiran");      /* labels end after 15 letters */
++}
++
++/* Would the shoal think if this player were alone? */
++static int oso_shoal_awake(HIE_tdstSuperObject *hero,HIE_tdstSuperObject *sector)
++{
++    HIE_tdstSuperObject *own=GAM_fn_hGetCurrentSector(hero);
++    SECT_tdxHandleOfElementLstActivityInteraction list;
++    int i;
++    if (!own || !sector) return 0;
++    if (own==sector) return 1;
++    SECT_M_ForEachActivityNodeInActivityInteractionList(own,list,i)
++        if (SECT_GetSectorInActivityList(list)==sector) return 1;
++    return 0;
++}
+ 
+ static void oso_water_event(unsigned i, const char *event)
+ {
+@@ -50,7 +74,7 @@
+ {
+     OsoWaterFall *f=&oso_water_falls[i];
+     return f->hero && f->world==gp_stDynamicWorld && f->hero==oso_player_actor(i+1) &&
+-           f->lease==oso_actor_generation(i+1) && !strcmp(g_stEngineStructure.szLevelName,"Water_10");
++           f->lease==oso_actor_generation(i+1);
+ }
+ 
+ static void oso_water_arrivals(void)
+@@ -58,7 +82,6 @@
+     unsigned fresh=oso_fresh_clones() & 14u, i;
+     HIE_tdstSuperObject *source=oso_water_template.hero;
+     if (!fresh || !source || oso_seat() || oso_water_template.world!=gp_stDynamicWorld ||
+-        strcmp(g_stEngineStructure.szLevelName,"Water_10") ||
+         source!=g_stEngineStructure.g_hMainActor || !oso_life_enabled() ||
+         oso_encounter_kind()!=OSO_FREE_PLAY || !oso_water_behavior(source,NULL,22) ||
+         !oso_reflex(source,1)) return;
+@@ -100,8 +123,7 @@
+     MS_tdxHandleToStandardGame st;
+     if (!join->hero) return;
+     if (join->world==gp_stDynamicWorld && join->hero==oso_player_actor(i+1) &&
+-        join->lease==oso_actor_generation(i+1) && join->owner==oso_owner_id(i) &&
+-        !strcmp(g_stEngineStructure.szLevelName,"Water_10")) {
++        join->lease==oso_actor_generation(i+1) && join->owner==oso_owner_id(i)) {
+         if ((oso_life.dead|oso_new_deaths)&(1u<<i)) return;
+         st=oso_std(join->hero);
+         if (st && st->ucHitPoints && oso_water_behavior(join->hero,NULL,2) && oso_reflex(join->hero,4)) {
+@@ -117,9 +139,29 @@
+     *join=(OsoWaterJoin){0};
+ }
+ 
++static void oso_shoal_release(void)
++{
++    HIE_tdstSuperObject *so=oso_shoal_loose.so,*s;
++    tdstEngineObject *obj;
++    AI_tdstIntelligence *ai;
++    if (!so || oso_seat()) return;
++    if (oso_shoal_loose.world!=gp_stDynamicWorld) { oso_shoal_loose.so=NULL; return; }
++    for (s=gp_stDynamicWorld->hFirstElementDyn;s && s!=so;s=s->hNextBrotherDyn) ;
++    if (!s || oso_ski_active() || (oso_campaign_deaths()&1u) ||
++        (unsigned long)GAM_g_ulEngineTrameNumber-oso_shoal_loose.since<30ul ||
++        oso_water_behavior(g_stEngineStructure.g_hMainActor,NULL,22)) return;
++    oso_shoal_loose.so=NULL;
++    if (!oso_shoal_is(so) || !oso_water_behavior(so,NULL,3)) return;
++    obj=HIE_fn_hGetSuperObjectObject(so);
++    ai=obj->h_Brain->p_stMind->p_stIntelligence;
++    (void)fn_ucChangeComportIntell(ai,(AI_tdstComport *)(*ai->p_p_stScriptAI)->p_stComport+1);
++    oso_water_event(0,"RELEASE");
++}
++
+ static void oso_water_update(void)
+ {
+     unsigned i;
++    oso_shoal_release();
+     if (oso_water_template.hero && (oso_water_template.world!=gp_stDynamicWorld ||
+         oso_water_template.hero!=g_stEngineStructure.g_hMainActor ||
+         !oso_water_behavior(oso_water_template.hero,NULL,22)))
+@@ -255,20 +297,24 @@
+     MS_tdxHandleToStandardGame st;
+     const MTH3D_tdstVector *origin;
+     unsigned live,i;
+-    if (!school || strcmp(g_stEngineStructure.szLevelName,"Water_10") ||
+-        !(st=oso_std(school)) || st->otObjectPersonalType!=40 ||
+-        st->otObjectFamilyType!=25 || st->otObjectModelType!=34 ||
++    if (!school || !oso_shoal_is(school) || !(st=oso_std(school)) ||
+         !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) ||
+         !school->hGlobalMatrix || !oso_water_behavior(school,NULL,2)) return native;
+     origin=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(school));
+-    if (!origin || !(origin->xX>-136.915f && origin->xX<-136.911f &&
+-        origin->xY>-240.894f && origin->xY<-240.890f &&
+-        surface>-78.310f && surface<-78.307f && surface==origin->xZ-0.5f)) return native;
++    if (!origin) return native;
+     /* A guest displays authoritative life and pose updates. Do not start
+      * the single-player AI3 or its camera freeze on any presentation peer. */
+     if (oso_seat()) return 0;
+     if (!oso_impact_online()) return native;
+     if (!oso_life_enabled()) return oso_active_roster() ? native : 0;
++    if (oso_ski_active()) {
++        if (native) {
++            oso_shoal_loose.so=school;
++            oso_shoal_loose.world=gp_stDynamicWorld;
++            oso_shoal_loose.since=(unsigned long)GAM_g_ulEngineTrameNumber;
++        }
++        return native;
++    }
+     /* Only the campaign host may replace the single-player transition.
+      * The school never writes hero references, camera flags or its timer. */
+     if (oso_party_paused() || oso_scene_active() || oso_scripted_entry() ||
+@@ -284,7 +330,7 @@
+         unsigned previous;
+         if (!(live&(1u<<i)) || oso_water_current(i) ||
+             !(hero=oso_player_actor(i+1)) || !(lease=oso_actor_generation(i+1)) ||
+-            !hero->hGlobalMatrix || GAM_fn_hGetCurrentSector(hero)!=sector ||
++            !hero->hGlobalMatrix || !oso_shoal_awake(hero,sector) ||
+             !(st=oso_std(hero)) || st->otObjectFamilyType || st->otObjectModelType ||
+             !(st->ucMiscFlags&GAM_C_Active) || (st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
+             !st->ucHitPoints || (st->ulCustomBits&GAM_C_CustBitNoAI) ||
+@@ -313,6 +359,7 @@
+ #ifdef RAYMAN2_REGRESS
+     memset(oso_water_falls,0,sizeof oso_water_falls);
+     memset(oso_water_joins,0,sizeof oso_water_joins);
++    memset(&oso_shoal_loose,0,sizeof oso_shoal_loose);
+     oso_water_template=(OsoWaterFall){0};
+ #endif
+ }

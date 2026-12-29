@@ -7,11 +7,12 @@ import math
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path as _Path
 import re
 import struct
 import stat
 import tempfile
+import time
 
 if __package__:
     from . import fixed_lums as fl
@@ -46,15 +47,64 @@ def checksum(data):
     return value
 
 
+def patiently(act):
+    """A scanner, a backup or a folder in the cloud can hold a file for about a second."""
+    until, pause = time.monotonic() + 2, .01
+    while True:
+        try:
+            return act()
+        except PermissionError:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(pause)
+            pause = min(2 * pause, .1)
+
+
+class Path(type(_Path())):
+    """Opens and removes patiently. Not for the relay's own loop."""
+    def open(self, *args, **kwargs):
+        return patiently(lambda: super(Path, self).open(*args, **kwargs))
+
+    def unlink(self, missing_ok=False):
+        return patiently(lambda: super(Path, self).unlink(missing_ok=missing_ok))
+
+
 def bounded(path, limit):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
         raise ValueError("Invalid checkpoint file")
-    with path.open("rb") as stream:
+    with patiently(lambda: path.open("rb")) as stream:
         raw = stream.read(limit + 1)
     if len(raw) != info.st_size:
         raise ValueError("Checkpoint changed during read")
     return raw
+
+
+def glob_bundle(root, level):
+    """Read one sealed generation. Only absence allows legacy staging."""
+    try:
+        raw = bounded(root / "checkpoint-state.pair", 512 + MAX_STATE + 4)
+    except FileNotFoundError:
+        return None
+    row, sep, payload = raw.partition(b"\n")
+    row += sep
+    state = payload[:-4]
+    if (not sep or len(row) > 512 or not 4 <= len(state) <= MAX_STATE
+            or (level.casefold() != "glob_10" and state[:4] != b"OSC8")
+            or checksum(state[-4:] + row) != int.from_bytes(payload[-4:], "little")
+            or not validate(row, state, level, 0xffffffff)):
+        raise ValueError("Invalid Globox scratch generation" if level.casefold() == "glob_10"
+                         else "Invalid campaign scratch generation")
+    return row, state
+
+
+def scratch_pair(root, level, state_limit=MAX_STATE):
+    bundle = glob_bundle(root, level)
+    if bundle:
+        if len(bundle[1]) > state_limit:
+            raise ValueError("Invalid checkpoint file")
+        return bundle
+    return bounded(root / "checkpoint.txt", 512), bounded(root / "checkpoint-state.bin", state_limit)
 
 
 def replace_bytes(path, data):
@@ -71,9 +121,12 @@ def replace_bytes(path, data):
             tmp.unlink(missing_ok=True)
             raise
     try:
-        os.replace(tmp, path)
+        patiently(lambda: os.replace(tmp, path))
     finally:
-        tmp.unlink(missing_ok=True)
+        try:
+            os.unlink(tmp)
+        except (FileNotFoundError, PermissionError):
+            pass  # Moved into place, or still held: a stray copy is harmless.
 
 
 def valid_scripts(raw, fields, *, player=False, level=None):
@@ -360,7 +413,13 @@ def retains_progress(level, newer, entry, *snapshots):
     if incoming and not incoming <= current:
         return False
     local = _visit_keys(level)
-    return all(not keys or (local & keys) <= current for keys in observed)
+    # Apply the same coverage rule at capture, wipe and departure. An OSC8
+    # bit from another level is a carry constraint, never a new local award.
+    for source, owned in zip(snapshots, observed):
+        scope = keys if level.casefold() == "glob_10" and source and source[:4] == b"OSC8" else local
+        if owned and not (scope & owned) <= current:
+            return False
+    return True
 
 
 def cage_receipts(level, raw):
@@ -408,6 +467,9 @@ def retains_generation(prior, row, state, entry, level):
         tick = int(row.split()[2])
         if tick <= prior[0]:
             return (tick, row, state) == prior[:3]
+        if (level.casefold() == "glob_10" and prior[2][:4] == b"OSC8"
+                and state[:4] != b"OSC8" and escort_awards(level, prior[2])):
+            return False
         if not weighted_items(prior[2]) <= weighted_items(state):
             return False
     return retains_progress(level, state, entry, prior[2] if prior else None)
@@ -433,6 +495,126 @@ def _matches_health_scalars(extension, block):
     return not needed
 
 
+
+_MARKER_MASKS = {
+    b"bast_10": 7,
+    b"bast_20": 7,
+    b"bast_22": 1,
+    b"cask_10": 3,
+    b"cask_30": 3,
+    b"chase_10": 31,
+    b"chase_22": 7,
+    b"earth_10": 15,
+    b"earth_20": 7,
+    b"earth_30": 7,
+    b"glob_10": 3,
+    b"glob_20": 1,
+    b"helic_10": 31,
+    b"helic_20": 1,
+    b"ile_10": 1,
+    b"learn_30": 3,
+    b"learn_31": 3,
+    b"learn_40": 15,
+    b"learn_60": 1,
+    b"mine_10": 1,
+    b"morb_00": 127,
+    b"morb_10": 511,
+    b"morb_20": 1,
+    b"nave_10": 7,
+    b"nave_15": 7,
+    b"nave_20": 7,
+    b"plum_00": 63,
+    b"plum_10": 15,
+    b"plum_20": 127,
+    b"rodeo_10": 1,
+    b"seat_10": 1,
+    b"seat_11": 1,
+    b"ski_10": 1,
+    b"vulca_10": 511,
+    b"vulca_20": 31,
+    b"water_10": 1,
+    b"water_20": 1,
+    b"whale_00": 3,
+    b"whale_05": 1,
+    b"whale_10": 1,
+}
+
+
+def _glob_contact(magic, name):
+    """Return only a canonical nonlegacy GLob_10 contact witness."""
+    if (magic != b"OSC8" or len(name) != 32 or name[:16].lower() != b"glob_10".ljust(16, b"\0")
+            or name[16:20] != b"GC01"):
+        return None
+    uid, active, seat, reserved = name[20:24]
+    if (uid not in (56, 76) or reserved or active > 15 or seat > 3 or not active & (1 << seat)
+            or (seat == 1 and active & 3 == 3)):
+        return None
+    return uid, active, seat
+
+
+def _glob_contact_valid(contact, fields, state, extension, health, awards):
+    # This is the saved roster. A later listener can have different owners,
+    # occupied seats and leases. Held guest rows can exceed the old roster.
+    uid, active, seat = contact
+    if (not health or health.continuation != health.presence or active & ~health.presence
+            or (active ^ health.presence) & 1 or bool(active & 12) != (fields[0] == b"CP2")):
+        return False
+
+    def single(x):
+        return struct.unpack("<f", struct.pack("<f", float(x)))[0]
+
+    def distance(a, b):
+        # Native loads binary32 points, then promotes the coordinate
+        # differences to double before squaring.
+        return sum(single(x-y)**2 for x, y in zip(a, b))
+
+    anchor = tuple(map(single, (16730.6211, -3356.79907, -18582.457) if uid == 56 else
+                        (16807.25, -3390.75195, -18568.5234)))
+    poses = [tuple(map(single, fields[i:i+3])) for i in range(3, len(fields), 3)]
+    prior, at = poses[seat ^ 1], poses[seat]
+    if (any(p != prior for i, p in enumerate(poses) if i != seat)
+            or not 2.25 < distance(prior, anchor) <= 12.25
+            or distance(at, anchor) > 2.25 or distance(prior, at) > 4):
+        return False
+
+    # Check the writer's protected state before selecting this generation.
+    # Native restore additionally binds both marker actors and the handback.
+    _, _, _, lums, cages, yellow, count = HEADER.unpack_from(state)
+    if (count > 15 or cages or lums != count or (count and yellow != count)
+            or awards[:-4] != bytes([1])*count):
+        return False
+    end = 4 + int.from_bytes(extension[:4], "little") * SCALAR.size
+    if int.from_bytes(extension[end:end+4], "little") != 1:
+        return False
+    enemy = ENEMY.unpack_from(extension, end+4)
+    if enemy[:4] != (31, 21, 30, 0) or not enemy[4] & 256:
+        return False
+    scripts = _world_scripts(state)
+    if len(scripts) != 52 or any(r[:3] != (3, 2, 2) for r in scripts):
+        return False
+    owned = registered_awards(state, (*range(251, 301), 958, 1143))
+    if owned is None or 958 not in owned or 1143 in owned:
+        return False
+    ids = (51, 52, 53, 54, 39, 40, 41, 42, 43, 44, 58, 59, 60, 61, 62)
+    expected = {(actor, 9, 37) for key, actor in enumerate(ids, 271) if key in owned}
+    items = ENTRY.iter_unpack(state[HEADER.size:HEADER.size + count * ENTRY.size])
+    return (len(expected) == count and expected == set(items)
+            and (not count or awards[-1] == 50 - len(owned - {958})))
+
+
+def _checkpoint_name(magic, name):
+    # Normalize only a canonical tagged name, never the bytes being hashed.
+    if magic == b"OSC8" and len(name) == 32 and name[30:] == bytes(2):
+        if _glob_contact(magic, name):
+            name = name[:16] + bytes(8) + name[24:]
+        level = name[:24].rstrip(b"\0").lower()
+        allowed = _MARKER_MASKS.get(level, 0)
+        tag = b"LM01" if level == b"learn_30" else b"LM02"
+        if name[24:28] == tag and 0 < int.from_bytes(name[28:30], "little") <= allowed:
+            return name[:24] + bytes(8)
+    return name
+
+
 def validate(record, state, level, boundary):
     if not record.endswith(b"\n") or record.count(b"\n") != 1:
         return False
@@ -453,6 +635,7 @@ def validate(record, state, level, boundary):
             return False
     if len(state) < HEADER.size + 4:
         return False
+    magic_on_disk = state[:4]
     magic, name, stamp, lums, cages, yellow, count = HEADER.unpack_from(state)
     end = HEADER.size + count * ENTRY.size
     extension = state[end:-4]
@@ -475,7 +658,7 @@ def validate(record, state, level, boundary):
         elif not valid_awards(awards, count, lums, yellow):
             return False
         magic, extension = b"OSC5", extension[:-count-4]
-    if (name != fields[1].ljust(32,b"\0")
+    if (_checkpoint_name(magic_on_disk, name) != fields[1].ljust(32,b"\0")
             or stamp != tick or count > MAX_OBJECTS or lums + cages > count
             or not -1 <= yellow <= 1000 or len(state) < end + 4
             or not valid_extension(magic, extension, level=level)
@@ -488,6 +671,9 @@ def validate(record, state, level, boundary):
     owned = (registered_awards(state, gl.WORLD_KEYS)
              if weighted or gl.FIVES.get(level.casefold()) else None)
     if health is not None and (owned is None or not _matches_health_scalars(extension, health)):
+        return False
+    contact = _glob_contact(magic_on_disk, name)
+    if contact and not _glob_contact_valid(contact, fields, state, extension, health, awards):
         return False
     if not gl.replay_safe(level, owned) or not gl.valid_items(level, state, entries, owned):
         return False
@@ -542,6 +728,17 @@ def weighted_items(raw):
             zip(ENTRY.iter_unpack(raw[HEADER.size:end]), weights) if weight}
 
 
+def escort_awards(level, state):
+    """Only validated World awards and weighted receipts. Never infer escort position."""
+    if level.casefold() != "glob_10":
+        return frozenset()
+    # Legacy snapshots can contain unrelated door flags from other maps.
+    # Preserve their visit-local rule; entry awards are checked separately.
+    scope = (PERMANENT_KEYS | gl.GATE_KEYS) if state[:4] == b"OSC8" else _visit_keys(level)
+    keys = registered_awards(state, scope) or ()
+    return frozenset(keys) | weighted_items(state)
+
+
 def ledger_awards(raw):
     return {(item[0], weight) for item, weight in weighted_items(raw)}
 
@@ -555,7 +752,7 @@ def retains_ledger(state, prior):
     old, new = HEADER.unpack_from(prior), HEADER.unpack_from(state)
     def items(raw, header):
         return set(ENTRY.iter_unpack(raw[HEADER.size:HEADER.size + header[-1] * ENTRY.size]))
-    return (old[1].lower() == new[1].lower()
+    return (_checkpoint_name(*old[:2]).lower() == _checkpoint_name(*new[:2]).lower()
             and all(new[i] >= old[i] for i in (3, 4, 5))
             and items(prior, old) <= items(state, new)
             and weighted_items(prior) <= weighted_items(state))
@@ -712,6 +909,19 @@ class Checkpoints:
     def prepare_health_entry(self, env, committed):
         """Bind the engine to the original entry, even after the clock advances on a wipe."""
         env.pop("OSO_HEALTH_ENTRY", None)
+        env.pop("OSO_ESCORT_REQUIRED", None)
+        if self.requested and self.escort_required:
+            row = bounded(self.restore, 512)
+            state = bounded(self.state, MAX_STATE)
+            if hashlib.sha256(row + state).digest() != self.pending:
+                raise ValueError("Globox checkpoint changed before launch")
+            if self.escort_previous:
+                previous = bounded(self.previous, 512) + bounded(self.previous_state, MAX_STATE)
+                if hashlib.sha256(previous).digest() != self.escort_previous:
+                    raise ValueError("Globox backup changed before launch")
+            elif self.previous.exists() or self.previous_state.exists():
+                raise ValueError("Unexpected Globox backup")
+            env["OSO_ESCORT_REQUIRED"] = "1"
         if not committed or committed[:4] != b"OSP3":
             return
         if not valid_entry(committed, self.level) or bounded(self.entry, MAX_STATE) != committed:
@@ -753,9 +963,9 @@ class Checkpoints:
             # A quick exit can precede the first checkpoint. Keep the
             # complete incoming transfer intact if the next one is torn.
             prior = fallback.candidate(self.level, transition, self.rejected) if fallback else None
+            bundle = glob_bundle(self.capture.parent, self.level)
             try:
-                row = bounded(self.capture, 512)
-                state = bounded(self.state, MAX_STATE)
+                row, state = bundle or (bounded(self.capture, 512), bounded(self.state, MAX_STATE))
             except (FileNotFoundError, ValueError):
                 state = None
             else:
@@ -812,9 +1022,13 @@ class Checkpoints:
 
     def _clear(self, level):
         self.level = level
+        self.escort_required = False
+        self.escort_previous = None
         self.requested = False
         self.pending = self.slot = None
-        for path in (self.capture, self.state, self.restore, self.result,
+        for path in (self.capture.with_name("checkpoint-state.pair"),
+                     self.capture.with_name("checkpoint-state.pending"),
+                     self.capture, self.state, self.restore, self.result,
                      self.previous, self.previous_state):
             path.unlink(missing_ok=True)
 
@@ -823,10 +1037,22 @@ class Checkpoints:
         # supervisor polling the acknowledgement for the previous one.
         self.pending = hashlib.sha256(record + state).digest()
         self.slot = slot
+        required = escort_awards(self.level, state)
+        self.escort_required = bool(required)
+        self.escort_previous = None
         self.previous.unlink(missing_ok=True)
         self.previous_state.unlink(missing_ok=True)
         if slot is not None:
-            older = slot.candidate(self.level, int(record.split()[2]) - 1, self.rejected)
+            try:
+                older = slot.candidate(self.level, int(record.split()[2]) - 1, self.rejected)
+            except ValueError:
+                if not required:
+                    raise
+                # Conflicting older awards cannot authorize a backup. The
+                # selected primary has already passed the full coverage test.
+                older = None
+            if older and required and not required <= escort_awards(self.level, older[2]):
+                older = None
             if (older and 1014 in local_awards(self.level, state)
                     and 1014 not in local_awards(self.level, older[2])):
                 older = None
@@ -840,6 +1066,8 @@ class Checkpoints:
             if older:
                 self.previous_state.write_bytes(older[2])
                 self.previous.write_bytes(older[1])
+                if required:
+                    self.escort_previous = older[3][:32]
         self.requested = True
 
     def request_resume(self, slot, boundary=0xffffffff):
@@ -867,9 +1095,9 @@ class Checkpoints:
         self.result.unlink(missing_ok=True)
         if fallback:
             fallback.stage_entry(self.capture.parent, self.level)
+        bundle = glob_bundle(self.capture.parent, self.level)
         try:
-            record = bounded(self.capture, 512)
-            state = bounded(self.state, MAX_STATE)
+            record, state = bundle or (bounded(self.capture, 512), bounded(self.state, MAX_STATE))
             valid = (validate(record, state, self.level, wipe_tick)
                      and hashlib.sha256(record + state).digest() not in self.rejected)
             if valid:
@@ -885,6 +1113,11 @@ class Checkpoints:
             if fallback is not None:
                 self.request_resume(fallback, wipe_tick)
             return self.requested
+        if bundle:
+            # Stopped engine. Keep the bundle authoritative through both writes
+            # and retries; restore.txt is published only after both succeed.
+            replace_bytes(self.state, state)
+            replace_bytes(self.capture, record)
         self._stage(record, state, fallback)
         with self.restore.open("xb") as file:
             file.write(record)
@@ -906,12 +1139,18 @@ class Checkpoints:
             if self.slot is not None:
                 self.slot.rejected.add(self.pending)
         previous = reply == b"PREVIOUS" and self.previous.is_file() and self.previous_state.is_file()
+        if previous and self.escort_required:
+            previous = bool(self.escort_previous)
         ok = reply == b"OK" or previous
+        required = self.escort_required
+        self.escort_required = False
+        self.escort_previous = None
         for path in (self.restore, self.result, self.previous, self.previous_state):
             path.unlink(missing_ok=True)
         if not ok:
+            bundle = glob_bundle(self.capture.parent, self.level)
             try:
-                body = bounded(self.capture, 512) + bounded(self.state, MAX_STATE)
+                body = b"".join(bundle) if bundle else bounded(self.capture, 512) + bounded(self.state, MAX_STATE)
             except (OSError, ValueError):
                 body = b""
             if not body or hashlib.sha256(body).digest() == self.pending:
@@ -919,4 +1158,6 @@ class Checkpoints:
         self.pending = self.slot = None
         outcome = "restored previous" if previous else "restored" if ok else "unconfirmed"
         print("Checkpoint", self.level, outcome, flush=True)
+        if required and not ok:
+            raise ValueError("Globox restore unconfirmed; original checkpoint retained")
         return ok

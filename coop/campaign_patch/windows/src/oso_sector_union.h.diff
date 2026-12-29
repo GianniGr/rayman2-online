@@ -1,0 +1,95 @@
+--- a/src/oso_sector_union.h
++++ b/src/oso_sector_union.h
+@@ -175,11 +175,57 @@
+ }
+ #endif
+ 
++/* The place this window's player rides or watches. Asked once a step.
++ * See shared/play/watcharea.py. */
++enum { OSO_WATCH_AREA_HOLD=60 };
++static struct { void *world,*sector; unsigned who,kind,left; } oso_watch_area_at;
++static void oso_watch_area_note(int areas)
++{
++    static unsigned was;
++    unsigned now=oso_watch_area_at.sector ? oso_watch_area_at.who*4+oso_watch_area_at.kind : 0;
++    const char *path;
++    FILE *f;
++    if (now==was) return;
++    was=now;
++    path=getenv("OSO_CAMERA_LOG");
++    if (!path || !*path || !(f=fopen(path,"ab"))) return;
++    fprintf(f,"WATCH_AREA %lu %u %u %d\n",oso_snapshot_tick(),now>>2,now&3u,areas);
++    fclose(f);
++}
++static void *oso_watch_area(int guest)
++{
++    unsigned who=(unsigned)guest,kind=0;
++    HIE_tdstSuperObject *so;
++    tdstEngineObject *obj;
++    void *sector=NULL;
++    if (oso_watch_area_at.world!=(void *)gp_stDynamicWorld) memset(&oso_watch_area_at,0,sizeof oso_watch_area_at);
++    oso_watch_area_at.world=gp_stDynamicWorld;
++    if (guest<1 || guest>4) return NULL;
++    if (oso_watch_out()&(1u<<(guest-1))) who=oso_watch.target;
++    if (who>=1 && who<=4) {
++        if (oso_mine_view_rider(who)) { kind=1; sector=oso_mine_view.sector; }
++        else if (oso_ski_view_rider(who)) { kind=2; sector=oso_ski_view.body[0].sector; }
++        else if (oso_shell_proxy_rider(who)) { kind=3; sector=oso_shell_proxy.sector; }
++        else if (who!=(unsigned)guest && (so=(HIE_tdstSuperObject *)oso_view_actors[who-1])!=NULL &&
++                 so==(HIE_tdstSuperObject *)oso_player_actor((int)who) &&
++                 (obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so))!=NULL && obj->h_SectInfo)
++            sector=fn_h_SectInfoGetCurrentSector(obj->h_SectInfo);
++    }
++    if (sector) {
++        oso_watch_area_at.sector=sector;
++        oso_watch_area_at.who=who;
++        oso_watch_area_at.kind=kind;
++        oso_watch_area_at.left=OSO_WATCH_AREA_HOLD;
++    } else if (!oso_watch_area_at.left || !--oso_watch_area_at.left) oso_watch_area_at.sector=NULL;
++    return oso_watch_area_at.sector;
++}
++
+ static int oso_sector_changed(HIE_tdstSuperObject *main_sector)
+ {
+     OsoSectorSet next = {0}, occupied = {0};
+     int changed;
+     oso_sector_add(&next, main_sector);
++    { extern void *oso_relief_area(void); if (main_sector && g_hSOCurrentMainSector) oso_sector_add(&next,oso_relief_area()); }
+ #ifdef RAYMAN2_REGRESS
+     {
+         int guest = oso_seat();
+@@ -209,6 +255,10 @@
+                 if (obj && obj->h_SectInfo)
+                     oso_sector_add(&next, fn_h_SectInfoGetCurrentSector(obj->h_SectInfo));
+             }
++            if (guest) {
++                oso_sector_add(&next,oso_watch_area(guest)); /* shared/play/watcharea.py */
++                oso_watch_area_note(next.count);
++            }
+             if (log) oso_sector_logged(log,guest);
+ #ifdef OSO_GRAPPLE_PROGRESS_H
+             if (!guest && live && !oso_team_wipe() && !oso_scene_active() &&
+@@ -218,9 +268,23 @@
+         }
+     }
+ #endif
++#ifdef RAYMAN2_REGRESS
++    /* During a scene a window lists no other player, and the scene's own
++     * actors would leave with them. Keep what was here when it began. */
++    {
++        extern int oso_sjoin_keep(void);
++        extern void oso_sjoin_kept(int);
++        int had=next.count,i;
++        if (main_sector && g_hSOCurrentMainSector && oso_sjoin_keep()) {
++            for (i=1;i<oso_sectors.count;++i) oso_sector_add(&next,oso_sectors.root[i]);
++            if (next.count>had) oso_sjoin_kept(next.count);
++        }
++    }
++#endif
+     /* Initeng clears this global on level teardown, even for a same-map
+      * reload. Never traverse saved sector pointers from the preceding map. */
+     if (!g_hSOCurrentMainSector) oso_sectors = oso_occupied = (OsoSectorSet){0};
++    if (!g_hSOCurrentMainSector) memset(&oso_watch_area_at,0,sizeof oso_watch_area_at); /* the same map again */
+     changed = main_sector != g_hSOCurrentMainSector || !oso_sector_equal(&next, &oso_sectors);
+     /* A dismount can leave a retained platform outside every active list
+        even when no hero changed sector. Let native culling resume once. */

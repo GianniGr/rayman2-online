@@ -1,0 +1,333 @@
+--- a/src/GAM/oso_menu.h
++++ b/src/GAM/oso_menu.h
+@@ -42,6 +42,15 @@
+ static int oso_panel, oso_starting, oso_slot_selected;
+ static int oso_disconnect_note, oso_preview;
+ static int oso_waiting, oso_replace[3] = {1, 1, 1};
++
++/* "Are you sure you want to play alone?" on the rows of the lobby. YES and NO stand on
++ * these rows of both pages. */
++enum { OSO_YES_ROW=3, OSO_NO_ROW=4, OSO_ASK_HOLD=15 };
++extern void oso_lobby_alone(void);
++static int oso_alone;                   /* the row that asked, 0 without a question */
++static int oso_hosted;                  /* the page is the lobby of the server started here */
++static unsigned long oso_alone_at;
++static int oso_row_next, oso_row_back;  /* the cursor's row for this setup, and for the next refresh; 0: its own */
+ static char oso_refresh[][18] = {
+     "OSO:Refresh1", "OSO:Refresh2", "OSO:Refresh3", "OSO:Refresh4", "OSO:Refresh5",
+     "OSO:Refresh6", "OSO:Refresh7"
+@@ -126,6 +135,77 @@
+     return oso_waiting && oso_lobby_status.capacity && oso_seat()>0;
+ }
+ 
++/* In the lobby of the server that Host Game started. Whoever hosts is its owner and always ready. */
++static int oso_host_lobby(void)
++{
++    return oso_slot_selected && oso_in_lobby();
++}
++
++static int oso_lobby_count(void)
++{
++    unsigned seats=oso_roster();
++    return (seats&1u)+(seats>>1&1u)+(seats>>2&1u)+(seats>>3&1u);
++}
++
++/* What the one who hosts waits for. */
++static const char *oso_host_hint(void)
++{
++    static char line[24];
++    int i;
++    if (oso_lobby_count()<2) return "WAITING FOR PLAYERS";
++    if (oso_lobby_status.can_start) return "ALL PLAYERS READY";
++    for (i=0;i<4;i++) if (oso_roster() & ~oso_lobby_status.ready & (1u<<i)) {
++        snprintf(line,sizeof line,"P%d IS NOT READY",i+1);
++        return line;
++    }
++    return "WAITING FOR PLAYERS";
++}
++
++/* The lobby's owner, and nobody else is there. */
++static int oso_alone_lobby(void)
++{
++    return oso_in_lobby() && oso_lobby_status.owner==(unsigned)oso_seat() && oso_roster()==(1u<<(oso_seat()-1));
++}
++
++static void oso_alone_ask(int row)
++{
++    oso_alone=row;
++    oso_alone_at=GAM_g_ulEngineTrameNumber;
++    oso_row_next=OSO_NO_ROW;
++    oso_menu_debug("alone-ask");
++}
++
++static void oso_alone_close(const char *why)
++{
++    oso_row_next=oso_alone;
++    oso_alone=0;
++    oso_menu_debug(why);
++}
++
++/* The page has a way out for each of two back buttons. Both can hear one press. */
++static int oso_alone_back(const char *action)
++{
++    static unsigned long at;
++    if (strcmp(action,"OSO:Back")) return 0;
++    if (!oso_alone) return at && at==GAM_g_ulEngineTrameNumber;
++    at=GAM_g_ulEngineTrameNumber;
++    oso_alone_close("alone-back");
++    oso_row_back=oso_row_next;
++    return 1;
++}
++
++static char *oso_alone_text(long handle)
++{
++    switch (handle) {
++    case OSO_HOST_TITLE: case OSO_JOIN_TITLE:
++        oso_menu_debug("alone-question");
++        return "/C:ARE YOU SURE YOU/L:WANT TO PLAY ALONE?";
++    case OSO_SLOT3: case OSO_JOIN: return "/C:YES";
++    case OSO_CAPACITY: case OSO_LABEL: return "/C:NO";
++    default: return "/C: ";
++    }
++}
++
+ void *oso_online_pause_page(void)
+ {
+     return oso_online_save_lock && !oso_returning && !oso_waiting && oso_panel==OSO_HOME
+@@ -211,9 +291,10 @@
+     if (!oso_multiplayer_page(page)) return 0;
+     if (oso_version_panel && (page==&oso_join_page || page==&oso_host_page))
+         return row!=6;
++    if (oso_alone && page!=&oso_page) return row!=OSO_YES_ROW && row!=OSO_NO_ROW;
+     if (row==7) return 1;
+     if (page==&oso_page) return row==3 && oso_lobby.port && !oso_online_save_lock;
+-    if (page==&oso_host_page && oso_panel==OSO_LOBBY) return row>1 && row<6;
++    if (page==&oso_host_page && (oso_panel==OSO_LOBBY || oso_host_lobby())) return row>1 && row<6;
+     if (page==&oso_join_page && oso_in_lobby()) return row!=3 && row!=6;
+     return 0;
+ }
+@@ -223,7 +304,26 @@
+     static char lines[4][40], title[40];
+     int seat, connected=oso_in_lobby();
+     char clean[16];
+-    if (handle==OSO_JOIN_TITLE) return "/C:SERVER LOBBY";
++    if (oso_host_lobby()) {
++        static char info[80];
++        if (handle==OSO_HOST_TITLE) {
++            snprintf(title,sizeof title,"/C:STORY %d - %d OF %u PLAYERS",oso_slot_selected,oso_lobby_count(),oso_lobby_status.capacity);
++            oso_menu_debug(title+3);
++            return title;
++        }
++        if (handle==OSO_SLOT1) { oso_menu_debug("start-button"); return "/C:START GAME"; }
++        if (handle==OSO_INFO) {
++            /* Join Game proposes 28772. */
++            if (oso_host_port==28772) snprintf(info,sizeof info,"%s/L:%s",oso_host_address(),oso_note+3);
++            else snprintf(info,sizeof info,"%s - %u/L:%s",oso_host_address(),oso_host_port,oso_note+3);
++            oso_menu_debug(info+3);
++            return info;
++        }
++    }
++    if (handle==OSO_JOIN_TITLE) {
++        snprintf(title,sizeof title,"/C:LOBBY - %d OF %u PLAYERS",oso_lobby_count(),oso_lobby_status.capacity);
++        return title;
++    }
+     if (handle==OSO_HOST_TITLE) {
+         if (!oso_lobby.port) return "/C:SERVER OFFLINE";
+         if (oso_lobby.story>=1 && oso_lobby.story<=3)
+@@ -315,6 +415,7 @@
+     static char ip[40], port[32], name[48], players[2][64], slots[3][64], address[64];
+     char clean[16];
+     if (oso_version_panel) return oso_version_text(handle);
++    if (oso_alone) return oso_alone_text(handle);
+     if (oso_panel==OSO_LOBBY || oso_in_lobby()) {
+         char *line=oso_lobby_text(handle);
+         if (line) return line;
+@@ -395,8 +496,8 @@
+         oso_menu_debug(name + 3);
+         return name;
+     case OSO_LABEL:
+-        oso_menu_debug(oso_labels() ? "labels-on" : "labels-off");
+-        return oso_labels() ? "/C:NAMEPLATES - ON" : "/C:NAMEPLATES - OFF";
++        oso_menu_debug(oso_labels()==2 ? "labels-head" : oso_labels() ? "labels-on" : "labels-off");
++        return oso_labels()==2 ? "/C:NAMEPLATES - HEAD ONLY" : oso_labels() ? "/C:NAMEPLATES - HEAD AND PARTY" : "/C:NAMEPLATES - OFF";
+     case OSO_INFO:
+         if (oso_online_save_lock && !oso_returning && !oso_editing_name && oso_reconnecting()) {
+             static char recovery[40];
+@@ -574,8 +675,24 @@
+     return changed;
+ }
+ 
++/* The space key is down in any keyboard. It is also the menu's select: see shared/play/spacebar.py. */
++static int oso_space_down(void)
++{
++    int d;
++    for (d = 0; d < INO_C_wNbMaxDevice; ++d) {
++        INO_tdhDevice dev = INO_PC_g_a_hDevices[d];
++        INO_tdstKeyboardState *state;
++        if (!dev || !dev->p_stState || INO_M_uwType(dev) != INO_C_uwKeyboard) continue;
++        state = (INO_tdstKeyboardState *)dev->p_stState;
++        if (state->wCurrentTab > 1 || !(state->ucStatus & INO_C_ucConnected)) continue;
++        if (state->a_ucTabKey[state->wCurrentTab][57] & INO_C_ucKeyDown) return 1;
++    }
++    return 0;
++}
++
+ static void oso_menu_cancel(void)
+ {
++    oso_alone = oso_hosted = 0;
+     oso_text_select(0);
+     oso_field = 0;
+     oso_commit_name();
+@@ -593,6 +710,7 @@
+ {
+     char note[48];
+     snprintf(note, sizeof note, "HOST - %.22s", reason && *reason ? reason : "START FAILED");
++    oso_row_next = oso_slot_selected;       /* the cursor may stand on a row of the lobby */
+     oso_menu_cancel();
+     oso_note_set(note);
+     oso_menu_debug("host-failed");
+@@ -611,6 +729,16 @@
+     GAM_fn_vAskToChangeLevel("Menu", FALSE);
+ }
+ 
++/* ABANDON, YES: the pause menu asks for the title. Online that is DISCONNECT.
++ * Nobody else's request for a level counts. See shared/play/abandon.py. */
++static void *oso_pause_asker;
++int oso_pause_leaves(void *actor,const char *name)
++{
++    if (!oso_online_save_lock || !actor || actor!=oso_pause_asker || !name || _stricmp(name,"menu")) return 0;
++    oso_exit_online();
++    return 1;
++}
++
+ /* The transport validates campaign names. Use a mutable local copy for the
+  * engine API, which immediately copies it into szNextLevelName. */
+ static void oso_load_host_level(const char *event)
+@@ -618,6 +746,9 @@
+     const char *level = oso_level();
+     const char *request = oso_level_request();
+     char name[GAM_C_MAX_NAME_LEVEL];
++#if defined(OSO_CONTACT_GUEST)
++    { extern void oso_restage_load(const char *); oso_restage_load(event); }
++#endif
+     if (!oso_destination_valid(level, request, sizeof name) || !_stricmp(level, "Menu")) {
+         oso_menu_debug("invalid-level");
+         oso_exit_online();
+@@ -700,6 +831,16 @@
+                 (row==1 || row==2) ? row : 0;
+     if (oso_version_panel) return 0;
+     oso_notice_detach();
++    oso_row_next=oso_row_back;
++    oso_row_back=0;
++    if (oso_row_next) return 1;
++    if (oso_alone) {
++        /* The question stands while it is true. */
++        oso_poll();
++        if (oso_alone_lobby()) return 0;
++        oso_alone_close("alone-over");
++        return 1;
++    }
+     if (!oso_online_save_lock && oso_panel!=OSO_JOINING && oso_lobby_refresh(0)) {
+         if (!oso_waiting && !oso_editing_name && !oso_disconnect_note)
+             oso_note_set(oso_panel==OSO_HOSTING && oso_lobby.port ? "BACK FOR MY SERVER" : oso_hint());
+@@ -758,6 +899,7 @@
+             oso_host_failed("BAD ADDRESS OR PORT");
+             return 1;
+         }
++        oso_host_port = (unsigned)atoi(port);
+         if (!oso_join(ip, (unsigned short)atoi(port))) {
+             oso_host_failed(oso_status());
+             return 1;
+@@ -767,11 +909,18 @@
+         return 1;
+     }
+     oso_poll();
++    if (oso_host_lobby()!=oso_hosted) {
++        /* Into the lobby: the cursor on START GAME. Out of it, as the game loads: on that save, now CANCEL. */
++        oso_hosted=!oso_hosted;
++        oso_row_next=oso_hosted ? 1 : oso_slot_selected;
++        oso_menu_debug(oso_hosted ? "host-lobby" : "host-lobby-over");
++        changed=1;
++    }
+     if (oso_in_lobby()) {
+         static char old[128];
+         char current[128];
+         unsigned mine=1u<<(oso_seat()-1);
+-        const char *hint=!(oso_lobby_status.ready & mine) ? "SELECT READY" :
++        const char *hint=oso_hosted ? oso_host_hint() : !(oso_lobby_status.ready & mine) ? "SELECT READY" :
+             oso_lobby_status.can_start ? (oso_lobby_status.owner==(unsigned)oso_seat() ?
+                                          "ALL PLAYERS READY" : "WAITING FOR HOST") :
+             "WAITING FOR PLAYERS";
+@@ -796,6 +945,10 @@
+         if (!oso_client_snapshot(positions)) {
+             const char *waiting = oso_slot_selected ? "HOST - LOADING GAME" :
+                                   oso_panel==OSO_LOBBY && oso_lobby.started ? "LOADING GAME" : "WAITING FOR HOST";
++            {
++                const char *part=oso_part_notice(); /* lessonjoin.py. Asked once: the clock runs on */
++                if (part) waiting=part;
++            }
+             if (strcmp(oso_note + 3, waiting) == 0) return changed;
+             oso_note_set(waiting);
+             return 1;
+@@ -829,6 +982,18 @@
+     return 1;
+ }
+ 
++static void oso_alone_answer(const char *action)
++{
++    int yes=!strcmp(action,"OSO:Slot3") || !strcmp(action,"OSO:Join");
++    if (!yes && strcmp(action,"OSO:Capacity") && strcmp(action,"OSO:Labels")) return;
++    /* The press that asked also reaches the row the cursor went to. */
++    if (GAM_g_ulEngineTrameNumber-oso_alone_at<OSO_ASK_HOLD) return;
++    /* The relay takes a start only while it hears this window. */
++    if (yes && !oso_lobby_status.can_start) return;
++    oso_alone_close(yes ? "alone-yes" : "alone-no");
++    if (yes) oso_lobby_alone();
++}
++
+ static void oso_action(const char *action)
+ {
+     if (strcmp(action,"OSO:IP") && strcmp(action,"OSO:Port")) {
+@@ -844,11 +1009,18 @@
+             return;
+         }
+     }
++    if (oso_alone) {
++        oso_alone_answer(action);
++        return;
++    }
+     if (!strcmp(action, "OSO:Back")) {
+         oso_panel = OSO_HOME;
+         oso_menu_cancel();
+     } else if (oso_in_lobby()) {
+-        if (!strcmp(action,"OSO:Join") || !strcmp(action,"OSO:Slot1")) oso_lobby_confirm();
++        if (!strcmp(action,"OSO:Join") || !strcmp(action,"OSO:Slot1")) {
++            if (oso_lobby_status.can_start && oso_alone_lobby()) oso_alone_ask(!strcmp(action,"OSO:Join") ? 3 : 1);
++            else if (!oso_hosted || oso_lobby_status.can_start) oso_lobby_confirm();       /* no UNREADY for whoever hosts */
++        }
+     } else if (oso_waiting) {
+         if ((oso_panel==OSO_LOBBY && !strcmp(action,"OSO:Slot1")) ||
+             !strcmp(action,"OSO:Join") || (!strncmp(action,"OSO:Slot",8) &&
+@@ -896,7 +1068,7 @@
+         if (oso_lobby.port) { oso_note_set("BACK FOR MY SERVER"); return; }
+         oso_waiting = oso_starting = 1;
+         oso_slot_selected = slot;
+-        oso_note_set("HOST - STARTING GAME");
++        oso_note_set("HOST - OPENING THE LOBBY");
+         oso_menu_debug("host-start");
+         if (!oso_host_begin(slot)) oso_host_failed("UNAVAILABLE");
+     } else if (strcmp(action, "OSO:Join") == 0) {
+@@ -912,11 +1084,11 @@
+             } else oso_note_set(oso_status());
+         }
+     } else if (!strcmp(action, "OSO:Name")) {
+-        if (oso_editing_name) oso_commit_name();
++        if (oso_editing_name) { if (!oso_space_down()) oso_commit_name(); }
+         else { oso_replace[2] = 1; oso_note_set("TYPE TO REPLACE"); }
+     } else if (!strcmp(action, "OSO:Labels")) {
+         oso_commit_name();
+-        oso_set_labels(!oso_labels());
++        oso_set_labels((oso_labels()+1)%3); /* 1, 2, 0 */
+     } else if (!strcmp(action, "OSO:IP") || !strcmp(action, "OSO:Port")) {
+         if (!oso_waiting && !oso_online_save_lock) {
+             oso_replace[action[4] == 'P'] = 1;

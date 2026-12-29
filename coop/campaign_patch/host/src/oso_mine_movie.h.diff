@@ -1,0 +1,24 @@
+--- a/src/oso_mine_movie.h
++++ b/src/oso_mine_movie.h
+@@ -66,7 +66,7 @@
+     FILE *f=oso_open_driver_snapshot();
+     if (!f) return 0;
+     for (unsigned i=0;i<4;i++) owners[i]=oso_owner_id(i);
+-    int ok=oso_driver_binding(f,oso_active_roster(),owners,generation);
++    int ok=oso_driver_seats(f,oso_active_roster(),owners,generation); /* shared/play/inbetween.py */
+     return !fclose(f) && ok;
+ }
+ 
+@@ -371,7 +371,11 @@
+         s->token=oso_cut;
+         s->ending=finish;
+ #ifdef OSO_MINE_DEFINED
+-        if (!finish) oso_mine_boarding(generation);
++        if (!finish) {
++            oso_mine_boarding(generation);
++            oso_mine.first=s->seat;
++            oso_mine.first_lease=s->seat ? s->lease : 0;
++        }
+ #endif
+     } else {
+         oso_movie_actor=0;

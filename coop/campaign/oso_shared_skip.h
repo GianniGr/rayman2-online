@@ -99,6 +99,15 @@ long oso_shared_button(void *actor,void *entry,void *next,long native)
     unsigned long then,now=GAM_g_ulAccumulatedTime;
     unsigned i,key;
     int eligible;
+#ifdef OSO_B115_GUEST
+    native=oso_b115_button(actor,entry,next,native);
+#endif
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_BAST_PLAYBACK) && OSO_BAST_PLAYBACK == 1
+    if (!token) {
+        extern long oso_bast_button(void *,void *,void *,long);
+        return oso_bast_button(actor,entry,next,native);
+    }
+#endif
     if (!token || actor!=oso_shared.actor || !entry || !IPT_g_hInputStructure.d_stEntryElementArray ||
         IPT_g_hInputStructure.ulNumberOfEntryElement<=20 ||
         entry!=IPT_g_hInputStructure.d_stEntryElementArray+20) return native;

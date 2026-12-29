@@ -1,0 +1,351 @@
+--- a/src/oso_mine_ride.h
++++ b/src/oso_mine_ride.h
+@@ -4,6 +4,130 @@
+ #ifndef OSO_MINE_RIDE_H
+ #define OSO_MINE_RIDE_H
+ #include "oso_actor_io.h"
++#ifndef OSO_INPUT_GAP_H
++#define OSO_INPUT_GAP_H
++/* A driver whose reading fails to come for a moment. See shared/play/helm.py. After oso_actor_io.h; host only. */
++typedef struct {
++    uint64_t lease;
++    unsigned long owner,connection;
++    void *craft;
++    unsigned seat;
++} OsoGapWho;
++typedef struct {
++    OsoGapWho who;
++    uint64_t tick,good; /* good: clock of the last usable reading */
++    unsigned long seq,pause;
++    unsigned count,keys,latch,carry;
++    unsigned hold; /* the vehicle's own script holds it, and this driver steered up to then */
++} OsoInputGap;
++
++static inline OsoGapWho oso_gap_who(unsigned seat,unsigned long owner,uint64_t lease,
++                                    unsigned long connection,void *craft)
++{
++    OsoGapWho w={0};
++    w.seat=seat;
++    w.owner=owner;
++    w.lease=lease;
++    w.connection=connection;
++    w.craft=craft;
++    return w;
++}
++static inline int oso_gap_same(const OsoGapWho *a,const OsoGapWho *b)
++{
++    return b->seat && b->owner && b->lease && b->connection && b->craft && a->seat==b->seat &&
++           a->owner==b->owner && a->lease==b->lease && a->connection==b->connection && a->craft==b->craft;
++}
++/* Same driver, connection and craft, no step and no pause in between. */
++static inline int oso_gap_chain(const OsoInputGap *g,const OsoGapWho *w,uint64_t tick)
++{
++    extern unsigned long oso_pause_count(void);
++    return oso_gap_same(&g->who,w) && tick==g->tick+1 && g->pause==oso_pause_count();
++}
++
++/* This step has no usable reading. 1: the guard may keep the driver, who
++ * steers nothing in this step. Only for a reading that is absent; one that
++ * contradicts the last or names another connection is no gap. */
++static inline int oso_gap_missing(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a,int armed)
++{
++    /* out of order, or the packet of before with other keys */
++    int wrong=a && a->valid && a->generation && (a->seq<g->seq || (a->seq==g->seq && a->raw!=g->keys));
++    if (a && !wrong && !g->hold && armed && oso_gap_chain(g,&w,tick) &&
++        !(a->valid && a->sampled) && (!a->generation || a->generation==w.connection) &&
++        a->seen && a->seq && a->age<15 && g->count+1<15) {
++        ++g->count;
++        g->tick=tick;
++        return 1;
++    }
++    *g=(OsoInputGap){0};
++    return 0;
++}
++
++/* A usable reading, and the driver steered before. 1: steer. -1: a gap is on
++ * and this is no fresh packet yet: nothing is steered. 0: too late, or
++ * somebody else: the guard starts anew. */
++static inline int oso_gap_back(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a)
++{
++    if (!g->count) return 1;
++    if (oso_gap_chain(g,&w,tick) && oso_mailbox_ns()-g->good<350000000ull) {
++        if (!a->age && a->seq>g->seq) return 1;
++        if (g->count+1<15) {
++            ++g->count;
++            g->tick=tick;
++            return -1;
++        }
++    }
++    *g=(OsoInputGap){0};
++    return 0;
++}
++
++/* A step in which the vehicle's own script holds it. The caller has made
++ * sure of that. armed: this driver steered in the step before. */
++static inline void oso_gap_hold(OsoInputGap *g,OsoGapWho w,uint64_t tick,int armed)
++{
++    if ((g->hold || (armed && g->good && !g->count)) && oso_gap_chain(g,&w,tick)) {
++        g->hold=1;
++        g->tick=tick;
++    } else *g=(OsoInputGap){0};
++}
++/* The first step after the hold, with a current reading: it needn't be the
++ * first of its packet. The caller still wants nothing pressed in it. */
++static inline int oso_gap_free(const OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a)
++{
++    return g->hold && oso_gap_chain(g,&w,tick) && a->seen && a->valid && a->sampled && a->age<15 &&
++           a->generation==w.connection;
++}
++
++/* The driver steers in this step. buttons: those that need a release of
++ * their own when they were down on both sides of a gap. carry: what was
++ * down on both sides isn't newly pressed. */
++static inline void oso_gap_good(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a,unsigned buttons)
++{
++    extern unsigned long oso_pause_count(void);
++    if (!oso_gap_same(&g->who,&w)) *g=(OsoInputGap){0};
++    g->carry=g->count ? g->keys&a->raw : 0;
++    if (g->count) {
++#ifdef RAYMAN2_REGRESS
++        extern void oso_ai_observe(void *,unsigned,const char *,int);
++        oso_ai_observe(w.craft,0,"INPUT_GAP",(int)g->count);
++#endif
++        g->latch|=g->carry&buttons;
++    }
++    g->latch&=a->raw;
++    g->who=w;
++    g->tick=tick;
++    g->seq=a->seq;
++    g->pause=oso_pause_count();
++    g->keys=a->raw;
++    g->count=g->hold=0;
++    g->good=oso_mailbox_ns();
++}
++
++/* Buttons that this vehicle must not see yet; from bit 16 on: keys that are
++ * down in this step without being newly pressed. */
++unsigned oso_mine_latched(void *actor);
++unsigned oso_ski_latched(void *actor);
++unsigned oso_razor_latched(void *actor);
++#endif
+ 
+ void oso_mine_reset(void);
+ void oso_mine_swap(void *caller);
+@@ -38,6 +162,9 @@
+     unsigned char hp[4],maximum[4];
+     unsigned primary_guard,primary_reset,primary_previous;
+     uint64_t primary_release;
++    unsigned first; /* who started the boarding scene: the first driver */
++    uint64_t first_lease;
++    OsoInputGap gap;
+ } OsoMineRide;
+ static OsoMineRide oso_mine;
+ 
+@@ -238,6 +365,22 @@
+             s->ship=NULL;
+             return;
+         }
++#ifdef RAYMAN2_REGRESS
++        { /* Only beside somebody the ship takes anyway, by its own question. See shared/play/cutdeath.py. */
++            extern void oso_cutdeath_aboard(void *);
++            unsigned sound=oso_campaign_live(0),riders=0,k;
++            for (k=0;k<4;k++) {
++                unsigned long owner=s->owner[k];
++                uint64_t lease=s->lease[k];
++                s->owner[k]=oso_owner_id(k);
++                s->lease[k]=oso_actor_generation(k+1);
++                if (oso_mine_alive(k,sound)) riders|=1u<<k;
++                s->owner[k]=owner;
++                s->lease[k]=lease;
++            }
++            if (riders) oso_cutdeath_aboard(caller);
++        }
++#endif
+         live=oso_campaign_live(0);
+         for (unsigned i=0;i<4;i++) {
+             unsigned bit=1u<<i;
+@@ -283,7 +426,15 @@
+ static void oso_mine_edge(void *actor,const OsoRule *r)
+ {
+     OsoMineRide *s=&oso_mine;
++    unsigned hold;
+     if (!r || r->reflex || !actor || actor!=s->ship || !oso_mine_active()) return;
++    /* Who has steered in this step, or was held already. */
++    hold=s->gap.hold || (s->armed && s->gap.good && !s->gap.count);
++    hold=hold && s->phase==OSO_MINE_RIDING && s->ticket && s->gap.tick==s->ticket &&
++        ((r->from==2 && (r->to==3 || r->to==7)) || (r->from==3 && r->to==4) ||
++         ((r->from==4 || r->from==7) && r->to==2));
++    if (hold) s->gap.hold=1;
++    else s->gap=(OsoInputGap){0};
+     s->authorized=s->armed=0;
+     if (r->actor!=19 || r->family!=14 || r->model!=18 ||
+         !oso_director_map_equal(r->level,"Mine_10") || !r->to || oso_mine_link()!=r->to)
+@@ -304,6 +455,7 @@
+     s->behavior=(unsigned)r->to;
+     return;
+ invalid:
++    s->gap=(OsoInputGap){0};
+     oso_mine_block();
+ }
+ 
+@@ -400,7 +552,7 @@
+         s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+         !generation || generation!=s->connection[i] || !a || a->generation!=generation ||
+         !a->valid || !a->seen || !a->sampled || a->age>=15 || !a->seq ||
+-        a->seq!=s->seq[i] || !(a->raw&32u) || a->raw!=s->keys[i] ||
++        a->seq!=s->seq[i] || !(a->raw&32u&~s->gap.latch) || a->raw!=s->keys[i] ||
+         a->raw!=s->native->slot[i].current || !actor || !(st=oso_std(actor)) ||
+         st->h_SuperObject!=actor || !(st->ulCustomBits&GAM_C_CustBitProjectile)) return 0;
+     type=LST2_M_DynamicGetFirstElement(&g_stObjectTypes.hFamilyType);
+@@ -416,6 +568,21 @@
+ {
+     unsigned b=oso_mine.behavior;
+     return oso_mine.phase==OSO_MINE_RIDING && (b==2 || b==3 || b==4 || b==7);
++}
++
++/* The ship's own script holds it and gives it back afterwards: I3 and I4 the
++ * turntable, I7 the turn, or I2 with the mark of one of them on it. Not a
++ * wreck, a scene, a pause or a ship that is switched off. */
++static int oso_mine_held(void)
++{
++    OsoMineRide *s=&oso_mine;
++    MS_tdxHandleToStandardGame st;
++    if (s->phase!=OSO_MINE_RIDING || !oso_mine_snapshot_pilot() || oso_scene_active() ||
++        oso_control_sequence() || oso_party_paused() || oso_reconnecting()) return 0;
++    st=oso_std(s->ship);
++    if (!(st->ucMiscFlags&GAM_C_Active) || !st->ucHitPoints || (st->ulCustomBits&GAM_C_CustBitNoAI)) return 0;
++    return s->behavior==3 || s->behavior==4 || s->behavior==7 ||
++           (s->behavior==2 && (st->ulCustomBits&((1ul<<27)|(1ul<<28))));
+ }
+ 
+ int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame)
+@@ -471,7 +638,17 @@
+                 oso_mine_alive(i,live)) eligible|=1u<<i;
+             if (!(eligible&oso_seat_bit(s->pilot))) {
+                 s->pilot=s->armed=0;
+-                for (unsigned i=0;i<4;i++) if (eligible&(1u<<i)) { s->pilot=i+1; break; }
++                if (s->first && (eligible&oso_seat_bit(s->first)) &&
++                    s->lease[s->first-1]==s->first_lease) s->pilot=s->first;
++                for (unsigned i=0;i<4 && !s->pilot;i++) if (eligible&(1u<<i)) s->pilot=i+1;
++                if (s->pilot) s->first=0;
++            } else if (oso_mine_pilot()==s->pilot) {
++                extern unsigned oso_takeover(unsigned,unsigned);
++                unsigned next=oso_takeover(s->pilot,eligible);
++                if (next) {
++                    s->pilot=next;
++                    s->armed=0;
++                }
+             }
+             /* An empty election also ends the initial native keyboard tenure. */
+             if (s->pilot!=1 || (s->vacant&1u)) s->primary_guard=1;
+@@ -486,8 +663,10 @@
+ {
+     OsoMineRide *s=&oso_mine;
+     unsigned pilot=oso_mine_pilot(),i=pilot-1;
+-    const OsoInputAge *a;
+-    unsigned long gen;
++    OsoGapWho who={0};
++    const OsoInputAge *a=NULL;
++    unsigned long gen=0;
++    int known=0;
+     s->authorized=0;
+     if (!generation || !s->ticket || s->ticket!=s->native->tick ||
+         s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber) goto neutral;
+@@ -528,20 +707,31 @@
+     }
+     if (!pilot || !(gen=generation[i]) || gen!=s->connection[i] ||
+         (s->vacant&(1u<<i))) goto neutral;
++    who=oso_gap_who(pilot,s->owner[i],s->lease[i],gen,s->ship);
+     a=i ? (applied ? applied+i : NULL) : primary;
+     /* Only the original P1 keyboard may have a legacy two-field record. */
+     if (!a || !a->seen || !a->valid || a->age>=15 || !a->seq || a->raw>OSO_BUTTONS ||
+         ((i || s->primary_guard || a->generation || gen!=s->owner[i]) && (!a->sampled || a->generation!=gen)) ||
+         a->seq<s->seq[i] || (a->seq==s->seq[i] && a->raw!=s->keys[i]) ||
+         (i && a->raw!=s->native->slot[i].current)) goto neutral;
++    if (s->gap.hold) {
++        known=oso_gap_free(&s->gap,who,s->ticket,a);
++        s->gap=(OsoInputGap){0};
++        s->armed=0;
++    } else if (s->armed) {
++        int back=oso_gap_back(&s->gap,who,s->ticket,a);
++        if (back<0) return;
++        s->armed=back>0;
++    }
++    if (!s->armed && !known && (i || s->primary_guard) && !oso_role_told(i+1)) return; /* shared/play/rolekeys.py */
+     if (!i && s->primary_guard) {
+         if (s->primary_release==s->ticket) return;
+         if (!s->armed) {
+-            if (a->seq==s->seq[0]) return;
++            if (a->seq==s->seq[0] && !known) return;
+             s->seq[0]=a->seq;
+             s->keys[0]=a->raw;
+             if (a->raw&(15u|32u)) return;
+-            if (a->age) {
++            if (a->age && !known) {
+ #if defined(RAYMAN2_REGRESS) && defined(OSO_DIRECTOR_H) && !defined(OSO_DIRECTOR_TEST)
+                 /* The PC can poll twice before Always. Only the keyboard
+                  * TU can prove two identical reads of one fresh neutral
+@@ -554,23 +744,38 @@
+             }
+             s->primary_release=s->ticket;
+             s->primary_reset=s->armed=1;
++            oso_gap_good(&s->gap,who,s->ticket,a,32u);
+             return; /* Consume the entire release step on the neutral pad. */
+         }
+         s->primary_previous=s->keys[0];
+     }
+-    if (i && !s->armed && (a->age || a->seq==s->seq[i])) return;
++    if (i && !s->armed && !known && (a->age || a->seq==s->seq[i])) return;
+     s->seq[i]=a->seq;
+     s->keys[i]=a->raw;
+     if (i && !s->armed) {
+         const unsigned controls=15u|32u; /* arrows and Space */
+         if (a->raw&controls) return;
+         s->armed=1;
++        oso_gap_good(&s->gap,who,s->ticket,a,32u);
+         if (s->native->slot[i].previous&controls) return; /* swallow the release edge */
+     }
++    if (!i && s->primary_guard && s->gap.count) s->primary_reset=1;
++    oso_gap_good(&s->gap,who,s->ticket,a,32u);
+     s->authorized=pilot;
+     return;
+ neutral:
++    if (!pilot && s->pilot && generation && s->ticket && s->ticket==s->native->tick &&
++        s->frame==g_stEngineStructure.stEngineTimer.ulTrameNumber && oso_mine_held()) {
++        i=s->pilot-1;
++        gen=generation[i]==s->connection[i] && !(s->vacant&(1u<<i)) ? s->connection[i] : 0;
++        oso_gap_hold(&s->gap,oso_gap_who(s->pilot,s->owner[i],s->lease[i],gen,s->ship),s->ticket,s->armed);
++    } else if (oso_gap_missing(&s->gap,who,s->ticket,a,s->armed && (i || s->primary_guard))) return;
+     s->armed=0;
++}
++
++unsigned oso_mine_latched(void *actor)
++{
++    return actor && actor==oso_mine.ship ? oso_mine.gap.latch|oso_mine.gap.carry<<16 : 0;
+ }
+ 
+ int oso_mine_route(void *actor,int route)
+@@ -591,7 +796,11 @@
+         s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+         s->native->tick!=s->ticket || (s->authorized>1 &&
+         s->native->slot[s->authorized-1].current!=s->keys[s->authorized-1])) {
+-        if (s->primary_guard && s->authorized==1) s->armed=0;
++        if (s->primary_guard && s->authorized==1) {
++            /* The turntable has marked the ship since the keys were read. */
++            if (s->armed && s->gap.good && !s->gap.count && s->gap.tick==s->ticket && oso_mine_held()) s->gap.hold=1;
++            s->armed=0;
++        }
+         s->authorized=0;
+         return 1;
+     }
+@@ -616,8 +825,8 @@
+         s->authorized=s->armed=0;
+         return 0;
+     }
+-    *keys=s->keys[0]&(15u|32u);
+-    *previous=s->primary_previous&(15u|32u);
++    *keys=s->keys[0]&(15u|32u)&~s->gap.latch;
++    *previous=s->primary_previous&(15u|32u)&~s->gap.latch;
+     *reset=s->primary_reset;
+     s->primary_reset=0;
+     return 1;

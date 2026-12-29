@@ -1,0 +1,34 @@
+--- a/src/oso_spectator.h
++++ b/src/oso_spectator.h
+@@ -10,6 +10,7 @@
+     unsigned follow; /* Remember a seat only. Never retain an actor pointer. */
+     unsigned target; /* Zero releases the co-op camera override. */
+     enum OsoCameraMode mode;
++    unsigned last;   /* The seat watched last: the search goes on behind it. */
+ } OsoSpectator;
+ 
+ /* connected and dead are host masks. placed is rebuilt every frame.
+@@ -30,6 +31,8 @@
+         c->follow = 0;
+         return;
+     }
++    if (c->follow) c->last = c->follow;
++    if (wipe || !(dead & self) || c->last > 4) c->last = 0;
+     if (wipe || !(dead & self) || c->follow > 4 ||
+         (c->follow && !(connected & ~dead & (1u << (c->follow - 1))))) c->follow = 0;
+     if (cinematic) {
+@@ -50,8 +53,13 @@
+     }
+     s = c->follow;
+     if (s < 1 || s > 4 || !(eligible & (1u << (s - 1)))) {
+-        for (s = 1; s <= 4; ++s)
++        /* Lost the one watched: the next in order, shared/play/watching.py. */
++        unsigned i;
++        for (i = 0; i < 4; ++i) {
++            s = (c->last + i) % 4u + 1;
+             if (eligible & (1u << (s - 1))) break;
++        }
++        if (i == 4) s = 5;
+     }
+     c->follow = s <= 4 ? s : 0;
+     c->target = c->follow;

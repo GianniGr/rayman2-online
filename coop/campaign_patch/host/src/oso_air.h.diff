@@ -1,0 +1,81 @@
+--- a/src/oso_air.h
++++ b/src/oso_air.h
+@@ -388,6 +388,25 @@
+     return next;
+ }
+ 
++/* During a film the air stands still. shared/play/stilled.py */
++void oso_air_keep(unsigned seat,float *kept,int begin)
++{
++    OsoAir *row=oso_air_host() ? oso_air_bind(oso_air_key(seat)) : NULL;
++    if (!row) { *kept=0; return; }
++    if (begin || row->points>*kept) { *kept=row->points; return; }
++    row->points=*kept;
++    if (seat==1) AI_AIR_xPoints=row->points;
++}
++/* Someone who comes back under water starts with all their air, as after a
++ * restart of the level (World I2 rule 7). On land the script does this. */
++void oso_air_fresh(unsigned seat)
++{
++    OsoAir *row=oso_air_host() ? oso_air_bind(oso_air_key(seat)) : NULL;
++    if (!row) return;
++    row->points=row->limit;
++    if (seat==1) AI_AIR_xPoints=row->points;
++}
++
+ static float oso_air_sink;
+ void oso_air_storage(void *actor,void *site,float **pts,float **limit)
+ {
+@@ -415,6 +434,36 @@
+     }
+ }
+ 
++/* Air under water is for everybody who swims along. See shared/play/airshare.py. */
++#define OSO_AIRSHARE 1
++static int oso_airshare_swims(HIE_tdstSuperObject *so)
++{
++    AI_tdstMind *m=oso_mushroom_mind(HIE_fn_hGetSuperObjectObject(so));
++    DNM_tdstDynamics *dyn=oso_life_dyn(so);
++    return m && dyn && so->hGlobalMatrix && oso_barrel_rule(m->p_stIntelligence)==6 && oso_reflex(so,7) && DNM_M_bDynamicsIsSwim(dyn);
++}
++static void oso_airshare(const OsoAirRun *run,float delta)
++{
++    unsigned seat;
++    if (!(delta>0) || !run->key.hero->hGlobalMatrix || oso_scene_active()) return;
++    for (seat=1;seat<=4;++seat) {
++        OsoAirKey k;
++        OsoAir *row;
++        float far_,was;
++        if (seat==run->key.seat || !(k=oso_air_key(seat)).seat || !oso_airshare_swims(k.hero) ||
++            !(row=oso_air_bind(k)) || !(row->points<row->limit)) continue;
++        far_=oso_rejoin_far(POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(k.hero)),
++                            POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(run->key.hero)));
++        was=row->points;
++#if OSO_AIRSHARE
++        row->points+=delta;
++        if (row->points>row->limit) row->points=row->limit;
++        if (seat==1) AI_AIR_xPoints=row->points;
++#endif
++        oso_air_trace("SHARE_LUM",k,run->source,run->lum,was,delta,row->points);
++        if (oso_life_log) fprintf(oso_life_log,"AIRSHARE %lu %u %u %.1f %.1f %.1f\n",oso_sim,run->key.seat,seat,sqrt(far_),was,row->points);
++    }
++}
+ void oso_air_done(void *actor,void *site,float *pts,float before,float delta)
+ {
+     OsoAirRun *r=oso_air_run;
+@@ -446,6 +495,7 @@
+         if (drain && !r->lum && n==r->air+9) r->debited=1;
+         oso_air_trace(drain ? "F106" : r->lum ? "P382_LUM" : "P382_SURFACE",
+             r->key,r->source,r->lum ? (unsigned)(n-r->root) : drain ? 127 : 197,before,delta,*pts);
++        if (r->lum && !drain) oso_airshare(r,delta);
+     }
+ }
+ 
+@@ -522,6 +572,7 @@
+ }
+ #else
+ void oso_air_reset(void) {}
++void oso_air_fresh(unsigned s) {}
+ void oso_air_storage(void *a,void *n,float **p,float **m) {}
+ void oso_air_done(void *a,void *n,float *p,float b,float d) {}
+ int oso_air_collider(void *a,void *t,void *c,void *n,int op,int wrote) { return 1; }

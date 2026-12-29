@@ -110,6 +110,8 @@ class MenuAdmission(unittest.IsolatedAsyncioTestCase):
             (root / "patched/local.json").write_text(json.dumps({"gog": str(root / "game.exe")}))
             (root / "campaign").mkdir()
             (root / "campaign/reviewed.rules").write_text("# test\n")
+            (root / "private_kit").mkdir()
+            (root / "private_kit/launch.py").write_bytes(Path(menu_server.launch.__file__).read_bytes())
             options = menu_server.parse_args(command(root))
             ready = asyncio.get_running_loop().create_future()
             options.on_ready = ready.set_result

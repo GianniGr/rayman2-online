@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
+MOD_VERSION = "v0.5.0"
 NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
                                             "100.64.0.0/10", "127.0.0.1/32")))
 
@@ -288,35 +289,72 @@ def setup(value):
             path.write_text(json.dumps(config), encoding="ascii")
 
 
-def check_files():
+def check_version(source):
+    """The loaded version and the checksummed launcher must agree."""
+    import ast
+    import re
+    number = r"(?:0|[1-9][0-9]*)"
+    pattern = rf"v{number}\.{number}\.{number}(?:-dev\.{number})?"
+    error = "Invalid mod version. Re-extract the original archive."
+    if not isinstance(globals().get("MOD_VERSION"), str) or not re.fullmatch(pattern, MOD_VERSION):
+        raise ValueError(error)
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        raise ValueError(error) from None
+    writes = [node for node in ast.walk(tree) if isinstance(node, ast.Name)
+              and node.id == "MOD_VERSION" and not isinstance(node.ctx, ast.Load)]
+    if len(writes) != 1 or not any(isinstance(stmt, ast.Assign) and stmt.targets == writes
+                                   and stmt.end_lineno == stmt.lineno and isinstance(stmt.value, ast.Constant)
+                                   and stmt.value.value == MOD_VERSION for stmt in tree.body):
+        raise ValueError(error)
+    expected = b"MOD_VERSION" + b' = "' + MOD_VERSION.encode("ascii") + b'"'
+    if source.splitlines()[writes[0].lineno - 1] != expected:
+        raise ValueError(error)
+
+
+def require_compatibility(root, code):
+    """Recheck the local kit and installed data at direct Play and Host entry."""
+    if root != ROOT or not code or code != check_game(check_files(report=False), report=False):
+        raise ValueError("Missing or different local compatibility code. Start from the launcher.")
+
+
+def check_files(*, report=True):
     try:
         raw = (ROOT/"checksums.json").read_bytes()
         files = json.loads(raw.decode("ascii"))
-        if not isinstance(files, dict) or not files:
+        if (not isinstance(files, dict) or "launch.py" not in files
+                or json.dumps(files, indent=2, sort_keys=True).encode("ascii") != raw):
             raise ValueError
     except (OSError, ValueError):
         raise ValueError("Missing or unreadable checksums.json. Re-extract the original archive.") from None
     for name, digest in files.items():
         try:
-            actual = hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
+            content = (ROOT/name).read_bytes()
+            actual = hashlib.sha256(content).hexdigest()
         except OSError:
             raise ValueError("Re-extract the original archive. Missing or unreadable file - " + name) from None
         if actual != digest:
             raise ValueError("Re-extract the original archive. File changed - " + name)
+        if name == "launch.py":
+            check_version(content)
     build = hashlib.sha256(raw).hexdigest()[:12]
-    print("Build", build, flush=True)
+    if report:
+        print("Build", build, flush=True)
+        print("Mod version", MOD_VERSION, flush=True)
     return build
 
 
-def check_game(build, compare=None):
+def check_game(build, compare=None, *, report=True):
     from compatibility import CheckError, group, level_files
     try:
         data = group(level_files(ROOT/"client"))
     except (CheckError, OSError, ValueError, KeyError, TypeError):
         raise ValueError("Cannot verify installed game data. Check the local game installation "
                          "and run Setup.cmd again.") from None
-    print("Game data", data)
-    print("Share this compatibility code with your teammate", build+"-"+data, flush=True)
+    if report:
+        print("Game data", data)
+        print("Share this compatibility code with your teammate", build+"-"+data, flush=True)
     if compare is None:
         return build+"-"+data
     other = compare.strip().lower()
@@ -330,8 +368,16 @@ def check_game(build, compare=None):
     print("The build and installed level data match.", flush=True)
 
 
+def clean_environment():
+    """Nothing inherited may steer the game or the server. Every way in calls this."""
+    for key in list(os.environ):
+        if key.startswith(("OSO_", "R2_REGRESS_", "QA_", "P1081_")) or key == "RAYMAN2_USER_DIR":
+            os.environ.pop(key)
+
+
 def launcher_v1(action, game="", *options):
     """Non-interactive RayTogether entry point. Slot inspection never runs setup."""
+    clean_environment()
     from net import host_slots
     saves = ROOT / "coop-saves"
     if action == "slots":
@@ -344,8 +390,17 @@ def launcher_v1(action, game="", *options):
     setup(game)
     code = check_game(build)
     if action == "play":
-        # Keep the caller alive so a launcher can guard against updating a running kit.
-        return subprocess.call([sys.executable, "-B", "play.py", "--compatibility", code])
+        # In this process, so that a launcher can guard against updating a running
+        # kit. play.main() asks nothing; only Play.cmd offers a crash report.
+        import play
+        previous = sys.argv
+        try:
+            sys.argv = ["play.py", "--compatibility", code]
+            result = play.main() or 0
+        finally:
+            sys.argv = previous
+        # sys.exit() needs a signed number to pass on a Windows exception code.
+        return result - 0x100000000 if 0x80000000 <= result <= 0xffffffff else result
     import asyncio
     from net import host
     address, port, capacity, slot, stop, expected = options
@@ -410,9 +465,7 @@ def main():
     if sys.platform != "win32" or sys.version_info < (3, 8):
         raise ValueError("Use Windows with Python 3.8 or later.")
     os.chdir(ROOT)
-    for key in list(os.environ):
-        if key.startswith(("OSO_", "R2_REGRESS_")) or key == "RAYMAN2_USER_DIR":
-            os.environ.pop(key)
+    clean_environment()
     build = check_files()
     if args.recovery_check is not None:
         story_status(args.recovery_check or ROOT/"coop-saves", check=True, external=bool(args.recovery_check))

@@ -195,11 +195,26 @@ class Supervisor:
             child.pop("OSO_TEST_CHECKPOINT", None)
         return child
 
-    def start(self, env):
+    def finish(self):
+        checks = self.checks
+        candidate, self.candidate = self.candidate, None
+        matched = candidate and checks.requested and checks.pending == candidate[1]
+        accepted = checks.finish()
+        # PREVIOUS also returns True, but rejects the primary digest.
+        if matched and accepted and candidate[1] not in checks.rejected:
+            self.cold = candidate
+        return accepted
+
+    def start(self, env, *, cold=None):
         base = int(env.get("OSO_TICK_BASE", "0"))
         require(not self.started and 0 <= base < 0xffffffff and base+1 == self.visit[-1],
                 "duplicate launch or wrong initial boundary")
         self.started = True
+        self.cold = self.candidate = None
+        if (cold and self.checks.campaign and self.checks.requested
+                and self.checks.slot is not None and self.checks.pending
+                and cold == (base, self.checks.pending)):
+            self.candidate = cold
         return self._launch(env, base)
 
     def rollback(self, env):
@@ -260,7 +275,10 @@ class Supervisor:
         require(optional(checks.entry, cp.MAX_STATE) == self.incoming, "changed visit entry")
         checks.prepare(tick, fallback=slot)
         safe = selected(checks, self.incoming, tick)
-        require(safe.tick == route.first - 1 if safe.kind == ENTRY else safe.tick >= route.first,
+        boundary = route.first - 1
+        require(safe.tick == boundary if safe.kind == ENTRY else
+                safe.tick >= route.first or (safe.kind == FULL and safe.tick == boundary
+                                             and self.cold == (safe.tick, safe.digest)),
                 "generation outside this visit")
         verify(evidence, run, self.epoch, self.level, tick, safe,
                cp.bounded(self.root / "presence.txt", 64),
@@ -268,4 +286,5 @@ class Supervisor:
         # No previous candidate can inherit this authority, even after a native rejection.
         checks.previous.unlink(missing_ok=True)
         checks.previous_state.unlink(missing_ok=True)
+        checks.escort_previous = None
         return self._launch(env, tick, evidence)

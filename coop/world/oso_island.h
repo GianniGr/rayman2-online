@@ -202,6 +202,7 @@ enum { IS_CLOSED=5, IS_EARLY=7, IS_LATE=13, IS_OPEN=15 };
 typedef struct {
     OsoGuestSwitch stamp;
     int tags[6];
+    HIE_tdstSuperObject *inner_actor[2];
 } OsoIslandDisplay;
 static OsoIslandDisplay oso_island_display[2];
 
@@ -226,6 +227,22 @@ int oso_island_hide(void *actor)
     if (!oso_island_display[1].stamp.tick || !oso_island_owns(actor)) return 0;
     id=oso_island_id(actor);
     return (id==37 || id==38) && oso_island_display[1].tags[id==37 ? 5 : 4]==IS_OPEN;
+}
+
+/* A late guest may still have the closed physical modules. The host
+ * retires the strip and the wooden door independently. Use the same
+ * accepted graph as drawing, without modifying the saved module flags. */
+int oso_island_passage(void *actor)
+{
+    OsoIslandDisplay *v=&oso_island_display[1];
+    HIE_tdstSuperObject *s=actor;
+    int slot;
+    if (!s || (s!=v->inner_actor[0] && s!=v->inner_actor[1])) return 0;
+    slot=s==v->inner_actor[0] ? 0 : 1;
+    return v->tags[4+slot]==IS_OPEN && v->stamp.tick<=oso_snapshot_tick() &&
+        !oso_reconnecting() && g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
+        s->hFatherDyn==gp_stDynamicWorld && !HIE_fn_SO_bIsSuperimposed(s) &&
+        oso_island_owns(s) && oso_island_id(s)==oso_island_sites[4+slot].id;
 }
 
 /* I3r2 ZoomPerso: sample the first and third powers of .6. Only the
@@ -364,6 +381,10 @@ static void oso_island_group(OsoEntity *rows,long count,unsigned long tick,int s
     } else if (oso_island_pose(&g,inner,t)) {
         view->stamp=(OsoGuestSwitch){tick,epoch,seat};
         memcpy(view->tags,t,sizeof t);
+        if (inner) {
+            view->inner_actor[0]=g.so[4];
+            view->inner_actor[1]=g.so[5];
+        }
     }
 }
 

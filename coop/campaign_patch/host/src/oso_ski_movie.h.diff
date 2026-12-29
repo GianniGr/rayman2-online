@@ -1,0 +1,27 @@
+--- a/src/oso_ski_movie.h
++++ b/src/oso_ski_movie.h
+@@ -346,13 +346,23 @@
+     AI_tdstMind *movie,*proxy_mind;
+     uint64_t session,revision;
+     unsigned long swap,token,approved;
+-    unsigned playing,returned;
++    unsigned playing,returned,waited;
+ } OsoSkiMovie;
+ static OsoSkiMovie oso_ski_movie;
+ 
+ static void oso_ski_movie_reset(void)
+ {
+     oso_ski_movie=(OsoSkiMovie){0};
++}
++
++/* Once a tick while the ride's end is open: does its film still come, or
++ * run? Not longer than 120 ticks for one that doesn't begin. */
++static int oso_ski_movie_waits(void)
++{
++    OsoSkiMovie *p=&oso_ski_movie;
++    if (!p->world || p->world!=oso_ski.world || p->swap!=oso_ski.swap || p->hero!=oso_ski.hero) return 0;
++    if (p->token) return p->token==oso_scene_id();
++    return p->waited<120 && ++p->waited;
+ }
+ 
+ /* Called after oso_ski_swap validated the installed vehicle and reciprocal

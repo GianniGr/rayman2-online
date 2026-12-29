@@ -1262,8 +1262,64 @@ static int oso_rhop_bomb_react(HIE_tdstSuperObject *so)
 }
 #endif
 
+#ifdef OSO_CONTACT_GUEST
+/* GameEng.c includes the director's fixed actor and DSG readers below. */
+static HIE_tdstSuperObject *oso_ly_find(long,long,long,const char *);
+static AI_tdstMind *oso_ly_mind(HIE_tdstSuperObject *,unsigned,unsigned,unsigned,unsigned,unsigned);
+static int oso_ly_value(AI_tdstMind *,unsigned,unsigned,unsigned,int);
+static const char *oso_poloc_field(AI_tdstMind *,unsigned,unsigned,size_t);
+extern int oso_learn_intro_released(unsigned long);
+
+/* PC Learn_10 #49 is a non-platform OLD_THX. Its first I1r4 can start
+ * the tube before view placement. Mirror only the host's confirmed
+ * retirement on an untouched local I1. Key 1091 alone also occurs on
+ * repeat play; an active intro or a running local tail stays native. */
+static int oso_learn_retired_intro(HIE_tdstSuperObject *so)
+{
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    tdstEngineObject *obj;
+    AI_tdstMind *m;
+    const char *waypoint;
+    const uint32_t none=0;
+    static OsoEntity rows[OSO_ENTITY_CAP];
+    long hp[2],count,partial;
+    unsigned long tick,stamp;
+    if (!st || st->otObjectPersonalType!=48 || st->ucPlatFormType || !oso_seat() ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+        st->eInitFlagWhenDeadOrTaken!=OI_WhenPlayerIsDead ||
+        g_stEngineStructure.xDemoMode || g_stEngineStructure.g_hNextMainActor ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
+        _stricmp(g_stEngineStructure.szLevelName,"Learn_10") ||
+        !(tick=oso_snapshot_tick()) || !oso_learn_intro_released(tick)) return 0;
+    if (so!=oso_ly_find(49,20,29,"SUN_THX_Intro_Learn10") ||
+        so->hFirstElementDyn || so->hLastElementDyn || so->lNumberOfElementsDyn ||
+        !oso_world_actor(so,(HIE_tdstSuperObject *)oso_actor2()) ||
+        !(obj=HIE_fn_hGetSuperObjectObject(so)) || obj->h_StandardGame!=st || !obj->h_3dData ||
+        obj->h_Dynam || obj->h_CollSet || obj->h_Cineinfo ||
+        !(m=oso_ly_mind(so,9,120,4147,1,1)) ||
+        !oso_ly_value(m,49,2384,eDsgVarType_Integer,1091) ||
+        !(waypoint=oso_poloc_field(m,1,eDsgVarType_WayPoint,sizeof none)) ||
+        waypoint!=m->p_stDsgMem->p_cDsgMemBuffer+88 || memcmp(waypoint,&none,sizeof none) ||
+        !oso_decode_world(oso_world_line(),rows,hp,&stamp,&count,&partial) ||
+        partial || stamp!=tick) return 0;
+    for (long i=0;i<count;i++) {
+        const OsoEntity *e=rows+i;
+        if (e->id!=49) continue;
+        /* 43: DesactivateAtAll | Activable | AllSecondPassDone | UselessCulling. */
+        if (e->flags!=43 || strcmp(e->family,"Gen_Cinematique") || strcmp(e->model,"OLD_THX") ||
+            e->hp || e->maximum || e->interaction || e->cast_pose || e->pose_site) return 0;
+        fn_vKillEngineObjectNotAlways(obj);
+        return 1;
+    }
+    return 0;
+}
+#endif
+
 static void oso_combat_react(HIE_tdstSuperObject *so)
 {
+#ifdef OSO_CONTACT_GUEST
+    if (oso_learn_retired_intro(so)) return;
+#endif
 #ifdef OSO_SHELL_PROXY_H
     if (oso_shell_proxy_guard(so) || oso_ski_view_guard(so) || oso_mine_view_guard(so) ||
         oso_razor_view_guard(so) || oso_razor_recovery_staged(so) ||

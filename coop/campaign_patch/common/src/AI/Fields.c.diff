@@ -1,0 +1,15 @@
+--- a/src/AI/Fields.c
++++ b/src/AI/Fields.c
+@@ -163,6 +163,12 @@
+ 
+     M_GetSetParam_Clear(p_stGetSetParam);
+ 
++    if (!hSuperObjPerso && (unsigned long)eFieldId<=10ul) {
++        /* Nobody has no place: zero, in the field's type. See shared/play/emptyfield.py. */
++        M_GetSetParam_Type(p_stGetSetParam)=a_stFieldTypeTable[eFieldType].eVariableType;
++        return(C_VALID_GET);
++    }
++
+     ret = p_fn_cGetFieldFunction(hSuperObjPerso,p_stGetSetParam);
+ 
+     if (ret == C_VALID_GET)

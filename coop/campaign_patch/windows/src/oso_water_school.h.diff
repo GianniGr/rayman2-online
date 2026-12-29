@@ -1,0 +1,171 @@
+--- a/src/oso_water_school.h
++++ b/src/oso_water_school.h
+@@ -117,9 +117,15 @@
+     *join=(OsoWaterJoin){0};
+ }
+ 
++#ifdef OSO_CONTACT_GUEST
++static void oso_splash_turn(void);
++#endif
+ static void oso_water_update(void)
+ {
+     unsigned i;
++#ifdef OSO_CONTACT_GUEST
++    oso_splash_turn(); /* shared/play/splash.py */
++#endif
+     if (oso_water_template.hero && (oso_water_template.world!=gp_stDynamicWorld ||
+         oso_water_template.hero!=g_stEngineStructure.g_hMainActor ||
+         !oso_water_behavior(oso_water_template.hero,NULL,22)))
+@@ -248,6 +254,133 @@
+     return start;
+ }
+ 
++#ifdef RAYMAN2_REGRESS
++/* Every shoal of this model, in a window. See shared/play/lensturn.py. */
++static int oso_shoal_shown(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
++    char model[16];
++    if (!oso_seat() || !st || st->otObjectModelType<0) return 0;
++    oso_type_label(model,st->otObjectModelType,1);
++    return !strcmp(model,"MIC_BancDePiran"); /* labels end after 15 letters */
++}
++
++#endif
++#ifdef RAYMAN2_REGRESS
++/* What a shoal shows when the host lets it bite. See shared/play/splash.py. */
++#ifdef OSO_CONTACT_GUEST
++static void oso_steady_note(const char *,unsigned,float,float);
++extern unsigned oso_player_anim(int);
++extern int oso_position(int,float *);
++typedef struct {
++    HIE_tdstSuperObject *so,*world;
++    MTH3D_tdstVector home;
++    unsigned long since;
++    unsigned players;
++} OsoSplash;
++static OsoSplash oso_splashes[4];
++static unsigned oso_splash_told; /* players whose present bite was shown */
++static MTH3D_tdstVector *oso_splash_place(HIE_tdstSuperObject *so)
++{
++    return (MTH3D_tdstVector *)oso_act_var(oso_act_mind(so),0,eDsgVarType_Vector,sizeof(MTH3D_tdstVector));
++}
++static int oso_splash_run(HIE_tdstSuperObject *so,unsigned step,unsigned at,int command)
++{
++    return oso_effect_run(so,oso_effect_node(HIE_fn_hGetSuperObjectObject(so),step,1,at),command);
++}
++/* Does it think while this player is where they are? As shoals.py on the host. */
++static int oso_splash_awake(HIE_tdstSuperObject *hero,HIE_tdstSuperObject *so)
++{
++    HIE_tdstSuperObject *own=hero ? GAM_fn_hGetCurrentSector(hero) : NULL,*sector=GAM_fn_hGetCurrentSector(so);
++    SECT_tdxHandleOfElementLstActivityInteraction list;
++    int i;
++    if (!own || !sector) return 0;
++    if (own==sector) return 1;
++    SECT_M_ForEachActivityNodeInActivityInteractionList(own,list,i)
++        if (SECT_GetSectorInActivityList(list)==sector) return 1;
++    return 0;
++}
++static HIE_tdstSuperObject *oso_splash_whose(int player,const float at[3],float *height)
++{
++    HIE_tdstSuperObject *so,*hero=oso_player_actor(player);
++    MS_tdxHandleToStandardGame st;
++    float *d1;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
++        if (!(st=oso_std(so)) || (st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) || !so->hGlobalMatrix ||
++            !oso_shoal_shown(so) || !oso_water_behavior(so,NULL,2)) continue;
++        d1=(float *)oso_act_var(oso_act_mind(so),1,eDsgVarType_Float,sizeof(float));
++        if (!d1 || !(at[2]<*d1) || !oso_splash_awake(hero,so)) continue;
++        *height=*d1;
++        return so;
++    }
++    return NULL;
++}
++static void oso_splash_hide(OsoSplash *s)
++{
++    MTH3D_tdstVector *place;
++    if (s->world==gp_stDynamicWorld && oso_water_behavior(s->so,NULL,2) && (place=oso_splash_place(s->so))!=NULL) {
++        (void)oso_splash_run(s->so,1,8,eProc_SetTransparency);
++        *place=s->home;
++        (void)oso_splash_run(s->so,2,41,eProc_FixePositionPerso);
++        oso_steady_note("SPLASH_END",(unsigned)oso_seat(),(float)((unsigned long)GAM_g_ulEngineTrameNumber-s->since),
++                        (float)(oso_std(s->so)->otObjectPersonalType+1));
++    }
++    memset(s,0,sizeof *s);
++}
++static void oso_splash_show(HIE_tdstSuperObject *so,int player,const float at[3],float height)
++{
++    MTH3D_tdstVector *place=oso_splash_place(so);
++    OsoSplash *s=NULL;
++    int i;
++    if (!place) return;
++    for (i=0;i<4;++i) if (oso_splashes[i].so==so) s=oso_splashes+i;
++    for (i=0;i<4 && !s;++i) if (!oso_splashes[i].so) s=oso_splashes+i;
++    if (!s) return;
++    if (!s->so) {
++        s->so=so;
++        s->world=gp_stDynamicWorld;
++        s->home=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    }
++    s->since=(unsigned long)GAM_g_ulEngineTrameNumber;
++    s->players|=1u<<(player-1);
++    place->xX=at[0];
++    place->xY=at[1];
++    place->xZ=height+0.5f;
++    (void)oso_splash_run(so,2,17,eProc_SendSoundRequest);
++    (void)oso_splash_run(so,2,19,eProc_LaunchAGO);
++    (void)oso_splash_run(so,2,28,eProc_LaunchAGO);
++    place->xZ=at[2]+0.6f; /* the original's height above the bitten one's feet */
++    (void)oso_splash_run(so,2,41,eProc_FixePositionPerso);
++    (void)oso_splash_run(so,2,44,eProc_SetTransparency);
++    (void)oso_splash_run(so,2,46,eProc_ChangeAction);
++    oso_steady_note("SPLASH",(unsigned)oso_seat(),(float)player,(float)(oso_std(so)->otObjectPersonalType+1));
++}
++static void oso_splash_turn(void)
++{
++    HIE_tdstSuperObject *so;
++    unsigned clip,bit;
++    float at[3],height=0;
++    int i;
++    if (!oso_seat() || !gp_stDynamicWorld) return;
++    for (i=0;i<4;++i) if (oso_splashes[i].so && oso_splashes[i].world!=gp_stDynamicWorld) memset(oso_splashes+i,0,sizeof *oso_splashes);
++    for (i=1;i<=4;++i) {
++        bit=1u<<(i-1);
++        /* 0: this frame has no row of theirs. That is no end of a bite. */
++        if (!(clip=oso_player_anim(i)>>16)) continue;
++        if (clip<140 || clip>143) { oso_splash_told&=~bit; continue; }
++        if ((oso_splash_told&bit) || !oso_position(i,at) || !(so=oso_splash_whose(i,at,&height))) continue;
++        oso_splash_told|=bit;
++        oso_splash_show(so,i,at,height);
++    }
++    for (i=0;i<4;++i) {
++        OsoSplash *s=oso_splashes+i;
++        if (s->so && (!(s->players&=oso_splash_told) ||
++            (unsigned long)GAM_g_ulEngineTrameNumber-s->since>360ul)) oso_splash_hide(s);
++    }
++}
++#endif
++
++#endif
+ long oso_water_school(void *caller,float surface,long native)
+ {
+ #ifdef RAYMAN2_REGRESS
+@@ -255,6 +388,7 @@
+     MS_tdxHandleToStandardGame st;
+     const MTH3D_tdstVector *origin;
+     unsigned live,i;
++    if (oso_shoal_shown(school)) return 0; /* shared/play/lensturn.py */
+     if (!school || strcmp(g_stEngineStructure.szLevelName,"Water_10") ||
+         !(st=oso_std(school)) || st->otObjectPersonalType!=40 ||
+         st->otObjectFamilyType!=25 || st->otObjectModelType!=34 ||
+@@ -313,6 +447,10 @@
+ #ifdef RAYMAN2_REGRESS
+     memset(oso_water_falls,0,sizeof oso_water_falls);
+     memset(oso_water_joins,0,sizeof oso_water_joins);
++#ifdef OSO_CONTACT_GUEST
++    memset(oso_splashes,0,sizeof oso_splashes);
++    oso_splash_told=0;
++#endif
+     oso_water_template=(OsoWaterFall){0};
+ #endif
+ }

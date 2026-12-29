@@ -88,6 +88,8 @@ static int oso_death_source(SO *hero,int placement)
 #define fn_xCollSetGetColliderReal(c,i) (((Coll *)(c))->real)
 #define fn_ucCollSetGetColliderType(c) (((Coll *)(c))->type)
 #define fn_ucCollSetGetColliderPriority(c) (((Coll *)(c))->priority)
+/* The isolated air fixture has no Mine director. */
+void oso_mine_loss_sub(void *a,void *b,void *n,unsigned amount,unsigned prior) {}
 #include "oso_air.h"
 #include "air_nodes.inc"
 

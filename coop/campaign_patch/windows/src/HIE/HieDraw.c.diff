@@ -1,0 +1,118 @@
+--- a/src/HIE/HieDraw.c
++++ b/src/HIE/HieDraw.c
+@@ -47,7 +47,15 @@
+ static ACP_tdxIndex ISI_PC_fn_xGetNumberOfLOD(ACP_tdxHandleToRadiosity hRLI);
+ 
+ static HIE_tdstSuperObject *oso_caption_parent;
++extern int oso_caption_ahead(void *,HIE_tdstSuperObject *),oso_asks_hide(void *,HIE_tdstSuperObject *);
++/* A letter of a page nobody is voting on yet stays out. */
++#define GLI_xSendObjectToViewportWithLights(v,o,m) \
++    ((void)(oso_caption_parent && (oso_caption_ahead(v,oso_caption_parent) || oso_asks_hide(v,oso_caption_parent)) ? 0 : \
++            ((GLI_xSendObjectToViewportWithLights)(v,o,m),0)))
+ extern void oso_caption_submit(void *,HIE_tdstSuperObject *);
++extern void oso_spoken_submit(void *,HIE_tdstSuperObject *);
++/* Both listeners hear of every letter that really goes to the screen. */
++#define oso_caption_submit(v,p) (oso_spoken_submit(v,p),(oso_caption_submit)(v,p))
+ /* 0x0042af70 */
+ void GLI_lSendVisualSetToViewportWithRLI2(struct GLD_tdstViewportAttributes_ *_hVpt, GEO_tdstVisualSet *_hVS, MTH3D_tdstVector *_p_stCenter,
+                                       long _lDrawMask, ACP_tdxHandleToRadiosity hISI)
+@@ -905,6 +913,12 @@
+ extern void *p427_reveal,*p427_suppress;
+ extern int p427_submitted;
+ #endif
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS) && defined(_DLL_COMPILATION_MODE)
++int color1207_display(long mask)
++{
++    return HIE_M_MustBeDisplayed(mask) ? 1 : 0;
++}
++#endif
+ void HIE_fn_vSendCharacterModulesToViewPort(void *hVpt,
+                                              HIE_tdstSuperObject *hSprObj,
+                                              long DrawMask)
+@@ -1043,6 +1057,8 @@
+     extern int oso_island_hide(void *);
+     if (oso_island_hide(_hSprObj)) return;
+ #ifdef OSO_CONTACT_GUEST
++    extern int oso_walkout_hide(void *);
++    if (oso_walkout_hide(_hSprObj)) return;
+     extern int p666_display(HIE_tdstSuperObject *,POS_tdstCompletePosition *);
+     POS_tdstCompletePosition marker_local;
+     int marker=p666_display(_hSprObj,&marker_local);
+@@ -1241,6 +1257,18 @@
+         }
+ #endif
+ #if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
++        /* See-through for this one call, as with the fade by distance. */
++        extern float oso_see_alpha(void *);
++        extern MTH_tdxReal GEO_g_xZFarTransparencyLevel;
++        float see=oso_see_alpha(_hSprObj);
++        MTH_tdxReal see_level=GEO_g_xZFarTransparencyLevel;
++        long see_mask=_DrawMask;
++        if (see<1.f) {
++            GEO_g_xZFarTransparencyLevel*=see;
++            _DrawMask&=~GLI_C_lIsNotGrided;
++        }
++#endif
++#if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
+         if (marker>0 && !camera && !bOnPlatform &&
+             oso_actor_cam>0 && oso_actor_cam<=HIE_C_lMaxMatrixInStack-18 &&
+             oso_actor_global>0 && oso_actor_global<=HIE_C_lMaxMatrixInStack-18 &&
+@@ -1270,12 +1298,36 @@
+             HIE_g_hCurrentMatrix==_hSprObj->hGlobalMatrix &&
+             g_p_stCurrentInCamCoordsMatrix==HIE_g_a_stCameraMatrixStack+oso_actor_cam)
+             oso_pose_camera(_hSprObj,g_p_stCurrentInCamCoordsMatrix);
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS) && defined(_DLL_COMPILATION_MODE)
++        extern int color1207_send(HIE_tdstSuperObject *,void *,long);
++        if (marker || camera || bOnPlatform || oso_pose_submitting || p671_parts!=_hSprObj ||
++            oso_actor_cam<=0 || oso_actor_global<=0 ||
++            oso_actor_cam>HIE_C_lMaxMatrixInStack-19 || oso_actor_global>HIE_C_lMaxMatrixInStack-19 ||
++            HIE_g_lNbMatrixInCameraStack!=oso_actor_cam+1 || HIE_g_lNbMatrixInStack!=oso_actor_global+1 ||
++            HIE_g_hCurrentMatrix!=_hSprObj->hGlobalMatrix ||
++            g_p_stCurrentInCamCoordsMatrix!=HIE_g_a_stCameraMatrixStack+oso_actor_cam ||
++            !color1207_send(_hSprObj,_hVpt,_DrawMask)) {
++#endif
+         HIE_M_ForEachChildOf(p671_parts, hChild, i)
+         if (HIE_fn_ulGetSuperObjectType(hChild)!=HIE_C_ulActor)
+             HIE_fn_vSendCharacterModulesToViewPort(_hVpt, hChild, _DrawMask );
+-        if (oso_pose_submitting) oso_pose_submitting=0;
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS) && defined(_DLL_COMPILATION_MODE)
++        } /* P1207 original child traversal */
++#endif
++        if (oso_pose_submitting) {
++            extern HIE_tdstSuperObject *oso_pose_extra(void);
++            HIE_tdstSuperObject *extra=oso_pose_extra();
++            if (extra) HIE_fn_vSendCharacterModulesToViewPort(_hVpt,extra,_DrawMask);
++            oso_pose_submitting=0;
++        }
+ #ifdef RAYMAN2_REGRESS
+         if (camera) *camera=saved;
++#endif
++#if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
++        if (see<1.f) {
++            GEO_g_xZFarTransparencyLevel=see_level;
++            _DrawMask=see_mask;
++        }
+ #endif
+ 
+         if ( ucNbRLIUse > 0 )
+@@ -1399,6 +1451,9 @@
+                         HIE_fn_SO_vSetFlags(hChild, HIE_fn_SO_ulGetFlags(hChild) | HIE_C_Flag_ulRenderOnNearPlane);
+                     HIE_fn_vSendSPOToFixViewport(_hVpt, hChild, _DrawMask , _lCullingResult);
+                 }
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
++                { extern void oso_go_drawn(void *); oso_go_drawn(_hSprObj); }
++#endif
+ 
+                 SPO_M_UpdateLightsAfterSending(_hSprObj , hLight , _hVpt);
+                 HIE_vSetCharactereRLI(0, 0, 0, 0) ;
+@@ -1451,6 +1506,10 @@
+ 
+     ppSPO = (HIE_tdstSuperObject **)HIE_gd_hFixSPO;
+     for (xI = 0; xI < HIE_g_xFixIndex; xI++, ppSPO++) {
++#ifdef OSO_CONTACT_GUEST
++        extern int oso_overlay_hide(void *);
++        if (oso_overlay_hide(*ppSPO)) continue;
++#endif
+         HIE_fn_vSendSPOToFixViewport(_hVpt, *ppSPO,
+             (long)((unsigned long)(*ppSPO)->lDrawModeMask & (unsigned long)_lDrawMask), 0);
+     }

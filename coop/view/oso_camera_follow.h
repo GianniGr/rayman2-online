@@ -16,6 +16,13 @@ typedef struct {
 } OsoAxisOwner;
 static OsoAxisOwner oso_rendered_owner,oso_waiting_owner;
 static unsigned oso_waiting_keys;
+#if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE) && !defined(OSO_DISABLE_REJOIN_CAMERA)
+#define OSO_REJOIN_CAMERA
+static int oso_camera_postpone(OsoAxisOwner owner);
+#ifdef OSO_CONTACT_GUEST
+static void oso_camera_recovery(OsoAxisOwner owner);
+#endif
+#endif
 
 static OsoAxisOwner oso_axis_owner(void)
 {
@@ -56,6 +63,16 @@ static void oso_camera_submit(unsigned mask,int acquired)
         return;
     }
 #endif
+#ifdef OSO_REJOIN_CAMERA
+#ifdef OSO_CONTACT_GUEST
+    oso_camera_recovery(owner);
+#endif
+    if (acquired && oso_camera_postpone(owner)) {
+        oso_waiting_owner=owner;
+        oso_waiting_keys=mask;
+        return;
+    }
+#endif
     if (!acquired || !owner.seat || oso_same_axis_owner(owner,oso_rendered_owner)) {
         oso_send(owner.seat && acquired ? mask : 0,acquired);
         return;
@@ -93,6 +110,94 @@ unsigned oso_camera_heading(void)
 static OsoSpectator oso_watch;
 static int oso_cycle_requested;
 static int oso_new_camera_visit;
+#ifdef OSO_REJOIN_CAMERA
+typedef struct OsoCameraPlacement {
+    OsoAxisOwner owner;
+    unsigned long tick;
+    float xyz[3];
+} OsoCameraPlacement;
+static OsoCameraPlacement oso_camera_anchor;
+#ifdef OSO_CONTACT_GUEST
+static int oso_bast_seeded;
+/* Witness the priority claim in the existing Affect(Dot(...)) observer.
+ * The two identities are compared only, never dereferenced after dispatch. */
+typedef struct {
+    void *actor,*site;
+    unsigned long step,prior_step;
+    OsoCameraPlacement prior,pending;
+    MTH3D_tdstVector eye,target;
+    HIE_tdstSuperObject *sector;
+} OsoSmooth;
+static OsoSmooth oso_smooth;
+#endif
+static OsoAxisOwner oso_camera_manual;
+static MS_tdxHandleToCineinfo oso_camera_seeded;
+
+/* Optional game-thread request, before the next viewer camera pass. Never
+ * retain an actor or a request across a seat change or a skipped pass. */
+int oso_camera_reset_self(void)
+{
+    OsoAxisOwner owner=oso_axis_owner();
+    if (!owner.seat || owner.vehicle || oso_link_stalled() || oso_reconnecting() ||
+        oso_party_paused() || oso_control_sequence() || oso_encounter_held()) return 0;
+    oso_camera_manual=owner;
+    return 1;
+}
+
+#ifdef OSO_CONTACT_GUEST
+extern unsigned long oso_rescue_camera_take(unsigned local,uint64_t actor);
+extern void oso_rescue_camera_exit(void);
+static OsoCameraPlacement oso_last_cut;
+
+/* Submit precedes local placement and the camera pass. Feed the ordinary
+ * one-pass reset here so input waits for the new axis, and all native
+ * lens and placed-actor checks still run. A delayed reply may follow a
+ * successful automatic cut on the very same relocation. */
+static void oso_camera_recovery(OsoAxisOwner owner)
+{
+    unsigned long at;
+    if (!owner.seat || owner.vehicle || oso_control_sequence() || oso_encounter_held() ||
+        oso_party_paused() || oso_link_stalled() || oso_reconnecting()) return;
+    at=oso_rescue_camera_take(owner.seat,owner.generation);
+    if (at && !(oso_last_cut.tick>=at && oso_same_axis_owner(oso_last_cut.owner,owner)))
+        oso_camera_reset_self();
+}
+#endif
+
+/* Compare paired placements, never the predicted/rendered transform.
+ * A fresh owner or a gap only warrants inspecting the lens. A large
+ * displacement within a short packet span is itself evidence of a warp. */
+enum { OSO_LENS_KEEP, OSO_LENS_CHECK, OSO_LENS_RESET };
+static int oso_camera_change(OsoCameraPlacement now)
+{
+    OsoCameraPlacement *old=&oso_camera_anchor;
+    if (!now.owner.seat || now.owner.vehicle || !now.tick) return OSO_LENS_KEEP;
+    if (oso_same_axis_owner(now.owner,oso_camera_manual)) return OSO_LENS_RESET;
+    if (!oso_same_axis_owner(now.owner,old->owner) ||
+        !oso_same_axis_owner(now.owner,oso_rendered_owner) || now.tick<old->tick)
+        return OSO_LENS_CHECK;
+    if (now.tick==old->tick || oso_remote_distance2(now.xyz,old->xyz)<=64.0f)
+        return OSO_LENS_KEEP;
+    return now.tick-old->tick<=4 ? OSO_LENS_RESET : OSO_LENS_CHECK;
+}
+
+static int oso_camera_sample(OsoAxisOwner owner,OsoCameraPlacement *now)
+{
+    now->owner=owner;
+    now->tick=oso_snapshot_tick();
+    return owner.seat && !owner.vehicle && oso_scene_current(now->tick) &&
+           oso_position(owner.seat,now->xyz);
+}
+
+static int oso_camera_postpone(OsoAxisOwner owner)
+{
+    OsoCameraPlacement now;
+    return oso_same_axis_owner(owner,oso_rendered_owner) && oso_camera_sample(owner,&now) &&
+           oso_camera_change(now)!=OSO_LENS_KEEP;
+}
+#else
+int oso_camera_reset_self(void) { return 0; }
+#endif
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
 typedef struct {
     OsoAxisOwner owner;
@@ -125,6 +230,19 @@ static int oso_slide_rule(HIE_tdstSuperObject *so,unsigned count,unsigned ordina
 static void oso_camera_exit(void)
 {
     unsigned i;
+#ifdef OSO_REJOIN_CAMERA
+#ifdef OSO_CONTACT_GUEST
+    oso_rescue_camera_exit();
+    oso_last_cut=(OsoCameraPlacement){0};
+#endif
+    oso_camera_anchor=(OsoCameraPlacement){0};
+    oso_camera_manual=(OsoAxisOwner){0};
+#ifdef OSO_CONTACT_GUEST
+    oso_bast_seeded=0;
+    oso_smooth=(OsoSmooth){0};
+#endif
+    oso_camera_seeded=NULL;
+#endif
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
     oso_slide_previous=oso_slide_now=(OsoSlidePose){0};
 #endif
@@ -215,6 +333,56 @@ static int oso_std_camera_operand(AI_tdstNodeInterpret *node)
     return node->eType==E_ti_PersoRef && (obj=node->uParam.p_stEngObjValue) &&
         (st=obj->h_StandardGame) && st->otObjectFamilyType==1 &&
         st->otObjectModelType==1 && st->otObjectPersonalType==1 && obj->h_Cineinfo;
+}
+
+/* Fix.sna: the guest replays every Ray, but they share one StdCamer.
+ * The last actor can replace I28's mode 4 or I31/I32's 10 with I2's 3.
+ * Called only for Affect(Dot(...), ...); node points at Dot. Consume
+ * just a literal mode request. Leave Ultra(StdCamer, ReadAnalog...) live. */
+int oso_remote_camera_mode(void *actor,void *site)
+{
+    AI_tdstNodeInterpret *node=site;
+    HIE_tdstSuperObject *hero=GAM_g_hMainCharacterSO;
+    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
+        g_stEngineStructure.a_hViewportArray;
+    MS_tdxHandleToCineinfo info;
+    OsoAxisOwner owner;
+    unsigned living;
+    long mode;
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
+    if (GAM_g_ulEngineTrameNumber==7 && oso_smooth.prior_step==6 &&
+        node[1].eType==E_ti_PersoRef &&
+        node[2].eType==E_ti_DsgVarRef && node[2].uParam.lValue==6 &&
+        g_stEngineStructure.h_StdCamCaracter &&
+        node[1].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(g_stEngineStructure.h_StdCamCaracter)) {
+        oso_smooth.actor=actor;
+        oso_smooth.site=node;
+        oso_smooth.step=GAM_g_ulEngineTrameNumber;
+    }
+#endif
+    if (!actor || actor==hero || !hero || !oso_seat() ||
+        node[1].eType!=E_ti_PersoRef || node[2].eType!=E_ti_DsgVarRef ||
+        node[2].uParam.lValue!=10 || node[3].eType!=E_ti_Constant ||
+        node[0].ucDepth!=node[-1].ucDepth+1 || node[1].ucDepth!=node[0].ucDepth+1 ||
+        node[2].ucDepth!=node[1].ucDepth || node[3].ucDepth!=node[0].ucDepth) return 0;
+    mode=node[3].uParam.lValue;
+    if (mode<1 || mode>10 || mode==5 || mode==6 ||
+        !view || !view->bValid || !view->hCamera ||
+        view->hCamera!=g_stEngineStructure.h_StdCamCaracter ||
+        node[1].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(view->hCamera) ||
+        !oso_std_camera_operand(&node[1])) return 0;
+    info=node[1].uParam.p_stEngObjValue->h_Cineinfo;
+    if (!info->hCurrent || info->hCurrent->hSuperObjectTargeted!=hero ||
+        info->hCurrent->hSecondSuperObjectTargeted ||
+        (info->ucPerIAFlags&C_PerIAFlags_PosIsForced) ||
+        ((info->ucVolIAFlags&C_VolIAFlags_CurrentAlreadyCopiedInWork) &&
+         (!info->hWork || info->hWork->hSuperObjectTargeted!=hero ||
+          info->hWork->hSecondSuperObjectTargeted))) return 0;
+    owner=oso_axis_owner();
+    if (!owner.seat || owner.vehicle || hero!=oso_player_actor(owner.seat) ||
+        oso_link_stalled() || oso_encounter_held() || oso_party_paused()) return 0;
+    living=oso_camera_living();
+    return (living & oso_life_slot(actor)) && (living & oso_life_slot(hero));
 }
 
 /* Only omit verified presentation sites. Leave the hit, action check,
@@ -402,6 +570,13 @@ static int oso_ride_cut;
 int oso_ride_history(HIE_tdstSuperObject *camera,MS_tdxHandleToCineinfo info)
 {
     MS_tdxHandleToInternalCineinfo w;
+#ifdef OSO_REJOIN_CAMERA
+    /* MEC_vInitTranslation updates matrices but leaves the previous
+     * absolute report. Keep the newly seeded samples for this pass. */
+    if (info && info==oso_camera_seeded && camera==g_stEngineStructure.h_StdCamCaracter &&
+        info->hWork && info->hWork->hSuperObjectTargeted==GAM_g_hMainCharacterSO &&
+        !info->hWork->hSecondSuperObjectTargeted) return 1;
+#endif
     if (!info || info!=oso_ride_lens || camera!=g_stEngineStructure.h_StdCamCaracter ||
         !oso_ride_subject || !oso_ride_subject->hGlobalMatrix ||
         GAM_g_hMainCharacterSO!=oso_ride_subject || !info->hCurrent || !(w=info->hWork) ||
@@ -422,6 +597,9 @@ int oso_ride_remind(MS_tdxHandleToCineinfo info,DNM_tdstDynamics *dyn)
 {
     DNM_tdstReport *report=DNM_M_p_stDynamicsGetReport(dyn);
     MTH_tdstMove position={0},still={0};
+#ifdef OSO_REJOIN_CAMERA
+    if (info && info==oso_camera_seeded) return 1;
+#endif
     POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(oso_ride_subject),
                                  &position.m_stLinear);
     if (!oso_ride_cut && report &&
@@ -535,6 +713,647 @@ static void oso_camera_return(HIE_tdstSuperObject *hero)
         CAM_fn_vUpdateTargetPosition(info);
 }
 
+#ifdef OSO_REJOIN_CAMERA
+#include "AI/CAM_Tool.h"
+#include "MEC/ParsData.h"
+
+static int oso_camera_single(MS_tdxHandleToInternalCineinfo lens,HIE_tdstSuperObject *hero)
+{
+    return lens && lens->eTypeOfViewport==CAM_e_MainViewport &&
+        lens->hSuperObjectTargeted==hero && !lens->hSecondSuperObjectTargeted &&
+        !(lens->uwIAFlags & (C_IAFlags_PositionIsAlreadyComputed |
+            C_IAFlags_TargetIsAlreadyComputed | C_IAFlags_RefAxisIsAlreadyComputed)) &&
+        !(lens->uwDNMFlags & DNM_CAM_C_FixedOrientation);
+}
+
+/* Only the fresh Bast courtyard guest can have a local startup R14
+ * while the paired host has already cleared the opening. The director
+ * defines this duplicate-safe fixed actor lookup later in GameEng.c. */
+#ifdef OSO_CONTACT_GUEST
+static HIE_tdstSuperObject *oso_ly_find(long,long,long,const char *);
+extern const uint32_t *oso_lum_pair(unsigned long,unsigned long,unsigned *,unsigned *,int *);
+static int oso_camera_bast_start(HIE_tdstSuperObject *hero,int change)
+{
+    unsigned long tick=oso_snapshot_tick(),stamp;
+    HIE_tdstSuperObject *movie;
+    unsigned contacts,ordinal;
+    int yellow,checkpoint=0;
+    const uint32_t *bits;
+    OsoEntity rows[OSO_ENTITY_CAP];
+    long hp[2],count,partial;
+    if (change!=OSO_LENS_CHECK || oso_bast_seeded || oso_camera_anchor.owner.seat ||
+        oso_rendered_owner.seat || !GAM_g_ulEngineTrameNumber || GAM_g_ulEngineTrameNumber>6 ||
+        _stricmp(g_stEngineStructure.szLevelName,"Bast_20") ||
+        g_stEngineStructure.xDemoMode || g_stEngineStructure.g_hNextMainActor ||
+        !oso_slide_rule(hero,46,1) || !oso_guest_return_pair(tick) ||
+        !(bits=oso_lum_pair(tick,tick,&contacts,&ordinal,&yellow)) ||
+        !(bits[(1094-1)/32] & (1u<<((1094-1)%32))) ||
+        !(movie=oso_ly_find(102,35,50,"SDZ_THX_Sbire")) || movie->hFatherDyn!=gp_stDynamicWorld ||
+        (oso_std(movie)->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+        !oso_slide_rule(movie,9,6) ||
+        !oso_decode_world(oso_world_line(),rows,hp,&stamp,&count,&partial) ||
+        stamp!=tick || partial) return 0;
+    for (long i=0;i<count;i++) {
+        const OsoEntity *e=rows+i;
+        if (e->id>=104 && e->id<=106) return 0;
+        if (e->id==76 && !strcmp(e->family,"GenCheckpoint") && !strcmp(e->model,"CHR_CheckP") &&
+            (e->flags&(GAM_C_SavedMiscFlags|GAM_C_Always))==(GAM_C_Active|GAM_C_Activable))
+            checkpoint=1;
+    }
+    return checkpoint;
+}
+#endif
+
+
+#ifdef OSO_CONTACT_GUEST
+#include "SCT/SectExt.h"
+extern char CAM_fn_cSendSegmentInDynamicWorld(MTH3D_tdstVector *,MTH3D_tdstVector *,
+                                              HIE_tdstSuperObject *,HIE_tdstSuperObject *);
+
+/* PC SUN_PosCam_Smooth I2. Only the single-subject, unshifted variants
+ * with obstacles and visibility enabled. See check.py for the SNA audit. */
+typedef struct {
+    const char *map;
+    long id,family,model;
+    const char *name;
+    float linear,target;
+} OsoSmoothSite;
+static const OsoSmoothSite oso_smooth_sites[]={
+    {"Bast_10",66,14,23,"JEZ_Smoovarappe",30,30},
+    {"Bast_20",100,19,30,"OLP_Smooth_bord_cave",15,30},
+    {"Chase_10",127,18,39,"FRG_PosCam_Smooth_Echelle",30,30},
+    {"Chase_22",46,12,27,"PosCam_Smooth_Cuve",30,30},
+    {"Chase_22",47,12,27,"FRG_PosCam_Smooth_PorteCuve",30,30},
+    {"Chase_22",52,12,27,"FRG_PosCam_Smooth_ChuteTono",30,30},
+    {"Earth_20",37,13,20,"CamSmooth_Interrupteur",20,30},
+    {"Earth_30",31,15,19,"IVP_PosCam_Smooth_Cage_pillier",15,30},
+    {"Learn_10",76,18,27,"JCP_SUN_PosCam_Smooth_I1",20,20},
+    {"Learn_40",82,17,39,"JCP_SUN_PosCam_Smooth_I2",15,15},
+    {"Learn_40",83,17,39,"JCP_SUN_PosCam_Smooth_I3",30,30},
+    {"Plum_20",40,22,31,"FRG_PosCam_Smooth_Araignee_1",30,30},
+    {"Plum_20",41,22,31,"FRG_PosCam_Smooth_Araignee_1b",30,30},
+    {"Rodeo_10",46,29,39,"OLP_Smooth_Fin_De_Map",30,30},
+    {"Rodeo_40",100,22,29,"OLP_Smooth_Montre_Cage_Tonneau",11,30},
+    {"Rodeo_60",40,16,22,"OLP_Smooth2_Cage_1",15,30},
+    {"Whale_00",96,20,42,"XAP_SUN_PosCam_Smooth_I1",30,30},
+    {"Whale_00",98,20,42,"FRG_PosCam_Smooth_Blindage",30,30},
+    {"Whale_05",30,21,27,"XAP_SUN_PosCam_Smooth_I4",30,30},
+    {"Whale_10",83,17,23,"FRG_SUN_PosCam_Smooth_Secret",30,30}
+};
+
+static float oso_smooth_gap(MTH3D_tdstVector a,MTH3D_tdstVector b)
+{
+    float x=a.xX-b.xX,y=a.xY-b.xY,z=a.xZ-b.xZ;
+    return x*x+y*y+z*z;
+}
+
+static int oso_smooth_world(long id,MTH3D_tdstVector eye)
+{
+    unsigned long tick=oso_snapshot_tick(),stamp;
+    int cave=!_stricmp(g_stEngineStructure.szLevelName,"Bast_20");
+    int marker=0,checkpoint=0,yellow;
+    unsigned contacts,ordinal;
+    const uint32_t *bits;
+    OsoEntity rows[OSO_ENTITY_CAP];
+    long hp[2],count,partial;
+    HIE_tdstSuperObject *movie;
+    if (!oso_guest_return_pair(tick) ||
+        !(bits=oso_lum_pair(tick,tick,&contacts,&ordinal,&yellow)) ||
+        !oso_decode_world(oso_world_line(),rows,hp,&stamp,&count,&partial) ||
+        stamp!=tick || partial) return 0;
+    if (cave && (!(bits[(1094-1)/32] & (1u<<((1094-1)%32))) ||
+        !(movie=oso_ly_find(102,35,50,"SDZ_THX_Sbire")) || movie->hFatherDyn!=gp_stDynamicWorld ||
+        (oso_std(movie)->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+        !oso_slide_rule(movie,9,6))) return 0;
+    for (long i=0;i<count;i++) {
+        const OsoEntity *e=rows+i;
+        if (cave && ((e->id>=104 && e->id<=106) || e->id==76)) return 0;
+        if (e->id!=id && !(cave && e->id==99)) continue;
+        if ((e->flags&(GAM_C_SavedMiscFlags|GAM_C_Always))!=(GAM_C_Active|GAM_C_Activable)) return 0;
+        if (e->id==id) {
+            /* WORLD labels are 15 bytes; positions use six significant digits. */
+            if (marker || strcmp(e->family,"GenCamera") || strcmp(e->model,"SUN_PosCam_Smoo") ||
+                !(oso_smooth_gap(e->pos,eye)<.0001f)) return 0;
+            marker=1;
+        } else {
+            if (checkpoint || strcmp(e->family,"GenCheckpoint") || strcmp(e->model,"CHR_CheckP")) return 0;
+            checkpoint=1;
+        }
+    }
+    return marker && (!cave || checkpoint);
+}
+
+static int oso_smooth_marker(HIE_tdstSuperObject *camera,MS_tdxHandleToInternalCineinfo work,
+                             MTH3D_tdstVector eye)
+{
+    for (unsigned i=0;i<sizeof oso_smooth_sites/sizeof *oso_smooth_sites;i++) {
+        const OsoSmoothSite *s=oso_smooth_sites+i;
+        HIE_tdstSuperObject *so;
+        tdstEngineObject *obj;
+        AI_tdstIntelligence *ai;
+        AI_tdstNodeInterpret *root;
+        MTH3D_tdstVector pos;
+        if (_stricmp(s->map,g_stEngineStructure.szLevelName) ||
+            !(so=oso_ly_find(s->id,s->family,s->model,s->name)) || so!=oso_smooth.actor) continue;
+        if (so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix ||
+            (oso_std(so)->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+            !oso_slide_rule(so,2,2) || work->xLinearSpeed!=s->linear || work->xTargetSpeed!=s->target)
+            return 0;
+        obj=HIE_fn_hGetSuperObjectObject(so);
+        ai=obj->h_Brain->p_stMind->p_stIntelligence;
+        if (AI_M_GetNbRules(ai)!=1 || !AI_M_GetRules(ai) ||
+            !(root=AI_M_GetNodeInterpret(AI_M_GetRuleN(ai,0))) ||
+            oso_smooth.site!=root+14 || !oso_std_camera_operand(root+15) ||
+            root[15].uParam.p_stEngObjValue!=HIE_fn_hGetSuperObjectObject(camera) ||
+            root[17].eType!=E_ti_DsgVarRef || root[17].uParam.lValue!=0 ||
+            root[46].eType!=E_ti_Operator || root[46].uId.eOperatorId!=eOperator_Ultra ||
+            root[47].eType!=E_ti_PersoRef || root[47].uParam.p_stEngObjValue!=root[15].uParam.p_stEngObjValue ||
+            root[48].eType!=E_ti_Procedure || root[48].uId.eProcedureId!=eProc_Cam_ForcePosition ||
+            root[49].eType!=E_ti_Constant || root[49].uParam.lValue!=1 ||
+            root[50].eType!=E_ti_Constant || root[50].uParam.lValue!=1 ||
+            root[51].eType!=E_ti_Field || root[51].uId.eFieldId!=eField_Position) return 0;
+        POS_fn_vGetTranslationVector(so->hGlobalMatrix,&pos);
+        return pos.xX==eye.xX && pos.xY==eye.xY && pos.xZ==eye.xZ && oso_smooth_world(s->id,eye);
+    }
+    return 0;
+}
+
+/* Test the proposed sector, not the entrance sector. Use the same static
+ * and dynamic primitives as CAM_Vis without changing the active sector,
+ * the global static-test switch or the script's visibility policy. */
+static int oso_smooth_clear(HIE_tdstSuperObject *camera,HIE_tdstSuperObject *sector,
+                            MTH3D_tdstVector target,MTH3D_tdstVector eye)
+{
+    SECT_tdxHandleOfElementLstCollisionInteraction node;
+    MTH3D_tdstVector delta={eye.xX-target.xX,eye.xY-target.xY,eye.xZ-target.xZ};
+    int n;
+    if (HIE_bDetectIntersectSegmentWithSuperObject(&target,&delta,sector) ||
+        CAM_fn_cSendSegmentInDynamicWorld(&target,&eye,sector,camera)) return 0;
+    SECT_M_ForEachCollisionNodeInCollisionInteractionList(sector,node,n) {
+        HIE_tdstSuperObject *other;
+        if (!node || !(other=SECT_GetSectorInCollisionList(node)) ||
+            HIE_bDetectIntersectSegmentWithSuperObject(&target,&delta,other) ||
+            CAM_fn_cSendSegmentInDynamicWorld(&target,&eye,other,camera)) return 0;
+    }
+    return 1;
+}
+
+static int oso_smooth_link(HIE_tdstSuperObject *sector,HIE_tdstSuperObject *subject)
+{
+    SECT_tdxHandleOfElementLstGraphicInteraction node;
+    int n;
+    if (sector==subject) return 1;
+    SECT_M_ForEachGraphicNodeInGraphicInteractionList(sector,node,n) {
+        if (!node) return 0;
+        if (SECT_GetSectorInGraphicList(node)==subject) return 1;
+    }
+    return 0;
+}
+
+/* Six consecutive local CHECKs were refused during startup R14. The first
+ * normal pass alone may initialize the parser at the script's own eye.
+ * Never replace the Work destination or invoke an alternate-eye search. */
+static int oso_smooth_start(HIE_tdstSuperObject *camera,HIE_tdstSuperObject *hero,
+                            MS_tdxHandleToCineinfo info,DNM_tdstParsingDatas *parser)
+{
+    MS_tdxHandleToInternalCineinfo cur=info->hCurrent,w=info->hWork;
+    OsoCameraPlacement prior=oso_smooth.prior;
+    MTH3D_tdstVector eye,pos,origin,target,up={0,0,1};
+    HIE_tdstSuperObject *sector,*subject;
+    float x,y;
+    if (GAM_g_ulEngineTrameNumber!=7 || oso_smooth.prior_step!=6 ||
+        !prior.tick || !oso_same_axis_owner(prior.owner,oso_axis_owner()) ||
+        prior.tick>oso_snapshot_tick() || oso_camera_anchor.owner.seat || oso_rendered_owner.seat ||
+        oso_smooth.step!=GAM_g_ulEngineTrameNumber || !oso_smooth.actor || oso_bast_seeded ||
+        g_stEngineStructure.xDemoMode || g_stEngineStructure.g_hNextMainActor ||
+        !oso_reflex(hero,3) || !oso_slide_rule(camera,11,1) ||
+        info->ucPerIAFlags || info->ucVolIAFlags!=C_VolIAFlags_CurrentAlreadyCopiedInWork ||
+        info->eState!=CAM_e_State_GoToOptimal || cur->uwIAFlags || cur->uwDNMFlags ||
+        w->uwIAFlags!=(C_IAFlags_PositionIsAlreadyComputed|C_IAFlags_NoDynSpeed) ||
+        w->uwDNMFlags || w->hSuperObjectTargeted!=hero || w->hSecondSuperObjectTargeted ||
+        w->eTypeOfViewport!=CAM_e_MainViewport || (unsigned char)w->cChannel!=255 ||
+        !(w->xDistMax>0 && w->xDistMax<=12 && w->xDistMax==cur->xDistMax) ||
+        w->stShiftTarget.xX || w->stShiftTarget.xY || w->stShiftTarget.xZ ||
+        !M_GetMSHandle(camera,CollSet)) return 0;
+    eye=info->stForcePosition;
+    POS_fn_vGetTranslationVector(camera->hGlobalMatrix,&pos);
+    POS_fn_vGetTranslationVector(hero->hGlobalMatrix,&origin);
+    POS_fn_vRotateVector(&target,hero->hGlobalMatrix,&w->stShiftPos);
+    target.xX+=origin.xX; target.xY+=origin.xY; target.xZ+=origin.xZ;
+    x=eye.xX-target.xX; y=eye.xY-target.xY;
+    if (!oso_stand_valid(&eye) || !oso_stand_valid(&pos) || !oso_stand_valid(&origin) || !oso_stand_valid(&target) ||
+        oso_smooth_gap(target,origin)>9 || oso_smooth_gap(eye,origin)>24*24 || x*x+y*y<1 ||
+        oso_smooth_gap(pos,origin)<48*48 || !oso_smooth_marker(camera,w,eye) ||
+        !(sector=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&eye)) ||
+        !SECT_fn_bIsInBorderBox(&eye,HIE_fn_hGetSuperObjectObject(sector)) ||
+        !(subject=fn_h_SectInfoGetCurrentSector(M_GetMSHandle(hero,SectInfo))) ||
+        !oso_smooth_link(sector,subject) || !oso_smooth_clear(camera,subject,target,eye) ||
+        (subject!=sector && !oso_smooth_clear(camera,sector,target,eye))) return 0;
+    CAM_fn_vUpdateTargetPosition(info);
+    fn_vInitAveragePositionDatasIfNecessary(info);
+    CAM_fn_vForceCameraPos(camera,&eye);
+    CAM_fn_vForceCameraTgt(camera,&target,&up);
+    *DNM_M_p_stCPDGetPosition(parser)=eye;
+    DNM_M_xCPDGetLastAngleMoveCam(parser)=0;
+    oso_camera_seeded=info;
+    oso_smooth.eye=eye;
+    oso_smooth.target=target;
+    oso_smooth.sector=sector;
+    return 1;
+}
+
+/* Bast_20: the courtyard and the tunnel meet at the arch. The native
+ * parser and the input axis keep their step pose. Reframe only the GLI
+ * projection just produced by ToolCam, before any draw interpolation. */
+#include "GLI/Vpt3D.h"
+
+static int p662_sector(HIE_tdstSuperObject *so,int tunnel)
+{
+    const SECT_tdstSector *s;
+    const MTH3D_tdstVector lo=tunnel ? (MTH3D_tdstVector){73.673f,-26.091f,-3.818f} :
+                                      (MTH3D_tdstVector){95.367f,-28.568f,1.679f};
+    const MTH3D_tdstVector hi=tunnel ? (MTH3D_tdstVector){95.367f,-21.305f,9.651f} :
+                                      (MTH3D_tdstVector){125.085f,-.851f,12.282f};
+    return so && so->ulTypeOfLinkedObject==HIE_C_ulSector &&
+           (s=HIE_fn_hGetSuperObjectObject(so)) && !s->xVirtual &&
+           oso_smooth_gap(lo,s->stMinMaxPoints[0])<1e-8f &&
+           oso_smooth_gap(hi,s->stMinMaxPoints[1])<1e-8f;
+}
+
+static int p662_clear(HIE_tdstSuperObject *camera,HIE_tdstSuperObject *hero,
+                      MTH3D_tdstVector root,MTH3D_tdstVector eye,MTH3D_tdstVector back)
+{
+    HIE_tdstSuperObject *yard,*tunnel,*from,*to;
+    MTH3D_tdstVector inside={94,-23.5f,6};
+    if (!SECT_hFatherSector || !M_GetMSHandle(camera,CollSet) ||
+        !M_GetMSHandle(camera,SectInfo) || !M_GetMSHandle(hero,SectInfo) ||
+        !p662_sector(yard=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&root),0) ||
+        !p662_sector(tunnel=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&inside),1) ||
+        fn_h_SectInfoGetCurrentSector(M_GetMSHandle(hero,SectInfo))!=yard ||
+        !(from=fn_h_SectInfoGetCurrentSector(M_GetMSHandle(camera,SectInfo))) ||
+        (from!=yard && from!=tunnel) ||
+        !SECT_fn_bIsInBorderBox(&eye,HIE_fn_hGetSuperObjectObject(from)) ||
+        !(to=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&back)) ||
+        (to!=yard && to!=tunnel) || !SECT_fn_bIsInBorderBox(&back,HIE_fn_hGetSuperObjectObject(to)) ||
+        !oso_smooth_link(yard,tunnel) || !oso_smooth_link(tunnel,yard)) return 0;
+    /* Check the move, three sight lines and the space around the new eye.
+     * Both lists include the boundary masonry. Dynamic hits veto too. */
+    for (int n=0;n<7;n++) {
+        MTH3D_tdstVector a=root,b=back;
+        if (!n) a=eye;
+        else if (n<=3) a.xZ+=n==1 ? .2f : n==2 ? 1.3f : 2.4f;
+        else {
+            a=back;
+            if (n==4) { a.xX-=.35f; b.xX+=.35f; }
+            if (n==5) { a.xY-=.35f; b.xY+=.35f; }
+            if (n==6) { a.xZ-=.35f; b.xZ+=.35f; }
+        }
+        if (!oso_smooth_clear(camera,yard,a,b) || !oso_smooth_clear(camera,tunnel,a,b) ||
+            !oso_smooth_clear(camera,yard,b,a) || !oso_smooth_clear(camera,tunnel,b,a)) return 0;
+    }
+    return 1;
+}
+
+static int p662_frame(HIE_tdstSuperObject *camera,HIE_tdstSuperObject *hero,GLI_tdstCamera *gli)
+{
+    POS_tdstCompletePosition pose;
+    MTH3D_tdstVector root,eye,i,j,k,back,forward;
+    float dx,dy,d,flat,x,y,h,s,t,w,pitch,norm;
+    POS_fn_vGetTranslationVector(hero->hGlobalMatrix,&root);
+    POS_fn_vGetTranslationVector(camera->hGlobalMatrix,&eye);
+    if (!(oso_smooth_gap(root,(MTH3D_tdstVector){oso_camera_anchor.xyz[0],
+           oso_camera_anchor.xyz[1],oso_camera_anchor.xyz[2]})<.25f)) return 0;
+    if (!(root.xX>96 && root.xX<97 && root.xY>-21.1f && root.xY<-20 &&
+          root.xZ>2.3f && root.xZ<7.7f && eye.xX>93.5f && eye.xX<98 &&
+          eye.xY>-24 && eye.xY<-21.6f && eye.xZ>5.4f && eye.xZ<7.5f)) return 0;
+    dx=eye.xX-root.xX; dy=eye.xY-root.xY;
+    flat=sqrtf(dx*dx+dy*dy);
+    d=sqrtf(oso_smooth_gap(root,eye));
+    if (!(flat>1.1f && flat<4 && d<5)) return 0;
+    POS_fn_vGetRotationMatrix(camera->hGlobalMatrix,&i,&j,&k);
+    h=sqrtf(j.xX*j.xX+j.xY*j.xY);
+    if (!(h>.75f && fabsf(h*h+j.xZ*j.xZ-1)<.001f)) return 0;
+    x=j.xX/h; y=j.xY/h;
+    if (!(y<-.6f && x*dx+y*dy>.99f*flat &&
+          oso_smooth_gap(i,(MTH3D_tdstVector){y,-x,0})<.0001f &&
+          oso_smooth_gap(k,(MTH3D_tdstVector){-x*j.xZ,-y*j.xZ,h})<.0001f)) return 0;
+    /* Require the exact live (I,K,-J) conversion, not a stale, blended,
+     * mirrored or already adjusted viewport. */
+    forward=(MTH3D_tdstVector){-j.xX,-j.xY,-j.xZ};
+    POS_fn_vCopyMatrix(&pose,camera->hGlobalMatrix);
+    POS_fn_vSetRotationMatrix(&pose,&i,&k,&forward);
+    POS_fn_vInvertIsoMatrix(&pose,&pose);
+    if (memcmp(&pose,&gli->stMatrix,sizeof pose)) return 0;
+    /* Preserve height and yaw. Fade in over the last two units of approach
+     * and ease out along the same curve as native follow recovers. */
+    t=d<3 ? 1 : (5-d)*.5f;
+    w=t*t*(3-2*t);
+    s=w*(4.5f-flat);
+    if (s<.001f) return 0;
+    back=(MTH3D_tdstVector){eye.xX+x*s,eye.xY+y*s,eye.xZ};
+    if (!(back.xX>92 && back.xX<99 && back.xY>-25.5f && back.xY<-21.6f) ||
+        !p662_clear(camera,hero,root,eye,back)) return 0;
+    pitch=(1-w)*j.xZ/h+w*(back.xZ-root.xZ-1.3f)/(x*dx+y*dy+s);
+    norm=1/sqrtf(1+pitch*pitch);
+    i=(MTH3D_tdstVector){y,-x,0};
+    k=(MTH3D_tdstVector){-x*pitch*norm,-y*pitch*norm,norm};
+    forward=(MTH3D_tdstVector){-x*norm,-y*norm,-pitch*norm};
+    POS_fn_vSetRotationMatrix(&pose,&i,&k,&forward);
+    POS_fn_vSetTranslationVector(&pose,&back);
+    POS_fn_vInvertIsoMatrix(&pose,&pose);
+    gli->stMatrix=pose;
+    return 1;
+}
+
+static int p662_jump(HIE_tdstSuperObject *hero,unsigned local)
+{
+    static const OsoSkiType ray={1,0,0},standard={2,1,1};
+    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)g_stEngineStructure.a_hViewportArray;
+    const GLI_tdstSpecificAttributesFor3D *port=g_stEngineStructure.stViewportAttr.p_vSpecificToXD;
+    HIE_tdstSuperObject *camera,*movie;
+    MS_tdxHandleToCineinfo info;
+    OsoAxisOwner owner;
+    unsigned long tick;
+    int maximum;
+    if (_stricmp(g_stEngineStructure.szLevelName,"Bast_20") ||
+        !local || local>4 || !hero || oso_watch.mode!=OSO_CAM_LOCAL || oso_watch.target!=local ||
+        oso_view_slot!=(int)local || oso_view_actors[local-1]!=hero ||
+        hero!=GAM_g_hMainCharacterSO || hero!=g_stEngineStructure.g_hMainActor ||
+        hero!=oso_player_actor(local) || !hero->hGlobalMatrix ||
+        !oso_ski_view_match(hero,&ray) || !oso_std(hero)->ucHitPoints ||
+        (oso_std(hero)->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+        !oso_reflex(hero,5) || oso_view_attached(hero) ||
+        g_stEngineStructure.xDemoMode || g_stEngineStructure.g_hNextMainActor ||
+        oso_control_sequence() || oso_encounter_held() || oso_link_stalled() ||
+        oso_party_paused() || oso_reconnecting() || oso_scene_id() || oso_camera_seeded) return 0;
+    owner=oso_axis_owner();
+    tick=oso_snapshot_tick();
+    if (owner.seat!=local || !owner.epoch || owner.vehicle ||
+        !oso_same_axis_owner(oso_rendered_owner,owner) ||
+        !oso_same_axis_owner(oso_camera_anchor.owner,owner) || oso_camera_anchor.tick!=tick ||
+        !oso_guest_return_pair(tick) || oso_health(local,&maximum)<=0 ||
+        oso_platform_riding(&oso_passengers,tick,local) || oso_remote_scripted(oso_player_anim(local)) ||
+        !(movie=oso_ly_find(102,35,50,"SDZ_THX_Sbire")) || !oso_slide_rule(movie,9,6) ||
+        !view || !view->bValid || view->hTempCamera || !view->p_stCamera || !port ||
+        view->p_stCamera!=port->p_stCam || port->p_stCam->lCameraMode!=GLI_C_lPersCamWithoutDistorsion ||
+        !(camera=view->hCamera) || camera!=g_stEngineStructure.h_StdCamCaracter ||
+        &view->p_stCamera->stMatrix==camera->hGlobalMatrix || &view->p_stCamera->stMatrix==hero->hGlobalMatrix ||
+        !camera->hGlobalMatrix || !oso_ski_view_match(camera,&standard) ||
+        !oso_slide_rule(camera,11,1) || CAM_g_hOldTargetedPerso!=hero ||
+        !(info=M_GetMSHandle(camera,Cineinfo)) || info->ucVolIAFlags ||
+        info->eState==CAM_e_TempState_GhostMode || info->eState==CAM_e_TempState_ApexMode ||
+        (info->ucPerIAFlags&C_PerIAFlags_PosIsForced) ||
+        !oso_camera_single(info->hCurrent,hero) || !oso_camera_single(info->hWork,hero) ||
+        info->hWork==info->hCurrent || info->hWork==info->hInit || info->hWork==info->hVisibility ||
+        ((info->ucPerIAFlags&C_PerIAFlags_VisibilityCopied) && !oso_camera_single(info->hVisibility,hero)))
+        return 0;
+    return p662_frame(camera,hero,port->p_stCam);
+}
+
+static int oso_smooth_finished(void)
+{
+    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)g_stEngineStructure.a_hViewportArray;
+    HIE_tdstSuperObject *camera;
+    MS_tdxHandleToCineinfo info;
+    MTH3D_tdstVector pos,x,y,z,t=oso_smooth.target;
+    float dot;
+    if (!oso_same_axis_owner(oso_smooth.pending.owner,oso_axis_owner()) ||
+        oso_smooth.pending.tick!=oso_snapshot_tick() || !view || !view->bValid ||
+        !(camera=view->hCamera) || camera!=g_stEngineStructure.h_StdCamCaracter ||
+        !camera->hGlobalMatrix || !HIE_fn_hGetSuperObjectObject(camera) ||
+        !(info=M_GetMSHandle(camera,Cineinfo)) || info!=oso_camera_seeded ||
+        info->ucPerIAFlags || info->ucVolIAFlags || !oso_slide_rule(camera,11,1) ||
+        !oso_camera_single(info->hCurrent,GAM_g_hMainCharacterSO) ||
+        !M_GetMSHandle(camera,SectInfo) ||
+        fn_h_SectInfoGetCurrentSector(M_GetMSHandle(camera,SectInfo))!=oso_smooth.sector) return 0;
+    POS_fn_vGetTranslationVector(camera->hGlobalMatrix,&pos);
+    POS_fn_vGetRotationMatrix(camera->hGlobalMatrix,&x,&y,&z);
+    /* Native +Y is the unit vector from target to eye. */
+    dot=y.xX*(pos.xX-t.xX)+y.xY*(pos.xY-t.xY)+y.xZ*(pos.xZ-t.xZ);
+    return oso_stand_valid(&pos) && oso_smooth_gap(pos,oso_smooth.eye)<.01f &&
+           dot>0 && dot*dot>.99f*oso_smooth_gap(pos,t);
+}
+#endif
+
+/* GAM/Basic.c's same-map transfer seeds both the lens and its look target,
+ * then lets the native visibility search choose the unobstructed view.
+ * Do this before CameraManagement so the normal AI, mechanics, viewport
+ * and first input heading all consume the same pose. */
+static int oso_camera_recenter(HIE_tdstSuperObject *hero,unsigned local,int change)
+{
+    static const OsoSkiType ray={1,0,0},standard={2,1,1};
+    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
+        g_stEngineStructure.a_hViewportArray;
+    HIE_tdstSuperObject *camera;
+    MS_tdxHandleToCineinfo info;
+    MS_tdxHandleToInternalCineinfo current,work;
+    DNM_tdstDynamics *dyn;
+    DNM_tdstParsingDatas *parser;
+    MTH3D_tdstVector target,pos,offset={0,2,2},up={0,0,1};
+    float dx,dy,dz,radius;
+    int maximum;
+    int provisional=0;
+    if (!view || !view->bValid || !(camera=view->hCamera) ||
+        camera!=g_stEngineStructure.h_StdCamCaracter || !camera->hLocalMatrix ||
+        !camera->hGlobalMatrix || !oso_ski_view_match(camera,&standard) ||
+        !hero || hero!=g_stEngineStructure.g_hMainActor || !hero->hGlobalMatrix ||
+        !oso_ski_view_match(hero,&ray) || !oso_std(hero)->ucHitPoints ||
+        oso_health(local,&maximum)==0 || oso_camera_terminal(hero,NULL) ||
+#ifdef OSO_CONTACT_GUEST
+        ((provisional=oso_reflex(hero,14)) && !oso_camera_bast_start(hero,change)) ||
+#else
+        oso_reflex(hero,14) ||
+#endif
+        oso_remote_scripted(oso_player_anim(local)) || oso_view_attached(hero) ||
+        oso_platform_riding(&oso_passengers,oso_snapshot_tick(),local) ||
+        oso_control_sequence() || oso_encounter_held() || oso_link_stalled() ||
+        oso_party_paused() || oso_reconnecting() || !SECT_hFatherSector ||
+        !M_GetMSHandle(camera,SectInfo) || !M_GetMSHandle(hero,SectInfo) ||
+        !(dyn=oso_life_dyn(camera)) || !DNM_M_p_stDynamicsGetReport(dyn) ||
+        !(parser=fn_p_stDynamGetParsingDatas(M_GetMSHandle(camera,Dynam))) ||
+        !(info=M_GetMSHandle(camera,Cineinfo)) || !(current=info->hCurrent) ||
+        !(work=info->hWork) || !info->hInit || !info->hVisibility ||
+        work==current || work==info->hInit || work==info->hVisibility ||
+        current==info->hInit || current==info->hVisibility || info->hInit==info->hVisibility ||
+        (info->ucPerIAFlags & C_PerIAFlags_PosIsForced) ||
+        !oso_camera_single(current,hero)) return 0;
+    if ((info->ucVolIAFlags & C_VolIAFlags_CurrentAlreadyCopiedInWork) &&
+        !oso_camera_single(work,hero)) {
+#ifdef OSO_CONTACT_GUEST
+        if (!provisional && change==OSO_LENS_CHECK && !info->ucPerIAFlags)
+            return oso_smooth_start(camera,hero,info,parser);
+#endif
+        return 0;
+    }
+    if ((info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied) &&
+        !oso_camera_single(info->hVisibility,hero)) return 0;
+
+    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero),&target);
+    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&pos);
+    if (!oso_stand_valid(&target) || !oso_stand_valid(&pos)) return 0;
+    if (change==OSO_LENS_CHECK) {
+        dx=target.xX-pos.xX; dy=target.xY-pos.xY; dz=target.xZ-pos.xZ;
+        radius=(info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied ?
+                info->hVisibility : current)->xDistMax+5.0f;
+        if (radius<12.0f) radius=12.0f;
+        if (dx*dx+dy*dy+dz*dz<=radius*radius) return !provisional;
+    }
+    POS_fn_vMulMatrixVertex(&pos,HIE_fn_hGetSuperObjectGlobalMatrix(hero),&offset);
+    if (!oso_stand_valid(&pos)) return 0;
+    /* A failed visibility search can leave the old level position as a
+     * stationary destination. Unwind only a saved, matching local lens.
+     * Keep any current-frame Work overrides supplied by the script. */
+    if (info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied)
+        CAM_fn_vSetCineinfoCurrentFromVisibility(info);
+    CAM_fn_vSetCineinfoWorkFromCurrent(info);
+    info->eState=CAM_e_State_GoToOptimal;
+    info->stLastFailedOrigin=info->stLastFailedWanted=(MTH3D_tdstVector){0};
+    info->xCounter1=info->xCounter2=info->xCounter3=info->xCounter4=0;
+    info->xLastDeltaCut=0;
+    info->cLastCutAngleSens=0;
+    info->bCanDoBestPos=TRUE;
+    info->ucPerIAFlags&=~(C_PerIAFlags_ConstraintMoveVisFailure|C_PerIAFlags_NoShift);
+    info->ucVolIAFlags&=~C_VolIAFlags_CameraNotMove;
+    CAM_fn_vUpdateTargetPosition(info);
+    fn_vInitAveragePositionDatasIfNecessary(info);
+    CAM_fn_vForceCameraPos(camera,&pos);
+    CAM_fn_vForceCameraTgt(camera,&target,&up);
+    CAM_fn_vForceBestPosition(camera);
+    /* ForceCameraTgt seeds the target; the parser keeps its position
+     * and angular inertia separately, including on a failed search. */
+    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),
+                                 DNM_M_p_stCPDGetPosition(parser));
+    DNM_M_xCPDGetLastAngleMoveCam(parser)=0;
+    oso_camera_seeded=info;
+#ifdef OSO_CONTACT_GUEST
+    /* Native camera AI still runs. Leave the anchor and input heading
+     * unpublished until the ordinary post-R14 check, even on this tick. */
+    if (provisional) {
+        oso_bast_seeded=1;
+        return 0;
+    }
+#endif
+    return 1;
+}
+
+#ifdef OSO_CONTACT_GUEST
+extern uint64_t oso_pending_local_lease(int,unsigned long,const char *);
+
+/* The PC Bast_20 entrance cut looks from #104 to #97. Identify that
+ * shot only; neither point is ever used to place the local camera. */
+static MS_tdxHandleToCineinfo oso_bast_opening(HIE_tdstSuperObject *hero,
+    HIE_tdstSuperObject *camera,OsoCameraPlacement placed,int consumed)
+{
+    static const OsoSkiType standard={2,1,1};
+    const MTH3D_tdstVector eye={5.207901f,75.823624f,-62.122875f};
+    const MTH3D_tdstVector aim={126.171593f,-17.113369f,6.583909f};
+    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
+        g_stEngineStructure.a_hViewportArray;
+    MS_tdxHandleToCineinfo info;
+    MS_tdxHandleToInternalCineinfo work;
+    DNM_tdstParsingDatas *parser;
+    MTH3D_tdstVector at,origin;
+    OsoCameraPlacement now;
+    unsigned local=placed.owner.seat;
+    if (GAM_g_ulEngineTrameNumber!=1 || !local || local>4 || oso_camera_seeded || oso_bast_seeded ||
+        oso_watch.mode!=OSO_CAM_LOCAL || oso_watch.target!=local ||
+        oso_view_slot!=(int)local || oso_view_actors[local-1]!=hero ||
+        !hero || hero!=GAM_g_hMainCharacterSO || !hero->hGlobalMatrix ||
+        !oso_same_axis_owner(placed.owner,oso_axis_owner()) || _stricmp(oso_level(),"Bast_20") ||
+        oso_pending_local_lease(local,placed.owner.epoch,"Bast_20")!=placed.owner.generation ||
+        !oso_camera_sample(placed.owner,&now) || now.tick!=placed.tick ||
+        oso_camera_change(now)!=OSO_LENS_CHECK || !oso_reflex(hero,14) ||
+        !view || !view->bValid || !view->p_stCamera || !camera || camera!=view->hCamera ||
+        camera!=g_stEngineStructure.h_StdCamCaracter || !camera->hGlobalMatrix ||
+        !oso_ski_view_match(camera,&standard) || !(info=M_GetMSHandle(camera,Cineinfo)) ||
+        info->ucPerIAFlags || !oso_camera_single(info->hCurrent,hero) ||
+        !(work=info->hWork) || work->eTypeOfViewport!=CAM_e_MainViewport ||
+        work->hSuperObjectTargeted!=hero || work->hSecondSuperObjectTargeted ||
+        (work->uwDNMFlags & DNM_CAM_C_FixedOrientation) ||
+        (work->uwIAFlags & C_IAFlags_RefAxisIsAlreadyComputed) ||
+        !M_GetMSHandle(camera,Dynam) ||
+        !(parser=fn_p_stDynamGetParsingDatas(M_GetMSHandle(camera,Dynam)))) return NULL;
+    POS_fn_vGetTranslationVector(hero->hGlobalMatrix,&at);
+    POS_fn_vGetTranslationVector(camera->hGlobalMatrix,&origin);
+    if (!(oso_remote_distance2(placed.xyz,now.xyz)==0 &&
+          oso_smooth_gap(at,(MTH3D_tdstVector){now.xyz[0],now.xyz[1],now.xyz[2]})<.000001f &&
+          oso_smooth_gap(origin,eye)<.000001f)) return NULL;
+    if (consumed) {
+        MTH3D_tdstVector x,y,z;
+        float dot;
+        if (info->ucVolIAFlags || !oso_slide_rule(camera,11,9) ||
+            !(oso_smooth_gap(*DNM_M_p_stCPDGetPosition(parser),eye)<.000001f &&
+              oso_smooth_gap(*DNM_M_p_stCPDGetTarget(parser),aim)<.000001f)) return NULL;
+        /* A later rotation can leave the parser looking at the old target. */
+        POS_fn_vGetRotationMatrix(camera->hGlobalMatrix,&x,&y,&z);
+        dot=y.xX*(eye.xX-aim.xX)+y.xY*(eye.xY-aim.xY)+y.xZ*(eye.xZ-aim.xZ);
+        if (!(dot>0 && dot*dot>.9999f*oso_smooth_gap(eye,aim))) return NULL;
+    } else if (info->ucVolIAFlags!=(C_VolIAFlags_CurrentAlreadyCopiedInWork |
+                                   C_VolIAFlags_InitJustCopiedInCurrent) ||
+        work->uwIAFlags!=(C_IAFlags_TargetIsAlreadyComputed | C_IAFlags_PositionIsAlreadyComputed |
+                          C_IAFlags_NoAverageMoveTgtPerso | C_IAFlags_NoParseCutAngle) ||
+        work->uwDNMFlags!=(DNM_CAM_C_NoLinearParsing | DNM_CAM_C_NoAngularParsing |
+                           DNM_CAM_C_NoTargetParsing | DNM_CAM_C_NoObstacle) ||
+        !oso_camera_bast_start(hero,OSO_LENS_CHECK)) return NULL;
+    return info;
+}
+
+/* Let the first I9 update consume the computed Work shot. Only after
+ * that pass can the normal provisional #76 seed use the free Current
+ * lens. Refresh the GLI matrix before sector submission, without a
+ * second AI/physics step or publishing a heading during R14. */
+static void oso_bast_first_pass(HIE_tdstSuperObject *hero)
+{
+    OsoCameraPlacement placed=oso_smooth.prior;
+    HIE_tdstSuperObject *camera=g_stEngineStructure.h_StdCamCaracter;
+    MS_tdxHandleToCineinfo info=oso_bast_opening(hero,camera,placed,0);
+    CAM_fn_vCameraManagement();
+    if (info && info==oso_bast_opening(hero,camera,placed,1)) {
+        struct tdstInternalStructurCineinfo_ used=*info->hWork;
+        oso_camera_recenter(hero,placed.owner.seat,OSO_LENS_CHECK);
+        if (oso_camera_seeded==info && oso_bast_seeded) {
+            /* The search copies Current to Work. Leave the consumed
+             * focal settings intact and Work available for the next AI. */
+            *info->hWork=used;
+            info->ucVolIAFlags=0;
+            CAM_fn_vActualizeAViewport(1);
+        }
+    }
+}
+#endif
+
+static void oso_camera_local_placement(HIE_tdstSuperObject *hero,unsigned local)
+{
+    OsoCameraPlacement now;
+    OsoAxisOwner owner=oso_axis_owner();
+    int change;
+    if (owner.seat!=local || !oso_camera_sample(owner,&now)) return;
+    change=oso_camera_change(now);
+    if (change!=OSO_LENS_KEEP && !oso_camera_recenter(hero,local,change)) {
+#ifdef OSO_CONTACT_GUEST
+        if (GAM_g_ulEngineTrameNumber<=6 && oso_smooth.prior_step+1==GAM_g_ulEngineTrameNumber &&
+            change==OSO_LENS_CHECK && !oso_camera_anchor.owner.seat && !oso_rendered_owner.seat &&
+            oso_reflex(hero,14) && (!oso_smooth.prior_step ||
+                (oso_same_axis_owner(oso_smooth.prior.owner,now.owner) && oso_smooth.prior.tick<=now.tick))) {
+            oso_smooth.prior=now;
+            oso_smooth.prior_step=GAM_g_ulEngineTrameNumber;
+        }
+#endif
+        /* Recheck distance when the ordinary viewport becomes available.
+         * A refused manual request never becomes a deferred forced cut. */
+        oso_camera_anchor=(OsoCameraPlacement){0};
+        return;
+    }
+#ifdef OSO_CONTACT_GUEST
+    if (oso_smooth.sector) {
+        oso_smooth.pending=now;
+        return;
+    }
+    if (oso_camera_seeded) oso_last_cut=now;
+#endif
+    oso_camera_anchor=now;
+}
+#endif
 static void oso_camera_pass(void)
 {
     static unsigned long epoch;
@@ -735,7 +1554,20 @@ static void oso_camera_pass(void)
             oso_camera_return(saved);
             return_pending=0;
         }
+#ifdef OSO_REJOIN_CAMERA
+        if (oso_watch.mode==OSO_CAM_LOCAL && oso_watch.target==local && actors[local-1]==saved)
+            oso_camera_local_placement(saved,local);
+#ifdef OSO_CONTACT_GUEST
+        if (GAM_g_ulEngineTrameNumber==1 && oso_smooth.prior_step==1 && !oso_bast_seeded &&
+            !_stricmp(g_stEngineStructure.szLevelName,"Bast_20"))
+            oso_bast_first_pass(saved);
+        else
+#endif
+#endif
         CAM_fn_vCameraManagement();
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_REJOIN_CAMERA)
+        p662_jump(saved,local);
+#endif
 #ifdef OSO_BONUS_VIEW_H
         if (trace && saved==g_stEngineStructure.g_hMainActor && oso_bonus_shared_runner() &&
             HIE_fn_hGetSuperObjectGlobalMatrix(saved)) {
@@ -752,6 +1584,16 @@ static void oso_camera_management(void)
 {
     OsoAxisOwner owner;
     oso_camera_pass();
+#ifdef OSO_REJOIN_CAMERA
+#ifdef OSO_CONTACT_GUEST
+    if (oso_smooth.pending.tick && oso_smooth_finished())
+        oso_last_cut=oso_camera_anchor=oso_smooth.pending;
+    if (oso_smooth.prior_step && oso_smooth.prior_step!=GAM_g_ulEngineTrameNumber)
+        oso_smooth=(OsoSmooth){0};
+#endif
+    oso_camera_seeded=NULL;
+    oso_camera_manual=(OsoAxisOwner){0};
+#endif
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_CAMERA_FIXTURE)
     /* No matching update this pass (including a cut): break continuity. */
     oso_slide_previous=oso_slide_now;
@@ -763,6 +1605,17 @@ static void oso_camera_management(void)
         oso_view_actors[owner.seat-1]!=GAM_g_hMainCharacterSO ||
         oso_player_actor(owner.seat)!=GAM_g_hMainCharacterSO)
         owner=(OsoAxisOwner){0};
+#ifdef OSO_REJOIN_CAMERA
+    /* A placed hero can receive keys before its camera is ready. On a
+     * physical handback only, require this pass's accepted local pose
+     * (near or reseeded) before publishing the viewport axis. Keep owner
+     * for the queued send: heading zero requests the native fallback. */
+    if (owner.seat && !owner.vehicle && !oso_same_axis_owner(owner,oso_rendered_owner) &&
+        (!oso_same_axis_owner(owner,oso_camera_anchor.owner) ||
+         oso_camera_anchor.tick!=oso_snapshot_tick()))
+        oso_rendered_owner=(OsoAxisOwner){0};
+    else
+#endif
     oso_rendered_owner=owner;
     if (oso_waiting_owner.seat) {
         int ready=oso_same_axis_owner(owner,oso_waiting_owner);

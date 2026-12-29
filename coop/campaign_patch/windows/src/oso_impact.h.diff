@@ -1,0 +1,33 @@
+--- a/src/oso_impact.h
++++ b/src/oso_impact.h
+@@ -119,6 +119,14 @@
+     allowed=!expired_fields && !(owner>0 && cause==OSO_CAUSE_GENERATOR &&
+               (owner!=slot || !oso_generator_eligible((unsigned)owner)));
+     if (owner<0 && oso_player_effect_source(source)) allowed=0;
++#ifdef RAYMAN2_REGRESS
++    /* The host decides whom a hazard hurts; oso_view_hurt shows it here. */
++    if (oso_seat() && slot<=4 && oso_harm_kind(source) && !oso_scene_active()
++#ifdef OSO_SHELL_PROXY_H
++        && !oso_shell_proxy_rider(slot) && !oso_ski_view_rider(slot) && !oso_mine_view_rider(slot) && !oso_razor_view_rider(slot)
++#endif
++        ) allowed=0;
++#endif
+     if (!checked) {
+         const char *path=getenv("OSO_INCOMING_LOG");
+         if (path && *path && !oso_seat()) out=fopen(path,"ab");
+@@ -661,6 +669,7 @@
+ }
+ #endif
+ 
++extern int oso_pillar_waits(void *); /* see shared/play/pillar.py */
+ int oso_impact_consume(void *target,void *collider,unsigned priority)
+ {
+ #ifdef RAYMAN2_REGRESS
+@@ -670,6 +679,7 @@
+     oso_switch_hit.actor=NULL;
+     if (!actor || !collider || !priority || !oso_impact_online()) return 1;
+     if (priority==10 && oso_rebound_stale_read(actor,collider)) return 0;
++    if (oso_pillar_waits(actor)) return 0;
+     drop=oso_drop_index(actor);
+     if (drop>=0) return oso_drop_consume(drop,actor,collider,priority);
+     /* A visible switch or cage can act on C66 without a visibility

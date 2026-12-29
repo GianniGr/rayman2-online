@@ -1,0 +1,311 @@
+--- a/src/oso_actor_pose.h
++++ b/src/oso_actor_pose.h
+@@ -24,6 +24,9 @@
+ {
+     if (e->id!=p->uid || strcmp(e->family,p->family) || strcmp(e->model,p->model) ||
+         (e->flags&(7|GAM_C_Always))!=6 || e->cast_pose) return 0;
++    if (p->kind==OSO_AP_GUARD)
++        return e->maximum==3 && e->hp>=0 && e->hp<=3 && (!e->interaction ||
++            (p->uid==81 && (e->interaction==1 || e->interaction==3)));
+     if (p->kind==OSO_AP_GUIDE)
+         return (e->flags&~GAM_C_UselessCulling)==14 && !e->interaction && e->hp==3 && e->maximum==3;
+     if (p->kind==OSO_AP_WOOD)
+@@ -274,6 +277,9 @@
+             (d->stFrame3d.p_stAnim && d->stFrame3d.p_stAnim->ucMaxNumberOfElements>d->wSizeOfArrayOfElts3d))) ||
+         (d->wSizeOfArrayOfElts3d!=p->capacity &&
+          !(p==oso_pose_sites+5 && d->wSizeOfArrayOfElts3d==16) &&
++         /* #59: 16 until he first fires, 17 from then on. */
++         !(p==oso_pose_sites+6 && d->wSizeOfArrayOfElts3d==16 && d->stFrame3d.p_stAnim &&
++           d->stFrame3d.p_stAnim->ucMaxNumberOfElements<=16) &&
+          !(p->kind==OSO_AP_PROXY && p->capacity==16 && d->wSizeOfArrayOfElts3d==17 &&
+            !strcmp(p->family,"pirate_sbire"))) ||
+         !d->stFrame3d.p_stAnim || !d->h_CurrentObjectsTable ||
+@@ -343,6 +349,169 @@
+ static int oso_wood_observed(HIE_tdstSuperObject *,const OsoEntity *,
+                              MS_tdxHandleTo3dData,tdstAnim3d *,unsigned);
+ 
++/* E05, second version: the two standing guards of PC Bast_20, #27 and #81. The host
++ * drives them and a screen skips their decisions, so they stayed in their first pose:
++ * asleep, while they fired. P1 names the host's state for these two sites. pose_number
++ * is not a frame here: it is 1 or 2, the first or second state that uses the clip.
++ * Showing it must not touch the actor. A state change also moves his hit zones, sends
++ * the animation's sounds and script flags, and his own player repeats that on every
++ * later step. So the screen keeps the named state and its clock here, and
++ * oso_guard_modules (oso_fire_view.h) draws private parts in place of his own. */
++extern int oso_world_transition_pending(void);
++#ifdef RAYMAN2_REGRESS
++static int oso_enemy_driven(HIE_tdstSuperObject *);
++#endif
++typedef struct {
++    HIE_tdstSuperObject *so;
++    void *world;
++    unsigned long epoch,start,seen,step;
++    unsigned slot,left,frame;
++    tdxHandleToState state;
++} OsoGuardView;
++static OsoGuardView oso_guard_view[2];
++
++/* The guard himself, live or drawn: identity and the reviewed state table. */
++static MS_tdxHandleTo3dData oso_guard_actor(HIE_tdstSuperObject *so,const OsoPoseSite *p)
++{
++    MS_tdxHandleToStandardGame s=oso_std(so);
++    MS_tdxHandleTo3dData d;
++    if (!s || s->h_SuperObject!=so || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
++        !so->hGlobalMatrix || !so->hLocalMatrix || (s->ucMiscFlags&(7|GAM_C_Always))!=6 ||
++        s->otObjectPersonalType!=p->uid-1 || s->otObjectFamilyType!=p->fid ||
++        s->otObjectModelType!=p->mid || s->ucHitPointsMax!=3 ||
++        _stricmp(g_stEngineStructure.szLevelName,p->level)) return NULL;
++    d=M_GetMSHandle(so,3dData);
++    if (!d || !d->h_Family || d->h_Family->otObjectFamilyType!=p->fid || !d->h_CurrentState ||
++        d->ulNumberOfChannels!=p->channels || d->h_Family->ulNumberOfChannels!=p->channels ||
++        LST2_M_StaticGetNumberOfElements(&d->h_Family->hForStateArray)!=(long)p->states) return NULL;
++    return d;
++}
++
++static MS_tdxHandleTo3dData oso_guard_data(HIE_tdstSuperObject *so,const OsoEntity *e,const OsoPoseSite *p)
++{
++    MS_tdxHandleTo3dData d=oso_guard_actor(so,p);
++    if (!d || oso_std(so)->ucHitPoints!=e->hp || !oso_pose_row(p,e) ||
++        g_stEngineStructure.xDemoMode || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
++        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_scene_active() || oso_team_wipe() ||
++        oso_party_paused() || oso_reconnecting()) return NULL;
++    return d;
++}
++
++/* The state in this slot, only if its animation is the reviewed one. */
++static tdxHandleToState oso_guard_state(MS_tdxHandleTo3dData d,const OsoPoseSite *p,const OsoPoseClip *c)
++{
++    tdxHandleToState s=LST2_M_StaticGetFirstElement(&d->h_Family->hForStateArray);
++    for (unsigned i=0;s && i<c->slot;i++) s=LST2_M_StaticGetNextElement(s);
++    return s && s->p_stAnim && !s->p_stAnim->d_stMorphDataArray && c->elements<=p->capacity &&
++        s->p_stAnim->uwNumOfA3dGENERAL==c->id && s->p_stAnim->uwNumberOfFrames==c->frames &&
++        s->p_stAnim->ucFrameRate==c->rate && s->p_stAnim->ucMaxNumberOfElements==c->elements &&
++        s->p_stAnim->ucNumberOfEvents==c->events ? s : NULL;
++}
++
++static void oso_guard_sample(HIE_tdstSuperObject *so,OsoEntity *e,const OsoPoseSite *p,unsigned site)
++{
++    MS_tdxHandleTo3dData d=oso_guard_data(so,e,p);
++    tdxHandleToState now;
++    if (oso_seat() || !d) return;
++    /* A requested change counts at once: an unseen host applies it late or never. */
++    now=d->ucFlagModifState ? d->h_WantedState : d->h_CurrentState;
++    for (unsigned i=0;now && i<p->count;i++) {
++        unsigned nth=1;
++        if (oso_guard_state(d,p,p->clips+i)!=now) continue;
++        for (unsigned j=0;j<i;j++) nth+=p->clips[j].id==p->clips[i].id;
++        e->pose_site=site;
++        e->pose_clip=p->clips[i].id;
++        e->pose_number=nth;
++        return;
++    }
++}
++
++/* A level load can leave the same addresses with other contents. */
++static int oso_guard_known(MS_tdxHandleTo3dData d,const OsoGuardView *v)
++{
++    tdxHandleToState s=LST2_M_StaticGetFirstElement(&d->h_Family->hForStateArray);
++    while (s && s!=v->state) s=LST2_M_StaticGetNextElement(s);
++    return s && s->p_stAnim && s->p_stAnim->uwNumberOfFrames;
++}
++
++/* The game's own timing (PlayAnim.c): the state's speed, its repeats, then the state
++ * that follows it, or its last frame if none does. It ends a pose on the step that finds
++ * it over, and a repeat starts one step later. The clock stops with the game. */
++static void oso_guard_run(OsoGuardView *v)
++{
++    unsigned long now=GAM_g_ulAccumulatedTime;
++    if (now<v->seen || oso_party_paused()) v->start+=now-v->seen;
++    if (now!=v->seen) v->step=now-v->seen;
++    v->seen=now;
++    for (unsigned i=0;i<64;i++) {
++        unsigned n=v->state->p_stAnim->uwNumberOfFrames;
++        int rate=v->state->scSpeedAnim;
++        long past=(long)(now-v->start);
++        unsigned long over;
++        if (rate<=0) { v->frame=0; return; }
++        v->frame=past>0 ? (unsigned)rate*past/1000u : 0;
++        if (v->frame<n) return;
++        over=v->frame>n ? past-1000u*n/(unsigned)rate : 0;
++        v->frame=n-1;
++        v->start=now-over;
++        if (v->left) {
++            --v->left;
++            v->start+=v->step;
++        } else {
++            tdxHandleToState next=v->state->h_NextState;
++            if (!next || !next->p_stAnim || !next->p_stAnim->uwNumberOfFrames) {
++                v->start=now-1000u*n/(unsigned)rate;
++                return;
++            }
++            v->state=next;
++            v->left=next->ucRepeatAnimation;
++        }
++    }
++    v->start=now;
++    v->frame=0;
++}
++
++static int oso_guard_show(HIE_tdstSuperObject *so,const OsoEntity *e,const char *line,
++                          unsigned long tick,long partial,int paired)
++{
++#ifdef RAYMAN2_REGRESS
++    const OsoPoseSite *p=oso_pose_sites+e->pose_site-1;
++    const OsoPoseClip *c=NULL;
++    OsoGuardView *v=oso_guard_view+(p->uid==81);
++    MS_tdxHandleTo3dData d;
++    tdxHandleToState want;
++    unsigned nth=0;
++    int same;
++    if (!paired || partial || !line || line!=oso_world_line() || !tick || tick!=oso_snapshot_tick() ||
++        !oso_snapshot_epoch() || oso_seat()<1 || oso_seat()>4 || !oso_level() || _stricmp(oso_level(),p->level) ||
++        oso_link_stalled() || oso_completed() || oso_encounter_held() || oso_world_transition_pending() ||
++        !oso_enemy_driven(so) || !(d=oso_guard_data(so,e,p))) return 0;
++    for (unsigned i=0;i<p->count && !c;i++)
++        if (p->clips[i].id==e->pose_clip && ++nth==e->pose_number) c=p->clips+i;
++    if (!c || !(want=oso_guard_state(d,p,c))) return 0;
++    same=v->so==so && v->world==gp_stDynamicWorld && v->epoch==oso_snapshot_epoch() &&
++        oso_guard_known(d,v);
++    if (same) oso_guard_run(v);
++    /* The same slot again: this clock may already be further along the same chain than
++     * the row, or than an unseen host that stands still. Never start it again. */
++    if (!same || (v->slot!=c->slot && v->state!=want)) {
++        v->so=so;
++        v->world=gp_stDynamicWorld;
++        v->epoch=oso_snapshot_epoch();
++        v->start=v->seen=GAM_g_ulAccumulatedTime;
++        v->step=0;
++        v->state=want;
++        v->left=want->ucRepeatAnimation;
++        v->frame=0;
++    }
++    v->slot=c->slot;
++    return 1;
++#else
++    (void)so; (void)e; (void)line; (void)tick; (void)partial; (void)paired;
++    return 0;
++#endif
++}
++
+ static void oso_pose_sample(HIE_tdstSuperObject *so,OsoEntity *e)
+ {
+     if (oso_seat()) return;
+@@ -352,6 +521,7 @@
+         tdstAnim3d *anim;
+         unsigned id,number;
+         if (e->id!=p->uid || _stricmp(g_stEngineStructure.szLevelName,p->level)) continue;
++        if (p->kind==OSO_AP_GUARD) { oso_guard_sample(so,e,p,i+1); return; }
+         if (p->kind!=OSO_AP_PROXY && p->kind!=OSO_AP_DOOR && p->kind!=OSO_AP_WOOD) return;
+         if (!oso_pose_identity(so,e,p) || !(d=M_GetMSHandle(so,3dData)) ||
+             !(anim=d->stFrame3d.p_stAnim)) return;
+@@ -412,7 +582,8 @@
+ #include "PO/POStruc.h"
+ #include "PCS/PCSStruc.h"
+ extern int oso_world_transition_pending(void);
+-enum { OSO_VIEW_PARTS=16, OSO_VIEW_SLOTS=18 };
++/* The 17th part and channels 18-21 are for #59 of Bast_20 (site 7) alone. */
++enum { OSO_VIEW_PARTS=17, OSO_VIEW_SLOTS=22 };
+ typedef struct {
+     uintptr_t actor,world,object,animation,line;
+     unsigned long tick,epoch;
+@@ -434,6 +605,14 @@
+     HIE_tdstSuperObject *module[OSO_VIEW_PARTS];
+     POS_tdstCompletePosition *matrix[OSO_VIEW_PARTS];
+ } oso_pose_view;
++/* A drawn part that his live mesh does not have. Never linked to him. */
++static HIE_tdstSuperObject oso_pose_part;
++static POS_tdstCompletePosition oso_pose_part_global;
++static int oso_pose_part_shown;
++HIE_tdstSuperObject *oso_pose_extra(void)
++{
++    return oso_pose_submitting && oso_pose_part_shown ? &oso_pose_part : NULL;
++}
+ 
+ #ifdef OSO_CONTACT_GUEST
+ extern unsigned oso_hatch_ready;
+@@ -460,6 +639,8 @@
+     tdstAnim3d *anim=NULL;
+     unsigned bin=oso_pose_bin((uintptr_t)so);
+     if (!so || !e) return 0;
++    if (e->pose_site && e->pose_site<=OSO_POSE_SITES && oso_pose_sites[e->pose_site-1].kind==OSO_AP_GUARD)
++        return oso_guard_show(so,e,line,tick,partial,paired);
+     if (e->pose_site && e->pose_site<=OSO_POSE_SITES &&
+         oso_pose_sites[e->pose_site-1].kind==OSO_AP_PROXY && !oso_world_transition_pending())
+         anim=oso_pose_resolve(so,e,line,tick,partial,paired);
+@@ -592,7 +773,11 @@
+     CHN_tdxHandleToChannel live=d->hFirstActiveChannel;
+     unsigned char parent[OSO_VIEW_SLOTS]={0},ready[OSO_VIEW_SLOTS]={0};
+     unsigned n=g->uwNumberOfChannels,left=n,shown=0;
+-    if (!n || n>OSO_VIEW_PARTS || n!=d->stFrame3d.p_stAnim->ucMaxNumberOfElements ||
++    int fires=r->row.pose_site==7 && n==17;
++    unsigned have=d->stFrame3d.p_stAnim->ucMaxNumberOfElements,room=fires ? OSO_VIEW_SLOTS : 18;
++    const tdstObjectsTableElement *extra=NULL;
++    HIE_tdstSuperObject *plain=NULL;
++    if (!n || n>(fires ? 17u : 16u) || (n!=have && !(fires && have==16)) ||
+         !d->stFrame3d.ucMatrixUpdated ||
+         (d->stFrame3d.p_stAnim==anim && d->stFrame3d.uwFrameNumber==frame)) return;
+     for (unsigned i=0;i<n;i++) {
+@@ -601,7 +786,22 @@
+         unsigned index=p_stFrames[parts[i].uwNumOfFirstFrame+f->uwNumOfSavedFrame].uwNumOfNTTO;
+         const tdstNTTO *obj=index==SEB_Invalid ? NULL : p_stNTTO+index;
+         unsigned type=obj ? obj->uwTypeOfObject&255u : TE_EmptyObject;
+-        if (slot>=OSO_VIEW_SLOTS || live!=d->hArrayOfChannels+slot ||
++        if (i==have) {
++            /* The last part, over a mesh of 16: nothing, or one plain object. */
++            if (slot>=room || live) return;
++            if (type==TE_GraphicObject) {
++                extra=d->h_CurrentObjectsTable->d_stObjectsTable+obj->ucNumberInTable;
++                if (obj->ucTransparency!=255 || extra->wTypeOfTarget!=C_wTdO_PhysicalObject ||
++                    !extra->h_Target || extra->p_stCustomZoom || !oso_pose_visual(extra->h_Target)) return;
++            }
++            if (!r->cached) {
++                if (!oso_pose_inputs(parts+i,frame,g->uwNumberOfFrames)) return;
++                oso_pose_view.nodes[slot].hLocalMatrix=r->local+i;
++                oso_pose_view.channels[slot].hSupObject=oso_pose_view.nodes+slot;
++            }
++            break;
++        }
++        if (slot>=room || live!=d->hArrayOfChannels+slot ||
+             elt->ucChannelNumber!=slot || !elt->bf1ActiveStatus || elt->eTypeOfElement!=type ||
+             elt->ucTransparency!=(obj ? obj->ucTransparency : 0) ||
+             live->hSupObject->hFatherDyn!=(live->p_stFatherChannel ?
+@@ -661,13 +861,30 @@
+         POS_tdstCompletePosition *m=oso_pose_view.drawn+s;
+         HIE_tdstSuperObject *target;
+         live=d->hArrayOfChannels+s;
++        if (i==have) {
++            if (!extra || !plain) continue;
++            if (parent[s]) return;
++            oso_pose_part=*plain;
++            oso_pose_part.hLinkedObject.p_Void=extra->h_Target;
++            oso_pose_part.hFirstElementDyn=oso_pose_part.hLastElementDyn=NULL;
++            oso_pose_part.lNumberOfElementsDyn=0;
++            oso_pose_part.hNextBrotherDyn=oso_pose_part.hPrevBrotherDyn=NULL;
++            oso_pose_part.hFatherDyn=so;
++            oso_pose_part.hLocalMatrix=r->local+i;
++            oso_pose_part.hGlobalMatrix=&oso_pose_part_global;
++            HIE_fn_vInvalidateOneGlobalMatrix(&oso_pose_part);
++            oso_pose_view.module[shown]=&oso_pose_part;
++            oso_pose_view.matrix[shown++]=m;
++            oso_pose_part_shown=1;
++            continue;
++        }
+         target=live->hZoomSupObject ? live->hZoomSupObject : live->hSupObject;
+         if (target->ulTypeOfLinkedObject!=HIE_C_ulPO || !live->bActiveChannel ||
+             (target->ulFlags&HIE_C_Flag_ulHidden)) continue;
+         if (live->hZoomSupObject) {
+             POS_fn_vMulMatrixMatrix(oso_pose_view.zoom+shown,m,target->hLocalMatrix);
+             m=oso_pose_view.zoom+shown;
+-        }
++        } else if (!plain) plain=target;
+         oso_pose_view.module[shown]=target;
+         oso_pose_view.matrix[shown++]=m;
+     }
+@@ -677,6 +894,7 @@
+ void oso_pose_camera(HIE_tdstSuperObject *so,POS_tdstCompletePosition *camera)
+ {
+     oso_pose_submitting=0;
++    oso_pose_part_shown=0;
+     if (!so || !camera) return;
+ #ifdef OSO_CONTACT_GUEST
+     if (oso_hatch_ready && p542_camera(so,camera)) return;

@@ -1,0 +1,724 @@
+--- a/src/oso_fire_host.h
++++ b/src/oso_fire_host.h
+@@ -91,12 +91,18 @@
+ 
+ #define OSO_FIRE_SLOTS (sizeof oso_shots/sizeof *oso_shots)
+ static OsoFireLaunch oso_fire_launch[OSO_FIRE_SLOTS];
++static void oso_blast_reset(void);
++static void oso_bomb_reset(void);
++static void oso_smoke_reset(void);
+ static unsigned long oso_fire_end;
+ 
+ static void oso_fire_reset(void)
+ {
+     ++oso_fire_visit;
+     memset(oso_fire_launch,0,sizeof oso_fire_launch);
++    oso_blast_reset();
++    oso_bomb_reset();
++    oso_smoke_reset();
+     oso_fire_end=0;
+ }
+ 
+@@ -127,6 +133,27 @@
+         !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_StandardGame ||
+         obj->h_StandardGame->h_SuperObject!=so) return NULL;
+     return obj->h_StandardGame;
++}
++
++/* The pirates that sound the alarm, by name. An entry never changes once
++ * it is made, because a launch keeps its address. */
++static const OsoFireSite *oso_alarm_site(MS_tdxHandleToStandardGame s)
++{
++    static struct { OsoFireSite site; char map[32]; } known[8];
++    const char *map=g_stEngineStructure.szLevelName;
++    unsigned i,sun;
++    if (strlen(map)>=sizeof known[0].map || !oso_fire_name(s->otObjectFamilyType,0,"pirate_sbire") ||
++        !oso_fire_name(s->otObjectModelType,1,"OLD_SBIRE_alarme")) return NULL;
++    for (i=0;i<8 && known[i].site.map;++i)
++        if (known[i].site.id==(unsigned)s->otObjectPersonalType+1 && !strcmp(known[i].map,map))
++            return &known[i].site;
++    if (i==8) return NULL;
++    for (sun=0;sun<256 && !oso_fire_name((long)sun,1,"SUN_basic");++sun) {}
++    if (sun==256) return NULL;
++    strcpy(known[i].map,map);
++    known[i].site=(OsoFireSite){known[i].map,(unsigned)s->otObjectPersonalType+1,
++        s->otObjectFamilyType,s->otObjectModelType,(long)sun,"OLD_SBIRE_alarme"};
++    return &known[i].site;
+ }
+ 
+ static const OsoFireSite *oso_fire_site(HIE_tdstSuperObject *generator)
+@@ -147,7 +174,42 @@
+             oso_fire_name(a->family,0,"pirate_sbire") && oso_fire_name(a->model,1,a->name))
+             return a;
+     }
+-    return NULL;
++    return oso_alarm_site(s);
++}
++
++/* The keg of a keg thrower, by its names. The numbers differ per level. */
++static int oso_keg_model(MS_tdxHandleToStandardGame m)
++{
++    return (m->ucMiscFlags&GAM_C_Always) && m->otObjectPersonalType>=0 &&
++        m->otObjectPersonalType==m->otObjectModelType &&
++        oso_fire_name(m->otObjectFamilyType,0,"tonneau_boum") &&
++        oso_fire_name(m->otObjectModelType,1,"OLD_alw_tonneau_model");
++}
++
++/* Its thrower: the test of oso_fire_site, without the list. An entry never
++ * changes once it is made, because a launch keeps its address. */
++static const OsoFireSite *oso_keg_site(HIE_tdstSuperObject *generator)
++{
++    static struct { OsoFireSite site; char map[32]; } known[16];
++    MS_tdxHandleToStandardGame s;
++    const char *map=g_stEngineStructure.szLevelName;
++    unsigned i;
++    if (generator==g_stEngineStructure.g_hMainActor ||
++        generator==g_stEngineStructure.g_hNextMainActor ||
++        !(s=oso_fire_actor(generator)) || s->otObjectPersonalType<0 ||
++        s->otObjectPersonalType>=C_AlwaysObjectType || strlen(map)>=sizeof known[0].map ||
++        (s->ucMiscFlags&(GAM_C_Always|GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
++        !oso_fire_name(s->otObjectFamilyType,0,"pirate_sbire") ||
++        !oso_fire_name(s->otObjectModelType,1,"FRH_sbire_gnak")) return NULL;
++    for (i=1;i<=4;++i) if (generator==oso_player_actor((int)i)) return NULL;
++    for (i=0;i<16 && known[i].site.map;++i)
++        if (known[i].site.id==(unsigned)s->otObjectPersonalType+1 && !strcmp(known[i].map,map))
++            return &known[i].site;
++    if (i==16) return NULL;
++    strcpy(known[i].map,map);
++    known[i].site=(OsoFireSite){known[i].map,(unsigned)s->otObjectPersonalType+1,
++        s->otObjectFamilyType,s->otObjectModelType,0,"FRH_sbire_gnak"};
++    return &known[i].site;
+ }
+ 
+ /* Use the allocator's actual model, not an AI cursor, target, projectile
+@@ -156,15 +218,576 @@
+ {
+     long f=m->otObjectFamilyType,b=m->otObjectModelType,p=m->otObjectPersonalType;
+     if (!(m->ucMiscFlags&GAM_C_Always) || p<0 || p>=C_AlwaysObjectType) return 0;
+-    if (!strcmp(site->map,"Bast_20")) {
+-        if (site->id==53 && f==11 && b==14 && p==14 &&
+-            oso_fire_name(f,0,"tonneau_boum") && oso_fire_name(b,1,"OLD_alw_tonneau_model"))
+-            return OSO_FIRE_KEG;
+-    }
+     if (b!=site->sun || p!=site->sun) return 0;
+     if (f==6 && oso_fire_name(f,0,"faisceau") && oso_fire_name(b,1,"SUN_basic"))
+         return OSO_FIRE_SUN;
+     return 0;
++}
++
++/* A place that can't be sent is said once and then every 300th time, per level.
++ * See shared/play/farfire.py. */
++static void oso_fire_unplaced(double v)
++{
++    static char level[32];
++    static unsigned long count;
++    const char *path;
++    FILE *f;
++    if (strncmp(level,g_stEngineStructure.szLevelName,sizeof level-1)) {
++        strncpy(level,g_stEngineStructure.szLevelName,sizeof level-1);
++        count=0;
++    }
++    if (count++%300ul) return;
++    path=getenv("OSO_LIFE_LOG");
++    f=path && *path ? fopen(path,"ab") : NULL;
++    if (!f) return;
++    fprintf(f,"UNPLACED %s %lu %lu %.6g\n",level,(unsigned long)GAM_g_ulEngineTrameNumber,count,v);
++    fclose(f);
++}
++static int oso_fire_coord(double v,long *milli)
++{
++    if (!(v>=-100000.0 && v<=100000.0)) {
++        oso_fire_unplaced(v);
++        return 0;
++    }
++    *milli=(long)(v*1000.0+(v<0 ? -0.5 : 0.5));
++    return 1;
++}
++
++/* Flash allocations, for windows that do not run the maker's script. Taken
++ * at birth; d0 and d1 are read the first time it is published, because the
++ * maker sets them after GenerateObject returns. */
++#define OSO_BLASTS 16
++typedef struct {
++    HIE_tdstSuperObject *child,*generator;
++    unsigned long slot,frame;
++    uint64_t serial;
++    unsigned root,keg,kind,big,left,ready;
++    long x,y,z;
++} OsoBlast;
++static OsoBlast oso_blasts[OSO_BLASTS];
++
++static void oso_blast_allocated(unsigned long i,HIE_tdstSuperObject *child,
++                                HIE_tdstSuperObject *generator,tdstEngineObject *model)
++{
++    MS_tdxHandleToStandardGame m,s;
++    MTH3D_tdstVector *at;
++    HIE_tdstSuperObject *root=generator;
++    OsoBlast b={0};
++    unsigned depth,n,pick=0;
++    if (i>=OSO_FIRE_SLOTS || oso_source || !gp_stDynamicWorld || !model ||
++        !(m=model->h_StandardGame) || !(m->ucMiscFlags&GAM_C_Always) ||
++        !oso_fire_name(m->otObjectModelType,1,"Alw_Explosion_model") ||
++        !oso_fire_host() || !(b.serial=oso_bast_barrel_serial(i,child,generator)) ||
++        b.serial>0x7ffffffful || !child->hGlobalMatrix ||
++        !(at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(child))) ||
++        !oso_fire_coord(at->xX,&b.x) || !oso_fire_coord(at->xY,&b.y) ||
++        !oso_fire_coord(at->xZ,&b.z)) return;
++    for (depth=0;depth<4 && (s=oso_fire_actor(root)) &&
++         s->otObjectPersonalType>=C_AlwaysObjectType;++depth) {
++        unsigned long rank=(unsigned long)(s->otObjectPersonalType-C_AlwaysObjectType);
++        if (!depth) b.keg=!!oso_fire_name(s->otObjectModelType,1,"OLD_alw_tonneau_model");
++        if (rank>=g_stAlways.ulMaxNumberOfAlways) return;
++        root=g_stAlways.d_hAlwaysGenerator[rank];
++    }
++    if (depth==4 || !(s=oso_fire_actor(root)) || s->otObjectPersonalType<0 ||
++        s->otObjectPersonalType>=255 || (s->ucMiscFlags&GAM_C_Always)) return;
++    for (n=1;n<=4;++n) if (root==oso_player_actor((int)n)) return;
++    b.root=(unsigned)s->otObjectPersonalType+1;
++    b.child=child;
++    b.generator=generator;
++    b.slot=i;
++    b.frame=oso_shots[i].allocated;
++    b.left=20;
++    for (n=0;n<OSO_BLASTS;++n) {
++        if (!oso_blasts[n].left) { pick=n; break; }
++        if (oso_blasts[n].left<oso_blasts[pick].left) pick=n;
++    }
++    oso_blasts[pick]=b;
++}
++
++static void oso_blast_reset(void) { memset(oso_blasts,0,sizeof oso_blasts); }
++
++static void oso_blast_read(OsoBlast *b)
++{
++    tdstEngineObject *obj;
++    AI_tdstDsgMem *d;
++    b->ready=b->big=1;
++    if (oso_charge_serial(b->slot,b->child,b->generator,b->frame)!=b->serial ||
++        !oso_fire_actor(b->child) || !(obj=HIE_fn_hGetSuperObjectObject(b->child)) ||
++        !obj->h_Brain || !obj->h_Brain->p_stMind || !(d=obj->h_Brain->p_stMind->p_stDsgMem) ||
++        !d->p_cDsgMemBuffer || !d->p_p_stDsgVar || !*d->p_p_stDsgVar ||
++        (*d->p_p_stDsgVar)->ulSize!=77) return;
++    b->kind=(unsigned char)d->p_cDsgMemBuffer[0]&3u;
++    b->big=!!d->p_cDsgMemBuffer[76];
++}
++
++/* After the shots, never above the line's 16. What finds no room waits. */
++unsigned oso_effect_rows(OsoFireRecord *out,unsigned room,int wipe)
++{
++    unsigned n=0,i,codes[OSO_FIRE_MAX];
++    extern unsigned oso_break_rows(unsigned *,unsigned);
++    if (wipe) {
++        memset(oso_blasts,0,sizeof oso_blasts);
++        return 0;
++    }
++    for (i=0;i<OSO_BLASTS && n<room;++i) {
++        OsoBlast *b=oso_blasts+i;
++        if (!b->left) continue;
++        if (!b->ready) oso_blast_read(b);
++        --b->left;
++        out[n++]=(OsoFireRecord){b->serial,
++            0x8000u|b->keg<<11|b->big<<10|b->kind<<8|b->root,OSO_FIRE_KEG,b->x,b->y,b->z};
++    }
++    if (n<room) {
++        unsigned count=oso_break_rows(codes,room-n);
++        for (i=0;i<count;++i)
++            out[n++]=(OsoFireRecord){0x80000000ul|codes[i],0xC000u|(codes[i]&255u),OSO_FIRE_KEG,0,0,0};
++    }
++    return n;
++}
++
++/* Effects and single sounds of placed creatures, for windows that don't run the
++ * creature's script. See shared/play/smoke.py. */
++#include "AI/StrIntel.h"
++#include "SND/sndreal.h"
++#include "SND/sndres.h"
++#include "SND/sndevent.h"
++#include "GAM/Specif/Rumble.h"
++extern int oso_life_wiped(void);
++/* The trees of an actor's script in one fixed order: per behaviour its rules, then
++ * its schedule; reflexes after them; then the subroutines. more 0: past the last. */
++static AI_tdstNodeInterpret *oso_smoke_tree(tdstEngineObject *obj,unsigned want,int *more)
++{
++    AI_tdstMind *m=obj && obj->h_Brain ? obj->h_Brain->p_stMind : NULL;
++    AI_tdstListOfMacro *own=m && m->p_stAIModel ? m->p_stAIModel->p_stListOfMacro : NULL;
++    int side;
++    *more=1;
++    for (side=0;m && side<2;++side) {
++        AI_tdstIntelligence *ai=side ? m->p_stReflex : m->p_stIntelligence;
++        AI_tdstScriptAI *table=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++        AI_tdstComport *c=table ? (AI_tdstComport *)table->p_stComport : NULL;
++        unsigned long k;
++        for (k=0;c && k<table->ulNbComport;++k,++c) {
++            unsigned n=c->ucNbRules;
++            if (want<n) return c->p_stRules ? c->p_stRules[want].p_stNodeInterpret : NULL;
++            if (want==n) return c->p_stSchedule ? c->p_stSchedule->p_stNodeInterpret : NULL;
++            want-=n+1u;
++        }
++    }
++    if (own && own->p_stMacro && want<own->ucNbMacro) {
++        AI_tdstTreeInterpret *t=own->p_stMacro[want].p_stInitTree;
++        return t ? t->p_stNodeInterpret : NULL;
++    }
++    *more=0;
++    return NULL;
++}
++
++/* The vibration calls that GAM/Specif/Rumble.c puts in after loading don't count. */
++static AI_tdstNodeInterpret *oso_smoke_skip(AI_tdstNodeInterpret *node)
++{
++#ifdef GAM_C_uwProcedureRumble
++    while (node->ucDepth && node->eType==E_ti_Procedure && (unsigned)node->uId.eProcedureId==GAM_C_uwProcedureRumble) {
++        unsigned depth=node->ucDepth;
++        do ++node; while (node->ucDepth>depth);
++    }
++#endif
++    return node;
++}
++
++#define OSO_SMOKES 24
++#define OSO_SMOKE_SHOWN 8ul  /* steps a record is sent */
++#define OSO_SMOKE_LATE 20ul  /* steps it may wait for room */
++#define OSO_SMOKE_ROOM 8u    /* of the line's 16, if that much is left */
++typedef struct {
++    HIE_tdstSuperObject *so;
++    void *node;
++    unsigned long sent;
++    unsigned source,kind,line,count,again,out;
++    long x,y,z,more[4]; /* shared/play/smokewho.py */
++    unsigned lacks;
++} OsoSmoke;
++static OsoSmoke oso_smokes[OSO_SMOKES];
++static unsigned oso_smoke_end,oso_smoke_count;
++static struct { void *obj,*node; unsigned line; } oso_smoke_known[256];
++
++static void oso_smoke_reset(void)
++{
++    memset(oso_smokes,0,sizeof oso_smokes);
++    memset(oso_smoke_known,0,sizeof oso_smoke_known);
++    oso_smoke_end=0;
++}
++
++static void oso_smoke_log(const char *what,const OsoSmoke *r)
++{
++    static FILE *log;
++    static int known;
++    if (!known) {
++        const char *path=getenv("OSO_SMOKE_LOG");
++        if (path && *path) log=fopen(path,"ab");
++        known=1;
++    }
++    if (!log) return;
++    fprintf(log,"%s %lu %u %u %u %u %ld %ld %ld\n",what,(unsigned long)GAM_g_ulEngineTrameNumber,
++            r->source&0xFFFu,r->kind,r->line>>10,r->line&1023u,r->x,r->y,r->z);
++    fflush(log);
++}
++
++/* tree<<10|node of a call, 0xFFFFFFFF if it is in none of the actor's trees. */
++static unsigned oso_smoke_line(tdstEngineObject *obj,void *node)
++{
++    unsigned slot=(unsigned)((uintptr_t)node/sizeof(AI_tdstNodeInterpret))&255u,tree,line=0xFFFFFFFFu;
++    int more=1;
++    if (oso_smoke_known[slot].node==node && oso_smoke_known[slot].obj==(void *)obj) return oso_smoke_known[slot].line;
++    for (tree=0;tree<4096u && line==0xFFFFFFFFu;++tree) {
++        AI_tdstNodeInterpret *t=oso_smoke_tree(obj,tree,&more);
++        unsigned at;
++        if (!more) break;
++        if (!t) continue;
++        for (at=0;at<1024u;++at,++t) {
++            t=oso_smoke_skip(t);
++            if ((void *)t==node) { line=tree<<10|at; break; }
++            if (!t->ucDepth) break;
++        }
++    }
++    oso_smoke_known[slot].obj=obj;
++    oso_smoke_known[slot].node=node;
++    oso_smoke_known[slot].line=line;
++    return line;
++}
++
++/* Heard once and over. What goes on until it is stopped would go on for ever
++ * in a window that misses the stop. */
++static int oso_smoke_brief(const tdstBlockResourceMem *r,int deep)
++{
++    unsigned long i;
++    if (!r || deep>3) return 0;
++    if (r->eType==TYPE_SAMPLE) return !r->uRes.stSample.bLoop;
++    if (r->eType==TYPE_RANDOM) {
++        const tdstTypeRandomMem *q=&r->uRes.stRandom;
++        if (!q->hFirstElementOpt) return 0;
++        for (i=0;i<q->ulNbElements;++i) {
++            const tdstBlockResourceMem *e=q->hFirstElementOpt[i].uRes.pstPtr;
++            if (e && !oso_smoke_brief(e,deep+1)) return 0;
++        }
++        return 1;
++    }
++    if (r->eType==TYPE_SWITCH) {
++        const tdstTypeSwitchMem *q=&r->uRes.stSwitch;
++        if (!q->hFirstElementOpt) return 0;
++        for (i=0;i<q->ulNbElements;++i) {
++            const tdstBlockResourceMem *e=q->hFirstElementOpt[i].uRes.pstPtr;
++            if (e && !oso_smoke_brief(e,deep+1)) return 0;
++        }
++        return 1;
++    }
++    return 0;
++}
++
++/* Which parts of an effect's call have a script variable in them: 1 direction,
++ * 2 size. The place always comes from the host. See shared/play/smokewho.py. */
++static unsigned oso_smoke_lacks(const AI_tdstNodeInterpret *node)
++{
++    unsigned depth=node->ucDepth,part=0,lacks=0;
++    for (++node;node->ucDepth>depth;++node) {
++        if (node->ucDepth==depth+1u) ++part;
++        if (node->eType==E_ti_DsgVarRef || node->eType==E_ti_DsgVar) lacks|=part==3 ? 1u : part==5 ? 2u : 0u;
++    }
++    return lacks;
++}
++
++static float oso_smoke_given[4];
++/* From AI/Procedur.c, just before oso_smoke_note: direction and size of this call. */
++void oso_smoke_more(const MTH3D_tdstVector *way,float size)
++{
++    oso_smoke_given[0]=way->xX;
++    oso_smoke_given[1]=way->xY;
++    oso_smoke_given[2]=way->xZ;
++    oso_smoke_given[3]=size;
++}
++
++/* From the script's own calls, right after them: at is an effect's place, sound
++ * a sound's event; one of the two. effect is the effect's number. */
++void oso_smoke_note(void *actor,void *node,unsigned long effect,void *at,void *sound)
++{
++    HIE_tdstSuperObject *so=actor;
++    MS_tdxHandleToStandardGame s;
++    const MTH3D_tdstVector *p=at;
++    const SND_tdstBlockEvent *event=sound;
++    unsigned long now=GAM_g_ulEngineTrameNumber;
++    OsoSmoke r={0};
++    unsigned i;
++    if (!node || !oso_fire_host() || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || oso_life_wiped() ||
++        !(s=oso_fire_actor(so)) || (s->ucMiscFlags&GAM_C_Always) ||
++        s->otObjectPersonalType<0 || s->otObjectPersonalType>=0xFFE) return;
++    if (p ? effect>=200ul || (effect>=100ul && effect<150ul) :
++        !event || event->eType!=EVT_SON_PLAY || !oso_smoke_brief(event->uParams.stPlay.uResource.pstPtr,0)) return;
++    for (i=1;i<=4;++i) if (so==oso_player_actor((int)i)) return;
++    if (oso_fire_name(s->otObjectFamilyType,0,"Lums")) return;
++    if (!p && (!so->hGlobalMatrix || !(p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so))))) return;
++    if (!oso_fire_coord(p->xX,&r.x) || !oso_fire_coord(p->xY,&r.y) || !oso_fire_coord(p->xZ,&r.z)) return;
++    if (at && (r.lacks=oso_smoke_lacks(node))) for (i=0;i<4;++i) if (!oso_fire_coord(oso_smoke_given[i],r.more+i)) return;
++    for (i=0;i<oso_smoke_end;++i) {
++        OsoSmoke *q=oso_smokes+i;
++        if (q->so!=so || q->node!=node) continue;
++        /* It goes on: one record, moved along. */
++        if (now-q->sent<4ul) return;
++        q->sent=now;
++        q->count=++oso_smoke_count&255u;
++        q->again=1;
++        q->out=0;
++        q->x=r.x; q->y=r.y; q->z=r.z;
++        memcpy(q->more,r.more,sizeof r.more);
++        return;
++    }
++    r.line=oso_smoke_line(HIE_fn_hGetSuperObjectObject(so),node);
++    if (r.line==0xFFFFFFFFu) return;
++    r.so=so;
++    r.node=node;
++    r.sent=now;
++    r.source=0xE000u|(unsigned)(s->otObjectPersonalType+1);
++    r.kind=at ? 1u : 2u;
++    if (oso_smoke_end>=OSO_SMOKES) { oso_smoke_log("FULL",&r); return; }
++    r.count=++oso_smoke_count&255u;
++    oso_smokes[oso_smoke_end++]=r;
++    oso_smoke_log("CALL",&r);
++}
++
++/* After everything else in the line: only what room is left. row is the whole
++ * line so far; a number that is in it twice would make the relay refuse it. */
++unsigned oso_smoke_rows(OsoFireRecord *row,unsigned used,unsigned most,int wipe)
++{
++    unsigned long now=GAM_g_ulEngineTrameNumber;
++    unsigned i,k,n=0,on;
++    if (wipe) oso_smoke_reset();
++    for (i=k=0;i<oso_smoke_end;++i) {
++        OsoSmoke *q=oso_smokes+i;
++        unsigned long age=now-q->sent;
++        if (age>=OSO_SMOKE_LATE || (q->out && age>=OSO_SMOKE_SHOWN)) {
++            if (!q->out) oso_smoke_log("LATE",q);
++            continue;
++        }
++        if (k!=i) oso_smokes[k]=*q;
++        ++k;
++    }
++    oso_smoke_end=k;
++    for (on=0;on<2;++on) for (i=0;i<oso_smoke_end && n<OSO_SMOKE_ROOM && used+n<most;++i) {
++        OsoSmoke *q=oso_smokes+i;
++        uint64_t serial=3ull<<30|(uint64_t)q->count<<22|q->line;
++        uint64_t way=serial^1ull<<30,size=serial^1ull<<31; /* shared/play/smokewho.py */
++        unsigned more=(q->lacks&1u)+(q->lacks>>1);
++        if (q->again!=on || n+more>=OSO_SMOKE_ROOM || used+n+more>=most) continue; /* all of its records or none */
++        for (k=0;k<used+n;++k) if (row[k].serial==serial || (more && (row[k].serial==way || row[k].serial==size))) break;
++        if (k<used+n) continue;
++        row[used+n++]=(OsoFireRecord){serial,q->source,q->kind,q->x,q->y,q->z};
++        if (q->lacks&1u) row[used+n++]=(OsoFireRecord){way,q->source,q->kind,q->more[0],q->more[1],q->more[2]};
++        if (q->lacks&2u) row[used+n++]=(OsoFireRecord){size,q->source,q->kind,q->more[3],0,0};
++        q->out=1;
++    }
++    return n;
++}
++
++/* Shots that every window has to see as they are here. The window's list
++ * (oso_bomb_shot) has the same order. A row that is left out for want of
++ * room says nothing; only the end says that a shot is gone. */
++#define OSO_BOMBS 32
++#define OSO_BOMB_END 20
++typedef struct {
++    HIE_tdstSuperObject *child,*generator;
++    unsigned long slot,frame;
++    uint64_t serial;
++    unsigned shot,phase,boom,end,left,hand;
++    unsigned long bang;
++    long x,y,z;
++} OsoBomb;
++static OsoBomb oso_bombs[OSO_BOMBS];
++
++static void oso_bomb_reset(void) { memset(oso_bombs,0,sizeof oso_bombs); }
++extern unsigned oso_fruit_holder(void *);
++extern unsigned oso_hunted_smokes(void *);
++
++/* The first 15 letters, as the windows compare them (oso_bomb_shot). See
++ * shared/play/shotlabel.py. */
++static int oso_bomb_label(long index,const char *label)
++{
++    tdhHandleToObjectTypeElement t=LST2_M_DynamicGetFirstElement(&g_stObjectTypes.hModelType);
++    if (index<0 || index>=C_AlwaysObjectType) return 0;
++    while (t && index>0) {
++        t=LST2_M_DynamicGetNextElement(t);
++        --index;
++    }
++    return t && t->szName && !strncmp(t->szName,label,15);
++}
++
++static void oso_bomb_allocated(unsigned long i,HIE_tdstSuperObject *child,
++                               HIE_tdstSuperObject *generator,tdstEngineObject *model)
++{
++    static const char *const shots[]={"Alw_Bombe_Model","BNT_ThePrune","STN_kapoueh","STN_boulet_mout","OLD_crane_shoot","STN_Stalac_shoo","OLD_nenuphar","Alw_Feu_model","Alw_Projectile_","ARG_Tonneau_Don","DS1_Missile_dir","DS1_Missile_Chr","OLD_alw_tonneau","OLP_PlateForme_"}; /* 3, 4: shared/play/made.py; 5: skulls.py; 6: stalac.py */
++    MS_tdxHandleToStandardGame m,s;
++    OsoBomb b={0};
++    unsigned n;
++    if (i>=OSO_FIRE_SLOTS || oso_source || !model || !(m=model->h_StandardGame) ||
++        !(m->ucMiscFlags&GAM_C_Always) || !oso_fire_host()) return;
++    for (n=0;n<sizeof shots/sizeof *shots;++n)
++        if (oso_bomb_label(m->otObjectModelType,shots[n])) b.shot=n+1;
++    /* The full name: the list has 15 letters of it. See shared/play/cannon.py. */
++    if (oso_fire_name(m->otObjectModelType,1,"Alw_Projectile_model")) b.shot=9;
++    if (b.shot==9 && oso_fire_name(m->otObjectFamilyType,0,"projectiles")) return;
++    /* The full name: the list has 15 letters of it. See shared/play/rollbarrel.py. */
++    if (oso_fire_name(m->otObjectModelType,1,"ARG_Tonneau_DonkeyKong")) b.shot=10;
++    /* The full names: the list has 15 letters of them. See shared/play/hunted.py. */
++    if (oso_fire_name(m->otObjectModelType,1,"DS1_Missile_direct")) b.shot=11;
++    if (oso_fire_name(m->otObjectModelType,1,"DS1_Missile_Chrono")) b.shot=12;
++    if (oso_fire_name(m->otObjectModelType,1,"OLD_alw_tonneau_model")) b.shot=13;
++    if (b.shot==13 && (!(s=oso_fire_actor(generator)) || !oso_fire_name(s->otObjectModelType,1,"OLD_SBIRE_lance"))) return;
++    /* The flower lift. See shared/play/lilylift.py. */
++    if (oso_fire_name(m->otObjectModelType,1,"OLP_PlateForme_Fleur")) b.shot=14;
++    if (!b.shot || !(s=oso_fire_actor(generator)) ||
++        ((s->ucMiscFlags&GAM_C_Always) && b.shot!=11 && b.shot!=12) || /* made by a ball from the pool */
++        s->otObjectPersonalType<0 || (s->otObjectPersonalType>=C_AlwaysObjectType && b.shot!=11 && b.shot!=12) ||
++        oso_fire_name(s->otObjectModelType,1,"SUN_Rhop_MK1") ||
++        (b.shot==8u && !oso_fire_name(s->otObjectModelType,1,"OLD_janold")) || /* shared/play/grip.py */
++        !(b.serial=oso_bast_barrel_serial(i,child,generator)) || b.serial>0x7ffffffful) return;
++    for (n=1;n<=4;++n) if (generator==oso_player_actor((int)n)) return;
++    b.child=child;
++    b.generator=generator;
++    b.slot=i;
++    b.frame=oso_shots[i].allocated;
++    for (n=0;n<OSO_BOMBS && oso_bombs[n].serial;++n) {}
++    if (n<OSO_BOMBS) oso_bombs[n]=b;
++}
++
++static int oso_bomb_place(OsoBomb *b)
++{
++    MTH3D_tdstVector *at;
++    long x,y,z;
++    if (!b->child->hGlobalMatrix || !(at=POS_fn_p_stGetTranslationVector(
++            HIE_fn_hGetSuperObjectGlobalMatrix(b->child))) || !oso_fire_coord(at->xX,&x) ||
++        !oso_fire_coord(at->xY,&y) || !oso_fire_coord(at->xZ,&z)) return 0;
++    b->x=x;
++    b->y=y;
++    b->z=z;
++    return 1;
++}
++
++static int oso_bomb_flies(const OsoBomb *b)
++{
++    return oso_charge_serial(b->slot,b->child,b->generator,b->frame)==b->serial &&
++           oso_fire_actor(b->child);
++}
++
++/* Every script line that launches an effect. 45 is only in the explosion of
++ * these shots, right before they remove themselves. */
++void oso_bomb_effect(void *actor,unsigned long kind)
++{
++    unsigned n;
++    /* A fruit: 11 when it smashes, 1 in lava, both right before it goes. */
++    if (kind!=45 && kind!=11 && kind!=1 && kind!=9 && kind!=5) return;
++    for (n=0;n<OSO_BOMBS;++n) {
++        OsoBomb *b=oso_bombs+n;
++        /* A spirit's burst is 9, a ball's 5. See shared/play/made.py. */
++        if (b->shot==11 || b->shot==12 ? kind!=5 : b->shot==13 ? 1 : b->shot==14 ? 1 : b->shot==3 ? kind!=9 : b->shot==4 ? kind!=5 : kind==9 || kind==5 || (b->shot==2)==(kind==45)) continue;
++        if (!b->serial || b->end || b->child!=actor || !oso_bomb_flies(b)) continue;
++        b->boom=kind==1 ? 3 : 1;
++        b->bang=GAM_g_ulEngineTrameNumber;
++        (void)oso_bomb_place(b);
++    }
++}
++
++/* A rolling barrel says other things in the place of its step.
++ * See shared/play/rollbarrel.py. */
++extern int oso_roll_seat(void *);
++static unsigned oso_roll_sign(OsoBomb *b)
++{
++    MS_tdxHandleToStandardGame s=oso_fire_actor(b->child),g;
++    unsigned sign=b->phase&10u;
++    if (!sign) {
++        g=oso_fire_actor(b->generator);
++        sign=g && (g->ulCustomBits&(1ul<<28)) ? 10u : 8u;
++        b->bang=GAM_g_ulEngineTrameNumber;
++    }
++    if (s && (s->ulCustomBits&(1ul<<29))) sign|=1u;
++    if (GAM_g_ulEngineTrameNumber-b->bang<20ul) sign|=4u;
++    return sign;
++}
++
++static unsigned oso_bomb_phase(HIE_tdstSuperObject *so)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    if (!obj || !obj->h_Brain || !obj->h_Brain->p_stMind ||
++        !(ai=obj->h_Brain->p_stMind->p_stIntelligence) || !ai->p_p_stScriptAI ||
++        !(table=*ai->p_p_stScriptAI) || !table->p_stComport) return 0;
++    for (unsigned i=0;i<table->ulNbComport && i<15;i++)
++        if (ai->p_stCurrentComport==(AI_tdstComport *)table->p_stComport+i) return i+1;
++    return 0;
++}
++
++static double oso_bomb_far(const OsoBomb *b)
++{
++    double best=1e30;
++    for (int n=1;n<=4;++n) {
++        HIE_tdstSuperObject *so=oso_player_actor(n);
++        MS_tdxHandleToStandardGame s=so ? oso_fire_actor(so) : NULL;
++        MTH3D_tdstVector *at;
++        double x,y,z;
++        if (!s || !s->ucHitPoints || !so->hGlobalMatrix ||
++            !(at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)))) continue;
++        x=at->xX-b->x/1000.0;
++        y=at->xY-b->y/1000.0;
++        z=at->xZ-b->z/1000.0;
++        if (x*x+y*y+z*z<best) best=x*x+y*y+z*z;
++    }
++    return best;
++}
++
++static void oso_skull_note(const OsoBomb *b)
++{
++    const char *path=getenv("OSO_SKULL_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    if (!f) return;
++    fprintf(f,"SKULL %lu %lu %u %.2f %.2f %.2f\n",(unsigned long)GAM_g_ulEngineTrameNumber,(unsigned long)b->serial,
++            b->phase,b->x/1000.0,b->y/1000.0,b->z/1000.0);
++    fclose(f);
++}
++unsigned oso_bomb_rows(OsoFireRecord *out,unsigned room,int wipe)
++{
++    unsigned n=0,i,count=0,order[OSO_BOMBS];
++    double far_[OSO_BOMBS];
++    if (wipe) {
++        oso_bomb_reset();
++        return 0;
++    }
++    for (i=0;i<OSO_BOMBS;++i) {
++        OsoBomb *b=oso_bombs+i;
++        unsigned j;
++        if (!b->serial || b->end) continue;
++        if (!oso_bomb_flies(b)) {
++            /* The ice of Axel always bursts, but not in its third step. */
++            b->end=b->shot==6 ? b->phase==3 ? 2 : 1 : b->boom && (b->shot!=2 || GAM_g_ulEngineTrameNumber-b->bang<=2) ? b->boom : 2;
++            b->left=OSO_BOMB_END;
++            continue;
++        }
++        if (!oso_bomb_place(b)) continue;
++        b->phase=b->shot==10 ? oso_roll_sign(b) : oso_bomb_phase(b->child);
++        if (b->shot==5) oso_skull_note(b);
++        if (b->shot==2) b->hand=oso_fruit_holder(b->child);
++        if (b->shot==13) b->hand=oso_hunted_smokes(b->child);
++        if (b->shot==10) b->hand=(unsigned)oso_roll_seat(b->child);
++        far_[i]=oso_bomb_far(b);
++        for (j=count++;j && far_[order[j-1]]>far_[i];--j) order[j]=order[j-1];
++        order[j]=i;
++    }
++#define ROW(b) ((OsoFireRecord){(b)->serial,0x4000u|(b)->end<<12|(b)->phase<<8|(b)->hand<<4|(b)->shot,OSO_FIRE_KEG,(b)->x,(b)->y,(b)->z})
++    for (i=0;i<OSO_BOMBS && n<room;++i) {
++        OsoBomb *b=oso_bombs+i;
++        if (!b->serial || !b->end) continue;
++        out[n++]=ROW(b);
++        if (!--b->left) memset(b,0,sizeof *b);
++    }
++    for (i=0;i<count && n+4<room;++i) out[n++]=ROW(oso_bombs+order[i]);
++#undef ROW
++    return n;
+ }
+ 
+ /* Always.c immediately after oso_record_generator, before nested init.
+@@ -178,24 +801,20 @@
+     const OsoFireSite *site;
+     uint64_t serial;
+     unsigned kind;
++    oso_blast_allocated(i,child,generator,model);
++    oso_bomb_allocated(i,child,generator,model);
+     oso_fire_forget(i);
+     if (i>=OSO_FIRE_SLOTS || oso_source || !gp_stDynamicWorld || !model ||
+-        !(m=model->h_StandardGame) || (m->otObjectFamilyType!=6 && m->otObjectFamilyType!=11) ||
++        !(m=model->h_StandardGame) || (m->otObjectFamilyType!=6 && !oso_keg_model(m)) ||
+         !oso_fire_host() || !(serial=oso_bast_barrel_serial(i,child,generator)) ||
+         serial>UINT32_MAX || serial!=oso_shot_serial || !(c=oso_fire_actor(child)) ||
+         c->otObjectPersonalType!=(long)(C_AlwaysObjectType+i) || !(c->ucMiscFlags&GAM_C_Always) ||
+         c->otObjectFamilyType!=m->otObjectFamilyType || c->otObjectModelType!=m->otObjectModelType ||
+-        !(site=oso_fire_site(generator)) || !(kind=oso_fire_kind(site,m))) return;
++        !(site=oso_keg_model(m) ? oso_keg_site(generator) : oso_fire_site(generator)) ||
++        !(kind=oso_keg_model(m) ? OSO_FIRE_KEG : oso_fire_kind(site,m))) return;
+     oso_fire_launch[i]=(OsoFireLaunch){site,child,generator,gp_stDynamicWorld,serial,
+         oso_shots[i].allocated,c->otObjectFamilyType,c->otObjectModelType,kind};
+     if (i>=oso_fire_end) oso_fire_end=i+1;
+-}
+-
+-static int oso_fire_coord(double v,long *milli)
+-{
+-    if (!(v>=-10000.0 && v<=10000.0)) return 0;
+-    *milli=(long)(v*1000.0+(v<0 ? -0.5 : 0.5));
+-    return 1;
+ }
+ 
+ /* Only compare the generator's address from here on. It may have retired.
+@@ -363,6 +982,18 @@
+     }
+     oso_water_ingest(out);
+     n=oso_fire_collect(items,oso_life_wiped());
++    {
++        extern unsigned oso_bomb_rows(OsoFireRecord *,unsigned,int);
++        n+=oso_bomb_rows(items+n,OSO_FIRE_MAX-n,oso_life_wiped());
++    }
++    {
++        extern unsigned oso_effect_rows(OsoFireRecord *,unsigned,int);
++        n+=oso_effect_rows(items+n,OSO_FIRE_MAX-n,oso_life_wiped());
++    }
++    { /* shared/play/smoke.py, always last */
++        extern unsigned oso_smoke_rows(OsoFireRecord *,unsigned,unsigned,int);
++        n+=oso_smoke_rows(items,n,OSO_FIRE_MAX,oso_life_wiped());
++    }
+     fprintf(out,"FIRE1 %lu %u",tick,n);
+     for (i=0;i<n;++i) {
+         const OsoFireRecord *r=items+i;

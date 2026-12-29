@@ -12,11 +12,16 @@ int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame);
 void oso_mine_applied(const OsoInputAge *primary,const OsoInputAge applied[4],
                       const unsigned long generation[4]);
 int oso_mine_route(void *actor,int route);
+int oso_mine_primary(void *actor);
+int oso_mine_pad(const OsoInputAge *,unsigned long,unsigned *,unsigned *,unsigned *);
 int oso_mine_active(void);
 int oso_mine_staged(void *actor);
 void *oso_mine_vehicle(void);
 unsigned oso_mine_snapshot_pilot(void);
 unsigned oso_mine_pilot(void);
+#ifdef RAYMAN2_REGRESS
+int oso_mine_native_beam(void *,void *,unsigned,const OsoInputAge *,unsigned long);
+#endif
 #endif
 
 #if defined(OSO_MINE_IMPLEMENTATION) && !defined(OSO_MINE_DEFINED)
@@ -31,6 +36,8 @@ typedef struct {
     unsigned long owner[4],connection[4],seq[4],frame,swap,loss_connection;
     unsigned phase,pilot,authorized,vacant,keys[4],armed,behavior,loss_departures,boarding,resuming;
     unsigned char hp[4],maximum[4];
+    unsigned primary_guard,primary_reset,primary_previous;
+    uint64_t primary_release;
 } OsoMineRide;
 static OsoMineRide oso_mine;
 
@@ -67,12 +74,20 @@ int oso_mine_active(void)
     return oso_mine.phase!=OSO_MINE_IDLE && oso_mine_bound();
 }
 
+int oso_mine_parked_primary(void *actor)
+{
+    return actor && actor==oso_mine.hero && !oso_player_actor(1) &&
+        oso_mine.phase==OSO_MINE_RIDING && oso_mine_active() &&
+        oso_mine.ship==g_stEngineStructure.g_hMainActor &&
+        !g_stEngineStructure.g_hNextMainActor;
+}
+
 int oso_mine_staged(void *actor)
 {
     return actor && oso_extra_seat(oso_mine.native,actor) && oso_mine_active();
 }
 
-static unsigned long oso_mine_behavior(HIE_tdstSuperObject *so,int ship)
+static unsigned long oso_mine_behavior_check(HIE_tdstSuperObject *so,int ship,int writing)
 {
     tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
     AI_tdstMind *mind;
@@ -108,14 +123,20 @@ static unsigned long oso_mine_behavior(HIE_tdstSuperObject *so,int ship)
         unsigned damage=(unsigned char)mem->p_cDsgMemBuffer[86];
         MS_tdxHandleToStandardGame st=oso_std(so);
         if (damage>60 || damage%6 || st->ucHitPointsMax!=60 ||
-            st->ucHitPoints!=60-damage) return 0;
+            (writing && (id!=2 || damage<6)) ||
+            st->ucHitPoints!=60-damage+(writing ? 6 : 0)) return 0;
     }
     return id;
 }
 
+static unsigned long oso_mine_behavior(HIE_tdstSuperObject *so,int ship)
+{
+    return oso_mine_behavior_check(so,ship,0);
+}
+
 /* Find the fixed wrapper in this world before following its brain.
  * The personal ID alone also matches unrelated vehicles on other maps. */
-static unsigned long oso_mine_link(void)
+static unsigned long oso_mine_link_check(int writing)
 {
     OsoMineRide *s=&oso_mine;
     HIE_tdstSuperObject *so;
@@ -132,7 +153,12 @@ static unsigned long oso_mine_link(void)
             strcmp(name,"MIC_NefVolee")) return 0;
         found=1;
     }
-    return found ? oso_mine_behavior(s->ship,1) : 0;
+    return found ? oso_mine_behavior_check(s->ship,1,writing) : 0;
+}
+
+static unsigned long oso_mine_link(void)
+{
+    return oso_mine_link_check(0);
 }
 
 static int oso_mine_alive(unsigned i,unsigned live)
@@ -359,6 +385,33 @@ unsigned oso_mine_pilot(void)
         !(st->ulCustomBits&(GAM_C_CustBitNoAI|(1ul<<27)|(1ul<<28))) ? s->pilot : 0;
 }
 
+#ifdef RAYMAN2_REGRESS
+int oso_mine_native_beam(void *generator,void *actor,unsigned seat,
+                         const OsoInputAge *a,unsigned long generation)
+{
+    OsoMineRide *s=&oso_mine;
+    unsigned i=seat-1;
+    MS_tdxHandleToStandardGame st;
+    tdhHandleToObjectTypeElement type;
+    long n;
+    if (seat<2 || seat>4 || !generator || generator!=s->ship ||
+        s->authorized!=seat || s->pilot!=seat || oso_mine_pilot()!=seat ||
+        !s->ticket || s->ticket!=s->native->tick ||
+        s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        !generation || generation!=s->connection[i] || !a || a->generation!=generation ||
+        !a->valid || !a->seen || !a->sampled || a->age>=15 || !a->seq ||
+        a->seq!=s->seq[i] || !(a->raw&32u) || a->raw!=s->keys[i] ||
+        a->raw!=s->native->slot[i].current || !actor || !(st=oso_std(actor)) ||
+        st->h_SuperObject!=actor || !(st->ulCustomBits&GAM_C_CustBitProjectile)) return 0;
+    type=LST2_M_DynamicGetFirstElement(&g_stObjectTypes.hFamilyType);
+    for (n=st->otObjectFamilyType;type && n>0;--n) type=LST2_M_DynamicGetNextElement(type);
+    if (n || !type || !type->szName || strcmp(type->szName,"faisceau")) return 0;
+    type=LST2_M_DynamicGetFirstElement(&g_stObjectTypes.hModelType);
+    for (n=st->otObjectModelType;type && n>0;--n) type=LST2_M_DynamicGetNextElement(type);
+    return !n && type && type->szName && !strcmp(type->szName,"SUN_basic");
+}
+#endif
+
 static int oso_mine_electing(void)
 {
     unsigned b=oso_mine.behavior;
@@ -420,6 +473,8 @@ int oso_mine_prepare(OsoSeats *native,OsoSeatFrame *frame)
                 s->pilot=s->armed=0;
                 for (unsigned i=0;i<4;i++) if (eligible&(1u<<i)) { s->pilot=i+1; break; }
             }
+            /* An empty election also ends the initial native keyboard tenure. */
+            if (s->pilot!=1 || (s->vacant&1u)) s->primary_guard=1;
         }
     }
     frame->ready&=1u|oso_seat_bit(oso_mine_pilot());
@@ -460,14 +515,49 @@ void oso_mine_applied(const OsoInputAge *primary,const OsoInputAge applied[4],
         s->seq[j]=0;
         if (j==i) s->armed=0;
     }
+    /* The original binding can use the native keyboard immediately. Once
+     * another pilot or socket has had it, even a return during a lock
+     * needs its own release. Never infer a release from absent input. */
+    if (s->connection[0] && s->connection[0]!=s->owner[0]) s->primary_guard=1;
+    if (s->primary_guard && pilot!=1 && primary && primary->seen && primary->valid &&
+        primary->generation && primary->generation==s->connection[0] &&
+        primary->seq>s->seq[0]) {
+        /* A passenger/locked neutral cannot be replayed as a new release. */
+        s->seq[0]=primary->seq;
+        s->keys[0]=primary->raw;
+    }
     if (!pilot || !(gen=generation[i]) || gen!=s->connection[i] ||
         (s->vacant&(1u<<i))) goto neutral;
     a=i ? (applied ? applied+i : NULL) : primary;
     /* Only the original P1 keyboard may have a legacy two-field record. */
     if (!a || !a->seen || !a->valid || a->age>=15 || !a->seq || a->raw>OSO_BUTTONS ||
-        ((i || a->generation || gen!=s->owner[i]) && (!a->sampled || a->generation!=gen)) ||
+        ((i || s->primary_guard || a->generation || gen!=s->owner[i]) && (!a->sampled || a->generation!=gen)) ||
         a->seq<s->seq[i] || (a->seq==s->seq[i] && a->raw!=s->keys[i]) ||
         (i && a->raw!=s->native->slot[i].current)) goto neutral;
+    if (!i && s->primary_guard) {
+        if (s->primary_release==s->ticket) return;
+        if (!s->armed) {
+            if (a->seq==s->seq[0]) return;
+            s->seq[0]=a->seq;
+            s->keys[0]=a->raw;
+            if (a->raw&(15u|32u)) return;
+            if (a->age) {
+#if defined(RAYMAN2_REGRESS) && defined(OSO_DIRECTOR_H) && !defined(OSO_DIRECTOR_TEST)
+                /* The PC can poll twice before Always. Only the keyboard
+                 * TU can prove two identical reads of one fresh neutral
+                 * in this frame, including the original receipt deadline. */
+                extern int oso_take_razor_repeat(const OsoInputAge *);
+                if (!oso_take_razor_repeat(a)) return;
+#else
+                return;
+#endif
+            }
+            s->primary_release=s->ticket;
+            s->primary_reset=s->armed=1;
+            return; /* Consume the entire release step on the neutral pad. */
+        }
+        s->primary_previous=s->keys[0];
+    }
     if (i && !s->armed && (a->age || a->seq==s->seq[i])) return;
     s->seq[i]=a->seq;
     s->keys[i]=a->raw;
@@ -501,9 +591,35 @@ int oso_mine_route(void *actor,int route)
         s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
         s->native->tick!=s->ticket || (s->authorized>1 &&
         s->native->slot[s->authorized-1].current!=s->keys[s->authorized-1])) {
+        if (s->primary_guard && s->authorized==1) s->armed=0;
         s->authorized=0;
         return 1;
     }
     return s->authorized==1 ? 0 : (int)s->authorized;
+}
+
+/* Route 0 still denotes P1. Only a successor uses a private ship pad.
+ * Never consume its reset in a route probe, failed borrow or other actor. */
+int oso_mine_primary(void *actor)
+{
+    return actor && actor==oso_mine.ship && oso_mine.primary_guard &&
+        oso_mine.authorized==1;
+}
+
+int oso_mine_pad(const OsoInputAge *a,unsigned long gen,unsigned *keys,
+                 unsigned *previous,unsigned *reset)
+{
+    OsoMineRide *s=&oso_mine;
+    if (!a || !a->valid || !a->seen || !a->sampled || a->age>=15 ||
+        !gen || gen!=s->connection[0] || gen!=a->generation ||
+        a->seq!=s->seq[0] || a->raw!=s->keys[0]) {
+        s->authorized=s->armed=0;
+        return 0;
+    }
+    *keys=s->keys[0]&(15u|32u);
+    *previous=s->primary_previous&(15u|32u);
+    *reset=s->primary_reset;
+    s->primary_reset=0;
+    return 1;
 }
 #endif

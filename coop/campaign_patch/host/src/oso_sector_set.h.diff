@@ -1,0 +1,20 @@
+--- a/src/oso_sector_set.h
++++ b/src/oso_sector_set.h
+@@ -3,7 +3,7 @@
+ 
+ /* Start each sample empty. Keep the first occurrence of each seat's root. */
+ typedef struct {
+-    void *root[4];
++    void *root[5]; /* four players and a scene, oso_relief.h */
+     int count;
+ } OsoSectorSet;
+ 
+@@ -17,7 +17,7 @@
+ 
+ static void oso_sector_add(OsoSectorSet *set, void *sector)
+ {
+-    if (!set || !sector || set->count >= 4 || oso_sector_set_contains(set, sector)) return;
++    if (!set || !sector || set->count >= 5 || oso_sector_set_contains(set, sector)) return;
+     set->root[set->count++] = sector;
+ }
+ 

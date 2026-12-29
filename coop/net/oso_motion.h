@@ -261,6 +261,7 @@ typedef struct {
     float base[3],x,y,z,rise,drop;
     unsigned mask,count,continuous,airborne,falls;
     float turn_x,turn_y;
+    unsigned long turn_step;
     unsigned braking;
     OsoLocalDelta deltas[OSO_PREVIEW_STEPS];
 } OsoPreview;
@@ -346,6 +347,7 @@ static int oso_preview_brake(OsoPreview *p, float dx, float dy, float hx, float 
         dx*rx+dy*ry>0;
     p->count=p->mask=0;
     p->turn_x=p->turn_y=0;
+    p->turn_step=0;
     p->x=p->braking ? rx*0.5f : 0;
     p->y=p->braking ? ry*0.5f : 0;
     return p->braking!=0;
@@ -448,15 +450,19 @@ static int oso_preview_step(OsoPreview *p, const void *actor, uint64_t generatio
             p->turn_x=last.x;
             p->turn_y=last.y;
         } else p->turn_x=p->turn_y=0;
+        p->turn_step=(p->turn_x || p->turn_y) ? step : 0;
         p->count=0;
         p->mask=mask;
         p->x=p->y=p->z=0;
         return 0;
     }
     if (p->turn_x || p->turn_y) {
-        if (p->mask==mask && p->ack.mask!=mask && dx*p->turn_x+dy*p->turn_y>0)
+        /* An earlier press of this key can still be in flight across a reversal. */
+        if (p->mask==mask && (p->ack.mask!=mask || p->ack.step<p->turn_step) &&
+            dx*p->turn_x+dy*p->turn_y>0)
             return 0;
         p->turn_x=p->turn_y=0;
+        p->turn_step=0;
     }
     /* A vertical press can have no steering. Retire horizontal travel
        on release without dropping the confirmed ascent. */

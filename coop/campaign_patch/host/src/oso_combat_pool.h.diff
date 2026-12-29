@@ -1,0 +1,33 @@
+--- a/src/oso_combat_pool.h
++++ b/src/oso_combat_pool.h
+@@ -14,6 +14,20 @@
+ 
+ static OsoShotOwner oso_shots[1024];
+ static uint64_t oso_shot_serial;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++static uint64_t oso_cps_root[1024],oso_cps_floor[4];
++void oso_cps_expire(unsigned seat)
++{
++    if (seat && seat<=4) oso_cps_floor[seat-1]=oso_shot_serial;
++}
++uint64_t oso_cps_serial(void *actor,unsigned long i,unsigned seat)
++{
++    if (!seat || seat>4 || i>=1024 || oso_shots[i].actor!=actor ||
++        oso_shots[i].seat!=seat || !oso_shots[i].lease ||
++        oso_cps_root[i]<=oso_cps_floor[seat-1]) return 0;
++    return oso_shots[i].serial;
++}
++#endif
+ extern void oso_shot_trace(void *,const char *,unsigned long,uint64_t,uint64_t,
+                            unsigned,uint64_t,unsigned);
+ 
+@@ -121,6 +135,9 @@
+     entry=&oso_shots[index];
+     entry->parent=entry->serial; /* copied only when binding a verified child */
+     entry->serial=++oso_shot_serial;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    oso_cps_root[index]=entry->parent ? oso_cps_root[entry->parent_index] : entry->serial;
++#endif
+     entry->allocated=(unsigned long)GAM_g_ulEngineTrameNumber;
+     oso_shot_trace(actor,"ALLOC",index,entry->serial,entry->parent,
+                    entry->seat,entry->lease,entry->projectile);

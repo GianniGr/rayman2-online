@@ -1,0 +1,11 @@
+--- a/src/oso_astro_survivor.h
++++ b/src/oso_astro_survivor.h
+@@ -143,7 +143,7 @@
+         FILE *f=oso_open_driver_snapshot();
+         if (!f) return 0;
+         for (unsigned i=0;i<4;i++) owners[i]=oso_owner_id(i);
+-        int ok=oso_driver_binding(f,oso_active_roster(),owners,sockets);
++        int ok=oso_driver_seats(f,oso_active_roster(),owners,sockets); /* shared/play/inbetween.py */
+         if (fclose(f) || !ok) return 0;
+         p->connection=sockets[seat-1];
+         return p->connection!=0;

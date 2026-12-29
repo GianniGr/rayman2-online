@@ -1,0 +1,245 @@
+--- a/src/oso_combat.h
++++ b/src/oso_combat.h
+@@ -162,6 +162,55 @@
+     return 1;
+ }
+ 
++/* Hazards that ask for one Rayman. Labels end after 15 letters.
++ * 1: hurts whoever is in it. 2: goes for one. See shared/play/hazards.py. */
++static int oso_harm_kind(HIE_tdstSuperObject *actor)
++{
++#ifdef RAYMAN2_REGRESS
++    static const struct { const char *model; int kind; } kinds[]={
++        {"MIC_BoiteDisco",1},{"SUN_Barriere_La",1},{"SUN_Barriere_El",1},{"OLP_PorteLaser_",1},
++        {"JEZ_PorteLaser",1},{"OLD_coulee_lave",1},{"OLD_crystaux",1},{"OLD_fumee_toxiq",1},
++        {"JEZ_SlashRonce",1},{"SUN_PtiteRonce",1},{"SUN_Damocles",1},{"MIC_FireWorm",1},
++        {"Alw_Feu_model",1},{"MIC_FlammeGlobo",1},{"OLD_mas_broken",1},{"STN_kapoueh",1},
++        {"JEZ_plateHelice",1},{"MIC_Colonne",1},{"ARG_Chenille_Re",1},{"MIC_MonstroPlan",1},
++        {"MIC_Porto",3},{"SUN_Jokari",3},{"MIC_MenhirBourr",3},{"STH_grue_tour",3},{"STN_pitibastion",3}, /* only wakes */ /* shared/play/anyone2.py */
++        {"STH_generateur_",2}, /* shared/play/anyone2.py */
++        {"ARG_Tonneau_Don",1},{"ARG_Gen_Tono_Ro",3}, /* 3: only known by name. shared/play/rollbarrel.py */
++        {"MIC_OctusDiabol",2},{"STN_tonogear",2},{"XAP_TonoGear_li",2},{"OLD_janold",2},{"OLD_jano_bras",2},{"ARG_BrasJano",2},{"OLD_interupt_ac",2},{"DS1_Missile_dir",2},{"DS1_Missile_Chr",2},{"OLD_SBIRE_lance",2},{"MIC_Piranha_Nia",2},{"XAP_Figntable",2},{"ARG_AttaqueGlob",2},{"MIC_Tir_Starwar",2},
++        {"Alw_Bombe_Model",2},{"STN_Stalac_shoo",2},{"MIC_BombeQuiTom",2},{"MIC_PouletFanto",2},
++        /* makers: shared/play/made.py */
++        {"STN_bombginreit",2},{"STN_Spoutz_gene",2},{"STN_bato",2},{"SUN_Mur_Ronce",2},{"ZOR_PyramideCra",2},{"SUN_Pyramide_Fe",2}};
++    static signed char known[512];
++    static char level[sizeof g_stEngineStructure.szLevelName];
++    MS_tdxHandleToStandardGame s=actor ? oso_std(actor) : NULL;
++    char model[16];
++    unsigned i;
++    if (!s || s->otObjectModelType<=0 || s->otObjectModelType>=(long)sizeof known || oso_is_player_actor(actor)) return 0;
++    if (strncmp(level,g_stEngineStructure.szLevelName,sizeof level)) {
++        memcpy(level,g_stEngineStructure.szLevelName,sizeof level);
++        memset(known,-1,sizeof known);
++    }
++    if (known[s->otObjectModelType]<0) {
++        known[s->otObjectModelType]=0;
++        oso_type_label(model,s->otObjectModelType,1);
++        for (i=0;i<sizeof kinds/sizeof *kinds;++i)
++            if (!strcmp(model,kinds[i].model)) known[s->otObjectModelType]=(signed char)kinds[i].kind;
++    }
++    /* A ship's ball. A player's shot has the same label, in another family. See shared/play/cannon.py. */
++    if (known[s->otObjectModelType]!=2) {
++        oso_type_label(model,s->otObjectModelType,1);
++        if (!strcmp(model,"Alw_Projectile_")) {
++            oso_type_label(model,s->otObjectFamilyType,0);
++            if (strcmp(model,"projectiles")) known[s->otObjectModelType]=2;
++        }
++    }
++    return known[s->otObjectModelType];
++#else
++    (void)actor;
++    return 0;
++#endif
++}
++
+ static int oso_guard_standard(MS_tdxHandleToStandardGame s)
+ {
+     return s && s->otObjectFamilyType==18 && s->otObjectModelType==25 &&
+@@ -287,9 +336,85 @@
+ static int oso_gunner_flight(HIE_tdstSuperObject *);
+ #endif
+ 
++/* Mode 4: every word for the first hero means the chosen one. See shared/play/fight.py. */
++static int oso_impact_online(void);
++/* GLob_10 has its own rule for every seat (oso_glob_rescue.h). See
++ * shared/play/prowl.py. */
++static int oso_prowl_own(void *actor)
++{
++    char model[16];
++    if (_stricmp(g_stEngineStructure.szLevelName,"GLob_10")) return 0;
++    oso_type_label(model,oso_std(actor)->otObjectModelType,1);
++    return !strcmp(model,"ARG_AttaqueGlob");
++}
++/* The first player's figure is a ride (shell, ski, ship), not a Rayman:
++ * a script's word for him means the ride. See shared/play/ridehit.py. */
++#ifdef RAYMAN2_REGRESS
++static int oso_first_is_ride(void)
++{
++    HIE_tdstSuperObject *first=g_stEngineStructure.g_hMainActor;
++    MS_tdxHandleToStandardGame s=first ? oso_std(first) : NULL;
++    return s && (s->otObjectFamilyType || s->otObjectModelType);
++}
++#endif
++static int oso_whole_enemy(void *actor)
++{
++#ifdef RAYMAN2_REGRESS
++    static const char *const kinds[][2]={{"pirate_gorille","MIC_GorilleGard"},
++        {"pirate_sbire","OLD_SBIRE_shoot"},{"pirate_sbire","OLD_SBIRE_alarm"}, /* shared/play/pirates.py */
++        {"Pouletzombie","OLD_pouletzombi"}, /* shared/play/chicken.py */
++        {"piranha","MIC_PiranhaSaut"}}; /* the jumping fish. See shared/play/shoals.py */
++    char family[16],model[16];
++    MS_tdxHandleToStandardGame s=oso_std(actor);
++    unsigned i;
++    if (!s || oso_seat() || !oso_impact_online() || oso_scene_active() || oso_first_is_ride() ||
++        (s->ucHitPointsMax && !s->ucHitPoints)) return 0;
++    if (oso_harm_kind(actor)==2 && !oso_prowl_own(actor)) {
++        /* With nobody to go for it runs as before, on a pilot's ride too. */
++        for (i=0;i<4;++i) {
++            HIE_tdstSuperObject *hero=(HIE_tdstSuperObject *)oso_player_actor((int)i+1);
++            if (hero && oso_enemy_dist(actor,hero,1u<<i,0,0)>=0.0) return 4;
++        }
++        return 0;
++    }
++    if (!oso_fixed_combat_identity(actor,family,model)) return 0;
++    for (i=0;i<sizeof kinds/sizeof *kinds;++i)
++        if (!strcmp(family,kinds[i][0]) && !strcmp(model,kinds[i][1])) return 4;
++#else
++    (void)actor;
++#endif
++    return 0;
++}
++
++/* The plant of Plum_00: the step of its script, 0 for anything else. */
++static unsigned oso_jaws_step(void *actor)
++{
++    tdstEngineObject *obj;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    unsigned i;
++    char family[16],model[16];
++    if (!oso_fixed_combat_identity(actor,family,model) || strcmp(model,"MIC_MonstroPlan") ||
++        !(obj=HIE_fn_hGetSuperObjectObject((HIE_tdstSuperObject *)actor)) || !obj->h_Brain || !obj->h_Brain->p_stMind ||
++        !(ai=obj->h_Brain->p_stMind->p_stIntelligence) || !ai->p_p_stScriptAI ||
++        !(table=*ai->p_p_stScriptAI) || table->ulNbComport!=12 || !table->p_stComport) return 0;
++    for (i=0;i<12;++i) if ((void *)((AI_tdstComport *)table->p_stComport+i)==ai->p_stCurrentComport) return i+1;
++    return 0;
++}
++/* 8, 11 and 12: the fade and the pose of whoever is near, in one turn. shared/play/plantpose.py */
++static int oso_jaws_aim(void *actor)
++{
++    MS_tdxHandleToStandardGame s=oso_std(actor);
++    unsigned step;
++    if (!s || oso_seat() || !oso_impact_online() || !(step=oso_jaws_step(actor))) return 0;
++    return step==8 || step>10 || (!oso_scene_active() && s->ucHitPoints);
++}
+ int oso_enemy_aim_mode(void *actor)
+ {
+     unsigned permissions = oso_actor_permissions(actor);
++    { extern int oso_clark_aim(void *); if (oso_clark_aim(actor)) return 4; } /* shared/play/clarkgrip.py */
++    if (oso_grip_aim(actor)) return 4;
++    if (oso_jaws_aim(actor)) return 4;
+ #ifdef RAYMAN2_REGRESS
+     if (permissions & OSO_BOSS_ACTOR) {
+         MS_tdxHandleToStandardGame s=oso_std(actor);
+@@ -320,11 +445,14 @@
+             oso_plum_spider_ready(actor)) return 1;
+     }
+ #endif
++    if (!permissions) return oso_whole_enemy(actor);
+     if (!(permissions & OSO_AIM)) return 0;
+ #ifdef OSO_BAST_GUNNER
+     if (oso_guard_standard(oso_std((HIE_tdstSuperObject *)actor))) return oso_gunner_aim(actor);
+ #endif
+-    return (permissions & OSO_SPATIAL_ONLY) ? 2 : 1;
++    /* In the list of ordinary enemies, but its script keeps the hero in a
++     * variable: turning the keyword alone never reached the others. */
++    return (permissions & OSO_SPATIAL_ONLY) ? 2 : oso_whole_enemy(actor) ? 4 : 1;
+ }
+ 
+ #ifdef RAYMAN2_REGRESS
+@@ -1106,6 +1234,11 @@
+         cause = OSO_CAUSE_UNKNOWN;
+         owner = 0;
+     }
++    /* Nobody is hurt while a shared film runs. See shared/play/unhurt.py. */
++    if (player && (subtract || (!value && source==victim))) {
++        extern int oso_still_safe(void);      /* shared/play/stilled.py */
++        if (oso_still_safe()) return -1;
++    }
+     /* A 10/0 intro field such as Rhop is not a combat life. */
+     if (player) return subtract || value<s->ucHitPoints ?
+         oso_hurt_begin(source,victim,s->ucHitPoints) : 0;
+@@ -1206,6 +1339,14 @@
+     memset(oso_combat_entries, 0, sizeof oso_combat_entries);
+     oso_rhop_arena_root=NULL;
+     oso_rebound_reset();
++#ifdef oso_cps_enabled
++    oso_cps_reset();
++    oso_cp_world_clear();
++#endif
++#ifdef oso_cpb_enabled
++    oso_cpb_clear();
++#endif
++
+     oso_rhop_arena_frame=0;
+     memset(oso_positions, 0, sizeof oso_positions);
+     memset(oso_impacts, 0, sizeof oso_impacts);
+@@ -1226,6 +1367,7 @@
+ /* Alw_Bombe_rhop I3 tests linked Ray.Position before polling for a shot.
+  * A dead/vacant #1 must not absorb a bomb meant for a surviving guest.
+  * The return arm uses DSG 9 (the shell), never a hero reference. */
++void *oso_razor_prey(void *); /* shared/play/prey.py */
+ static int oso_rhop_bomb_react(HIE_tdstSuperObject *so)
+ {
+     HIE_tdstSuperObject *ray=g_stEngineStructure.g_hMainActor,*chosen=NULL;
+@@ -1243,11 +1385,13 @@
+     case 2: case 3: case 4: case 13: case 14: case 16: case 17: case 18: case 19: break;
+     default: return 0;
+     }
++    ray=oso_razor_prey(bomb->shell); /* the one he faces */
+     for (seat=2;seat<=4;++seat) {
+         HIE_tdstSuperObject *hero=oso_player_actor(seat);
+         double d;
+         if (!hero || !oso_damage_lease(seat)) continue;
+         d=oso_enemy_dist(so,hero,1u<<(seat-1),0,0);
++        if (d>=0 && hero==ray) { chosen=hero; break; }
+         if (d>=0 && (!chosen || d<best)) { chosen=hero; best=d; }
+     }
+     if (!chosen) return 0;
+@@ -1259,6 +1403,35 @@
+     oso_react_enemy(so);
+     oso_enemy=previous;
+     return 1;
++}
++
++/* Razorbeard's script names one Rayman. When that one can't be attacked:
++ * a living player, the nearest as he turns for a volley, then that one
++ * until the next, asked again at every look. NULL: as written. For oso_aim_at, oso_jano_position and
++ * his bombs. See shared/play/prey.py. */
++void *oso_razor_prey(void *actor)
++{
++    static struct { void *actor,*world; HIE_tdstSuperObject *hero; uint64_t lease; int seat,last; } kept;
++    HIE_tdstSuperObject *hero,*chosen=NULL;
++    uint64_t lease,chosen_lease=0;
++    double d,best=0;
++    int seat,chosen_seat=0,step=oso_rhop_phase(actor);
++    switch (step) {
++    case 2: case 3: case 4: case 13: case 14: case 16: case 17: case 18: case 19: break;
++    default: return NULL;
++    }
++    if (kept.actor!=actor || kept.world!=gp_stDynamicWorld || (step==2 && kept.last!=2)) kept.hero=NULL;
++    kept.actor=actor; kept.world=gp_stDynamicWorld; kept.last=step;
++    if (oso_rhop_second_arena() || oso_attack_allowed(1)) { kept.hero=NULL; return NULL; }
++    for (seat=2;seat<=4;++seat) {
++        if (!oso_attack_allowed(seat) || !(hero=oso_player_actor(seat)) || !(lease=oso_damage_lease((unsigned)seat))) continue;
++        d=oso_enemy_dist(actor,hero,1u<<(seat-1),0,0);
++        if (!(d>=0)) continue;
++        if (hero==kept.hero && seat==kept.seat && lease==kept.lease) return hero;
++        if (!chosen || d<best) { chosen=hero; chosen_seat=seat; chosen_lease=lease; best=d; }
++    }
++    kept.hero=chosen; kept.seat=chosen_seat; kept.lease=chosen_lease;
++    return chosen;
+ }
+ #endif
+ 

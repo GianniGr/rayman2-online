@@ -20,6 +20,15 @@ names.append("Rayman2.exe/src/SCT/Sectdraw.c")
 names += ["Rayman2.exe/src/MEC/MECBase.c", "Rayman2.exe/src/MEC/MECBhv.c"]
 # Restore the pristine collision routine after an optional grapple trace.
 names.append("Rayman2.exe/src/GAM/ZdxStuff.c")
+names += ['Rayman2.exe/src/GAM/PlayAnim/PlayAnim.c', 'Rayman2.exe/src/MEC/MECCol.c', 'Rayman2.exe/src/GAM/Actions/Dynam.c', 'Rayman2.exe/src/MEC/MECTools.c', 'Rayman2.exe/src/MMG/SNA_reloc.c', 'Rayman2.exe/src/GAM/ZeMem.c']
+names += ["Rayman2.exe/src/" + name for name in (
+    "AGO/AGO.c", "AI/AI_Proto.c", "AI/Fields.c", "GAM/Actions/CollSet.c",
+    "GLI/Object.c", "MEC/DNMCame.c")]
+wgl_names = [
+    "Rayman2.exe/src/GLI/DevVpt.c", "Rayman2.exe/src/GLI/Init_Gli_helpers.c",
+    "GliGL3vf.dll/CMakeLists.txt", "GliGL3vf.dll/src/driver/ogl_drv.c",
+    "GliGL3vf.dll/src/device/ogl_dev.c", "GliGL3vf.dll/src/render/ogl_draw.c",
+    "GliGL3vf.dll/src/render/ogl_hw.c"]
 check_only = sys.argv[1:2] == ['--check-only']
 targets = sys.argv[2:] if check_only else sys.argv[1:]
 if not targets or any(arg not in ('patched','client','testclient') for arg in targets):
@@ -29,11 +38,17 @@ for arg in targets:
     with tempfile.TemporaryDirectory() as d:
         base=Path(d)
         with tarfile.open('base.tar') as tf:
-            for n in names:
+            for n in names + (wgl_names if arg == 'client' else []):
                 member = tf.extractfile(n)
                 (base/n).parent.mkdir(exist_ok=True,parents=True)
                 (base/n).write_bytes(member.read())
         install.setup(base,arg!='client')
+        if arg == 'client':
+            from wgl import install as renderer, pad_sdk
+            if check_only and not (Path(tempfile.gettempdir()) / "opencode" / pad_sdk.NAME).is_file():
+                raise SystemExit("Check requires the SDL3 SDK cached by setup")
+            (base / "GliGL3vf.dll/include").mkdir(exist_ok=True)
+            renderer.install(base)
         if check_only:
             print("Installer succeeded on temporary source for",arg)
             continue
@@ -42,4 +57,5 @@ for arg in targets:
             dst=dest/path.relative_to(base)
             if not dst.exists() or dst.read_bytes()!=path.read_bytes():
                 print(dst)
+                dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path,dst)

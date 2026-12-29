@@ -1,0 +1,41 @@
+--- a/src/oso_scene.c
++++ b/src/oso_scene.c
+@@ -33,11 +33,37 @@
+ {
+     return oso_scene_accept(&current, revision, tick, id);
+ }
++#if defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
++extern int oso_bystander(void);
++#else
++#define oso_bystander() 0
++#endif
++#if defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
++/* This window's own player is dead and a film plays: the body isn't in it, nor
++ * lies on its mark afterwards. The same while it plays without a living one.
++ * See shared/play/bodyfilm.py. */
++extern int oso_wakeful_apart(void);
++static int oso_bodyfilm(void *actor, int local)
++{
++    static unsigned long visit;
++    static int in;
++    int most, gone;
++    if (local < 1 || local > 4 || actor != oso_player_actor(local)) return 0;
++    gone = !oso_health(local, &most) || ((unsigned)oso_dead() & (1u << (local - 1)));
++    if (!gone || visit != current.map_revision) in = 0;
++    visit = current.map_revision;
++    if (gone && current.scene) in = 1;
++    return in || (current.scene && oso_wakeful_apart());
++}
++#endif
+ int oso_scene_hide_actor(void *actor)
+ {
+     int i, local = oso_seat();
+     if (!actor) return 0;
+-    if (!oso_show_extra(&current, 1)) {
++#if defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
++    if (oso_bodyfilm(actor, local)) return 1; /* shared/play/bodyfilm.py */
++#endif
++    if (!oso_show_extra(&current, 1) && !oso_bystander()) {
+         /* The native scene owns its original hero even during spectating. */
+         if (!local) local = 1;
+         if (actor == oso_player_actor(local)) return 0;

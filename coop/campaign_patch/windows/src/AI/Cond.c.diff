@@ -1,0 +1,190 @@
+--- a/src/AI/Cond.c
++++ b/src/AI/Cond.c
+@@ -303,6 +303,9 @@
+         extern long oso_recap_button(void *,void *,long);
+         extern long oso_bonus_button(void *,void *,int,long);
+         long pressed = oso_rescue_button(p_SuperObjPerso,(long)IPT_fn_bIsValidated(hHandle));
++          { extern long oso_ballot_key(void *,void *,long); pressed=oso_ballot_key(p_SuperObjPerso,hHandle,pressed); }
++        { extern long oso_sjoin_page(void *,long);
++          pressed=oso_sjoin_page(p_SuperObjPerso,pressed); }
+         pressed=oso_poloc_button(p_SuperObjPerso,hHandle,p_stTree,pressed);
+         { extern long oso_ly_button(void *,void *,void *,int,long);
+           pressed=oso_ly_button(p_SuperObjPerso,hHandle,p_stTree,0,pressed); }
+@@ -329,7 +332,15 @@
+         extern long oso_mine_movie_button(void *,void *,void *,int,long);
+         extern long oso_bonus_button(void *,void *,int,long);
+         long pressed=oso_tutorial_button(p_SuperObjPerso,(long)IPT_fn_bIsJustValidated(hHandle));
++          { extern long oso_ballot_key(void *,void *,long); pressed=oso_ballot_key(p_SuperObjPerso,hHandle,pressed); }
++        { extern int oso_relief_press(void *);
++          if (!pressed && oso_relief_press(p_SuperObjPerso)) pressed=1; }
++        { extern int oso_sjoin_press(void *);
++          if (!pressed && oso_sjoin_press(p_SuperObjPerso)) pressed=1; }
++        { extern long oso_sjoin_hold(void *,long);
++          pressed=oso_sjoin_hold(p_SuperObjPerso,pressed); }
+         pressed=oso_shared_button(p_SuperObjPerso,hHandle,p_stTree,pressed);
++        { extern long oso_thicket_button(void *,long); pressed=oso_thicket_button(p_SuperObjPerso,pressed); }
+         pressed=oso_hub_button(p_SuperObjPerso,hHandle,pressed);
+         { extern long oso_ly_button(void *,void *,void *,int,long);
+           pressed=oso_ly_button(p_SuperObjPerso,hHandle,p_stTree,1,pressed); }
+@@ -355,6 +366,8 @@
+           pressed=oso_rodeo_button(p_SuperObjPerso,hHandle,p_stTree,pressed); }
+         extern long oso_opening_button(void *,void *,void *,int,long);
+         pressed=oso_opening_button(p_SuperObjPerso,hHandle,p_stTree,1,pressed);
++        { extern long oso_stone_button(void *,long); pressed=oso_stone_button(p_SuperObjPerso,pressed); }
++        { extern long oso_race_button(void *,void *,long); pressed=oso_race_button(p_SuperObjPerso,hHandle,pressed); } /* shared/play/onerace.py */
+         *p_lValue = oso_bonus_button(p_SuperObjPerso,hHandle,1,pressed);
+         return p_stTree;
+     }
+@@ -426,6 +439,10 @@
+             if (eCondId==eCond_CollidePersoZDDNoWithPerso) {
+                 extern int oso_departure_contact(void *,void *,void *,unsigned,void *);
+                 oso_clark_detected(p_SuperObjPerso,hCharacter2,*p_lValue!=0);
++                if (*p_lValue) {
++                    extern void oso_lens_zone(void *,void *); /* shared/play/behind.py */
++                    oso_lens_zone(p_SuperObjPerso,hCharacter2);
++                }
+                 if (!*p_lValue) {
+                     extern void *oso_pr_zone(void *,void *,void *,unsigned,void *);
+                     HIE_tdstSuperObject *guest=oso_pr_zone(p_SuperObjPerso,hCharacter1,hCharacter2,
+@@ -442,6 +459,17 @@
+                     if (oso_cs_stale_grab(p_SuperObjPerso,hCharacter1,hCharacter2,p_stTree)) *p_lValue=0;
+                 }
+ #endif
++            }
++            if (eCondId==eCond_CollidePersoZDDNoWithPerso) {
++                extern int oso_watchlens_quiet(void *);
++                if (oso_watchlens_quiet(p_SuperObjPerso)) *p_lValue=0;
++                {
++                    extern int oso_parked_asked(void *,void *,void *);
++                    if (*p_lValue && oso_parked_asked(p_SuperObjPerso,hCharacter1,hCharacter2)) *p_lValue=0;
++                    { extern int oso_ownclark_asked(void *,void *,void *,unsigned); /* shared/play/ownclark.py */
++                      if (*p_lValue && oso_ownclark_asked(p_SuperObjPerso,hCharacter1,hCharacter2,ucChannelNumber)) *p_lValue=0; }
++                    { extern long oso_own_film_ask(void *,long); *p_lValue=oso_own_film_ask(p_SuperObjPerso,*p_lValue); } /* shared/play/clarkfilm.py */
++                }
+             }
+         }
+         return p_stTree;
+@@ -690,6 +718,7 @@
+         extern int oso_mine_board_ground(void *,void *,void *,long *);
+         if (oso_g20_ground(p_SuperObjPerso,hNewSuperObjPerso,p_stTree,p_lValue)) return p_stTree;
+         if (oso_mine_board_ground(p_SuperObjPerso,hNewSuperObjPerso,p_stTree,p_lValue)) return p_stTree;
++        { extern int oso_stone_ground(void *,long *); if (oso_stone_ground(p_SuperObjPerso,p_lValue)) return p_stTree; } /* shared/play/stonewait.py */
+     }
+     p_stDynamReport = fn_pstGetDNMReport(hNewSuperObjPerso);
+     if (p_stDynamReport == NULL) { *p_lValue = (long)FALSE; return p_stTree; }
+@@ -700,13 +729,20 @@
+     case eCond_CollideWithGround:
+         *p_lValue=(long)((ulSurfState & C_WOT_ulGround)==C_WOT_ulGround);
+         { extern void oso_lm_ground(void *,void *,void *,long); oso_lm_ground(p_SuperObjPerso,hNewSuperObjPerso,p_stTree,*p_lValue); }
++        { extern long oso_woken_ground(void *,long); *p_lValue=oso_woken_ground(p_SuperObjPerso,*p_lValue); } /* shared/play/woken.py */
++        { extern long oso_sjoin_floor(void *,void *,long); *p_lValue=oso_sjoin_floor(p_SuperObjPerso,hNewSuperObjPerso,*p_lValue); } /* shared/play/filmfloor.py */
++        { extern long oso_own_film_ask(void *,long); *p_lValue=oso_own_film_ask(p_SuperObjPerso,*p_lValue); } /* shared/play/clarkfilm.py */
++        { extern long oso_lastshot_ask(void *,long); *p_lValue=oso_lastshot_ask(p_SuperObjPerso,*p_lValue); } /* shared/play/lastshot.py */
++        { extern int oso_grounded_ask(void *,int); if (oso_grounded_ask(hNewSuperObjPerso,(int)((ulSurfState & C_WOT_ulGround)==C_WOT_ulGround))) *p_lValue=(long)TRUE; } /* shared/play/grounded.py */
+         if (p_SuperObjPerso==oso_finish_controller) {
+             extern int oso_finish_ground(void *,void *,void *,int);
+             *p_lValue=oso_finish_ground(p_SuperObjPerso,hNewSuperObjPerso,p_stTree,(int)*p_lValue);
+         }
+         return p_stTree;
+     case eCond_CollideWithWall:    *p_lValue = (long)((ulSurfState & C_WOT_ulWall)    == C_WOT_ulWall);    return p_stTree;
+-    case eCond_CollideWithNothing: *p_lValue = (long)(ulSurfState == C_WOT_ulNoObstacle);                  return p_stTree;
++    case eCond_CollideWithNothing: *p_lValue = (long)(ulSurfState == C_WOT_ulNoObstacle);
++        { extern int oso_grounded_ask(void *,int); if (oso_grounded_ask(hNewSuperObjPerso,-1)) *p_lValue=(long)FALSE; }
++                         return p_stTree;
+     case eCond_CollideWithCeiling: *p_lValue = (long)((ulSurfState & C_WOT_ulCeiling) == C_WOT_ulCeiling); return p_stTree;
+     case eCond_CollideWithPerso:   *p_lValue = (long)((ulSurfState & C_WOT_ulMobile)  == C_WOT_ulMobile);  return p_stTree;
+     case eCond_CollideWithWater:   *p_lValue = (long)((ulSurfState & C_WOT_ulWater)   == C_WOT_ulWater);   return p_stTree;
+@@ -786,9 +822,12 @@
+     unsigned long      ulSavedTime, ulDeltaTime, ulLimitDeltaTime;
+     unsigned long      ulCurrentTime = AI_g_ulCurrentTimerCount;
+ 
++    AI_tdstNodeInterpret *oso_first=p_stTree,*oso_second; /* shared/play/openshot.py */
++
+     p_stTree    = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, &stParam);
+     ulSavedTime = stParam.uParam.ulValue;
+ 
++    oso_second=p_stTree;
+     p_stTree         = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, &stParam);
+     ulLimitDeltaTime = stParam.uParam.ulValue;
+ 
+@@ -797,6 +836,10 @@
+     else
+         ulDeltaTime = ulSavedTime - ulCurrentTime;
+ 
++    { extern unsigned long oso_openshot_clock(void *,int,unsigned long,unsigned long,unsigned long);
++      int oso_own=M_GetTypeInterpret(oso_first)==E_ti_DsgVarRef && M_ucVarIdInterpret(oso_first)==8 && oso_second==oso_first+1 &&
++          M_GetTypeInterpret(oso_second)==E_ti_DsgVarRef && M_ucVarIdInterpret(oso_second)==4 && p_stTree==oso_second+1;
++      ulDeltaTime=oso_openshot_clock(p_SuperObjPerso,oso_own,ulSavedTime,ulDeltaTime,ulLimitDeltaTime); }
+     *p_lValue = (ulDeltaTime >= ulLimitDeltaTime);
+     return p_stTree;
+ }
+@@ -831,6 +874,10 @@
+     case eCond_IsValidGMT:
+     case eCond_IsValidAction:
+         *p_lValue = (long)(stParam.uParam.lValue != 0);
++        if (eCondId==eCond_IsValidWayPoint) {
++            extern long oso_stone_waypoint(void *,long);
++            *p_lValue=oso_stone_waypoint(p_SuperObjPerso,*p_lValue);
++        }
+         return p_stTree;
+ 
+     default:
+@@ -922,6 +969,13 @@
+                                    == (void *)M_GetSetParam_lValue(&stParam));
+             else
+                 *p_lValue = (long)FALSE;
++            { extern long oso_lastshot_ask(void *,long); *p_lValue=oso_lastshot_ask(p_SuperObjPerso,*p_lValue); } /* shared/play/lastshot.py */
++            if (eCondId == eCond_IsInComport) {
++                extern int oso_bar_turn(void *,int);
++                *p_lValue = (long)oso_bar_turn(p_SuperObjPerso,(int)*p_lValue);
++                { extern int oso_outbar_turn(void *,int); /* shared/play/outbar.py */
++                  *p_lValue = (long)oso_outbar_turn(p_SuperObjPerso,(int)*p_lValue); }
++            }
+         }
+         return p_stTree;
+ 
+@@ -1268,7 +1322,12 @@
+         DNM_M_vDynamicsSetExec (pstDynamic,FALSE);
+         break;
+ 
+-    case eCond_IsMechanicCrash:                   bOption = DNM_M_bDynamicsIsCrash (pstDynamic); break;
++    case eCond_IsMechanicCrash:
++        {
++            extern int oso_crush_refused(void *);
++            bOption = DNM_M_bDynamicsIsCrash (pstDynamic) && !oso_crush_refused(p_SuperObjPerso);
++        }
++        break;
+ 
+     default:
+         bOption = FALSE;
+@@ -1467,6 +1526,10 @@
+             if (*p_lValue && oso_plum_key_running==p_SuperObjPerso &&
+                 oso_key_reject_candidate(p_SuperObjPerso,hNewSuperObjPerso,ulMask)) *p_lValue=0;
+ #endif
++            { extern int oso_relief_bit(void *,void *,unsigned long,int);
++              *p_lValue=oso_relief_bit(p_SuperObjPerso,hNewSuperObjPerso,ulMask,(int)*p_lValue); }
++            { extern int oso_sjoin_bit(void *,void *,unsigned long);
++              if (!*p_lValue && oso_sjoin_bit(p_SuperObjPerso,hNewSuperObjPerso,ulMask)) *p_lValue=1; }
+             if (oso_switch_visible(p_SuperObjPerso,hNewSuperObjPerso,ulMask)) *p_lValue = 0;
+             if (*p_lValue && oso_cage_visible(p_SuperObjPerso,hNewSuperObjPerso,ulMask)) *p_lValue = 0;
+             if (*p_lValue && oso_teensie_visible(p_SuperObjPerso,hNewSuperObjPerso,ulMask,p_stTree)) *p_lValue = 0;
+@@ -1489,6 +1552,10 @@
+                 if (oso_razor_launch_pose(p_SuperObjPerso,hNewSuperObjPerso,p_stTree)) *p_lValue=0;
+             }
+ #endif
++            if (ulMask==1) {
++                extern int oso_relief_state(void *,void *,const void *,int);
++                *p_lValue=oso_relief_state(p_SuperObjPerso,hNewSuperObjPerso,p_stTree,(int)*p_lValue);
++            }
+         }
+         return p_stTree;
+     default:
+@@ -1601,6 +1668,8 @@
+     switch (eCondId)
+     {
+     case eCond_ZDMCollideWithGround:
++        { extern int oso_race_says(void); /* shared/play/onerace.py */
++          if (oso_race_says()) { *p_lValue=(long)TRUE; return p_stTree; } }
+         if ((ulSurfState & C_WOT_ulGround) == C_WOT_ulGround)
+             *p_lValue = (long)fn_bTestTypeOfGameMaterial(DNM_M_hObstacleGetMyMaterial(DNM_M_p_stReportGetGround(p_stDynamReport)), xTestMask);
+         else

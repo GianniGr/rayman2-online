@@ -20,6 +20,19 @@ static const OsoCollapsePlatform oso_collapse_platforms[]={
     {"Nave_10",20,26,OC_NET,{47,48,49,50,56,89}},
     {"Nave_15",18,24,OC_NET,{40,41,82,105}},
     {"Nave_20",20,27,OC_NET,{61,62,74,76,78,114,156}},
+    {"Cask_10",23,32,OC_PLANK,{48}},
+    {"Cask_30",26,35,OC_PLANK,{51,52}},
+    {"Ski_60",16,21,OC_PLANK,{23,24,25}},
+};
+
+/* These d3=0 actors are entered by a projectile or another plank.
+ * The native script alone decides when. Only pin rider commands in I7/I5. */
+static const OsoCollapsePlatform oso_impact_platforms[]={
+    {"Chase_10",17,25,OC_PLANK,{26,29,39,40,41,42,43,44,45,46,47,48,104,106,107,108}},
+    {"Nave_10",16,20,OC_PLANK,{21,22,23,25,32,36,37,41,46,51,55,63,64,65,69,70,71,72,76,77,79,81,82,83,87,88,90,93,94,107}},
+    {"Nave_15",16,22,OC_PLANK,{23,24,26,27,28,29,30,32,34,35,36,39,42,43,44,45,46,47,49,50,51,52,53,54,55,56,75,89,90,91}},
+    {"Nave_20",15,22,OC_PLANK,{24,25,27,29,30,31,32,36,40,42,43,44,47,52,53,54,55,56,64,65,66,67,68,69,75,77,122,123,128,129,131,132}},
+    {"Nave_20",15,22,OC_PLANK,{133,134,135,136,137,138,139,143}},
 };
 
 /* Pairs are command (or support Ultra), subject. The whole relocated
@@ -126,6 +139,7 @@ static int oso_collapse_match(OsoCollapseRun *p,AI_tdstNodeInterpret *cursor,int
     AI_tdstDsgMem *mem;
     AI_tdstDsgVar *vars;
     AI_tdstComport *table;
+    int impact=0;
     const OsoCollapsePlatform *platform=NULL;
     const char *dir;
     char label[16];
@@ -143,6 +157,15 @@ static int oso_collapse_match(OsoCollapseRun *p,AI_tdstNodeInterpret *cursor,int
         for (j=0;a->ids[j];++j)
             if (a->ids[j]-1==st->otObjectPersonalType) { platform=a; break; }
         break;
+    }
+    if (!platform) {
+        for (i=0;i<sizeof oso_impact_platforms/sizeof *oso_impact_platforms && !platform;++i) {
+            const OsoCollapsePlatform *a=oso_impact_platforms+i;
+            if (a->family!=st->otObjectFamilyType || a->model!=st->otObjectModelType ||
+                _stricmp(a->level,g_stEngineStructure.szLevelName)) continue;
+            for (j=0;a->ids[j];++j)
+                if (a->ids[j]-1==st->otObjectPersonalType) { platform=a; impact=1; break; }
+        }
     }
     if (!platform || !(dir=getenv("OSO_DIR")) || !*dir ||
         !(p->main=g_stEngineStructure.g_hMainActor) || !(m=oso_mushroom_mind(
@@ -162,12 +185,12 @@ static int oso_collapse_match(OsoCollapseRun *p,AI_tdstNodeInterpret *cursor,int
         p->rule=r;
         break;
     }
-    if (!p->rule) return 0;
+    if (!p->rule || (impact && p->rule->intel!=7 && p->rule->intel!=5)) return 0;
     if (k==OC_PLANK && (!(mem=m->p_stDsgMem) || !mem->p_p_stDsgVar ||
         !(vars=*mem->p_p_stDsgVar) || vars->ucNbDsgVar!=9 || vars->ulSize!=30 ||
         !vars->p_stDsgVarInfo || vars->p_stDsgVarInfo[3].ulOffsetInDsgMem!=28 ||
         vars->p_stDsgVarInfo[3].eDsgVarTypeId!=0 ||
-        !mem->p_cDsgMemBuffer || mem->p_cDsgMemBuffer[28]!=1)) return 0;
+        !mem->p_cDsgMemBuffer || mem->p_cDsgMemBuffer[28]!=(impact ? 0 : 1))) return 0;
     oso_type_label(label,platform->model,1);
     p->world=gp_stDynamicWorld;
     p->frame=GAM_g_ulEngineTrameNumber;
