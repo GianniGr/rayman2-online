@@ -52,6 +52,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <SDL3/SDL_video.h>
 
 #include "app/regress.h"
 #include "GAM/GamSave.h"
@@ -598,13 +599,35 @@ static void fn_vSendElement(void *p_vElement, struct GLI_tdstInternalGlobalValue
 /* The present: the driver's flip waits for the display's refresh, the only real-time wait left in
  * a run (GLD_vSimulateFlipSynchroWithoutVSync returns at once). R2_REGRESS_PRESENT=N presents
  * every Nth frame, 0 never (default 1: every frame). The state the harness hashes is the engine's,
- * up to the driver calls: presenting less changes no field. */
+ * up to the driver calls: presenting less changes no field. A run that never presents does not
+ * fill its pixels either: with OpenGL in software that is nearly all of its time. */
 static void (*gs_pfnRealFlip)(void);
+
+#define REGRESS_C_ulRasterizerDiscard   0x8C89      /* GL_RASTERIZER_DISCARD */
+#ifdef WIN32
+#define REGRESS_M_OpenGL                __stdcall   /* how its functions are called */
+#else /* WIN32 */
+#define REGRESS_M_OpenGL
+#endif /* WIN32 */
+
+/* At each flip: a driver bound since has a new context */
+static void fn_vFillNothing(void)
+{
+    void (REGRESS_M_OpenGL *pfnEnable)(unsigned int) = SDL_GL_GetCurrentContext() == NULL ? NULL
+        : (void (REGRESS_M_OpenGL *)(unsigned int))SDL_GL_GetProcAddress("glEnable");
+
+    if (pfnEnable != NULL) {
+        pfnEnable(REGRESS_C_ulRasterizerDiscard);
+    }
+}
 
 static void fn_vFlip(void)
 {
     if (gs_ulPresentEvery != 0 && gs_ulFrame % gs_ulPresentEvery == 0) {
         gs_pfnRealFlip();
+    }
+    if (gs_ulPresentEvery == 0) {
+        fn_vFillNothing();
     }
 }
 
