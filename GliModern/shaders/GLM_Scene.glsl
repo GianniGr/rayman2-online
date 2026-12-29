@@ -8,6 +8,7 @@
 #define C_ulChrome       0x0004u    /* texture coordinates from the normal in camera space */
 #define C_ulWave         0x0008u    /* the wave effect moves its points */
 #define C_ulMorph        0x0010u
+#define C_ulGlow         0x0020u    /* a light of GLM_glow.c may reach the object */
 #define C_ulSampler      8          /* two bits */
 #define C_ulTexture      0x0400u
 #define C_ulAlphaFormat  0x0800u    /* the texture's format has alpha */
@@ -32,6 +33,17 @@ struct GLM_tdstLight
     uint  ulKind;           /* C_ulLight* */
     uint  ulUnused;
 };
+
+/* a light of what glows, in camera space (GLM_glow.c) */
+struct GLM_tdstGlow
+{
+    vec3  v_Position;
+    float xSpan;            /* 1 / reach^2 */
+    vec3  v_Color;
+    float xUnused;
+};
+#define C_ulGlowTilesX  64u
+#define C_ulGlowTilesY  36u
 
 /* an actor's shadow, in camera space (GLM_tdstShadow): the push constants of GLM_Shade */
 struct GLM_tdstShadow
@@ -71,6 +83,8 @@ layout(set = 0, binding = 0, std430) readonly buffer GLM_tdstFrame
     vec4  a16_v_WaveSine[16];
     GLM_tdstLight a_stLight[1024];
     uint a_ulObjectLight[8192];
+    GLM_tdstGlow a_stGlow[32];
+    uint a_ulGlowTile[C_ulGlowTilesX * C_ulGlowTilesY];     /* a bit for each that the tile of the picture may show */
     GLM_tdstDraw a_stDraw[];
 } f;
 

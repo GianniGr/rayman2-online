@@ -82,4 +82,33 @@ const GLM_tdstShadow *GLM_fn_p_stGetShadow(long _lShadow);
 VkShaderModule GLM_fn_hCreateShadeShader(long _bFragment);
 void GLM_fn_vCloseShadows(void);
 
+/* ---- What glows (GLM_glow.c) ------------------------------------------------------- */
+#define GLM_C_lMaxGlows     32      /* a bit for each in a tile */
+#define GLM_C_lGlowTilesX   64
+#define GLM_C_lGlowTilesY   36
+
+typedef struct GLM_tdstGlow_
+{
+    float a3_xPosition[3];      /* in camera space */
+    float xReach;
+    float a3_xColor[3];
+} GLM_tdstGlow;
+
+/* as the shaders read them (shaders/GLM_Scene.glsl) */
+typedef struct GLM_tdstGlows_
+{
+    struct
+    {
+        float a3_xPosition[3];
+        float xSpan;            /* 1 / reach^2 */
+        float a3_xColor[3];
+        float xUnused;
+    } a_stLight[GLM_C_lMaxGlows];
+    uint32_t a_ulTile[GLM_C_lGlowTilesX * GLM_C_lGlowTilesY];
+} GLM_tdstGlows;
+
+void GLM_fn_vFindGlows(const struct SCT_tdstScene_ *_p_stScene, const struct GLI_tdstHwMatrix_ *_p_stCamera);
+void GLM_fn_vWriteGlows(GLM_tdstGlows *_p_stOut, const float *_a4_xProjection, const float *_a4_xScreen);
+long GLM_fn_bGlowsOn(const float *_a4_xSphere);
+
 #endif /* GLM_PRIV_H */

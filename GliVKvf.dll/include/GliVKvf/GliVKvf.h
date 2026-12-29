@@ -166,6 +166,7 @@ typedef struct GLI_tdstVKTexture_
     long            bColorKey;          /* key pixels carry alpha 0 (colour key, format without alpha) */
     long            bMipMaps;           /* mip levels uploaded */
     long            lSlot;              /* its place among the textures (GliModern/'s array), -1: none */
+    float           a3_xMean[3];        /* the mean of its colours times their alpha, 0 to 1 (GliModern/: what a glowing one lights) */
     unsigned long   ulSerial;           /* another one for each image made, 0: none (a handle may come back) */
 } GLI_tdstVKTexture;
 

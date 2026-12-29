@@ -300,6 +300,31 @@ void __cdecl GLI_fn_vCloseTextureUploads(void)
     gs_hUploadFence = VK_NULL_HANDLE;
 }
 
+/* of a thousand of its texels or so; the key's colour (three bytes, NULL: none) is no light */
+static void GLI_fn_vMeanOfTexture(GLI_tdstVKTexture *_p_stTexture, const unsigned char *_p_ucTexel, long _lNbTexels, const unsigned char *_p_ucKey)
+{
+    unsigned long a3_ulSum[3] = { 0, 0, 0 };
+    long lStep = _lNbTexels > 1024 ? _lNbTexels / 1024 | 1 : 1, lNb = 0, i, k;
+
+    for ( i = 0 ; i < _lNbTexels ; i += lStep, lNb++ )
+    {
+        const unsigned char *p_ucAt = _p_ucTexel + 4 * i;
+
+        if ( _p_ucKey != NULL && memcmp(p_ucAt, _p_ucKey, 3) == 0 )
+        {
+            continue;
+        }
+        for ( k = 0 ; k < 3 ; k++ )
+        {
+            a3_ulSum[k] += (unsigned long)p_ucAt[k] * (_p_stTexture->bAlphaFormat ? p_ucAt[3] : 255u);
+        }
+    }
+    for ( k = 0 ; k < 3 ; k++ )
+    {
+        _p_stTexture->a3_xMean[k] = lNb > 0 ? (float)a3_ulSum[k] / (65025.0f * (float)lNb) : 0.0f;
+    }
+}
+
 /*
  ----------------------------------------------------------------------------------------
   Description : every texture the engine has read, into an image (Direct3D 6: a surface
@@ -381,6 +406,8 @@ GLI_VK_DRV_vDownLoadTextures(long bRestore, long lTextureMode, int bReloading)
             GLI_fn_vConvertTextureLevel(*(unsigned int **)(p_ucTexture + C_lTexBitmap), p_ulTexels, lWidth,
                                         lHeight, &stFormat, p_ucTexture);
         }
+        GLI_fn_vMeanOfTexture(p_stVKTexture, *(const unsigned char **)(p_ucTexture + C_lTexBitmap), lWidth * lHeight,
+                              p_stVKTexture->bColorKey ? p_ucTexture + C_lTexChromaKey : NULL);
 
         /* mip levels: the engine halves its conversion buffer in place, level by level */
         for ( lLevel = 1 ; lLevel <= lLevels ; lLevel++ )

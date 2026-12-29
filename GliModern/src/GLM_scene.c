@@ -48,6 +48,7 @@
 #define C_ulChrome       0x0004ul
 #define C_ulWave         0x0008ul
 #define C_ulMorph        0x0010ul
+#define C_ulGlow         0x0020ul
 #define C_lSamplerShift  8
 #define C_ulTexture      0x0400ul
 #define C_ulAlphaFormat  0x0800ul
@@ -88,7 +89,8 @@ typedef struct GLM_tdstLight_
 /* before the draws */
 #define C_ulLightOffset  sizeof(GLM_tdstView)
 #define C_ulListOffset   (C_ulLightOffset + C_lMaxLights * sizeof(GLM_tdstLight))
-#define C_ulDrawOffset   (C_ulListOffset + C_lMaxObjectLights * sizeof(uint32_t))
+#define C_ulGlowOffset   (C_ulListOffset + C_lMaxObjectLights * sizeof(uint32_t))
+#define C_ulDrawOffset   (C_ulGlowOffset + sizeof(GLM_tdstGlows))
 
 typedef struct GLM_tdstDraw_
 {
@@ -1201,6 +1203,8 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
     GLM_fn_vMakePlanes(a4_a3_xPlane, _p_stView, _p_stVpt);
     GLI_fn_vHwMatrixOfPosition(&stCamera, (POS_tdstCompletePosition *)&_p_stScene->stCamera);
     GLM_fn_vWriteLights(_p_stData, _p_stScene, &stCamera);
+    GLM_fn_vFindGlows(_p_stScene, &stCamera);
+    GLM_fn_vWriteGlows((GLM_tdstGlows *)(_p_stData->p_ucMapped + C_ulGlowOffset), _p_stView->a4_xProjection, _p_stView->a4_xScreen);
     GLM_fn_vChooseShadows(_p_stScene, &stCamera, (const float (*)[3])a4_a3_xPlane,
                           _p_stView->a4_xProjection, _p_stView->a4_xScreen);
     GLM_fn_vAddSky(_p_stData, &_p_stScene->stSky, _p_stView, _p_stVpt, &lNbDraws);
@@ -1271,6 +1275,10 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
                 stDraw.ulFirstLight = (uint32_t)lNbLights;
                 stDraw.ulNbLights = (uint32_t)GLM_fn_lListLights(&stAmbient, _p_stData, lNbLights, _p_stScene, p_stObject, &stCamera, a4_xSphere);
                 lNbLights += (long)stDraw.ulNbLights;
+                if ( GLM_fn_bGlowsOn(a4_xSphere) )
+                {
+                    ulObjectFlags |= C_ulGlow;
+                }
                 stDraw.ulFogColor = 0;
                 memset(stDraw.a4_xFog, 0, sizeof(stDraw.a4_xFog));
                 if ( p_stSector != NULL && p_stSector->bFog )

@@ -22,14 +22,44 @@ layout(location = 4) in vec3 v_Position;
 layout(location = 5) in vec3 v_Normal;
 layout(location = 6) in vec4 v_Beyond;
 layout(location = 0) out vec4 o_Color;
+/* a bit for each of the lights that the pixel's tile may show */
+uint GLM_fn_ulGlowTile(vec3 p)
+{
+    vec2  stAt = (p.xy / p.z * f.v_Projection.xy + f.v_Projection.zw) / f.v_Screen.xy;
+    uvec2 stTile = uvec2(clamp(stAt, 0.0, 0.9999) * vec2(C_ulGlowTilesX, C_ulGlowTilesY));
+
+    return f.a_ulGlowTile[stTile.y * C_ulGlowTilesX + stTile.x];
+}
+
+/* the light of what glows: round and soft, no edge at its end; a side turned away gets a little, as it is no point */
+vec3 GLM_fn_vGlows(uint ulTile, vec3 p, vec3 n)
+{
+    vec3  stSum = vec3(0.0);
+
+    for ( ; ulTile != 0u ; ulTile &= ulTile - 1u )
+    {
+        int   i = findLSB(ulTile);
+        vec4  stLight = vec4(f.a_stGlow[i].v_Position, f.a_stGlow[i].xSpan);
+        vec3  v = p - stLight.xyz;
+        float xR2 = dot(v, v), xFall = 1.0 - xR2 * stLight.w;
+
+        if ( xFall > 0.0 )
+            stSum += f.a_stGlow[i].v_Color * (xFall * xFall * max(0.5 - 0.5 * dot(n, v) * inversesqrt(max(xR2, 1e-12)), 0.0));
+    }
+    return stSum;
+}
+
 /* the point's colour and the object's lights, through the element's colour terms. A wall far below black at one
    point is as dark between its points as without lights: only the light is held against what is beyond */
 vec4 GLM_fn_vLit(uint ulDraw)
 {
+    uint  ulGlow = (v_Draw.x & C_ulGlow) != 0u ? GLM_fn_ulGlowTile(v_Position) : 0u;
     uint  ulFirst = f.a_stDraw[ulDraw].ulFirstLight, ulEnd = ulFirst + f.a_stDraw[ulDraw].ulNbLights;
     vec3  n = v_Normal * inversesqrt(max(dot(v_Normal, v_Normal), 1e-12));     /* an object without normals has 0 */
     vec4  stSum = vec4(0.0);
 
+    if ( ulGlow == 0u && ulFirst == ulEnd )
+        return v_Color;
     for ( uint i = ulFirst ; i < ulEnd ; i++ )
     {
         GLM_tdstLight l = f.a_stLight[f.a_ulObjectLight[i]];
@@ -44,6 +74,8 @@ vec4 GLM_fn_vLit(uint ulDraw)
         }
         stSum += GLM_fn_vLight(l, v_Position, n, xScale);
     }
+    if ( ulGlow != 0u )
+        stSum.rgb += GLM_fn_vGlows(ulGlow, v_Position, n);
     stSum *= f.a_stDraw[ulDraw].v_ColorsMul * (512.0 / 255.0);
     stSum = mix(max(stSum + v_Beyond, min(stSum, 0.0)), min(stSum + v_Beyond, max(stSum, 0.0)), greaterThan(v_Beyond, vec4(0.0)));
     return clamp(v_Color + stSum, 0.0, 1.0);
