@@ -267,7 +267,8 @@ long __cdecl GLI_VK_fn_bGetElement(GLI_tdxHandleToHwElement hElement, GLI_tdstVK
 
 /* ---- Textures (vk_tex.c) ----------------------------------------------------------- */
 /* Uploads: a texture's levels go through a staging buffer, copied by one command buffer that
-   is sent (and waited for) when the staging buffer is full and at GLI_fn_vFlushTextureUploads.
+   is sent when the staging buffer is full and at GLI_fn_vFlushTextureUploads, and waited for
+   only before the next copies are recorded.
    Begin, then each level (the texels written where it points: lWidth x lHeight RGBA8), then
    end; the texture is sampled only after the flush. */
 long __cdecl GLI_fn_bBeginTextureUpload(GLI_tdstVKTexture *p_stTexture, long lNbLevels);

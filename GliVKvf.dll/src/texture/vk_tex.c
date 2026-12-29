@@ -25,6 +25,7 @@ static unsigned char   *gs_p_ucStaging = NULL;
 static VkDeviceSize     gs_ulStagingSize = 0;
 static VkDeviceSize     gs_ulStagingUsed = 0;
 static long             gs_bRecording = 0;
+static long             gs_bUploadSent = 0;    /* sent and not waited for: the commands and the staging buffer in use */
 static long             gs_bBufferCopies = 0;  /* buffer copies recorded: a barrier before the flush */
 
 static void fn_vImageBarrier(VkImage hImage, VkImageLayout eOld, VkImageLayout eNew,
@@ -53,6 +54,18 @@ static void fn_vImageBarrier(VkImage hImage, VkImageLayout eOld, VkImageLayout e
     stInfo.imageMemoryBarrierCount = 1;
     stInfo.pImageMemoryBarriers = &stBarrier;
     M_VK(CmdPipelineBarrier2)(gs_hUploadCommands, &stInfo);
+}
+
+/* the uploads sent last done: what they used is free again. The frames wait for nothing here: they are sent after their
+   uploads and the queue keeps the order */
+static void fn_vWaitForUploads(void)
+{
+    if ( gs_bUploadSent )
+    {
+        M_VK(WaitForFences)(GLI_g_hVKDevice, 1, &gs_hUploadFence, VK_TRUE, UINT64_MAX);
+        M_VK(ResetFences)(GLI_g_hVKDevice, 1, &gs_hUploadFence);
+        gs_bUploadSent = 0;
+    }
 }
 
 /* the command buffer begun, if it is not (its pool, fence and the staging buffer made once) */
@@ -104,6 +117,7 @@ static long fn_bBeginUploads(void)
             gs_ulStagingSize = C_ulStagingSize;
         }
     }
+    fn_vWaitForUploads();
     M_VK(ResetCommandBuffer)(gs_hUploadCommands, 0);
     memset(&stBegin, 0, sizeof(stBegin));
     stBegin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -114,7 +128,7 @@ static long fn_bBeginUploads(void)
     return 1;
 }
 
-/* the copies recorded so far, done (the staging buffer free again) */
+/* the copies recorded so far, sent: done before anything sent after them reads what they fill */
 void __cdecl GLI_fn_vFlushTextureUploads(void)
 {
     VkCommandBufferSubmitInfo stCommands;
@@ -152,9 +166,7 @@ void __cdecl GLI_fn_vFlushTextureUploads(void)
     stInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2;
     stInfo.commandBufferInfoCount = 1;
     stInfo.pCommandBufferInfos = &stCommands;
-    M_VK(QueueSubmit2)(GLI_g_hVKQueue, 1, &stInfo, gs_hUploadFence);
-    M_VK(WaitForFences)(GLI_g_hVKDevice, 1, &gs_hUploadFence, VK_TRUE, UINT64_MAX);
-    M_VK(ResetFences)(GLI_g_hVKDevice, 1, &gs_hUploadFence);
+    gs_bUploadSent = M_VK(QueueSubmit2)(GLI_g_hVKQueue, 1, &stInfo, gs_hUploadFence) == VK_SUCCESS;
     gs_bRecording = 0;
     gs_ulStagingUsed = 0;
 }
@@ -183,10 +195,11 @@ void * __cdecl GLI_fn_p_vTextureUploadLevel(GLI_tdstVKTexture *p_stTexture, long
     }
     if ( gs_ulStagingUsed + ulBytes > gs_ulStagingSize )
     {
-        /* full: the copies so far done, the image staying in its copy layout */
+        /* full: the copies so far sent, the image staying in its copy layout */
         GLI_fn_vFlushTextureUploads();
         if ( ulBytes > gs_ulStagingSize )
         {
+            fn_vWaitForUploads();
             M_VK(DestroyBuffer)(GLI_g_hVKDevice, gs_hStaging, NULL);
             M_VK(FreeMemory)(GLI_g_hVKDevice, gs_hStagingMemory, NULL);
             gs_hStaging = VK_NULL_HANDLE;
@@ -235,10 +248,11 @@ void * __cdecl GLI_fn_p_vBufferUpload(VkBuffer hBuffer, VkDeviceSize ulOffset, V
     }
     if ( gs_ulStagingUsed + ulBytes > gs_ulStagingSize )
     {
-        /* full: the copies so far done */
+        /* full: the copies so far sent */
         GLI_fn_vFlushTextureUploads();
         if ( ulBytes > gs_ulStagingSize )
         {
+            fn_vWaitForUploads();
             M_VK(DestroyBuffer)(GLI_g_hVKDevice, gs_hStaging, NULL);
             M_VK(FreeMemory)(GLI_g_hVKDevice, gs_hStagingMemory, NULL);
             gs_hStaging = VK_NULL_HANDLE;
@@ -266,6 +280,7 @@ void __cdecl GLI_fn_vCloseTextureUploads(void)
         return;
     }
     GLI_fn_vFlushTextureUploads();
+    fn_vWaitForUploads();
     if ( gs_hStaging != VK_NULL_HANDLE )
     {
         M_VK(DestroyBuffer)(GLI_g_hVKDevice, gs_hStaging, NULL);

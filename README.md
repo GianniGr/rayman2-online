@@ -41,6 +41,7 @@ You need your own copy of the game. This repository contains no game data and no
 - Vulkan stutters less
 - Fixed
 - Fixed
+- Fixed
 - Fixed (Linux)
 - Fixed
 - Fixed (Vulkan)

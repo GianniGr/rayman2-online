@@ -276,7 +276,7 @@ void __cdecl GLI_VK_fn_vReportHwElements(void)
     {
         return;
     }
-    /* the copies done before a frame draws the elements */
+    /* the copies sent before the frame that draws the elements */
     GLI_fn_vFlushTextureUploads();
     for ( lChunk = 0 ; lChunk < gs_lNbChunks ; lChunk++ )
     {

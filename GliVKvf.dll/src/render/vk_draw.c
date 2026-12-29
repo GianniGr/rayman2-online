@@ -1300,7 +1300,7 @@ static void fn_vSubmit(long bPresent)
     VkCommandBufferSubmitInfo stCommands;
     VkSubmitInfo2 stInfo;
 
-    /* the elements made since the last submission (vk_hw.c): their copies sent and done
+    /* the elements made since the last submission (vk_hw.c): their copies sent
        before the frame that may draw them */
     GLI_VK_fn_vReportHwElements();
     if ( gs_bHwCheck )
