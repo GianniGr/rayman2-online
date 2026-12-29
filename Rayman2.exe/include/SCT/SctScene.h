@@ -147,7 +147,6 @@ typedef struct SCT_tdstScene_
 	POS_tdstCompletePosition	stPreviousCamera;
 	ACP_tdxBool				bCameraCut;			/* no previous camera: the first draw, or a cut */
 	HIE_tdstSuperObject		*hMainActor;		/* the one played */
-	unsigned long			ulTime;				/* the engine's, in ms: stands still in a pause */
 } SCT_tdstScene;
 
 /* The scene of the current draw */

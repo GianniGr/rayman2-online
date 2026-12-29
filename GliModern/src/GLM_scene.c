@@ -120,7 +120,7 @@ typedef struct GLM_tdstDrawCall_
     unsigned char     bNoZWrite;
     unsigned char     bLate;        /* one of them: after the sky */
     unsigned char     ucCull;       /* GLI_C_lHwCull* */
-    unsigned char     ucShadows;    /* a bit for each that may reach it */
+    uint32_t          ulShadows;    /* a bit for each that may reach it */
 } GLM_tdstDrawCall;
 
 /* a corner of a blended triangle, in camera space */
@@ -1346,7 +1346,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
             p_stCall->bNoZWrite = (p_stMaterial->ulFlags & GLI_C_ulSceneNoZWrite) != 0;
             p_stCall->bLate = p_stCall->bNoZTest || p_stCall->bNoZWrite;
             p_stCall->ucCull = (unsigned char)p_stMaterial->lCull;
-            p_stCall->ucShadows = (unsigned char)ulShadows;
+            p_stCall->ulShadows = ulShadows;
             if ( ulOwnShadows != 0 && !p_stCall->bLate )
             {
                 GLM_fn_vAddShadowDraw(ulOwnShadows, &p_stCall->stElement, p_stCall->hEndBuffer, p_stCall->ulEndOffset, p_stCall->ulIndex, p_stCall->bCutOut);
@@ -1471,7 +1471,7 @@ static void GLM_fn_vRecordShade(const GLI_tdstVKHandOver *_p_stFrame)
         lTop = SDL_max(lTop, p_stClip->offset.y);
         lRight = SDL_min(lRight, p_stClip->offset.x + (int32_t)p_stClip->extent.width);
         lBottom = SDL_min(lBottom, p_stClip->offset.y + (int32_t)p_stClip->extent.height);
-        if ( lRight <= lLeft || lBottom <= lTop )
+        if ( lRight <= lLeft || lBottom <= lTop || GLM_fn_p_stGetShadow(lShadow)->xShare <= 0.0f )
         {
             continue;
         }
@@ -1491,7 +1491,7 @@ static void GLM_fn_vRecordShade(const GLI_tdstVKHandOver *_p_stFrame)
                                GLM_fn_p_stGetShadow(lShadow));
         for ( lCall = 0 ; lCall < GLM_gs_lNbEarly ; lCall++ )
         {
-            if ( GLM_gs_a_stCall[lCall].ucShadows & (1u << lShadow) )
+            if ( GLM_gs_a_stCall[lCall].ulShadows & (1u << lShadow) )
             {
                 M_VK(CmdSetCullMode)(hCommands, GLM_fn_ulCullMode(GLM_gs_a_stCall[lCall].ucCull));
                 GLM_fn_vDrawCall(hCommands, &GLM_gs_a_stCall[lCall]);

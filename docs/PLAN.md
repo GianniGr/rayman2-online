@@ -159,19 +159,18 @@ comes first and clears the target itself: ending a pass and going on with it cos
   show, and a frame of Learn_30 cost an MX130 122 ms instead of 1.5. So a pixel has few lights, and no clusters are needed.
 - No depth pass before the scene (tried 29.12.2026): the solid objects are drawn front to back and a pixel is cheap, so it made most
   frames up to 0.09 ms slower on an MX130 and an Intel UHD.
-- Shadows (`GLM_shadow.c`; `R2_SHADOW_MAP` in the environment: 0 none, 1 shows the map): the played actor and the largest others on the screen, eight shadows, have a tile each of one 1024 x 512 depth image, filled by their bounding sphere as the strongest of their sector's map lights that
-  shines down steeply enough sees them, from above where there is none (most actors: the lamps are too far). Most of those lights are painting ones
-  (lit by distance alone); their place gives the direction. The scenery and other actors lose the light's share AT THE ACTOR (between 0.3 and
-  0.7), one number a shadow: a share per point brought hard edges (the trial with the lamps per pixel). It fades out over five radii, for
-  no scenery stops a shadow yet, and falls only on sides that face the light. It is drawn over the finished opaque triangles: those it may reach once
-  more, at the same depth, inside its rectangle of the screen, the picture times what is left. Asked in the scene's own shader instead, every
-  pixel paid for it: 3.5 ms more on an MX130 with the shadows in a storage buffer, 1.0 in a uniform buffer; now 0.2 to 0.7 (Intel UHD 0.4 to 0.7), with nearly
-  all its arithmetic at the corners.
-  The edge is soft, wider the farther behind the actor: four compared samples in a map of 256 pixels an actor cost what one in 512 did (eight in
-  512: 0.2 to 0.5 ms more). When another light becomes the strongest, the shadow turns to it within half a second of game time (chosen: up
-  to 94 degrees in a frame, shown: 6). The strongest moving light gives a second shadow with its share; at the levels' starts none does. The smallest
-  of the eight are thin, so none comes or goes at once. A light over 500 radii away is a parallel one: turning to one from above, the distance
-  grew without end and the tile's floats lost the actor (no shadow at all). The original's round shadow is not in the feed: Modern never draws it.
+- Shadows (`GLM_shadow.c`; in the environment `R2_SHADOW_MAP` 0: none, 1: shows the map; `R2_SHADOW_MAX`: fewer): 32 tiles of 256 pixels in one
+  2048 x 1024 depth image, given to the played actor and then to the largest on the screen. An actor has a tile for each of the four strongest lamps
+  that shine down on it steeply enough (its sector's map, moving ones), filled by its bounding sphere as the lamp sees it, and one from above
+  for what they are short of half the light. Most map lights are painting ones (lit by distance alone); their place gives the direction. The scenery and
+  other actors lose the lamp's share AT THE ACTOR, one number a shadow: a share per point brought hard edges (the trial with the lamps per pixel).
+  Every share goes to 0 before its lamp or actor is left out, so nothing jumps and no frame needs the one before (a light turned from lamp to lamp
+  over time went infinitely far on its way to "above", and the tile's floats lost the actor). A shadow fades out over five radii, for no
+  scenery stops it yet, and falls only on sides that face the light. It is drawn over the finished opaque triangles: those it may reach once more, at
+  the same depth, inside its rectangle of the screen, the picture times what is left. Asked in the scene's own shader instead, every pixel paid
+  for it: 3.5 ms more on an MX130 with the shadows in a storage buffer, 1.0 in a uniform buffer; now 0.2 to 0.8 (Intel UHD 0.4 to 1.0), with
+  nearly all its arithmetic at the corners. The edge is soft, wider the farther behind the actor: four compared samples in tiles of 256
+  cost what one in 512 did. The original's round shadow is not in the feed: Modern never draws it.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.
 

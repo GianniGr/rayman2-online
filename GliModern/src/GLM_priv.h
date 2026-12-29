@@ -53,7 +53,7 @@ void GLM_fn_vRunPasses(const GLI_tdstVKHandOver *_p_stFrame, const GLM_tdstPass 
 void GLM_fn_vClosePasses(void);
 
 /* ---- The shadow map (GLM_shadow.c) ------------------------------------------------- */
-#define GLM_C_lMaxShadows   8
+#define GLM_C_lMaxShadows   32      /* a bit each in 32 */
 
 /* shaders/GLM_Scene.glsl; at most 128 bytes, push constants */
 typedef struct GLM_tdstShadow_

@@ -1,8 +1,8 @@
 /*
  ----------------------------------------------------------------------------------------
-  GLM_shadow.c : the shadow map. The actors largest on the screen have a tile each, drawn as the
-  strongest of their sector's map lights that shines down on them sees them, or from above
-  where there is none. What lies behind them loses that light's share (GLM_Shade.frag).
+  GLM_shadow.c : the shadow map. The actors largest on the screen have a tile for each of the
+  lamps that shine down on them, drawn as the lamp sees them, and one from above where the lamps
+  give little. What lies behind them loses that light's share (GLM_Shade.frag).
 
   An actor's tile holds its bounding sphere only, so a small one is as sharp as a large one and
   the depth's steps are fine; whatever lies behind the sphere is behind the whole tile.
@@ -21,23 +21,21 @@
 
 #define C_eShadowFormat     VK_FORMAT_D16_UNORM
 #define C_lTileSize         256         /* the edges are soft: more would not be seen */
-#define C_lNbTileColumns    4
+#define C_lNbTileColumns    8
 #define C_lMaxShadows       GLM_C_lMaxShadows
 #define C_lMaxCasters       256
 #define C_lNbEdges          64          /* GLM_fn_vFindPart */
 #define C_lMaxShadowDraws   2048
 #define C_xMaxSlope         0.5f        /* a flatter light than this throws no shadow: it would be endless */
 #define C_xReach            5.0f        /* the shadow is gone this many radii behind the actor: no scenery stops it */
-#define C_xMinShare         0.3f        /* of the light, so that it is seen, and not black under a single lamp */
+#define C_lMaxLamps         4           /* an actor throws a shadow from so many lamps at most, and one from above */
+#define C_xMinShare         0.08f       /* of all the light at the actor: a lamp giving less throws no shadow; it grows from there */
 #define C_xMaxShare         0.7f
-#define C_xShareAbove       0.4f        /* of the light from above, where no lamp is */
-#define C_xMinMoving        0.15f       /* a moving light giving less of the light than this throws none; it grows from there */
+#define C_xShareAbove       0.5f        /* what the lamps' shadows are short of this comes from above: no actor is without one */
+#define C_xMaxSize          150.0f      /* so many of its radii away an actor's shadow is a few pixels: none */
 #define C_xEdge             1.08f       /* room in the tile for the soft edge */
+#define C_xNearLamp         1.25f       /* radii: from a nearer lamp the tile would be too wide; full from twice as far */
 #define C_xFadeKey          0.85f       /* the shadows thin out from this share of the first actor's key without one */
-#define C_xTurnTime         150.0f      /* ms: how fast a shadow turns when another light becomes the strongest */
-#define C_lMaxTurning       64
-#define C_xMaxDistance      500.0f      /* radii: a light farther away is a parallel one. The tile's floats need it: turning to one from above, the
-                                           distance grows without end */
 
 /* an actor: its parts' bounding sphere in the world */
 typedef struct GLM_tdstCaster_
@@ -49,15 +47,13 @@ typedef struct GLM_tdstCaster_
     float       xKey;                   /* its place in the row: the distance to the camera in radii, squared; 0: the played one's, always first */
 } GLM_tdstCaster;
 
-/* the light an actor's shadow comes from, kept from frame to frame: it turns to another one, it does not jump */
-typedef struct GLM_tdstTurning_
+/* a light an actor throws a shadow from */
+typedef struct GLM_tdstLamp_
 {
-    const void *hOwner;
-    uint32_t    ulFrame;                /* the last it was used in */
-    float       a3_xWay[3];
-    float       xNearness;              /* 1 / the light's distance, 0: parallel */
-    float       xShare;
-} GLM_tdstTurning;
+    float a3_xWay[3];                   /* where its light goes at the actor */
+    float xDistance;                    /* 0: parallel */
+    float xShare;
+} GLM_tdstLamp;
 
 typedef struct GLM_tdstShadowDraw_
 {
@@ -73,9 +69,6 @@ static VkPipelineLayout   GLM_gs_hShadowLayout = VK_NULL_HANDLE;
 static VkPipeline         GLM_gs_a2_hShadowPipeline[2];     /* 1: of textures with holes */
 static GLM_tdstCaster     GLM_gs_a_stCaster[C_lMaxCasters];
 static VkSampler          GLM_gs_hShadowSampler = VK_NULL_HANDLE;
-static GLM_tdstTurning    GLM_gs_a_stTurning[C_lMaxTurning];
-static uint32_t           GLM_gs_ulFrame = 1;
-static unsigned long      GLM_gs_ulTime = 0;
 static GLM_tdstShadow     GLM_gs_a_stShadow[C_lMaxShadows];
 static VkRect2D           GLM_gs_a_stShadowPart[C_lMaxShadows];     /* of the screen, in its pixels */
 static const void        *GLM_gs_a_hShadowOwner[C_lMaxShadows];
@@ -84,14 +77,17 @@ static long               GLM_gs_lNbShadows = 0;
 static GLM_tdstShadowDraw GLM_gs_a_stShadowDraw[C_lMaxShadowDraws];
 static long               GLM_gs_lNbShadowDraws = 0;
 static long               GLM_gs_lShadowMap = -1;       /* -1: not asked yet */
+static long               GLM_gs_lMaxShadows = C_lMaxShadows;
 
-/* R2_SHADOW_MAP in the environment, for tests. 0: no shadows, 1: the map in place of the picture */
+/* in the environment, for tests: R2_SHADOW_MAP 0: no shadows, 1: the map in place of the picture; R2_SHADOW_MAX: fewer shadows */
 static long GLM_fn_lShadowMap(void)
 {
     if ( GLM_gs_lShadowMap < 0 )
     {
         const char *szValue = SDL_getenv("R2_SHADOW_MAP");
+        const char *szMax = SDL_getenv("R2_SHADOW_MAX");
 
+        GLM_gs_lMaxShadows = szMax != NULL ? SDL_clamp(SDL_atoi(szMax), 1, C_lMaxShadows) : C_lMaxShadows;
         GLM_gs_lShadowMap = szValue != NULL && (szValue[0] == '0' || szValue[0] == '1') ? szValue[0] - '0' : 2;
     }
     return GLM_gs_lShadowMap;
@@ -262,7 +258,7 @@ static float GLM_fn_xLightAt(const GLI_tdstLight *_p_stLight, const GLM_tdstCast
             xStrength *= (xFar2 - xDistance) / (xFar2 - xNear2);
         }
         *_p_xDistance = sqrtf(xDistance);
-        if ( *_p_xDistance < 1.25f * _p_stCaster->xRadius )
+        if ( *_p_xDistance <= C_xNearLamp * _p_stCaster->xRadius )
         {
             return xStrength;       /* inside the actor or beside it: its tile would be too wide */
         }
@@ -275,86 +271,72 @@ static float GLM_fn_xLightAt(const GLI_tdstLight *_p_stLight, const GLM_tdstCast
     return xStrength;
 }
 
-/* The two lights an actor throws a shadow from. 0: the strongest of the map's, none: from above. 1: the strongest moving one,
-   its share 0 where there is none; it comes and goes with its share, so nothing jumps */
-static void GLM_fn_vChooseLights(const SCT_tdstScene *_p_stScene, const GLM_tdstCaster *_p_stCaster, GLM_tdstTurning *_a2_stLight)
+/* The lights the actor throws its shadows from, the strongest first: the lamps of its sector's map and the moving lights, each with its share of
+   all light there, and the rest from above. Every share goes to 0 before its lamp is left out, so nothing jumps when the actor moves */
+static long GLM_fn_lChooseLamps(const SCT_tdstScene *_p_stScene, const GLM_tdstCaster *_p_stCaster, GLM_tdstLamp *_a_stLamp)
 {
     const SCT_tdstSceneSector *p_stSector = &_p_stScene->d_stSector[_p_stCaster->lSector];
-    float a2_xBest[2] = { 0.0f, 0.0f }, xSum = 0.0f, xLow = 0.0f;
-    long i, k;
+    GLM_tdstLamp a_stBest[C_lMaxLamps + 2];
+    float xSum = 0.0f, xTotal = 0.0f, xLeftOut;
+    long lNb = 0, i, k;
 
-    memset(_a2_stLight, 0, 2 * sizeof(_a2_stLight[0]));
-    _a2_stLight[0].a3_xWay[2] = -1.0f;
     for ( i = 0 ; i < p_stSector->lNbMapLights + _p_stScene->lNbLights ; i++ )
     {
-        long lMoving = i >= p_stSector->lNbMapLights;
-        const SCT_tdstSceneLight *p_stSceneLight = &_p_stScene->d_stLight[lMoving ? i - p_stSector->lNbMapLights
-                                                                                  : _p_stScene->d_lObjectLight[p_stSector->lFirstMapLight + i]];
-        float a3_xWay[3], xDistance, xLength, xStrength;
+        long bMap = i < p_stSector->lNbMapLights;
+        const SCT_tdstSceneLight *p_stLight = &_p_stScene->d_stLight[bMap ? _p_stScene->d_lObjectLight[p_stSector->lFirstMapLight + i]
+                                                                          : i - p_stSector->lNbMapLights];
+        GLM_tdstLamp stLamp;
+        float xLength, xStrength;
 
         /* an actor's own glow lights its parts, not the ground */
-        if ( lMoving && (!(p_stSceneLight->ulFlags & SCT_C_ulSceneLightMoving) || p_stSceneLight->hOwner != NULL) )
+        if ( !bMap && (!(p_stLight->ulFlags & SCT_C_ulSceneLightMoving) || p_stLight->hOwner != NULL) )
         {
             continue;
         }
-        xStrength = GLM_fn_xLightAt(p_stSceneLight->p_stLight, _p_stCaster, a3_xWay, &xDistance, &xLength);
-        xSum += xStrength > 0.0f ? xStrength : 0.0f;
-        if ( !(xLength > 0.0f) || !(xStrength > a2_xBest[lMoving]) || !(a3_xWay[2] < -C_xMaxSlope * xLength) )
+        xStrength = GLM_fn_xLightAt(p_stLight->p_stLight, _p_stCaster, stLamp.a3_xWay, &stLamp.xDistance, &xLength);
+        if ( !(xStrength > 0.0f) )
         {
             continue;
         }
-        a2_xBest[lMoving] = xStrength;
-        _a2_stLight[lMoving].xNearness = xDistance > 0.0f ? 1.0f / xDistance : 0.0f;
+        xSum += xStrength;
+        if ( !(xLength > 0.0f) || !(stLamp.a3_xWay[2] < -C_xMaxSlope * xLength) )
+        {
+            continue;
+        }
         for ( k = 0 ; k < 3 ; k++ )
         {
-            _a2_stLight[lMoving].a3_xWay[k] = a3_xWay[k] / xLength;
+            stLamp.a3_xWay[k] /= xLength;
         }
+        /* sinking to where it throws none, coming too near */
+        stLamp.xShare = xStrength * SDL_min((-stLamp.a3_xWay[2] - C_xMaxSlope) / 0.15f, 1.0f);
+        if ( stLamp.xDistance > 0.0f )
+        {
+            stLamp.xShare *= SDL_clamp(stLamp.xDistance / (C_xNearLamp * _p_stCaster->xRadius) - 1.0f, 0.0f, 1.0f);
+        }
+        for ( k = lNb ; k > 0 && a_stBest[k - 1].xShare < stLamp.xShare ; k-- )
+        {
+            a_stBest[k] = a_stBest[k - 1];
+        }
+        a_stBest[k] = stLamp;
+        lNb = SDL_min(lNb + 1, C_lMaxLamps + 1);
     }
-    _a2_stLight[0].xShare = a2_xBest[0] > 0.0f ? SDL_clamp(a2_xBest[0] / xSum, C_xMinShare, C_xMaxShare) : C_xShareAbove;
-    if ( a2_xBest[1] > 0.0f )
+    /* less what the first one left out would have */
+    xLeftOut = lNb > C_lMaxLamps ? a_stBest[C_lMaxLamps].xShare / xSum : 0.0f;
+    xLeftOut = SDL_max(xLeftOut, C_xMinShare);
+    lNb = SDL_min(lNb, C_lMaxLamps);
+    for ( i = 0 ; i < lNb && a_stBest[i].xShare / xSum > xLeftOut ; i++ )
     {
-        xLow = SDL_clamp((-_a2_stLight[1].a3_xWay[2] - C_xMaxSlope) / 0.1f, 0.0f, 1.0f);     /* sinking to where it throws none */
-        _a2_stLight[1].xShare = xLow * SDL_clamp((a2_xBest[1] / xSum - C_xMinMoving) / (1.0f - C_xMinMoving), 0.0f, C_xMaxShare);
+        _a_stLamp[i] = a_stBest[i];
+        _a_stLamp[i].xShare = SDL_min((a_stBest[i].xShare / xSum - xLeftOut) / (1.0f - xLeftOut), C_xMaxShare);
+        xTotal += _a_stLamp[i].xShare;
     }
-}
-
-/* the map's light as the actor's shadow shows it: on the way from the last frame's to the one chosen now. _xStep 1: there at once */
-static void GLM_fn_vTurnLight(GLM_tdstTurning *_p_stLight, const void *_hOwner, float _xStep)
-{
-    GLM_tdstTurning *p_stOld = &GLM_gs_a_stTurning[0];
-    float xLength = 0.0f;
-    long i;
-
-    for ( i = 0 ; i < C_lMaxTurning ; i++ )
+    if ( xTotal < C_xShareAbove )
     {
-        if ( GLM_gs_a_stTurning[i].hOwner == _hOwner )
-        {
-            p_stOld = &GLM_gs_a_stTurning[i];
-            break;
-        }
-        if ( GLM_gs_a_stTurning[i].ulFrame < p_stOld->ulFrame )
-        {
-            p_stOld = &GLM_gs_a_stTurning[i];
-        }
+        memset(&_a_stLamp[i], 0, sizeof(_a_stLamp[i]));
+        _a_stLamp[i].a3_xWay[2] = -1.0f;
+        _a_stLamp[i++].xShare = C_xShareAbove - xTotal;
     }
-    if ( p_stOld->hOwner == _hOwner && p_stOld->ulFrame + 1 == GLM_gs_ulFrame && _xStep < 1.0f )
-    {
-        for ( i = 0 ; i < 3 ; i++ )
-        {
-            _p_stLight->a3_xWay[i] = p_stOld->a3_xWay[i] + (_p_stLight->a3_xWay[i] - p_stOld->a3_xWay[i]) * _xStep;
-            xLength += _p_stLight->a3_xWay[i] * _p_stLight->a3_xWay[i];
-        }
-        xLength = sqrtf(xLength);       /* both go down: never 0 */
-        for ( i = 0 ; i < 3 ; i++ )
-        {
-            _p_stLight->a3_xWay[i] /= xLength;
-        }
-        _p_stLight->xNearness = p_stOld->xNearness + (_p_stLight->xNearness - p_stOld->xNearness) * _xStep;
-        _p_stLight->xShare = p_stOld->xShare + (_p_stLight->xShare - p_stOld->xShare) * _xStep;
-    }
-    _p_stLight->hOwner = _hOwner;
-    _p_stLight->ulFrame = GLM_gs_ulFrame;
-    *p_stOld = *_p_stLight;
+    return i;
 }
 
 /* the tile's clip space: the actor's sphere fills it, seen from the light. _a3_xCenter and _a3_xWay in camera space */
@@ -450,27 +432,28 @@ static void GLM_fn_vFindPart(int32_t *_p_lFirst, uint32_t *_p_ulSize, long _lAxi
     *_p_ulSize = (uint32_t)(_a4_xScreen[_lAxis] * (float)lEnd / C_lNbEdges + 1.0f) - (uint32_t)*_p_lFirst;
 }
 
-/* one shadow of the actor, where it is in sight; _a3_xCenter in camera space */
-static void GLM_fn_vAddShadow(const GLM_tdstCaster *_p_stCaster, const float *_a3_xCenter, const GLM_tdstTurning *_p_stLight, const float *_a16_xCamera,
+/* one shadow of the actor, where it is in sight; _a3_xCenter in camera space. 0: there is no room for it */
+static long GLM_fn_bAddShadow(const GLM_tdstCaster *_p_stCaster, const float *_a3_xCenter, const GLM_tdstLamp *_p_stLamp, const float *_a16_xCamera,
                               const float _a4_a3_xPlane[4][3], const float *_a4_xProjection, const float *_a4_xScreen)
 {
     GLM_tdstShadow *p_stShadow = &GLM_gs_a_stShadow[GLM_gs_lNbShadows];
     VkRect2D *p_stPart = &GLM_gs_a_stShadowPart[GLM_gs_lNbShadows];
-    float xRadius = _p_stCaster->xRadius, xLength = C_xReach * xRadius, xEndRadius, xDistance;
+    float xRadius = _p_stCaster->xRadius, xLength = C_xReach * xRadius, xEndRadius, xDistance = _p_stLamp->xDistance;
     float a3_xWay[3];
     long k;
 
-    /* on the way between two lights it may come too near: as in GLM_fn_xLightAt */
-    xDistance = _p_stLight->xNearness * xRadius > 1.0f / C_xMaxDistance ? SDL_max(1.0f / _p_stLight->xNearness, 1.25f * xRadius) : 0.0f;
     xEndRadius = xDistance > 0.0f ? xRadius * (1.0f + xLength / xDistance) : xRadius;     /* the sphere as large as the cone there */
     for ( k = 0 ; k < 3 ; k++ )
     {
-        a3_xWay[k] = _a16_xCamera[k] * _p_stLight->a3_xWay[0] + _a16_xCamera[4 + k] * _p_stLight->a3_xWay[1] + _a16_xCamera[8 + k] * _p_stLight->a3_xWay[2];
+        a3_xWay[k] = _a16_xCamera[k] * _p_stLamp->a3_xWay[0] + _a16_xCamera[4 + k] * _p_stLamp->a3_xWay[1] + _a16_xCamera[8 + k] * _p_stLamp->a3_xWay[2];
     }
-    if ( GLM_gs_lNbShadows == C_lMaxShadows || _p_stLight->xShare < 1.0f / 128.0f
-         || !GLM_fn_bShadowSeen(_a3_xCenter, a3_xWay, xLength, xRadius, xEndRadius, _a4_a3_xPlane) )
+    if ( _p_stLamp->xShare < 1.0f / 128.0f || !GLM_fn_bShadowSeen(_a3_xCenter, a3_xWay, xLength, xRadius, xEndRadius, _a4_a3_xPlane) )
     {
-        return;
+        return 1;
+    }
+    if ( GLM_gs_lNbShadows == GLM_gs_lMaxShadows )
+    {
+        return 0;
     }
     GLM_fn_vFindPart(&p_stPart->offset.x, &p_stPart->extent.width, 0, _a3_xCenter, a3_xWay, xLength, xRadius, xEndRadius, _a4_xProjection, _a4_xScreen);
     GLM_fn_vFindPart(&p_stPart->offset.y, &p_stPart->extent.height, 1, _a3_xCenter, a3_xWay, xLength, xRadius, xEndRadius, _a4_xProjection, _a4_xScreen);
@@ -484,8 +467,9 @@ static void GLM_fn_vAddShadow(const GLM_tdstCaster *_p_stCaster, const float *_a
     memcpy(p_stShadow->a3_xCenter, _a3_xCenter, sizeof(p_stShadow->a3_xCenter));
     memcpy(p_stShadow->a3_xWay, a3_xWay, sizeof(a3_xWay));
     p_stShadow->xSlope = 1.0f / xLength;
-    p_stShadow->xShare = _p_stLight->xShare;
+    p_stShadow->xShare = _p_stLamp->xShare;
     GLM_gs_lNbShadows++;
+    return 1;
 }
 
 /* the frame's shadows, before the scene's elements are collected */
@@ -493,17 +477,15 @@ void GLM_fn_vChooseShadows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatr
                            const float *_a4_xProjection, const float *_a4_xScreen)
 {
     const float *a16_xC = _p_stCamera->a16_xValue;
-    float a_xKey[C_lMaxShadows], xKey = 0.0f, xStep;
-    long lNbCasters, lActor = 0, i, k;
+    static const float s_a3_xNoWay[3] = { 0.0f, 0.0f, 0.0f };
+    float a_xKey[C_lMaxShadows], xKey = C_xMaxSize * C_xMaxSize;
+    long lNbCasters, lActor = 0, bRoom = 1, i, k;
 
     GLM_gs_lNbShadows = GLM_gs_lNbShadowDraws = 0;
     if ( GLM_fn_lShadowMap() == 0 )
     {
         return;
     }
-    xStep = _p_stScene->bCameraCut || _p_stScene->ulTime < GLM_gs_ulTime ? 1.0f : 1.0f - expf(-(float)(_p_stScene->ulTime - GLM_gs_ulTime) / C_xTurnTime);
-    GLM_gs_ulTime = _p_stScene->ulTime;
-    GLM_gs_ulFrame++;
     lNbCasters = GLM_fn_lListCasters(_p_stScene);
     for ( i = 0 ; i < lNbCasters ; i++ )
     {
@@ -519,11 +501,12 @@ void GLM_fn_vChooseShadows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatr
         }
         p_stCaster->xKey = p_stCaster->hOwner == _p_stScene->hMainActor ? 0.0f : p_stCaster->xKey / (p_stCaster->xRadius * p_stCaster->xRadius);
     }
-    for ( ;; )
+    while ( bRoom )
     {
         GLM_tdstCaster *p_stNext = NULL;
-        GLM_tdstTurning a2_stLight[2];
-        float a3_xCenter[3];
+        GLM_tdstLamp a_stLamp[C_lMaxLamps + 1];
+        float a3_xCenter[3], xNextKey;
+        long lNbLamps;
 
         for ( i = 0 ; i < lNbCasters ; i++ )
         {
@@ -532,33 +515,36 @@ void GLM_fn_vChooseShadows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatr
                 p_stNext = &GLM_gs_a_stCaster[i];
             }
         }
-        if ( p_stNext == NULL )
-        {
-            return;
-        }
-        xKey = p_stNext->xKey;
-        if ( GLM_gs_lNbShadows == C_lMaxShadows )
+        if ( p_stNext == NULL || p_stNext->xKey >= xKey )
         {
             break;
         }
+        xNextKey = p_stNext->xKey;
         p_stNext->xKey = -1.0f;         /* had its turn */
         for ( k = 0 ; k < 3 ; k++ )
         {
             a3_xCenter[k] = a16_xC[k] * p_stNext->a3_xCenter[0] + a16_xC[4 + k] * p_stNext->a3_xCenter[1] + a16_xC[8 + k] * p_stNext->a3_xCenter[2]
                             + a16_xC[12 + k];
         }
-        GLM_fn_vChooseLights(_p_stScene, p_stNext, a2_stLight);
-        GLM_fn_vTurnLight(&a2_stLight[0], p_stNext->hOwner, xStep);
-        for ( i = 0 ; i < 2 ; i++ )
+        /* its shadow from the nearest lamp there may be ends inside this, wherever that is: most actors go here, before the lamps are looked at */
+        if ( !GLM_fn_bShadowSeen(a3_xCenter, s_a3_xNoWay, 0.0f, (1.0f + C_xReach + C_xReach / C_xNearLamp) * p_stNext->xRadius,
+                                 (1.0f + C_xReach + C_xReach / C_xNearLamp) * p_stNext->xRadius, _a4_a3_xPlane) )
         {
-            GLM_fn_vAddShadow(p_stNext, a3_xCenter, &a2_stLight[i], a16_xC, _a4_a3_xPlane, _a4_xProjection, _a4_xScreen);
+            continue;
+        }
+        lNbLamps = GLM_fn_lChooseLamps(_p_stScene, p_stNext, a_stLamp);
+        for ( i = 0 ; i < lNbLamps && bRoom ; i++ )
+        {
+            bRoom = GLM_fn_bAddShadow(p_stNext, a3_xCenter, &a_stLamp[i], a16_xC, _a4_a3_xPlane, _a4_xProjection, _a4_xScreen);
         }
         for ( ; lActor < GLM_gs_lNbShadows ; lActor++ )
         {
-            a_xKey[lActor] = xKey;
+            a_xKey[lActor] = xNextKey;
         }
+        xKey = bRoom ? xKey : xNextKey;
     }
-    /* actors change places in the row: the smallest ones' shadows are thin, so none comes or goes at once. xKey: the first actor's without one */
+    /* actors change places in the row: the smallest ones' shadows are thin, so none comes or goes at once. xKey: the first actor's that has not all
+       of its shadows, or where they are too small to be seen */
     for ( i = 0 ; i < GLM_gs_lNbShadows ; i++ )
     {
         float xNear = sqrtf(a_xKey[i] / SDL_max(xKey, 1e-6f));
