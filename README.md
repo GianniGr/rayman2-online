@@ -56,7 +56,7 @@ You need your own copy of the game. This repository contains no game data and no
 - Loading without stutter: music, saving, level changes and the start done (2026-12-26); a test on a slow machine open
 - Reading the Dreamcast level files: inventory done (2026-11-29), loading open
 
-**Planned:** macOS; Homebrew ports (PSP, Wii U, the first Xbox); Modern renderer beside the original one: clustered lights, shadows, materials, probes, effects; Path traced renderer.
+**Planned:** macOS; Homebrew ports (PSP, Wii U, the first Xbox); Modern renderer beside the original one: lights per pixel, shadows, materials, probes, effects; Path traced renderer.
 
 Every change is measured with a regression harness (fixed input, engine state hashed every frame,
 compared against a baseline).

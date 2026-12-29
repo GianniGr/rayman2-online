@@ -25,7 +25,7 @@ change when measurements say so. Latest release: v0.8.1 (2026-12-28).
 | later | Homebrew ports (PSP, Wii U, the first Xbox) | open | |
 | later | Vulkan renderer: the original's look, transform and lighting on the GPU | **done** (2026-12-25) | v0.7.0 |
 | later | Original and modern apart: the lighting extras leave the original renderer | **done** (2026-12-28) | |
-| later | Modern renderer beside the original one: clustered lights, shadows, materials, probes, effects | open | |
+| later | Modern renderer beside the original one: lights per pixel, shadows, materials, probes, effects | open | |
 | later | Path traced renderer | open, after the modern renderer | |
 | later | Reading the Dreamcast level files | inventory done (2026-11-29), loading open | |
 

@@ -154,6 +154,10 @@ comes first and clears the target itself: ending a pass and going on with it cos
 - Textures in one array indexed by the material. Objects, materials and lights in buffers written once a frame, so a
   draw binds only its element's vertices. Objects outside the clip window are left out by their bounding sphere, the
   rest drawn front to back, those with holes in their texture after the others.
+- The scenery keeps its start colours, the level's light stored per point; moving lights light it per pixel. Summing the map's lights per
+  pixel in place of the stored colours was tried (29.12.2026): they are placed for the points, so between them hard circles and black patches
+  show, and a frame of Learn_30 cost an MX130 122 ms instead of 1.5. So a pixel has few lights, and no clusters are needed. A
+  shadow on the scenery has to take away its light's share computed per point.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.
 
