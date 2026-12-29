@@ -34,7 +34,7 @@ void main()
                 discard;
             if ( (v_Draw.x & C_ulAlphaFormat) == 0u )
                 t.a = 1.0;
-            if ( C_bCutOut && (v_Draw.x & C_ulAlphaTest) != 0u && t.a * stColor.a < 192.0 / 255.0 )
+            if ( (C_bCutOut || (v_Draw.x & C_ulSolid) != 0u) && (v_Draw.x & C_ulAlphaTest) != 0u && t.a * stColor.a < 192.0 / 255.0 )
                 discard;
         }
         stColor.rgb = C_bBlended && (v_Draw.x & C_ulAdditive) != 0u ? t.rgb : stColor.rgb * t.rgb;
@@ -42,7 +42,7 @@ void main()
     }
     if ( (v_Draw.x & C_ulFog) != 0u )
         stColor.rgb = mix(unpackUnorm4x8(v_Draw.z).rgb, stColor.rgb, v_Fog);
-    if ( C_bBlended )
+    if ( C_bBlended && (v_Draw.x & C_ulSolid) == 0u )
         o_Color = vec4(stColor.rgb * stColor.a, (v_Draw.x & C_ulAdditive) != 0u ? 0.0 : stColor.a);
     else
         o_Color = vec4(stColor.rgb, 1.0);

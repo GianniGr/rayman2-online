@@ -55,6 +55,15 @@ void GLM_fn_vBeginWorld(void)
     GLI_VK_fn_vWithholdDraws(1);
 }
 
+/* what is behind all of the world and moves with nothing: the driver draws it, before the hand-over */
+void GLM_fn_vSetDriverDraws(long bOn)
+{
+    if ( GLM_gs_bInWorld )
+    {
+        GLI_VK_fn_vWithholdDraws(!bOn);
+    }
+}
+
 void GLM_fn_vEndWorld(struct GLD_tdstViewportAttributes_ *_p_stVpt, long bShown)
 {
     float a4_xClipWindow[4];

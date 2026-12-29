@@ -128,8 +128,9 @@ turns it on without it and checks it: whatever the draw sends is looked up in th
 
 **The frame.** Built so far, on with `R2_MODERN=1` in the environment: the hand-over and the triangles
 (`GLM_scene.c`) with their textures, start colours, fog, morphs and the wave effect, drawn straight into the driver's
-target; see-through ones after the others, sorted one by one as the original's list and drawn at once; no lights of the
-objects' lists, no sprites, no sky. The passes, the linear colour and the
+target; the sky after the solid ones, where nothing covers it; then the see-through ones with the sprites, particles and
+tints, sorted one by one as the original's list and drawn at once; no lights of the objects' lists. The pause menu's
+background is the driver's, drawn before the hand-over. The passes, the linear colour and the
 pipelines at load are planned. The game still walks and sends the main view as always, so its state and
 the animations' clocks stay the same; the Vulkan driver only withholds those draws. When the world is complete (sectors,
 particles, sky, the pause menu's background, which lies behind the world; `fn_vDisplayAll`, before the counters) the driver

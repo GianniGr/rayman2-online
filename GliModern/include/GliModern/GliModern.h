@@ -16,6 +16,7 @@ long GLM_fn_bIsOn(void);
    bars); bShown 0: a draw no flip shows (its picture is left out) */
 struct GLD_tdstViewportAttributes_;
 void GLM_fn_vBeginWorld(void);
+void GLM_fn_vSetDriverDraws(long bOn);
 void GLM_fn_vEndWorld(struct GLD_tdstViewportAttributes_ *_p_stVpt, long bShown);
 
 #endif /* GLIMODERN_H */

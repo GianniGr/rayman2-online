@@ -95,6 +95,7 @@ typedef struct SCT_tdstSceneObject_
 
 #define SCT_C_ulSceneFacing		0x00000001ul	/* turned to the camera: its axes are the camera's */
 #define SCT_C_ulSceneParticle	0x00000002ul	/* no object's: a part of AGO/AGO.c */
+#define SCT_C_ulSceneScreen		0x00000004ul	/* a tint over all of the world: its place is in percent of the screen */
 
 /* A sprite, a rectangle in the world. Its corners, with their texture coordinates:
    centre - X + Y (1,1), centre + X + Y (0,1), centre + X - Y (0,0), centre - X - Y (1,0) */
@@ -114,6 +115,8 @@ typedef struct SCT_tdstSceneSky_
 	ACP_tdxBool				bSky;
 	MTH_tdxReal				a2_xUV[2];		/* at the top left; one more at the bottom right */
 	MTH_tdxReal				xFog;			/* how much of the picture is left by the fog's colour, 0 to 1 */
+	ACP_tdxBool				bFog;
+	GEO_tdstColor			stFogColor;
 	GLI_tdstSceneMaterial	stMaterial;
 } SCT_tdstSceneSky;
 
@@ -157,6 +160,9 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
    after its material selection. Axes NULL: turned to the camera */
 void SCT_fn_vAddSceneParticle(const MTH3D_tdstVector *_p_stCenter, const MTH3D_tdstVector *_p_stAxisX, const MTH3D_tdstVector *_p_stAxisY,
                               MTH_tdxReal _xScaleX, MTH_tdxReal _xScaleY, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals);
+/* A tint: from _p_stMin to _p_stMax, in percent of the screen, _xAlpha 0 to 255 */
+void SCT_fn_vAddSceneTint(const MTH3D_tdstVector *_p_stMin, const MTH3D_tdstVector *_p_stMax, MTH_tdxReal _xAlpha,
+                          const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals);
 void SCT_fn_vSetSceneSky(MTH_tdxReal _xU, MTH_tdxReal _xV, MTH_tdxReal _xFog, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals);
 
 /* The next scene has no previous one (the engine clock starts: a level, a death, a reinit) */

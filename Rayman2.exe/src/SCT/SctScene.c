@@ -866,6 +866,24 @@ void SCT_fn_vAddSceneParticle(const MTH3D_tdstVector *_p_stCenter, const MTH3D_t
 	p_stSprite->stMaterial.ulFlags |= GLI_C_ulSceneNoFog;	/* the draw sets xTextureDontAcceptFog */
 }
 
+void SCT_fn_vAddSceneTint(const MTH3D_tdstVector *_p_stMin, const MTH3D_tdstVector *_p_stMax, MTH_tdxReal _xAlpha,
+                          const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals)
+{
+	SCT_tdstSceneSprite	*p_stSprite;
+
+	if (!SCT_fn_bSceneFeed() || (p_stSprite = SCT_fn_p_stNewSceneSprite()) == NULL)
+		return;
+	memset(p_stSprite, 0, sizeof(*p_stSprite));
+	p_stSprite->lObject = -1;
+	p_stSprite->ulFlags = SCT_C_ulSceneScreen;
+	p_stSprite->stCenter.xX = (_p_stMin->xX + _p_stMax->xX) * 0.5f;
+	p_stSprite->stCenter.xY = (_p_stMin->xY + _p_stMax->xY) * 0.5f;
+	p_stSprite->stAxisX.xX = (_p_stMax->xX - _p_stMin->xX) * 0.5f;
+	p_stSprite->stAxisY.xY = (_p_stMax->xY - _p_stMin->xY) * 0.5f;
+	GLI_fn_vGetSceneMaterial(&p_stSprite->stMaterial, _p_stGlobals->hCurrentMaterial, _p_stGlobals->lHierachDrawMask, _xAlpha);
+	p_stSprite->stMaterial.ulFlags |= GLI_C_ulSceneNoFog;
+}
+
 void SCT_fn_vSetSceneSky(MTH_tdxReal _xU, MTH_tdxReal _xV, MTH_tdxReal _xFog, const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals)
 {
 	SCT_tdstSceneSky	*p_stSky = &SCT_gs_p_stScene->stSky;
@@ -876,7 +894,16 @@ void SCT_fn_vSetSceneSky(MTH_tdxReal _xU, MTH_tdxReal _xV, MTH_tdxReal _xFog, co
 	p_stSky->a2_xUV[0] = _xU;
 	p_stSky->a2_xUV[1] = _xV;
 	p_stSky->xFog = _xFog;
+	p_stSky->bFog = _p_stGlobals->p_stActiveFog != NULL;
+	if (p_stSky->bFog)
+		p_stSky->stFogColor = ((const tdstFogParams *)_p_stGlobals->p_stActiveFog)->stColor;
 	SCT_fn_vGetSelectedMaterial(&p_stSky->stMaterial, _p_stGlobals);
+	/* GLI_DRV_vSendSpriteToClipWithUV moves it by the texture's own scroll */
+	if (p_stSky->stMaterial.p_stTexture != NULL && p_stSky->stMaterial.p_stTexture->lIncrementIsEnable)
+	{
+		p_stSky->a2_xUV[0] += p_stSky->stMaterial.p_stTexture->xAddU;
+		p_stSky->a2_xUV[1] += p_stSky->stMaterial.p_stTexture->xAddV;
+	}
 	SCT_gs_ulSky++;
 }
 

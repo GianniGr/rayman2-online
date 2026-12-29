@@ -14,6 +14,7 @@
 #define C_ulColourKey    0x1000u
 #define C_ulAlphaTest    0x2000u
 #define C_ulAdditive     0x4000u    /* blended: the texture's colour is added, not lit */
+#define C_ulSolid        0x8000u    /* in the blended list, but nothing of what is behind it shows */
 
 /* one element of an object (GLM_tdstDraw) */
 struct GLM_tdstDraw

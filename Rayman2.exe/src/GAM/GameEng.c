@@ -625,7 +625,15 @@ void fn_vEngine(void)
         PRF_fn_vStopChrono(PRF_C_ulFctSendSector, PRF_C_pvSendSector);
 
         if (g_bInGameMenu)
+        {
+#ifdef RAYMAN2_MODERN
+            GLM_fn_vSetDriverDraws(1);
+#endif /* RAYMAN2_MODERN */
             GLI_fn_vDisplayMenuBackground(&g_stEngineStructure.stFixViewportAttr);
+#ifdef RAYMAN2_MODERN
+            GLM_fn_vSetDriverDraws(0);
+#endif /* RAYMAN2_MODERN */
+        }
         else
             fn_bDisplaySky(hCamCurrentSector, hSprObjCamera, &g_stEngineStructure.stViewportAttr);
     }
