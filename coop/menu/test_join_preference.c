@@ -13,7 +13,7 @@ typedef struct {
     ACP_tdxBool (*enabled)(void);
     tdstPage *sub;
 } tdstPageEntry;
-struct Page { const tdstPageEntry *entries; long count, title; int own; };
+struct Page { const tdstPageEntry *entries; long count, title; int own; AI_tdstComport stComport; };
 static tdstPage gs_stPortOptions;
 #include <oso_menu.h>
 #include <oso_text_input.h>
@@ -128,3 +128,5 @@ int wmain(int argc, wchar_t **argv)
     assert(!wcscmp(before, after));
     return 0;
 }
+
+void oso_request_rescue(unsigned t,unsigned long g) { assert(0); }

@@ -1,0 +1,47 @@
+--- a/src/AI/Intell.c
++++ b/src/AI/Intell.c
+@@ -398,6 +398,12 @@
+         long native=M_GetSetParam_lValue(p_stValue);
+         M_GetSetParam_lValue(p_stValue)=oso_jano_axis(p_SuperObjPerso,p_stTree,native);
+     }
++#ifdef RAYMAN2_REGRESS
++    else if (M_eFieldIdInterpret(p_stTree)==eField_NormSpeed) {
++        extern void oso_jump_speed(void *,void *,float *);
++        oso_jump_speed(p_SuperObjPerso,p_stTree,&M_GetSetParam_xValue(p_stValue));
++    }
++#endif
+     return ++p_stTree;
+ }
+ 
+@@ -1113,6 +1119,16 @@
+         if (next) return next;
+     }
+ #endif
++    {
++        extern void *oso_watchlens_running;
++        extern void oso_watchlens_value(AI_tdstNodeInterpret *,AI_tdstGetSetParam *);
++        if (oso_watchlens_running && oso_watchlens_running==p_SuperObjPerso) {
++            AI_tdstNodeInterpret *next=a_stTypeTable[M_GetTypeInterpret(p_stTree)].p_fn_p_stEvalTypePtr(
++                p_SuperObjPerso, p_stTree, p_stValue);
++            oso_watchlens_value(p_stTree,p_stValue);
++            return next;
++        }
++    }
+     return a_stTypeTable[M_GetTypeInterpret(p_stTree)].p_fn_p_stEvalTypePtr(
+         p_SuperObjPerso, p_stTree, p_stValue);
+ }
+@@ -1225,6 +1241,14 @@
+             M_Full_GetSetParam_ActionReturn(p_stValue,C_TREE_FINISHED);
+             return NULL;
+         }
++    }
++#endif
++#ifdef RAYMAN2_REGRESS
++    {
++        extern unsigned oso_fell_count;
++        extern AI_tdstNodeInterpret *oso_fell_step(void *,AI_tdstNodeInterpret *);
++        if (oso_fell_count && !g_ucIsInMacro && !ucIsInSchedule)
++            p_stTree=oso_fell_step(p_SuperObjPerso,p_stTree);
+     }
+ #endif
+     ucDepthInit = p_stTree->ucDepth;

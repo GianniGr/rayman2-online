@@ -1,0 +1,171 @@
+--- a/src/GAM/GAM_advset.c
++++ b/src/GAM/GAM_advset.c
+@@ -582,6 +582,8 @@
+     int owned;
+     if (slot >= MAX_JFFTXT) return;
+     owned = oso_menu_handle(handle);
++    /* The main menu's own MULTIPLAYER is drawn before Back clears the pages' rows. */
++    if (handle == oso_page.hTitle && slot == C_lEntryWebsite && !_stricmp(fn_p_szGetLevelName(), "Menu")) owned = 0;
+     oso_menu_owned_count += owned - oso_menu_owned[slot];
+     oso_menu_owned[slot] = (unsigned char)owned;
+ }
+@@ -658,6 +660,11 @@
+ static const tdstPage *gs_a_p_stStatePage[C_lMaxStateNodes];
+ static long gs_a_lStateEntry[C_lMaxStateNodes];
+ static long gs_lNbStateNodes;
++
++/* The cursor's row in the copied setups of Host Game and Join Game. */
++static AI_tdstNodeInterpret *oso_row_node[C_lMaxStateNodes];
++static long oso_row_own[C_lMaxStateNodes];
++static long oso_row_count;
+ 
+ /*----------------------------------------------------------------------------------------*/
+ char *GAM_fn_szGetAdvancedSettingsText(long hText)
+@@ -1060,6 +1067,8 @@
+ 
+     for (l = 0; l < gs_lNbStateNodes; l++)
+         gs_a_p_stStateNode[l]->uParam.lValue = fn_lEntryState(gs_a_p_stStatePage[l], gs_a_lStateEntry[l]);
++    for (l = 0; l < oso_row_count; l++)
++        oso_row_node[l]->uParam.lValue = oso_row_next ? oso_row_next : oso_row_own[l];
+ }
+ 
+ /*----------------------------------------------------------------------------------------*/
+@@ -1100,6 +1109,14 @@
+                 unsigned char depth = p_stNext->ucDepth;
+                 oso_action(szString);
+                 fn_vWriteEntryStates();
++                while (!M_IsTheEndOfTree(p_stNext) && p_stNext->ucDepth >= depth)
++                    ++p_stNext;
++                return p_stNext;
++            }
++            if (oso_alone_back(szString))
++            {
++                /* Back answers the question. The page stays, without the way out's wait and setup. */
++                unsigned char depth = p_stNext->ucDepth;
+                 while (!M_IsTheEndOfTree(p_stNext) && p_stNext->ucDepth >= depth)
+                     ++p_stNext;
+                 return p_stNext;
+@@ -1348,6 +1365,7 @@
+     while (gs_lNbAllocated > 0)
+         free(gs_a_p_stAllocated[--gs_lNbAllocated]);
+     gs_lNbStateNodes = 0;
++    oso_row_count = 0;
+ }
+ 
+ /* Number of nodes, the end of tree included */
+@@ -1652,6 +1670,18 @@
+         lSetup = fn_lAddEntries(p_stPage, p_stDst, lSetup);
+     fn_vKeepEntryStates(p_stPage, p_stDst, lSetup);
+     fn_vPatchAffectConstant(p_stDst, lSetup, gs_ulDsgSelected, 1, lSelected);
++    if (p_stPage == &oso_host_page || p_stPage == &oso_join_page)
++    {
++        long l;
++        for (l = 0; l + 2 < lSetup; l++)
++            if (p_stDst[l].eType == E_ti_Operator && M_eOperatorIdInterpret(&p_stDst[l]) == C_ulOperatorAffect
++                && p_stDst[l + 1].eType == E_ti_DsgVarRef && (unsigned long)M_lDsgVarIdInterpret(&p_stDst[l + 1]) == gs_ulDsgSelected
++                && p_stDst[l + 2].eType == E_ti_Constant && oso_row_count < C_lMaxStateNodes)
++            {
++                oso_row_own[oso_row_count] = lSelected;
++                oso_row_node[oso_row_count++] = &p_stDst[l + 2];
++            }
++    }
+     return lSetup;
+ }
+ 
+@@ -2584,6 +2614,68 @@
+ }
+ 
+ #endif
++/* The main menu's list: NEW GAME, LOAD, DELETE, OPTIONS, MULTIPLAYER, EXIT, entries 0 to 5. The script draws no entry of state 0 and
++ * keeps the cursor off it; the cursor goes by the entries' lines, not by their numbers. So the first three get state 0 and MULTIPLAYER
++ * the top line. Confirm goes by the number, which stays. The pause menu's list starts with SAVE. */
++static int oso_front_tree(AI_tdstNodeInterpret *tree)
++{
++    static const long texts[6] = { 0x166, 0x167, 0x16d, 0x168, OSO_TITLE, 0x16b }, lines[6] = { 0, 0, 0, 500, 350, 650 };
++    long size, l, i, end;
++    int found = 0;
++
++    if (!tree)
++        return 0;
++    size = fn_lTreeLength(tree);
++    for (l = 0; l + 30 < size; l++)
++    {
++        for (i = 0; i < 6; i++)
++            if (!fn_bIsArrayAffect(tree, l + 5 * i, size) || tree[l + 5 * i + 3].uParam.lValue != i
++                || tree[l + 5 * i + 4].eType != E_ti_TextRef || (long)tree[l + 5 * i + 4].uParam.hText != texts[i])
++                break;
++        if (i < 6)
++            continue;
++        found++;
++        /* to the end of the block the list is written in */
++        end = fn_lEndOfArgument(tree, l, (unsigned char)(tree[l].ucDepth - 1));
++        for (i = l + 30; i + 4 < end; i++)
++        {
++            long entry;
++            unsigned long var;
++            if (!fn_bIsArrayAffect(tree, i, size) || tree[i + 4].eType != E_ti_Constant)
++                continue;
++            entry = tree[i + 3].uParam.lValue;
++            var = (unsigned long)M_lDsgVarIdInterpret(&tree[i + 2]);
++            if (var == gs_ulDsgEntryState && entry >= 0 && entry < 3)
++                tree[i + 4].uParam.lValue = 0;
++            else if ((var == gs_a_ulDsgLine[0] || var == gs_a_ulDsgLine[1]) && entry >= 3 && entry < 6)
++                tree[i + 4].uParam.lValue = lines[entry];
++        }
++        fn_vPatchAffectConstant(tree + l, end - l, gs_ulDsgSelected, 0, C_lEntryWebsite);
++        l = end - 1;
++    }
++    return found;
++}
++
++/* Last, when the Multiplayer pages exist: the level's own trees and the copies made of them. */
++static void oso_front_menu(AI_tdstScriptAI *model)
++{
++    const char *level = fn_p_szGetLevelName();
++    unsigned long c;
++    unsigned r;
++    long l;
++
++    if (!level || _stricmp(level, "Menu") || gs_lNbDsgLine != 2)
++        return;
++    for (c = 0; c < model->ulNbComport; c++)
++    {
++        AI_tdstComport *page = (AI_tdstComport *)model->p_stComport + c;
++        for (r = 0; r < page->ucNbRules; r++)
++            oso_front_tree(page->p_stRules[r].p_stNodeInterpret);
++    }
++    for (l = 0; l < gs_lNbAllocated; l++)
++        oso_front_tree(gs_a_p_stAllocated[l]);
++}
++
+ static void fn_vPatchMenuModel(AI_tdstScriptAI *p_stIntell)
+ {
+     tdstPage *p_stPage = &oso_page;
+@@ -2709,6 +2801,7 @@
+ #if defined(USE_SDL)
+     fn_vPatchPadPage(p_stIntell, p_stOptions, p_stConfirm, lBegin, p_stSetup, lSetup);
+ #endif /* USE_SDL */
++    oso_front_menu(p_stIntell);
+     fn_vWriteEntryStates();
+ }
+ 
+@@ -2747,7 +2840,7 @@
+                             extern void oso_pause_bind(void *);
+                             const char *level = fn_p_szGetLevelName();
+                             if (level && *level && _stricmp(level, "Menu"))
+-                                oso_pause_bind(p_stSO);
++                                { oso_pause_bind(p_stSO); oso_pause_asker = p_stSO; }
+                         }
+                         return p_stIntell;
+                     }
+@@ -2781,6 +2874,10 @@
+     /* the trees of the previous Menu level went with its memory */
+     fn_vFreeTrees();
+     oso_notice_detach();
++    /* Out of an online game: nobody is playing any more, as after ABANDON.
++     * The title picks its list by this. See shared/play/titlelist.py. */
++    if (oso_online_save_lock && !_stricmp(fn_p_szGetLevelName(), "Menu"))
++        g_stEngineStructure.ucPreviousLevel = g_stEngineStructure.ucExitIdToQuitPrevLevel = 0;
+ #ifdef RAYMAN2_REGRESS
+     /* the regression scenarios keep the original menu; R2_REGRESS_ADVSET=1 tests the page */
+     if (REGRESS_fn_bActive() && (getenv("R2_REGRESS_ADVSET") == NULL || strcmp(getenv("R2_REGRESS_ADVSET"), "1") != 0))

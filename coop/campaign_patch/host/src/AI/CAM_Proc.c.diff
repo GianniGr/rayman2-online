@@ -1,0 +1,15 @@
+--- a/src/AI/CAM_Proc.c
++++ b/src/AI/CAM_Proc.c
+@@ -1223,6 +1223,12 @@
+     M_EvalNextParameter(&stValue);
+     lChangingMode = M_GetSetParam_lValue(&stValue);
+ 
++    { extern int oso_shot_steers(void *,void *,void *);
++      if ((eProcedureId==eProc_Cam_ForceTarget || eProcedureId==eProc_Cam_ForcePosition) &&
++          oso_shot_steers(p_SuperObjPerso,hCamera,p_stTree)) {
++          M_EvalNextParameter(&stValue);
++          return p_stTree;
++      } }
+     M_EvalNextParameter(&stValue);
+     p_stValue = &M_GetSetParam_stVertexValue(&stValue);
+     MTH3D_M_vCopyVector(&stTempVector, p_stValue);

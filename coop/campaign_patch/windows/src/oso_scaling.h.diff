@@ -1,0 +1,63 @@
+--- a/src/oso_scaling.h
++++ b/src/oso_scaling.h
+@@ -72,8 +72,12 @@
+ {
+     const char *map=g_stEngineStructure.szLevelName;
+     unsigned base;
+-    if (id<=0 || hp<=0 || oso_scale_type(map,id-1,family,model)!=2) return 0;
++    if (id<=0 || oso_scale_type(map,id-1,family,model)!=2) return 0;
++    /* Three without a value in oso_script_max: shared/play/bossvalue.py. */
++    if (!strcmp(map,"Vulca_20")) return !hp && !maximum; /* Jano has no health. */
++    if (hp<=0) return 0;
+     base=oso_script_max(map,id-1,family,model);
++    if (!base) base=!strcmp(map,"Water_20") ? 3 : !strcmp(map,"Plum_20") ? 6 : 0;
+     return base && oso_scale_valid_replica(base,0,hp,maximum);
+ }
+ 
+@@ -471,6 +475,46 @@
+     e->stats.denominator=(unsigned char)maximum;
+     e->stats.previous_hp=(unsigned char)projected;
+     e->stats.previous_max=s->ucHitPointsMax;
++}
++
++/* GetHitPoints and GetHitPointsMax, asked by the sign script. An enemy's are the
++ * host's. Full health * 2.5 is how long his bar is: as with one player.
++ * See shared/play/bars.py. */
++long oso_bar_read(void *asker,const void *next,void *object,long value,int maximum)
++{
++    const AI_tdstNodeInterpret *n=(const AI_tdstNodeInterpret *)next;
++    const tdstEngineObject *asked=(const tdstEngineObject *)object;
++    MS_tdxHandleToStandardGame s;
++    OsoBar *r;
++    unsigned i;
++    {
++        extern void *oso_lastlook_sign; /* lastlook.py: out by a wipe is 0 */
++        if (asker && asker==oso_lastlook_sign && !maximum && asked && asked->h_StandardGame &&
++            asked->h_StandardGame->h_SuperObject==g_stEngineStructure.g_hMainActor) return 0;
++    }
++    if (!maximum && asked && asked->h_StandardGame && /* shared/play/outbar.py */
++        asked->h_StandardGame->h_SuperObject==g_stEngineStructure.g_hMainActor) {
++        extern int oso_outbar(void *);
++        if (oso_outbar(asker)) return 0;
++    }
++    if (!oso_bar_asks(asker) || !asked || !(s=asked->h_StandardGame) || !s->h_SuperObject) return value;
++    if (s->h_SuperObject==g_stEngineStructure.g_hMainActor) {
++        extern long oso_hull_value(int); /* hull.py */
++        long hull=oso_hull_value(maximum);
++        return hull>=0 ? hull : value; /* never a teammate's: shared/play/outbar.py */
++    }
++    if (!(r=oso_bar_of(s->h_SuperObject)) || oso_snapshot_tick()-r->tick>600ul) return value;
++    if (!maximum) return r->left;
++    if (r->full) return r->full;
++    if (n && n[0].eType==E_ti_Real && n[0].uParam.xValue==2.5f && n[-1].eType==E_ti_DsgVarRef && n[-1].uParam.lValue==5 &&
++        n[-2].eType==E_ti_Function && n[-3].eType==E_ti_Operator && n[-3].uId.eOperatorId==eOperator_ScalarMulScalar)
++        for (i=0;i<1024;++i) {
++            const OsoScaleEntry *e=&oso_scales[(s->otObjectPersonalType+i)&1023];
++            if (!e->actor) break;
++            if (e->actor==s) return e->stats.base && e->stats.previous_max==r->maximum && e->stats.base<r->maximum ?
++                (long)e->stats.base : (long)r->maximum;
++        }
++    return r->maximum;
+ }
+ 
+ /* Caller has already matched wire ID, model and family on this map. The

@@ -1,0 +1,119 @@
+--- a/src/oso.h
++++ b/src/oso.h
+@@ -1,6 +1,11 @@
+ /* Included in regress.c after its environment and keyboard helpers. */
+ #ifndef OSO_H
+ #define OSO_H
++#ifdef _MSC_VER
++extern __declspec(noreturn) void oso_stop_here(const char *,unsigned); /* shared/play/filmexit.py */
++#else
++extern void oso_stop_here(const char *,unsigned) __attribute__((noreturn));
++#endif
+ #ifdef RAYMAN2_REGRESS
+ void oso_world(double x, double y, double z);
+ 
+@@ -41,6 +46,7 @@
+ extern int oso_yellow_count(void);
+ extern unsigned oso_seconds_left(void);
+ extern unsigned oso_seat_seconds(int slot);
++extern unsigned oso_shown_seconds(int slot);
+ extern int oso_player2(double *x, double *y, double *z);
+ extern void *oso_player_actor(int seat);
+ extern void oso_health_limits(FILE *out, unsigned long tick);
+@@ -166,6 +172,7 @@
+         oso_primary_input.sampled = 0;
+         return;
+     }
++    { extern int oso_fly_hold(int); if (oso_fly_hold(1)) mask=0; }
+     oso_primary_held=(unsigned)mask;
+     for (i = 0; i < 15; ++i)
+         if (mask & (1ul << i)) keys[oso_control_scans[i]] = INO_C_ucKeyDown;
+@@ -249,7 +256,7 @@
+     }
+     if (bounded) {
+         if (out && tick % 64ul == 0) {
+-            if (fclose(out)) exit(EXIT_FAILURE);
++            if (fclose(out)) oso_stop_here(__func__,__LINE__);
+             out = NULL;
+         }
+         if (!out) {
+@@ -257,18 +264,18 @@
+             unsigned long segment = tick / 64ul;
+             int ready = oso_world_slot_ready(segment);
+             if (!ready) { gs_lFrames = 0; return; }
+-            if (ready < 0) exit(EXIT_FAILURE);
++            if (ready < 0) oso_stop_here(__func__,__LINE__);
+             snprintf(suffix,sizeof suffix,"/world-ring/%lu.txt",segment);
+             /* A wipe or map load can restart inside an unfinished segment. */
+             out = oso_open(suffix, "ab");
+-            if (!out) exit(EXIT_FAILURE);
++            if (!out) oso_stop_here(__func__,__LINE__);
+             if (!marked) {
+                 FILE *marker = oso_open("/world.txt","rb");
+                 if (!marker) {
+                     marker = oso_open("/world.txt","wb");
+-                    if (!marker || fputs("RING\n",marker)<0) exit(EXIT_FAILURE);
++                    if (!marker || fputs("RING\n",marker)<0) oso_stop_here(__func__,__LINE__);
+                 }
+-                if (fclose(marker)) exit(EXIT_FAILURE);
++                if (fclose(marker)) oso_stop_here(__func__,__LINE__);
+                 marked = 1;
+             }
+         }
+@@ -306,12 +313,23 @@
+             }
+         }
+         { extern void oso_razor_movie_check(void); oso_razor_movie_check(); }
++        extern unsigned oso_curtain_step(void);
++        extern int oso_curtain_due(void);
++        unsigned curtain=oso_curtain_step();
++        extern unsigned oso_fly_shown(void);
++        extern unsigned oso_fly_shown_to(unsigned);
++        unsigned flying=curtain ? 0 : oso_fly_shown();
++        if (!curtain) curtain=flying;
+         /* The relay selects a single clock for each recipient's HUD. */
+         if (getenv("OSO_PLAYERS") && atoi(getenv("OSO_PLAYERS")) > 2)
+             fprintf(out, "LIFE %lu %d %u %u %u %u\n",tick,dead,
+-                    oso_seat_seconds(1),oso_seat_seconds(2),oso_seat_seconds(3),oso_seat_seconds(4));
++                    flying ? oso_fly_shown_to(1) : curtain ? curtain : oso_shown_seconds(1),
++                    flying ? oso_fly_shown_to(2) : curtain ? curtain : oso_shown_seconds(2),
++                    flying ? oso_fly_shown_to(3) : curtain ? curtain : oso_shown_seconds(3),
++                    flying ? oso_fly_shown_to(4) : curtain ? curtain : oso_shown_seconds(4));
+         else
+-            fprintf(out, "LIFE %lu %d %u\n",tick,dead,oso_seconds_left());
++            fprintf(out, "LIFE %lu %d %u\n",tick,dead,curtain ? curtain : dead ? oso_seconds_left() :
++                    oso_shown_seconds(1) ? oso_shown_seconds(1) : oso_shown_seconds(2));
+         fprintf(out, "CREDIT %lu %u %u %d\n",tick,oso_lum_contacts(),oso_cage_contacts(),oso_yellow_count());
+         oso_health_limits(out,tick);
+         if (getenv("OSO_PLAYERS")) {
+@@ -336,6 +354,7 @@
+                 oso_publish_air(out,tick);
+             }
+             fprintf(out,"HEADING %lu 1\n",tick);
++            { extern void oso_publish_joinup(FILE *,unsigned long); oso_publish_joinup(out,tick); }
+             fprintf(out,"SAMPLES %lu",tick);
+             for (i=1;i<=4;++i) {
+                 unsigned long generation=0, seq=0;
+@@ -361,7 +380,7 @@
+             fputc('\n',out);
+         }
+         if (!oso_life_wiped()) wiped=0;
+-        else if (getenv("OSO_RESTART") && ++wiped == 90) {
++        else if (getenv("OSO_RESTART") && (oso_curtain_due()<0 ? ++wiped == 90 : oso_curtain_due())) {
+             oso_campaign_wipe(tick);
+         }
+         fprintf(out,"EGATE %lu %d\n",tick,oso_encounter_waiting());
+@@ -374,8 +393,8 @@
+     if (fflush(out) == 0 && !ferror(out)) { oso_opening_published(); oso_campaign_step(tick); }
+     else { oso_last_campaign_tick = 0; oso_cancel_finale(); }
+     oso_pace();
+-    if (bounded && ferror(out)) exit(EXIT_FAILURE);
+-}
+-#endif
+-#endif
+-#endif
++    if (bounded && ferror(out)) oso_stop_here(__func__,__LINE__);
++}
++#endif
++#endif
++#endif

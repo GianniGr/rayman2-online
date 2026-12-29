@@ -202,6 +202,12 @@ void oso_scene_receipt_draw(void *actor)
     }
 #endif
     p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
+#ifdef OSO_GUIDE_DISPLAY_TRANSPORT
+    if (oso_guide_drawing==2 && so==&oso_guide_draw.root && data && (anim=data->stFrame3d.p_stAnim)) {
+        clip=anim->uwNumOfA3dGENERAL;
+        frame=data->stFrame3d.uwFrameNumber;
+    }
+#endif
     fprintf(oso_receipt.log,"CAST %lu %ld %ld %ld %d %d %d %.9g %.9g %.9g\n",
             oso_receipt.frame,(long)st->otObjectPersonalType+1,(long)st->otObjectFamilyType,
             (long)st->otObjectModelType,slot,clip,frame,p->xX,p->xY,p->xZ);

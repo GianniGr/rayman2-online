@@ -1,0 +1,30 @@
+--- a/src/oso_wipe_runtime.h
++++ b/src/oso_wipe_runtime.h
+@@ -1,5 +1,10 @@
+ #ifndef OSO_WIPE_RUNTIME_H
+ #define OSO_WIPE_RUNTIME_H
++#ifdef _MSC_VER
++extern __declspec(noreturn) void oso_stop_here(const char *,unsigned); /* shared/play/filmexit.py */
++#else
++extern void oso_stop_here(const char *,unsigned) __attribute__((noreturn));
++#endif
+ #include "oso_wipe_source.h"
+ 
+ /* Per-process host state. The safe generation changes only after both parts
+@@ -97,7 +102,7 @@
+     if (!delta || oso_wipe_applied) return;
+     if (!oso_wipe_attempted || !oso_wipe_trace.valid ||
+         !oso_wipe_hex(raw,sizeof raw,delta) || !oso_wipe_record("wipe-applied.bin",raw))
+-        exit(EXIT_FAILURE);
++        oso_stop_here(__func__,__LINE__);
+     oso_wipe_applied=1;
+ }
+ 
+@@ -124,6 +129,6 @@
+     if (!oso_wipe_charge_ready(&oso_wipe_trace) ||
+         !oso_wipe_sample(raw,&oso_wipe_trace,getenv("OSO_WIPE_RUN"),tick) ||
+         memcmp(raw,oso_wipe_pending,sizeof raw) ||
+-        !oso_wipe_record("wipe-evidence.bin",raw)) exit(EXIT_FAILURE);
++        !oso_wipe_record("wipe-evidence.bin",raw)) oso_stop_here(__func__,__LINE__);
+ }
+ #endif

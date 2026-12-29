@@ -1,0 +1,172 @@
+--- a/src/GAM/ZdxStuff.c
++++ b/src/GAM/ZdxStuff.c
+@@ -746,6 +746,48 @@
+       return FALSE;
+    return( fn_bIsCharacterInZdd(hGeoObj,p_stMatrix,_hCharacterTWO) );
+ }
++
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++/* The native collision predicate returns false for an inactive actor or
++ * missing zone too. Neither is evidence that a player left a checkpoint. */
++int oso_post_zone(HIE_tdstSuperObject *so,const float *profile)
++{
++    POS_tdstCompletePosition *m=NULL;
++    GEO_tdstGeometricObject *g=ZDX_fn_hGetGeoObjOfTypeAndMatrixFromZdxInfos(
++        so,C_ucTypeZdd,0,1,&m);
++    float rotation[9];
++    if (!g || !m || m!=so->hGlobalMatrix || m->ulType<2 || m->ulType>4 ||
++        !g->d_stListOfPoints || g->xNbElements!=1 || !g->d_xListOfElementsTypes ||
++        !g->d_stListOfElements || !*g->d_stListOfElements) return 0;
++    if (m->ulType==4) memcpy(rotation,&m->stTransformMatrix,sizeof rotation);
++    else memcpy(rotation,&m->stRotationMatrix,sizeof rotation);
++    for (int j=0;j<9;j++) {
++        float delta=rotation[j]-profile[1+j];
++        if (!(delta>=-.00001f && delta<=.00001f) ||
++            (m->ulType==2 && rotation[j]!=(float)(j%4==0))) return 0;
++    }
++    if (profile[0]>0) {
++        GEO_tdstElementSpheres *s=*g->d_stListOfElements;
++        if (*g->d_xListOfElementsTypes!=GEO_C_xElementSpheres || g->xNbPoints!=1 ||
++            s->xNbSpheres!=1 || !s->d_stListOfSpheres ||
++            s->d_stListOfSpheres->xCenterPoint || s->d_stListOfSpheres->xRadius!=profile[0]) return 0;
++    } else {
++        GEO_tdstElementAlignedBoxes *b=*g->d_stListOfElements;
++        if (*g->d_xListOfElementsTypes!=GEO_C_xElementAlignedBoxes || g->xNbPoints!=2 ||
++            b->xNbAlignedBoxes!=1 || !b->d_stListOfAlignedBoxes ||
++            b->d_stListOfAlignedBoxes->xMinPoint!=0 || b->d_stListOfAlignedBoxes->xMaxPoint!=1) return 0;
++    }
++    return !memcmp(g->d_stListOfPoints,profile+10,g->xNbPoints*3*sizeof(float));
++}
++
++int oso_post_inside(HIE_tdstSuperObject *so,HIE_tdstSuperObject *hero)
++{
++    tdstEngineObject *o=hero ? HIE_fn_hGetSuperObjectObject(hero) : NULL;
++    if (!o || !o->h_StandardGame || !M_ObjectIsActive(o) || !hero->hGlobalMatrix) return -1;
++    return !!fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(so,0,1,hero);
++}
++#endif
++
+ 
+ /* 0x0040D7E0 */
+ typedef int ZdxStuff_fn_bIsCharacterTWODetectedByCharacterOne_knob0,
+@@ -1348,3 +1390,120 @@
+ 
+     fn_vGetAllCharacterInContactWithThisGeoObj(_hSuperObj,hGeoObj,HIE_fn_hGetSuperObjectGlobalMatrix(hModule),_hSuperObjTable,_wMaterialMask,_lMaxNumberOfObjects,_p_lCurrentNumberofObjects);
+ }
++
++/* Each player clone owns its movement zones (R254, T753, T757, M08). An Always clone
++ * copies the hero's CollSet pointers, so P420 (a hang shrinks zone 1 from .9 to .7)
++ * and P307 (its centre) reached every player at once: one hero's grip moved the
++ * others' floor contact by .2. Only hZdmList is replaced. Zde, index tables,
++ * activation, material handles and the scripts' own calls stay the engine's.
++ *
++ * A clone starts with exactly the geometry the hero has now, whatever that is: it
++ * also starts with a copy of his behaviour, reflex and variables, and those decide
++ * what is written next. Nothing is remembered from one spawn to the next. */
++#include "ALW/ALW_globals.h"
++#define OSO_ZONES 10            /* Rayman in Fix.sna: one point and one sphere each */
++typedef struct {
++    tdstZdxList list;
++    struct {
++        tdstGeometricZdxList link;
++        GEO_tdstGeometricObject geo;
++        ACP_tdxIndex type;
++        void *part;
++        GEO_tdstElementSpheres element;
++        GEO_tdstIndexedSphere sphere;
++        MTH3D_tdstVector point,normal;
++        void *material;
++    } zone[OSO_ZONES];
++} OsoZones;
++static OsoZones oso_zones[4];
++#define OSO_ZONE_SPHERE(g) (((GEO_tdstElementSpheres *)*(g)->d_stListOfElements)->d_stListOfSpheres)
++#define OSO_ZONE_FINITE(x) ((x)-(x)==0)
++
++/* All ten zones in the engine's order, or 0 if this is not that set. Only radius and
++ * point are tested for being finite; the normal and the bounds are copied as they are. */
++static int oso_zones_read(void *hero,GEO_tdstGeometricObject *geo[OSO_ZONES])
++{
++    MS_tdxHandleToCollSet set=hero ? M_GetMSHandle((HIE_tdstSuperObject *)hero,CollSet) : NULL;
++    tdstZdxList *list=set ? set->hZdmList : NULL;
++    tdstGeometricZdxList *e;
++    unsigned n=0;
++    if (!list || list->uwNumberOfZdx!=OSO_ZONES) return 0;
++    for (e=LST2_M_StaticGetFirstElement(&list->hGeoZdxList);e;e=LST2_M_StaticGetNextElement(e)) {
++        GEO_tdstGeometricObject *g=e->hGeoObj;
++        GEO_tdstElementSpheres *s;
++        if (n==OSO_ZONES || !g || g->xNbPoints!=1 || g->xNbElements!=1 || !g->d_stListOfPoints ||
++            !g->d_stListOfPointsNormals || !g->d_xListOfElementsTypes || !g->d_stListOfElements ||
++            *g->d_xListOfElementsTypes!=GEO_C_xElementSpheres || g->p_stOctree || g->xNbEdges || g->xNbParallelBoxes ||
++            !(s=*g->d_stListOfElements) || s->xNbSpheres!=1 || !s->d_stListOfSpheres || s->d_stListOfSpheres->xCenterPoint ||
++            !(s->d_stListOfSpheres->xRadius>0) || !OSO_ZONE_FINITE(s->d_stListOfSpheres->xRadius) ||
++            !OSO_ZONE_FINITE(g->d_stListOfPoints->xX) || !OSO_ZONE_FINITE(g->d_stListOfPoints->xY) || !OSO_ZONE_FINITE(g->d_stListOfPoints->xZ)) return 0;
++        for (unsigned i=0;i<n;i++)
++            if (geo[i]==g || geo[i]->d_stListOfPoints==g->d_stListOfPoints || OSO_ZONE_SPHERE(geo[i])==s->d_stListOfSpheres) return 0;
++        geo[n++]=g;
++    }
++    return n==OSO_ZONES;
++}
++
++/* Does any object in the engine's pool still use this seat's zones, or this brain? A
++ * kill clears the whole object as its last act; earlier signs of it (the roster, the
++ * freed hook) come while it is still being taken apart. */
++static int oso_zones_busy(unsigned seat,const void *brain)
++{
++    HIE_tdstSuperObject *slot=GAM_g_p_stAlwaysSuperObject;
++    for (unsigned long i=0;slot && i<GAM_g_ulMaxNumberOfAlways;i++) {
++        struct tdstEngineObject_ *obj=HIE_fn_hGetSuperObjectObject(slot+i);
++        if (obj && ((brain && obj->h_Brain==brain) ||
++                    (obj->h_CollSet && obj->h_CollSet->hZdmList==&oso_zones[seat-1].list))) return 1;
++    }
++    return 0;
++}
++
++/* Read-only, and before the first write to anything the seat owns: its copied brain,
++ * variables and pad as well as its zones (T757). A body that is still there keeps all
++ * of it, whatever model comes next. 1 give the clone its own zones; 2 another model (a
++ * vehicle), shared as before; 0 not now: still in use, or the hero is not readable. */
++int oso_zones_ready(void *hero,unsigned seat,const void *brain)
++{
++    GEO_tdstGeometricObject *geo[OSO_ZONES];
++    struct tdstEngineObject_ *obj=hero ? HIE_fn_hGetSuperObjectObject((HIE_tdstSuperObject *)hero) : NULL;
++    if (seat<1 || seat>4 || !brain || !obj || !obj->h_StandardGame || oso_zones_busy(seat,brain)) return 0;
++    if (obj->h_StandardGame->otObjectFamilyType || obj->h_StandardGame->otObjectModelType) return 2;
++    return oso_zones_read(hero,geo);
++}
++
++/* Straight after it is allocated, before it is seeded, published or moved. */
++int oso_zones_own(void *hero,void *clone,unsigned seat)
++{
++    GEO_tdstGeometricObject *geo[OSO_ZONES];
++    MS_tdxHandleToCollSet from,to;
++    OsoZones *z;
++    if (!clone || hero==clone || seat<1 || seat>4 || oso_zones_busy(seat,NULL) || !oso_zones_read(hero,geo) ||
++        !(from=M_GetMSHandle((HIE_tdstSuperObject *)hero,CollSet)) || !(to=M_GetMSHandle((HIE_tdstSuperObject *)clone,CollSet)) ||
++        from==to || to->hZdmList!=from->hZdmList) return 0;
++    z=&oso_zones[seat-1];
++    memset(z,0,sizeof *z);
++    z->list.uwNumberOfZdx=OSO_ZONES;
++    for (unsigned i=0;i<OSO_ZONES;i++) {
++        GEO_tdstGeometricObject *g=&z->zone[i].geo;
++        *g=*geo[i];
++        z->zone[i].type=*geo[i]->d_xListOfElementsTypes;
++        z->zone[i].element=*(GEO_tdstElementSpheres *)*geo[i]->d_stListOfElements;
++        z->zone[i].sphere=*OSO_ZONE_SPHERE(geo[i]);
++        z->zone[i].point=*geo[i]->d_stListOfPoints;
++        z->zone[i].normal=*geo[i]->d_stListOfPointsNormals;
++        if (geo[i]->d_hListOfPointsMaterial) {
++            z->zone[i].material=*(void **)geo[i]->d_hListOfPointsMaterial;
++            g->d_hListOfPointsMaterial=&z->zone[i].material;
++        }
++        z->zone[i].part=&z->zone[i].element;
++        z->zone[i].element.d_stListOfSpheres=&z->zone[i].sphere;
++        g->d_stListOfPoints=&z->zone[i].point;
++        g->d_stListOfPointsNormals=&z->zone[i].normal;
++        g->d_xListOfElementsTypes=&z->zone[i].type;
++        g->d_stListOfElements=&z->zone[i].part;
++        z->zone[i].link.hGeoObj=g;
++        LST2_M_StaticAddTail(&z->list.hGeoZdxList,&z->zone[i].link);
++    }
++    to->hZdmList=&z->list;
++    return 1;
++}

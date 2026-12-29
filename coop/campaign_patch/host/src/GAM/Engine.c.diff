@@ -1,0 +1,27 @@
+--- a/src/GAM/Engine.c
++++ b/src/GAM/Engine.c
+@@ -239,15 +239,24 @@
+         { extern void oso_departure_close(void); oso_departure_close(); }
+         { extern void oso_director_reset(void); oso_director_reset(); }
+         { extern void oso_staged_reset(void); oso_staged_reset(); }
++#ifdef RAYMAN2_REGRESS
++        { extern void oso_exitback_reset(void); oso_exitback_reset(); }
++#endif
+         { extern void oso_morb_fade_reset(void); oso_morb_fade_reset(); }
+         { extern void oso_jano_contact_reset(void); oso_jano_contact_reset(); }
+         { extern void oso_colossus_reset(void); oso_colossus_reset(); }
+         { extern void oso_earth_reset(void); oso_earth_reset(); }
+         { extern void oso_eco_reset(void); oso_eco_reset(); }
++#ifdef RAYMAN2_REGRESS
++        { extern void oso_fadeback_reset(void); oso_fadeback_reset(); }
++#endif
+         { extern void oso_pr_reset(void); oso_pr_reset(); }
+         { extern void oso_ball_reset(void); oso_ball_reset(); }
+         { extern void oso_tp_reset(void); oso_tp_reset(); }
+         { extern void oso_teensie_reset(void); oso_teensie_reset(); }
++#ifdef RAYMAN2_REGRESS
++        { extern void oso_seatback_reset(void); oso_seatback_reset(); }
++#endif
+ 
+         if (*p_bSaveFlag != 0)
+         {

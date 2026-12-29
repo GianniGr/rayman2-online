@@ -1,0 +1,35 @@
+--- a/src/oso_ly_rescue.h
++++ b/src/oso_ly_rescue.h
+@@ -66,6 +66,24 @@
+         !(vars=*mem->p_p_stDsgVar) || vars->ucNbDsgVar!=fields || vars->ulSize!=bytes ||
+         !vars->p_stDsgVarInfo || !mem->p_cDsgMemBuffer) return NULL;
+     return m;
++}
++
++/* #45's current behavior, 1 to 9. Its two endings are I4r3 and I8r2. */
++static unsigned oso_ly_behavior(void)
++{
++    HIE_tdstSuperObject *so;
++    tdstEngineObject *obj;
++    AI_tdstMind *m;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    ptrdiff_t i;
++    if (strcmp(g_stEngineStructure.szLevelName,"Bast_22") ||
++        !(so=oso_ly_find(45,29,35,"SDZ_OLD_THX_Ly2")) ||
++        !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_Brain || !(m=obj->h_Brain->p_stMind) ||
++        !(ai=m->p_stIntelligence) || !ai->p_p_stScriptAI || !(table=*ai->p_p_stScriptAI) ||
++        table->ulNbComport!=9 || !table->p_stComport || !ai->p_stCurrentComport) return 0;
++    i=(AI_tdstComport *)ai->p_stCurrentComport-(AI_tdstComport *)table->p_stComport;
++    return i>=0 && i<9 ? (unsigned)i+1u : 0;
+ }
+ 
+ static int oso_ly_rule(AI_tdstMind *m,unsigned rule)
+@@ -385,6 +403,7 @@
+     AI_tdstComport *c;
+     AI_tdstNodeInterpret *n;
+ #ifdef OSO_LESSON_HOST
++    native=oso_talk_turn(actor,entry,next,just,native);
+     oso_lesson_poll(actor,entry,next,just,native);
+ #endif
+     if (!actor || !oso_ly.token || !entry || !IPT_g_hInputStructure.d_stEntryElementArray ||

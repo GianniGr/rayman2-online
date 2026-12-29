@@ -1,0 +1,27 @@
+--- a/src/INO/INO.c
++++ b/src/INO/INO.c
+@@ -849,8 +849,14 @@
+     static int vote_down;
+     int raw_enter;
+ #endif
++#if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST)
++    extern void oso_take_sample(int,int,int);
++#endif
+     LONG blur=oso_blur_generation();
+     if (!foreground || generation!=blur) {
++#if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST)
++        oso_take_sample(1,0,0);
++#endif
+         memset(state->a_ucTabKey,0,sizeof state->a_ucTabKey);
+         memset(held,0x80,sizeof held);
+ #if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST)
+@@ -895,6 +901,9 @@
+         held[i]&=keys[i];
+         keys[i]&=(unsigned char)~held[i];
+     }
++#if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST)
++    oso_take_sample(0,keys[0x1c]&0x80,keys[0x0e]&0x80); /* the keyboard alone */
++#endif
+     oso_pad_read(INO_PC_g_hWnd,keys);
+ #if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST)
+     /* Preserve native tabs. Releasing Alt before Enter is not a press. */

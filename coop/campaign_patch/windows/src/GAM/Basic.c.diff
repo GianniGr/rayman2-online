@@ -1,0 +1,13 @@
+--- a/src/GAM/Basic.c
++++ b/src/GAM/Basic.c
+@@ -372,6 +372,10 @@
+     GLI_xGetViewportCamera(g_stEngineStructure.hGLDDevice, g_stEngineStructure.hGLDFixViewport, &p_stCam);
+     if (p_stCam)
+         GLI_xAdjustCameraToViewport(g_stEngineStructure.hGLDDevice, g_stEngineStructure.hGLDFixViewport, p_stCam);
++    /* A map's file brought its own picture size along; texts are placed by it
++     * before anything is drawn. See shared/play/fullsize.py. */
++    GLD_bGetViewportAttributes(g_stEngineStructure.hGLDDevice, g_stEngineStructure.hGLDFixViewport,
++                               &g_stEngineStructure.stFixViewportAttr);
+ }
+ 
+ void __cdecl GAM_fn_vCreateGameDeviceAndViewPorts(void)

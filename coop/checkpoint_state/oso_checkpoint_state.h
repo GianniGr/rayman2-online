@@ -457,7 +457,16 @@ void oso_apply_cells(const char *level, const OsoCellFrame *frame)
     SAI_tdxHandleToListEntry cells[OSO_WORLD_CELLS];
     unsigned i;
     if (!oso_seat() || !level || _stricmp(level,g_stEngineStructure.szLevelName) ||
-        !frame || !frame->tick || !oso_world_cells(cells,0)) return;
+        !frame || !frame->tick || !oso_world_cells(cells,0)) {
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_PICKUPS_H)
+        oso_cage_view.interrupted|=(oso_cage_view.stamp.tick==oso_snapshot_tick() ? 2 : 1);
+#endif
+#if defined(OSO_PICKUPS_H) && defined(OSO_SCENE_AUDIO_GUEST) && defined(_DLL_COMPILATION_MODE)
+        /* There will be no oso_guest_owned callback on a rejected application. */
+        oso_lum_audio.stamp.tick=0;
+#endif
+        return;
+    }
     for (i=0;i<OSO_WORLD_CELLS;++i) memcpy(cells[i]->p_vDataPointer,&frame->value[i],4);
 #ifdef OSO_PICKUPS_H
     oso_guest_owned(level,frame->tick,frame->value);
@@ -471,6 +480,19 @@ void oso_apply_cells(const char *level, const OsoCellFrame *frame)
         }
     }
 }
+
+#ifdef OSO_CONTACT_GUEST
+int oso_guest_progress_ready(const char *level)
+{
+    SAI_tdxHandleToListEntry cells[OSO_WORLD_CELLS];
+    /* World cell resolution includes ModePlaying, all seven flag fields
+     * and the exact per-word registrations. Retain no engine addresses. */
+    if (oso_seat() && level && !_stricmp(level,g_stEngineStructure.szLevelName) &&
+        oso_world_cells(cells,0)) return 1;
+    oso_apply_cells(level,NULL); /* existing rejection clears the Lum audio stamp */
+    return 0;
+}
+#endif
 
 void oso_publish_flags(FILE *out,unsigned long tick)
 {
@@ -1696,15 +1718,148 @@ static int oso_saved_ledger(FILE *file, unsigned long tick)
     return oso_saved_ledger_mode(file,tick,0);
 }
 
-static int oso_checkpoint_capture(unsigned long key)
+/* Synchronous GLob_10 capture only. Never change active wipe bytes
+ * until the one sibling replacement has succeeded. */
+static char oso_glob_row[512];
+static int oso_glob_seal(FILE *out,uint32_t hash)
+{
+    uint32_t seal=2166136261u;
+    size_t i,n=strlen(oso_glob_row);
+    for (i=0;i<4;i++) seal=(seal^((hash>>(8*i))&255u))*16777619u;
+    for (i=0;i<n;i++) seal=(seal^(unsigned char)oso_glob_row[i])*16777619u;
+    seal=(seal^10u)*16777619u;
+    return fwrite(&seal,4,1,out)==1;
+}
+
+static int oso_checkpoint_map(const char saved[32],const char level[32]);
+
+/* Eligible OSC8 maps. Bytes 24..29 of the 32-byte map field are
+ * outside the NUL-terminated name and the 16-byte wipe identity.
+ * The complete header remains in the original FNV and pair digest. */
+#ifndef OSO_CONTACT_GUEST
+extern unsigned oso_marker_hidden_mask(void);
+extern void oso_marker_restore_hidden(unsigned mask);
+#endif
+
+/* Bit order: ascending eligible numeric ID within the engine map. */
+static unsigned oso_marker_allowed(const char level[32])
+{
+    static const struct { char name[32]; unsigned bits; } maps[]={
+        {"bast_10",7u}, /* 36, 40, 54 */
+        {"bast_20",7u}, /* 75, 76, 99 */
+        {"bast_22",1u}, /* 30 */
+        {"cask_10",3u}, /* 46, 74 */
+        {"cask_30",3u}, /* 55, 56 */
+        {"chase_10",31u}, /* 59, 85, 114, 115, 124 */
+        {"chase_22",7u}, /* 40, 65, 84 */
+        {"earth_10",15u}, /* 19, 36, 37, 38 */
+        {"earth_20",7u}, /* 80, 81, 82 */
+        {"earth_30",7u}, /* 58, 59, 60 */
+        {"glob_10",3u}, /* 56, 76 */
+        {"glob_20",1u}, /* 58 */
+        {"helic_10",31u}, /* 55, 65, 66, 67, 77 */
+        {"helic_20",1u}, /* 40 */
+        {"ile_10",1u}, /* 34 */
+        {"learn_30",3u}, /* 47, 48 */
+        {"learn_31",3u}, /* 38, 77 */
+        {"learn_40",15u}, /* 37, 50, 51, 78 */
+        {"learn_60",1u}, /* 48 */
+        {"mine_10",1u}, /* 34 */
+        {"morb_00",127u}, /* 43, 46, 59, 60, 61, 62, 73 */
+        {"morb_10",511u}, /* 62, 64, 68, 79, 92, 110, 135, 136, 137 */
+        {"morb_20",1u}, /* 41 */
+        {"nave_10",7u}, /* 146, 147, 161 */
+        {"nave_15",7u}, /* 83, 84, 103 */
+        {"nave_20",7u}, /* 102, 103, 104 */
+        {"plum_00",63u}, /* 64, 65, 66, 72, 134, 143 */
+        {"plum_10",15u}, /* 93, 94, 112, 205 */
+        {"plum_20",127u}, /* 33, 34, 35, 51, 52, 53, 109 */
+        {"rodeo_10",1u}, /* 45 */
+        {"seat_10",1u}, /* 41 */
+        {"seat_11",1u}, /* 53 */
+        {"ski_10",1u}, /* 50 */
+        {"vulca_10",511u}, /* 64, 65, 71, 72, 73, 74, 78, 88, 92 */
+        {"vulca_20",31u}, /* 42, 56, 57, 58, 64 */
+        {"water_10",1u}, /* 26 */
+        {"water_20",1u}, /* 30 */
+        {"whale_00",3u}, /* 87, 88 */
+        {"whale_05",1u}, /* 54 */
+        {"whale_10",1u}, /* 28 */
+    };
+    unsigned i;
+    for (i=0;i<sizeof maps/sizeof maps[0];++i)
+        if (oso_checkpoint_map(maps[i].name,level)) return maps[i].bits;
+    return 0;
+}
+
+static const char *oso_marker_version(const char *level)
+{
+    return !_stricmp(level,"Learn_30") ? "LM01" : "LM02";
+}
+
+static int oso_marker_save_header(OsoSaved *data)
+{
+#ifndef OSO_CONTACT_GUEST
+    char *name=data->h.level;
+    unsigned allowed=oso_marker_allowed(name);
+    if (allowed && oso_saved_osc8(data)) {
+        unsigned mask=oso_marker_hidden_mask();
+        if (mask & ~allowed) return 0;
+        if (mask) {
+            memcpy(name+24,oso_marker_version(name),4);
+            name[28]=(char)(mask & 255u);
+            name[29]=(char)(mask >> 8);
+        }
+    }
+#endif
+    return 1;
+}
+
+static int oso_marker_read_header(const OsoSaved *data,const char level[32],unsigned *mask)
+{
+    const unsigned char *p=(const unsigned char *)data->h.level;
+    unsigned allowed,value;
+    *mask=0;
+    if (oso_checkpoint_map(data->h.level,level)) return 1;
+    allowed=oso_marker_allowed(level);
+    if (!allowed || !oso_saved_osc8(data) || memcmp(p+24,oso_marker_version(level),4) ||
+        p[30] || p[31]) return 0;
+    value=p[28]+256u*p[29];
+    if (!value || (value & ~allowed)) return 0;
+    {
+        char name[32]={0};
+        memcpy(name,p,24);
+        if (!oso_checkpoint_map(name,level)) return 0;
+    }
+    *mask=value;
+    return 1;
+}
+
+static void oso_marker_commit_header(const char *level,unsigned mask)
+{
+#ifndef OSO_CONTACT_GUEST
+    /* Replace even with zero on rollback. No inherited facts from a
+     * rejected primary or another live allocation. */
+    char selected[32]={0};
+    if (level && strlen(level)<sizeof selected && !_stricmp(level,g_stEngineStructure.szLevelName)) {
+        strcpy(selected,level);
+        if (oso_marker_allowed(selected)) oso_marker_restore_hidden(mask);
+    }
+#endif
+}
+
+static int oso_checkpoint_capture_checked(unsigned long key,unsigned marker,
+    int (*check)(const OsoSaved *,unsigned))
 {
     static OsoSaved data;
     uint32_t hash;
     char path[4096], tmp[4096];
     FILE *out;
     int ok;
-    if (!key || !oso_saved_path(path,"bin") || !oso_saved_path(tmp,"tmp")) return 0;
-    oso_save_survey("CAPTURE");
+    int bundle=!_stricmp(g_stEngineStructure.szLevelName,"GLob_10");
+    if (!key || !oso_saved_path(path,bundle?"pair":"bin") ||
+        !oso_saved_path(tmp,bundle?"pending":"tmp")) return 0;
+    if (!bundle) oso_save_survey("CAPTURE");
     memset(&data,0,sizeof data);
     memcpy(data.h.magic,"OSC1",4);
     strcpy(data.h.level,g_stEngineStructure.szLevelName);
@@ -1726,10 +1881,13 @@ static int oso_checkpoint_capture(unsigned long key)
     }
     if (!oso_generated_snapshot(&data)) return 0;
     if (oso_health_requested() && !oso_capture_checkpoint_health(&data)) return 0;
+    if (!oso_marker_save_header(&data)) return 0;
+    if (check && !check(&data,marker)) return 0;
     hash=oso_saved_hash(&data);
     out=fopen(tmp,"wb");
     if (!out) return 0;
-    ok=fwrite(&data.h,sizeof data.h,1,out)==1 &&
+    ok=(!bundle || fprintf(out,"%s\n",oso_glob_row)==(int)strlen(oso_glob_row)+1) &&
+       fwrite(&data.h,sizeof data.h,1,out)==1 &&
        fwrite(data.items,sizeof data.items[0],data.h.count,out)==data.h.count &&
        (!(data.n || data.enemies || data.scripts) || (fwrite(&data.n,4,1,out)==1 &&
         fwrite(data.scalar,sizeof(OsoScalar),data.n,out)==data.n)) &&
@@ -1740,17 +1898,28 @@ static int oso_checkpoint_capture(unsigned long key)
        oso_write_scripts(out,&data) &&
        oso_write_awards(out,&data) &&
        (!oso_saved_osc8(&data) || fwrite(data.health,sizeof data.health,1,out)==1) &&
-       fwrite(&hash,sizeof hash,1,out)==1;
+       fwrite(&hash,sizeof hash,1,out)==1 && (!bundle || oso_glob_seal(out,hash));
     if (fclose(out) || !ok ||
         !MoveFileExA(tmp,path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) {
         remove(tmp);
         return 0;
     }
 #ifdef OSO_WIPE_RUNTIME_H
+    if (bundle) {
+        oso_wipe_row_size=strlen(oso_glob_row)+1;
+        memcpy(oso_wipe_row,oso_glob_row,oso_wipe_row_size);
+        oso_wipe_row[oso_wipe_row_size-1]='\n';
+    }
     oso_wipe_anchor(&oso_wipe_candidate,&data,hash);
 #endif
+    if (bundle) oso_save_survey("CAPTURE");
     oso_saved_log(&data,0);
     return 1;
+}
+
+static int oso_checkpoint_capture(unsigned long key)
+{
+    return oso_checkpoint_capture_checked(key,0,NULL);
 }
 
 /* An early read is eligible only for a simple full snapshot with exactly
@@ -1817,21 +1986,25 @@ static int oso_checkpoint_failure(const char *phase)
 /* Only oso_cp_restore supplies placed_health, after validating CP1/CP2,
  * every occupied actor, position, sector and landing. Never store an
  * ambient "restored OSC8" bit across generations. */
+typedef struct OsoEscortPlan OsoEscortPlan;
 static int oso_checkpoint_restore_pair(unsigned long key, const char *suffix,
-                                       MS_tdxHandleToStandardGame preview_hero,int *placed_health)
+                                       MS_tdxHandleToStandardGame preview_hero,int *placed_health,
+                                       int (*validate)(const OsoSaved *,OsoEscortPlan *),
+                                       OsoEscortPlan *plan)
 {
     static OsoSaved data;
     uint32_t hash;
     char path[4096], level[32] = {0};
     FILE *in;
     int ok;
+    unsigned hidden_mask=0;
     if (!key || !oso_saved_path(path,suffix) || !(in=fopen(path,"rb"))) return 0;
     strcpy(level,g_stEngineStructure.szLevelName);
     memset(&data,0,sizeof data);
     ok=fread(&data.h,sizeof data.h,1,in)==1 &&
        (!memcmp(data.h.magic,"OSC1",4) || !memcmp(data.h.magic,"OSC2",4) ||
         !memcmp(data.h.magic,"OSC3",4) || oso_saved_v4(&data)) &&
-       oso_checkpoint_map(data.h.level,level) && data.h.key==key &&
+       oso_marker_read_header(&data,level,&hidden_mask) && data.h.key==key &&
        data.h.count<=OSO_SAVED_MAX &&
        fread(data.items,sizeof data.items[0],data.h.count,in)==data.h.count &&
        (!memcmp(data.h.magic,"OSC1",4) || (fread(&data.n,4,1,in)==1 &&
@@ -1871,6 +2044,7 @@ static int oso_checkpoint_restore_pair(unsigned long key, const char *suffix,
         return 0;
 #endif
     } else if (data.n && !oso_saved_scalars(&data,1)) return oso_checkpoint_failure("INVALID_SCALARS");
+    if (validate && !validate(&data,plan)) return oso_checkpoint_failure("INVALID_ESCORT");
     if (preview_hero) {
         if (!oso_preview_eligible(&data,preview_hero) || !oso_saved_actors(&data,2,0)) return 0;
         oso_world_preview.death=!oso_saved_osc8(&data) && !data.scalar[2].bytes[0];
@@ -1882,6 +2056,7 @@ static int oso_checkpoint_restore_pair(unsigned long key, const char *suffix,
 #endif
     if (!oso_saved_actors(&data,1,0)) return oso_checkpoint_failure("INVALID_ACTORS");
     if (placed_health) *placed_health=oso_saved_osc8(&data);
+    if (placed_health && validate && plan) oso_marker_commit_header(level,hidden_mask);
     oso_restored_hash=hash;
     oso_save_survey("RESTORED");
     oso_saved_log(&data,1);
@@ -1890,7 +2065,7 @@ static int oso_checkpoint_restore_pair(unsigned long key, const char *suffix,
 static int oso_checkpoint_restore_mode(unsigned long key, const char *suffix,
                                        MS_tdxHandleToStandardGame preview_hero)
 {
-    return oso_checkpoint_restore_pair(key,suffix,preview_hero,NULL);
+    return oso_checkpoint_restore_pair(key,suffix,preview_hero,NULL,NULL,NULL);
 }
 static int oso_checkpoint_restore_from(unsigned long key, const char *suffix)
 {

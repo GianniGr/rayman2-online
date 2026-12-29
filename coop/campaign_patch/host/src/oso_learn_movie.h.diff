@@ -1,0 +1,155 @@
+--- a/src/oso_learn_movie.h
++++ b/src/oso_learn_movie.h
+@@ -1,5 +1,8 @@
+ /* PC Learn_10 #51 only. The level script can remove this encounter.
+- * Observe the native grounded approach, never elect a substitute for d3. */
++ * Observe the native grounded approach. The approach and d3 are two things:
++ * a grounded guest may supply the distance and #53's first pose (see
++ * shared/play/firstfilm.py), but d3 is always the fixed Ray, player 1. He
++ * alone owns C27, the lock and the handback; never elect a substitute. */
+ #ifndef OSO_LEARN_MOVIE_H
+ #define OSO_LEARN_MOVIE_H
+ #include "oso_movie_audience.h"
+@@ -189,6 +192,142 @@
+         s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber || !oso_lm_cast() ||
+         oso_clark_nodes(s->movie,1,1)!=s->gate || !(oso_campaign_live(1)&1u)) return;
+     if (oso_lm_connections(NULL)) s->phase=LM_GROUND;
++}
++
++/* Whoever gets there first starts it. See shared/play/firstfilm.py. */
++static int oso_planks_free(HIE_tdstSuperObject *);
++static struct { HIE_tdstSuperObject *hero; unsigned long frame; unsigned seat; int on,said; } oso_first;
++float oso_first_range(void *actor,void *origin,void *wp,float distance)
++{
++    extern int oso_g20_supported(void *);
++    OsoLearnMovie *s=&oso_lm;
++    unsigned live;
++    float best=4.5f;
++    memset(&oso_first,0,sizeof oso_first);
++    if (oso_seat() || !actor || actor!=s->actor || s->token || !wp || !oso_director_host() ||
++        !origin || origin!=oso_player_actor(1) || (distance>=0 && distance<best)) return distance;
++    live=oso_campaign_live(1)&~oso_fresh_clones();
++    if (!(live&1u) || !oso_g20_supported(origin) || !oso_planks_free((HIE_tdstSuperObject *)origin)) return distance;
++    for (unsigned seat=2;seat<=4;seat++) {
++        HIE_tdstSuperObject *hero=oso_morb_hero(seat,live);
++        float d;
++        if (!hero || !oso_g20_supported(hero)) continue;
++        d=fn_xDistanceBetweenPersoAndWP(hero,wp);
++        if (!(d>=0 && d<best)) continue;
++        best=d;
++        oso_first.hero=hero;
++        oso_first.seat=seat;
++    }
++    if (!oso_first.hero) return distance;
++    oso_first.frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++    return best;
++}
++/* Only a start the observer above has accepted. */
++float oso_first_taken(void *actor,float first,float native)
++{
++    if (!oso_first.hero || actor!=oso_lm.actor) return native;
++    if (oso_lm.phase==LM_NEAR && oso_lm.frame==oso_first.frame) return first;
++    oso_first.hero=NULL;
++    return native;
++}
++static void oso_first_note(const char *what)
++{
++    const char *path=getenv("OSO_LIFE_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    if (!f) return;
++    fprintf(f,"%s\n",what);
++    fclose(f);
++}
++/* The same pass asks for the ground next. Refused there: nothing begins. */
++long oso_first_ground(void *actor,long native)
++{
++    if (!oso_first.hero || !actor || actor!=oso_lm.actor) return native;
++    if (native && oso_lm.phase==LM_GROUND && oso_first.frame==g_stEngineStructure.stEngineTimer.ulTrameNumber) {
++        oso_first.on=1;
++        return native;
++    }
++    oso_first.hero=NULL;
++    return 0;
++}
++static HIE_tdstSuperObject *oso_first_stand(void *actor,void *target)
++{
++    return oso_first.hero && oso_first.hero->hGlobalMatrix && actor && actor==oso_lm.actor && target==(void *)oso_lm.proxy &&
++           oso_lm.phase==LM_GROUND && oso_first.frame==g_stEngineStructure.stEngineTimer.ulTrameNumber ? oso_first.hero : NULL;
++}
++void oso_first_place(void *actor,void *target,void *vector)
++{
++    HIE_tdstSuperObject *hero=oso_first_stand(actor,target);
++    char text[96];
++    if (!hero || !vector) return;
++    *(MTH3D_tdstVector *)vector=*POS_fn_p_stGetTranslationVector(hero->hGlobalMatrix);
++    sprintf(text,"FIRST %lu %u %.2f",oso_sim,oso_first.seat,(double)fn_xDistanceBetweenPersoAndWP(hero,oso_lm.wp));
++    oso_first_note(text);
++}
++void oso_first_sight(void *actor,void *target,void *vector)
++{
++    HIE_tdstSuperObject *hero=oso_first_stand(actor,target);
++    MTH3D_tdstVector x,y,z;
++    if (!hero || !vector) return;
++    POS_fn_vGetRotationMatrix(hero->hGlobalMatrix,&x,&y,&z);
++    if (fabs(y.xX)<.001 && fabs(y.xY)<.001) return;
++    ((MTH3D_tdstVector *)vector)->xX=-y.xX;
++    ((MTH3D_tdstVector *)vector)->xY=-y.xY;
++}
++/* Who is in the game now. Player 1 has to be the one the start was made with. */
++static int oso_first_people(void)
++{
++    OsoLearnMovie *s=&oso_lm;
++    if (oso_lm_connections(NULL)) return 1;
++    if (!(oso_active_roster()&1u) || !s->owner[0] || s->owner[0]!=oso_owner_id(0) || !s->lease[0] ||
++        s->lease[0]!=oso_actor_generation(1)) return 0;
++    s->mask=oso_active_roster();
++    for (unsigned i=1;i<4;i++) {
++        s->owner[i]=oso_owner_id(i);
++        s->lease[i]=oso_actor_generation(i+1);
++        s->socket[i]=0;
++    }
++    return oso_lm_connections(NULL);
++}
++/* After every actor's turn. The approach walk can't be taken back: a scene
++ * that was refused at its end is opened as soon as it may be. */
++void oso_first_turn(void *actor)
++{
++    OsoLearnMovie *s=&oso_lm;
++    AI_tdstMind *m;
++    OsoRule rule={0};
++    char text[64];
++    if (!oso_first.on || !actor || actor!=s->actor || oso_seat()) return;
++    if (s->token) { oso_first.on=0; return; }
++    if (oso_ly_mind(actor,9,120,4147,1,3) || oso_ly_mind(actor,9,120,4147,3,5)) return;
++    if (!(m=oso_ly_mind(actor,9,120,4147,5,4)) || m!=s->movie) {
++        oso_first.on=0;
++        sprintf(text,"FIRST_LOST %lu",oso_sim);
++        oso_first_note(text);
++        return;
++    }
++    if (!oso_first.said) {
++        oso_first.said=1;
++        sprintf(text,"FIRST_WALK %lu",oso_sim);
++        oso_first_note(text);
++    }
++    if (!oso_lm_bound() || !oso_lm_free() || !oso_lm_cast() || !oso_lm_locked() || !(oso_campaign_survivors()&1u) ||
++        !oso_ly_value(m,92,4119,eDsgVarType_Boolean,0) || !oso_first_people()) return;
++    strncpy(rule.level,g_stEngineStructure.szLevelName,sizeof rule.level-1);
++    rule.actor=51;
++    rule.family=20;
++    rule.model=29;
++    rule.from=5;
++    rule.to=4;
++    strcpy(rule.event,"SCENE");
++    oso_movie_actor=51;
++    oso_dispatch(&rule);
++    if (!oso_cut || oso_cut!=oso_scene_id()) { oso_movie_actor=0; return; }
++    s->token=oso_cut;
++    s->via=4;
++    s->phase=LM_PLAY;
++    oso_first.on=0;
++    sprintf(text,"FIRST_OPEN %lu",oso_sim);
++    oso_first_note(text);
+ }
+ 
+ /* Reserve Enter for this scene. Native key eligibility precedes spending

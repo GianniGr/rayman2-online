@@ -1,0 +1,66 @@
+--- a/src/oso_impact.h
++++ b/src/oso_impact.h
+@@ -507,6 +507,10 @@
+     drop=oso_drop_index(actor);
+     if (drop==OSO_AXEL_ICE && priority!=10) drop=-1;
+     cage=!player && oso_cage_impact_target(actor);
++    if (!player && !oso_seat()) {
++        extern void oso_ski_board_hit(void *,int);
++        oso_ski_board_hit(actor,oso_combat_source(source,&cause));
++    }
+     if (!player && !button && !cage && drop<0 && !oso_replicated_enemy(actor)) return 1;
+     owner=oso_combat_source(source,&cause);
+     /* Clients can still run local initialization and cinematic scripts.
+@@ -579,7 +583,10 @@
+          * report. Do not suppress native work on ambiguous ownership. */
+         *p=(OsoImpact){0};
+         if (button) oso_impact_trace("SWRITE",actor,priority,owner,0);
+-        if (cage) oso_impact_trace("CWRITE",actor,priority,owner,0);
++        if (cage) oso_impact_trace("CWRITE",actor,priority,owner,0);
++#ifdef oso_cps_enabled
++    if (cage) oso_cps_write(NULL,actor,collider,previous,0);
++#endif
+         return 1;
+     }
+     s=oso_std(actor);
+@@ -599,7 +606,10 @@
+     p->epoch=oso_seat() ? oso_snapshot_epoch() : 0;
+     memcpy(p->level,g_stEngineStructure.szLevelName,sizeof p->level);
+     if (button) oso_impact_trace("SWRITE",actor,priority,owner,1);
+-    if (cage) oso_impact_trace("CWRITE",actor,priority,owner,1);
++    if (cage) oso_impact_trace("CWRITE",actor,priority,owner,1);
++#ifdef oso_cps_enabled
++    if (cage) oso_cps_write(source,actor,collider,previous,priority==10 ? p->owner : 0);
++#endif
+ #else
+     (void)source; (void)target; (void)collider; (void)previous; (void)priority;
+ #endif
+@@ -689,7 +699,10 @@
+     }
+     if (oso_cage_impact_target(actor)) {
+         p=oso_impact_find(actor);
+-        if (oso_impact_matches(p,actor,collider,priority)) owner=oso_cage_shooter(actor);
++        if (oso_impact_matches(p,actor,collider,priority)) owner=oso_cage_shooter(actor);
++#ifdef oso_cps_enabled
++    oso_cps_take(actor,collider,priority,owner,owner && (p->fields&1) ? p->real[0] : 0);
++#endif
+         if (p && p->actor==actor) *p=(OsoImpact){0};
+         oso_impact_trace("CREAD",actor,priority,owner,owner!=0);
+         return 1;
+@@ -770,11 +783,15 @@
+ #ifdef RAYMAN2_REGRESS
+     OsoImpact *p;
+     if (!target || !collider || !priority || field<0 || field>=2 || oso_seat()) return;
++    if (!field) { extern void oso_caught_named(void *); oso_caught_named(target); }
+     p=oso_impact_find(target);
+     if (oso_impact_matches(p,target,collider,priority) && !p->consumed &&
+         p->frame==GAM_g_ulEngineTrameNumber) {
+         if (!field) p->pending&=~OSO_MORB_REAL;
+-        p->fields |= 1u<<field;
++        p->fields |= 1u<<field;
++#ifdef oso_cps_enabled
++    if (!field && priority==10) oso_cps_field(target,collider,value);
++#endif
+         p->real[field]=value;
+     }
+ #else

@@ -1,0 +1,177 @@
+--- a/src/AI/Intell.c
++++ b/src/AI/Intell.c
+@@ -52,6 +52,8 @@
+ extern int oso_colossus_running;
+ #ifdef RAYMAN2_REGRESS
+ extern struct OsoCollapseRun *oso_collapse_running;
++extern struct OsoStandRun *oso_stand_running;
++extern struct OsoMagnetRun *oso_magnet_running;
+ extern void *oso_chase_running;
+ extern AI_tdstNodeInterpret *oso_chase_node(HIE_tdstSuperObject *,AI_tdstNodeInterpret *,AI_tdstGetSetParam *);
+ extern int oso_chase_rule(HIE_tdstSuperObject *,AI_tdstIntelligence *,AI_tdstNodeInterpret *,
+@@ -463,6 +465,17 @@
+ {
+   p_SuperObjPerso=p_SuperObjPerso;
+   if (oso_ai_watch==-1) { oso_ai_observe(p_SuperObjPerso,g_ucNRule,"E_ti_PersoRef",-1); }
++#ifdef RAYMAN2_REGRESS
++    { /* the portal that Lums open, see shared/play/toll.py */
++        extern void *oso_toll_hero(void *,void *);
++        void *hero=oso_toll_hero(p_SuperObjPerso,M_p_stPersoRefInterpret(p_stTree));
++        if (hero) {
++            M_GetSetParam_p_stEngineObjValue(p_stValue)=hero;
++            M_GetSetParam_Type(p_stValue)=E_vt_Perso;
++            return p_stTree+1;
++        }
++    }
++#endif
+     if (oso_teensie_running==p_SuperObjPerso) {
+         void *recipient=oso_teensie_ref(p_SuperObjPerso,p_stTree);
+         if (recipient) {
+@@ -520,6 +533,9 @@
+           M_GetSetParam_p_stEngineObjValue(p_stValue)=
+               oso_axel_ref(p_SuperObjPerso,p_stTree,M_GetSetParam_p_stEngineObjValue(p_stValue)); }
+               { extern void *oso_vulca_ref(void *,void *,void *); M_GetSetParam_p_stEngineObjValue(p_stValue)=oso_vulca_ref(p_SuperObjPerso,p_stTree,M_GetSetParam_p_stEngineObjValue(p_stValue)); }
++        { extern void *oso_whole_ref(void *,void *);
++          M_GetSetParam_p_stEngineObjValue(p_stValue)=
++              oso_whole_ref(p_SuperObjPerso,M_GetSetParam_p_stEngineObjValue(p_stValue)); }
+         { extern void *oso_jail_ref(void *,void *,void *);
+           M_GetSetParam_p_stEngineObjValue(p_stValue)=
+               oso_jail_ref(p_SuperObjPerso,p_stTree,M_GetSetParam_p_stEngineObjValue(p_stValue)); }
+@@ -776,6 +792,26 @@
+ 
+     if (oso_ai_watch==-1) { if (eKeyWordId==eKeyWord_MainActor) oso_ai_observe(p_SuperObjPerso,g_ucNRule,"eKeyWord_MainActor",-1); }
+ #ifdef RAYMAN2_REGRESS
++    { /* the portal that Lums open, see shared/play/toll.py */
++        extern void *oso_toll_hero(void *,void *);
++        void *hero=eKeyWordId==eKeyWord_MainActor ? oso_toll_hero(p_SuperObjPerso,NULL) : NULL;
++        if (hero) {
++            M_GetSetParam_p_stEngineObjValue(p_stValue)=hero;
++            M_GetSetParam_Type(p_stValue)=E_vt_Perso;
++            return p_stTree;
++        }
++    }
++#endif
++#ifdef RAYMAN2_REGRESS
++    if (eKeyWordId==eKeyWord_MainActor) {
++        extern void *oso_flood_main(void *);
++        void *hero=oso_flood_main(p_SuperObjPerso);
++        if (hero) {
++            M_GetSetParam_p_stEngineObjValue(p_stValue)=hero;
++            M_GetSetParam_Type(p_stValue)=E_vt_Perso;
++            return p_stTree;
++        }
++    }
+     if (oso_island_running==p_SuperObjPerso && eKeyWordId==eKeyWord_MainActor) {
+         void *hero=oso_island_main(p_SuperObjPerso,p_stTree-1);
+         if (hero) {
+@@ -907,7 +943,10 @@
+     if (eOperatorId==eOperator_Affect && p_stTree->eType==E_ti_Operator &&
+         p_stTree->uId.eOperatorId==eOperator_Dot) {
+         extern int oso_remote_camera_mode(void *,void *);
+-        if (oso_remote_camera_mode(p_SuperObjPerso,p_stTree)) {
++        extern int oso_grip_camera(void *,void *); /* shared/play/grip.py */
++        if (oso_remote_camera_mode(p_SuperObjPerso,p_stTree) ||
++            (p_stTree[1].eType==E_ti_PersoRef && p_stTree[2].eType==E_ti_DsgVarRef && p_stTree[3].eType==E_ti_Constant &&
++             p_stTree[1].uParam.p_stEngObjValue && oso_grip_camera(p_SuperObjPerso,M_GetSuperObject(p_stTree[1].uParam.p_stEngObjValue)))) {
+             M_Full_GetSetParam_ActionReturn(p_stValue,C_ACTION_ENGINE_CONTINUE);
+             return p_stTree+4;
+         }
+@@ -1037,6 +1076,11 @@
+             extern void *oso_tm_cancel_wait(void *,void *,void *);
+             extern void fn_vDesactiveAnObject(tdstEngineObject *);
+             extern void oso_world_script_action(void *,int);
++
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_wait(void *,void *,long,int);
++      oso_cpb_wait(p_SuperObjPerso,p_stTree,0,1); }
++#endif
+             void *proxy=oso_tm_cancel_wait(p_SuperObjPerso,p_stTreeForActionTable,p_stTree);
+             if (proxy) {
+                 fn_vDesactiveAnObject(proxy);
+@@ -1079,6 +1123,12 @@
+     AI_tdstNodeInterpret *p_stTree,
+     AI_tdstGetSetParam   *p_stValue)
+ {
++#ifdef RAYMAN2_REGRESS
++    if (!p_stTree->eType && !p_stTree->uParam.lValue) { /* an "If", see shared/play/letgo.py */
++        extern void oso_letgo_node(HIE_tdstSuperObject *,AI_tdstNodeInterpret *);
++        oso_letgo_node(p_SuperObjPerso,p_stTree);
++    }
++#endif
+ #ifdef RAYMAN2_REGRESS
+     extern void *oso_cs_running;
+     if (oso_cs_running && oso_cs_running==p_SuperObjPerso) {
+@@ -1106,6 +1156,16 @@
+ #ifdef RAYMAN2_REGRESS
+     if (p_SuperObjPerso==oso_chase_running && oso_chase_running) {
+         AI_tdstNodeInterpret *next=oso_chase_node(p_SuperObjPerso,p_stTree,p_stValue);
++        if (next) return next;
++    }
++    if (oso_magnet_running) {
++        extern AI_tdstNodeInterpret *oso_magnet_node(HIE_tdstSuperObject *,AI_tdstNodeInterpret *,AI_tdstGetSetParam *);
++        AI_tdstNodeInterpret *next=oso_magnet_node(p_SuperObjPerso,p_stTree,p_stValue);
++        if (next) return next;
++    }
++    if (oso_stand_running) {
++        extern AI_tdstNodeInterpret *oso_stand_node(HIE_tdstSuperObject *,AI_tdstNodeInterpret *,AI_tdstGetSetParam *);
++        AI_tdstNodeInterpret *next=oso_stand_node(p_SuperObjPerso,p_stTree,p_stValue);
+         if (next) return next;
+     }
+     if (oso_collapse_running) {
+@@ -1415,6 +1475,12 @@
+         }
+ #endif
+ 
++#ifdef RAYMAN2_REGRESS
++        if (g_ucNRule==3 && !g_ucIsInMacro && ucIndTabAction>=ucTableNbEntries) {
++            extern int oso_guardian_hold(void *,void *);
++            if (oso_guardian_hold(p_SuperObjPerso,p_stTree)) continue;
++        }
++#endif
+         oso_guide_watch_ai(p_SuperObjPerso,p_stTree,-1,ucIndTabAction<ucTableNbEntries);
+         {
+             int oso_routed = 0;
+@@ -1524,11 +1590,43 @@
+             }
+ #endif
+ #ifdef RAYMAN2_REGRESS
++            if (!oso_routed && !g_ucIsInMacro && ucIndTabAction>=ucTableNbEntries && !cNRule) {
++                extern int oso_ski_board_rule(HIE_tdstSuperObject *,AI_tdstIntelligence *,
++                                              AI_tdstNodeInterpret *,AI_tdstGetSetParam *);
++                oso_routed=oso_ski_board_rule(p_SuperObjPerso,p_stIntelligence,p_stTree,&stValue);
++            }
+             if (!oso_routed && !g_ucIsInMacro && ucIndTabAction>=ucTableNbEntries &&
+                 (!cNRule || cNRule==2 || cNRule==3)) {
+                 extern int oso_manual_rule(HIE_tdstSuperObject *,AI_tdstIntelligence *,
+                                            AI_tdstNodeInterpret *,AI_tdstGetSetParam *);
+                 oso_routed=oso_manual_rule(p_SuperObjPerso,p_stIntelligence,p_stTree,&stValue);
++            }
++#endif
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++            /* The other players first, then the rule as it is. See shared/play/hazards.py. */
++            if (!oso_routed && !g_ucIsInMacro && ucIndTabAction>=ucTableNbEntries) {
++                extern void oso_harm_rule(void *,void *);
++                oso_harm_rule(p_SuperObjPerso,p_stTree);
++            }
++#endif
++#ifdef RAYMAN2_REGRESS
++            if (!oso_routed) { /* the plum magnets, see shared/play/magnets.py */
++                extern int oso_magnet_rule(HIE_tdstSuperObject *,AI_tdstIntelligence *,
++                                           AI_tdstNodeInterpret *,AI_tdstGetSetParam *,int);
++                oso_routed=oso_magnet_rule(p_SuperObjPerso,p_stIntelligence,p_stTree,&stValue,
++                                           ucIndTabAction>=ucTableNbEntries);
++            }
++            if (!oso_routed) { /* the end of the race after Ly, see shared/play/racewalk.py */
++                extern int oso_racewalk_rule(HIE_tdstSuperObject *,AI_tdstIntelligence *,
++                                         AI_tdstNodeInterpret *,AI_tdstGetSetParam *,int);
++                oso_routed=oso_racewalk_rule(p_SuperObjPerso,p_stIntelligence,p_stTree,&stValue,
++                                         ucIndTabAction>=ucTableNbEntries);
++            }
++            if (!oso_routed) { /* whoever stands on it, see shared/play/standing.py */
++                extern int oso_stand_rule(HIE_tdstSuperObject *,AI_tdstIntelligence *,
++                                          AI_tdstNodeInterpret *,AI_tdstGetSetParam *,int);
++                oso_routed=oso_stand_rule(p_SuperObjPerso,p_stIntelligence,p_stTree,&stValue,
++                                          ucIndTabAction>=ucTableNbEntries);
+             }
+ #endif
+             if (oso_routed<0) {

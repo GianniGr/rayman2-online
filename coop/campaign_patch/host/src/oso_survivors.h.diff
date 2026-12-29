@@ -1,0 +1,63 @@
+--- a/src/oso_survivors.h
++++ b/src/oso_survivors.h
+@@ -258,6 +258,27 @@
+     else p->tick=tick;
+ }
+ 
++#ifdef OSO_DEATH_HEALTH
++/* leaving.py. spared.py's oso_spare_out and oso_spare_kept: who waits for a
++ * scene or a ride to end with health left, and that health. The game has 0 for
++ * them meanwhile, and their death's proof the health of the level's beginning.
++ * 0 unless it was kept for this very body of this very player. The proof may
++ * still name the body from before a lost connection (kept.py): only its owner
++ * counts here. The strict way has compared all of it before. */
++static unsigned oso_leaving_kept(unsigned i,const void *actor,uint32_t owner,unsigned most)
++{
++    const OsoSpare *s;
++    const OsoDeathProof *d;
++    if (i>=4 || !(oso_spare_out&(1u<<i)) || !actor || !owner || owner!=(uint32_t)oso_owner_id(i)) return 0;
++    s=oso_spare+i;
++    d=oso_deaths[i].epoch ? oso_deaths+i : oso_spare_proof+i;
++    if ((const void *)s->actor!=actor || actor!=(const void *)oso_player_actor((int)i+1) ||
++        s->world!=gp_stDynamicWorld || !s->lease || s->lease!=oso_actor_generation((int)i+1) ||
++        (d->epoch && d->row.owner!=owner) ||
++        oso_spare_kept[i]>most) return 0;
++    return oso_spare_kept[i];
++}
++#endif
+ static int oso_survivor_capture(OsoHealthTransfer *out,const char *target,unsigned long tick)
+ {
+     const OsoExitParty *p=&oso_exit_party;
+@@ -337,6 +358,7 @@
+                 oso_life_slot(s->actor)!=bit) return 0;
+             if (p->dead & bit) {
+                 const OsoDeathProof *d=!i && p->poloc.captured ? &p->poloc : oso_deaths+i;
++                unsigned waits=0;
+                 if (!oso_health_shape(s->actor,s->st)) return 0;
+                 if (s->spectator && i) {
+                     if (p->razor || oso_health_clone_shape(i,adult)!=s->st) return 0;
+@@ -368,16 +390,23 @@
+                     d->lease!=s->lease || d->row.owner!=s->owner ||
+                     s->recovery.owner!=s->owner ||
+                     memcmp(&d->row.health,&s->recovery.health,sizeof d->row.health))) return 0;
++#ifdef OSO_DEATH_HEALTH
++                /* The proof is right. Whoever only waits, with health left,
++                 * takes that along; not in a vehicle or for a held seat. */
++                if (!s->spectator && !p->razor && d==oso_deaths+i && d->zero)
++                    waits=oso_leaving_kept(i,s->actor,d->row.owner,d->row.health.c);
++#endif
+                 if (!i) {
+                     /* Script operands can explicitly address #1. Preserve
+                      * final C/L/B (even B=0) and any actual positive H.
+                      * Only the life-imposed zero needs projecting. */
+-                    if (!data.fixed.h) data.fixed.h=s->recovery.health.h;
++                    if (!data.fixed.h) data.fixed.h=waits ? (uint8_t)waits : s->recovery.health.h;
+                     if (s->spectator) continue;
+                     row->health=data.fixed;
+                 } else {
+                     if (!oso_death_unchanged(d)) return 0;
+                     *row=s->recovery;
++                    if (waits) row->health.h=(uint8_t)waits;
+                 }
+             } else {
+                 if ((oso_fresh_clones() & bit) || (s->st->ucMiscFlags&GAM_C_DesactivateAtAll) ||

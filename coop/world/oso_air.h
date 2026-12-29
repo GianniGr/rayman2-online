@@ -36,9 +36,71 @@ static OsoAirRun *oso_air_run;
 void *oso_air_icon;
 static unsigned oso_air_ready;
 
+#ifdef OSO_CONTACT_GUEST
+#include "oso_stage_totals.h"
+extern const uint32_t *oso_lum_pair(unsigned long,unsigned long,unsigned *,unsigned *,int *);
+
+/* PC Fix #5, before I2 rule 1, after the guest's WORLD poll. The paired
+ * history rejects a missing companion, stale interval or interrupted run.
+ * Stage ownership is authoritative even when a rescue has no contact. */
+static struct {
+    OsoGuestSwitch last;
+    unsigned long visit;
+    uint32_t seen[45];
+} oso_popup;
+
+static void oso_popup_poll(unsigned char *mem)
+{
+    const char *map=g_stEngineStructure.szLevelName;
+    const OsoStageTotals *stage;
+    const uint32_t *now;
+    unsigned long tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch(),visit=oso_scene_visit();
+    int seat=oso_seat(),yellow=0,cage=0,weight;
+    unsigned contacts,ordinal;
+    OsoGuestSwitch prev=oso_popup.last;
+    if (!mem || !gp_stDynamicWorld || GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+        !oso_level() || _stricmp(map,oso_level()) || !_stricmp(map,"Jail_20") ||
+        !(stage=oso_stage_totals(map)) || !stage->yellow_total ||
+        !(now=oso_lum_pair(tick,tick,&contacts,&ordinal,&weight))) {
+        oso_popup.last.tick=0;
+        return;
+    }
+    if (epoch!=prev.epoch || seat!=prev.seat || visit!=oso_popup.visit) {
+        memset(oso_popup.seen,0,sizeof oso_popup.seen);
+        prev.tick=0;
+    }
+    if (tick==prev.tick) return;
+    if (prev.tick && tick>prev.tick &&
+        oso_lum_pair(prev.tick,tick,&contacts,&ordinal,&weight)) {
+        yellow=oso_stage_owned(now,stage->yellow_first,stage->yellow_total)>
+               oso_stage_owned(oso_popup.seen,stage->yellow_first,stage->yellow_total);
+        cage=oso_stage_owned(now,stage->cage_first,stage->cage_total)>
+             oso_stage_owned(oso_popup.seen,stage->cage_first,stage->cage_total);
+    }
+    /* A bundle or several grants before one AI pass need only one request.
+     * Consume before validation so an unavailable display never replays it. */
+    for (unsigned i=0;i<45;++i) oso_popup.seen[i]|=now[i];
+    oso_popup.last=(OsoGuestSwitch){tick,epoch,seat};
+    oso_popup.visit=visit;
+    if (yellow || cage) {
+        static OsoEntity pending[OSO_ENTITY_CAP];
+        long hp[2],count,partial;
+        unsigned long stamp;
+        if (!oso_decode_world(oso_world_line(),pending,hp,&stamp,&count,&partial) ||
+            stamp!=tick || partial) return;
+        if (yellow) mem[161]=1; /* d9 -> I2r12 */
+        if (cage) mem[162]=1;   /* d8 -> I2r13; no global or health notification */
+    }
+}
+#endif
+
 void oso_air_reset(void)
 {
     memset(oso_air_rows,0,sizeof oso_air_rows);
+#ifdef OSO_CONTACT_GUEST
+    memset(&oso_popup,0,sizeof oso_popup);
+#endif
     oso_air_initial=(OsoAir){0};
     oso_air_ready=0;
     oso_air_run=NULL;
@@ -280,6 +342,19 @@ AI_tdstNodeInterpret *oso_air_rule(HIE_tdstSuperObject *so,AI_tdstIntelligence *
     unsigned rule=g_ucNRule;
     int icon=st && st->otObjectPersonalType==4 && st->otObjectFamilyType==4 &&
              st->otObjectModelType==4 && (rule==1 || rule==5);
+#ifdef OSO_CONTACT_GUEST
+    if (icon && rule==1 && oso_seat() && !g_ucIsInMacro && !ucIsInSchedule &&
+        ai && ai==g_p_stIntelligence && (mind=oso_mushroom_mind(HIE_fn_hGetSuperObjectObject(so))) &&
+        ai==mind->p_stIntelligence && (table=oso_mushroom_table(ai,3)) &&
+        ai->p_stCurrentComport==table+1 && AI_M_GetNbRules(ai)==19 && AI_M_GetRules(ai) &&
+        tree && tree==AI_M_GetNodeInterpret(AI_M_GetRuleN(ai,0))) {
+        mem=oso_air_memory(HIE_fn_hGetSuperObjectObject(so),1);
+        if (mem && ((char *)mem==mind->p_stDsgMem->p_cDsgMemBufferInit ||
+            !oso_air_field(*mind->p_stDsgMem->p_p_stDsgVar,8,162,0) ||
+            !oso_air_field(*mind->p_stDsgMem->p_p_stDsgVar,9,161,0))) mem=NULL;
+        oso_popup_poll(mem);
+    }
+#endif
     if ((icon || (st && st->otObjectFamilyType==9 && (rule==1 || rule==2))) &&
         !g_ucIsInMacro && !ucIsInSchedule && ai && ai==g_p_stIntelligence &&
         (mind=oso_mushroom_mind(HIE_fn_hGetSuperObjectObject(so))) && ai==mind->p_stIntelligence &&
@@ -402,6 +477,8 @@ void oso_air_sub(void *actor,void *target,void *next,unsigned amount,unsigned pr
     AI_tdstIntelligence *ai=g_p_stIntelligence;
     AI_tdstComport *table;
     unsigned i;
+    extern void oso_mine_loss_sub(void *,void *,void *,unsigned,unsigned);
+    oso_mine_loss_sub(actor,target,next,amount,prior);
     if (actor!=target || !prior || g_ucNRule!=1 || g_ucIsInMacro || ucIsInSchedule ||
         !(table=oso_mushroom_table(ai,15)) || ai->p_stCurrentComport!=table+14 ||
         !AI_M_GetRules(ai) || next!=AI_M_GetNodeInterpret(AI_M_GetRuleN(ai,0))+80 ||

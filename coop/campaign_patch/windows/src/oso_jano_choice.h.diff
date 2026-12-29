@@ -1,0 +1,97 @@
+--- a/src/oso_jano_choice.h
++++ b/src/oso_jano_choice.h
+@@ -133,6 +133,7 @@
+     MS_tdxHandleToStandardGame st;
+     unsigned long flags=GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility|
+                         GAM_C_CustBitUsesTransparencyZone;
++    if (oso_vulca_due(actor)) return 1;
+     if (!actor || (actor!=s->menu && actor!=s->speaker) ||
+         !oso_jano_prompt() || !oso_jano_playing() || !oso_campaign_live(0) ||
+         !oso_jano_cast() || !(st=oso_std(actor)) || (st->ucMiscFlags&GAM_C_TooFar) ||
+@@ -346,10 +347,70 @@
+            st->otObjectModelType==(id==76 ? 30 : 24);
+ }
+ 
++/* The question in a window: the host's row moves the arrow, the host's end
++ * closes the box. See shared/play/answerbox.py. */
++enum { OSO_ANSWER_GONE=4, OSO_ANSWER_FRAMES=3 };
++static struct {
++    unsigned long token,visit,start,done,tick;
++    unsigned row,missing;
++} oso_answer;
++static void oso_answer_log(const char *what)
++{
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    if (!f) return;
++    fprintf(f,"ANSWER %lu %d %lu %u %s\n",oso_snapshot_tick(),(int)oso_seat(),oso_answer.start,oso_answer.row,what);
++    fclose(f);
++}
++/* Once per tick, also before this window's own box is open. */
++void oso_answer_tick(void)
++{
++    extern unsigned oso_jano_status(unsigned *);
++    extern int oso_movie_snapshot(unsigned long,unsigned long *);
++    unsigned long token,visit,start=0,tick=oso_snapshot_tick();
++    unsigned driver=0,row;
++    if (!oso_seat()) return;
++    token=oso_scene_id();
++    visit=oso_scene_visit();
++    if (!token || oso_answer.token!=token || oso_answer.visit!=visit) {
++        memset(&oso_answer,0,sizeof oso_answer);
++        oso_answer.token=token;
++        oso_answer.visit=visit;
++    }
++    if (!token || !tick) return;
++    row=oso_movie_snapshot(65,&start) && start ? oso_jano_status(&driver) : 0;
++    if (row==12 || row==14) {
++        int fresh=row!=oso_answer.row || start!=oso_answer.start;
++        oso_answer.row=row;
++        oso_answer.start=start;
++        oso_answer.tick=tick;
++        oso_answer.missing=0;
++        if (fresh) oso_answer_log("ROW");
++    } else if (oso_party_paused() || oso_reconnecting()) {
++        oso_answer.tick=tick;
++        oso_answer.missing=0;
++    } else if (oso_answer.missing<OSO_ANSWER_FRAMES) ++oso_answer.missing;
++}
++/* This window's copy of the box, while the host's scene is on. */
++static AI_tdstMind *oso_answer_box(void *actor)
++{
++    MS_tdxHandleToStandardGame st;
++    tdstEngineObject *obj;
++    if (!oso_seat() || !actor || !oso_answer.token || oso_answer.token!=oso_scene_id() ||
++        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Vulca_20") || !(st=oso_std(actor)) ||
++        st->otObjectPersonalType!=75 || (st->ucMiscFlags&GAM_C_Always) || st->otObjectFamilyType!=23 ||
++        st->otObjectModelType!=30 || !(obj=HIE_fn_hGetSuperObjectObject((HIE_tdstSuperObject *)actor)) ||
++        !obj->h_Brain) return NULL;
++    return obj->h_Brain->p_stMind;
++}
++
+ long oso_jano_axis(void *actor,void *node,long native)
+ {
+     AI_tdstNodeInterpret *n;
+     unsigned index;
++    { AI_tdstMind *box=oso_answer_box(actor);
++      if (box) return g_ucNRule==1 && oso_answer.row==14 && oso_jano_int(box,3,0) ? 100 :
++                      g_ucNRule==2 && oso_answer.row==12 && oso_jano_int(box,3,1) ? -100 : 0; }
+     if (!oso_jano_subject(actor,76)) return native;
+     if (actor!=oso_jano.menu || !oso_jano_input() || (g_ucNRule!=1 && g_ucNRule!=2)) return 0;
+     n=oso_jano_rule_nodes(oso_jano.choice,g_ucNRule,5);
+@@ -366,6 +427,15 @@
+     if (IPT_g_hInputStructure.ulNumberOfEntryElement>20 &&
+         entry==IPT_g_hInputStructure.d_stEntryElementArray+20 && oso_jano_subject(actor,65))
+         return 0; /* Both I4r2 skip paths can bypass the menu via 20209. */
++    { AI_tdstMind *box=IPT_g_hInputStructure.ulNumberOfEntryElement>9 &&
++          entry==IPT_g_hInputStructure.d_stEntryElementArray+9 ? oso_answer_box(actor) : NULL;
++      if (box) {
++          if (!oso_answer.row || oso_answer.start==oso_answer.done || oso_snapshot_tick()<oso_answer.tick+OSO_ANSWER_GONE ||
++              oso_answer.missing<OSO_ANSWER_FRAMES || !oso_jano_int(box,3,oso_answer.row==14)) return 0;
++          oso_answer.done=oso_answer.start;
++          oso_answer_log("CLOSE");
++          return 1;
++      } }
+     if (IPT_g_hInputStructure.ulNumberOfEntryElement<=9 ||
+         entry!=IPT_g_hInputStructure.d_stEntryElementArray+9 || !oso_jano_subject(actor,76)) return native;
+     if (actor!=s->menu || !oso_jano_input() || !s->driver.confirm ||

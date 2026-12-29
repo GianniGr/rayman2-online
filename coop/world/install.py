@@ -203,7 +203,8 @@ def install(root):
     for name in ("oso_entities.h", "oso_platform.h", "oso_pickups.h", "oso_pickup_policy.h", "oso_credit.h",
                  "oso_credit_ledger.h", "oso_basic_lums.h", "oso_special_lum.h", "oso_fixed_alw.h",
                  "oso_cage_lums.h", "oso_megashoot.h", "oso_rescue_profiles.h",
-                 "oso_interaction_policy.h", "oso_pool_trace.h", "oso_teensie_animation.h"):
+                 "oso_interaction_policy.h", "oso_pool_trace.h", "oso_teensie_animation.h",
+                 "oso_actor_pose.h", "oso_actor_sites.h", "oso_guide_display.h"):
         (src / name).write_bytes(Path(__file__).with_name(name).read_bytes())
     engine.write_bytes(data)
     keyword.write_bytes(raw)

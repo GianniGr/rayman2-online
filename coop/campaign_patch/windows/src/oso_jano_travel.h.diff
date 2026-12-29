@@ -1,0 +1,71 @@
+--- a/src/oso_jano_travel.h
++++ b/src/oso_jano_travel.h
+@@ -108,6 +108,68 @@
+     return oso_jano_resolve(&cast,1);
+ }
+ 
++/* facing.py: does this step of his turn him to Rayman? place: by asking
++ * where Rayman is (I12), otherwise by the angle (I7, M2). 2: for the shot
++ * that isn't a skull. step: the one he is in, 0 unknown. */
++static int oso_jano_looks(HIE_tdstSuperObject *jano,int place,int *throws,unsigned long *step)
++{
++    AI_tdstMind *m=oso_mine_movie_mind(jano,24,0,0,30,179);
++    *throws=0;
++    *step=0;
++    if (!m || !oso_comport_id(*m->p_stIntelligence->p_p_stScriptAI,m->p_stIntelligence->p_stCurrentComport,step)) return 0;
++    if (place) return *step==12;
++    if (*step==7) return (*throws=oso_mine_movie_byte(m,22,eDsgVarType_0To255,175,1)) ? 1 : 2;
++    return (*step>=13 && *step<=19) || *step==24;
++}
++
++int oso_jano_turns(void *actor)
++{
++    MS_tdxHandleToStandardGame s;
++    return actor && !strcmp(g_stEngineStructure.szLevelName,"Vulca_20") && (s=oso_std((HIE_tdstSuperObject *)actor)) &&
++        s->otObjectPersonalType==40 && s->otObjectFamilyType==15 && s->otObjectModelType==18 &&
++        !s->ucHitPoints && !s->ucHitPointsMax && !oso_scene_active();
++}
++
++/* The host's direction was put on him at this frame. While that goes on, his
++ * own script here has nothing to turn: Rayman is straight ahead. */
++static struct { void *jano; unsigned long frame; } oso_jano_headed;
++int oso_jano_follows(void *actor)
++{
++    unsigned long step;
++    int throws;
++    if (!oso_seat() || !oso_jano_turns(actor)) return 0;
++    (void)oso_jano_looks((HIE_tdstSuperObject *)actor,0,&throws,&step);
++    return step && step!=5; /* before a jump he turns to where he jumps; his own script waits for that */
++}
++void oso_jano_turned(void *actor)
++{
++    if (!oso_jano_turns(actor)) return;
++    oso_jano_headed.jano=actor;
++    oso_jano_headed.frame=GAM_g_ulEngineTrameNumber;
++}
++
++void *oso_jano_facing(void *actor,void *query,int place)
++{
++    static POS_tdstCompletePosition at;
++    static HIE_tdstSuperObject ahead;
++    MTH3D_tdstVector x,y,z,*p;
++    POS_tdstCompletePosition *m;
++    unsigned long step;
++    int throws;
++    if (!oso_seat() || !actor || !query || query==actor || actor!=oso_jano_headed.jano || GAM_g_ulEngineTrameNumber-oso_jano_headed.frame>30ul ||
++        !oso_jano_turns(actor) || !oso_is_player_actor((HIE_tdstSuperObject *)query) ||
++        !oso_jano_looks((HIE_tdstSuperObject *)actor,place,&throws,&step) ||
++        !(m=HIE_fn_hGetSuperObjectGlobalMatrix((HIE_tdstSuperObject *)actor))) return query;
++    at=*m;
++    POS_fn_vGetRotationMatrix(&at,&x,&y,&z);
++    p=POS_fn_p_stGetTranslationVector(&at);
++    p->xX-=y.xX*10.f;
++    p->xY-=y.xY*10.f;
++    p->xZ-=y.xZ*10.f;
++    ahead.hGlobalMatrix=&at;
++    return &ahead;
++}
++
+ int oso_jano_travel_wp(void *actor,void *origin,void *wp,void *next,float *out)
+ {
+     HIE_tdstSuperObject *heroes[3];

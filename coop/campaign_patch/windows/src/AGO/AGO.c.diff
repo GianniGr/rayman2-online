@@ -1,0 +1,46 @@
+--- a/src/AGO/AGO.c
++++ b/src/AGO/AGO.c
+@@ -453,6 +453,12 @@
+     AGO_g_TheIcones[lIdx].Material = Mat;
+     AGO_g_TheIcones[lIdx].Transparency = (long)V2[2];
+     if (lIdx >= 15 && lIdx <= 21) oso_pause_material[lIdx-15] = NULL;
++}
++
++/* shared/play/stoneback.py */
++void oso_icon_out(int i)
++{
++    if (i>=0 && i<MAX_ICONES) AGO_g_TheIcones[i].Transparency = 0;
+ }
+ 
+ #if defined(RAYMAN2_HIGH_FRAMERATE)
+@@ -3718,6 +3724,30 @@
+         GLI_vSetGlobalAlpha(fAlphaTemp);
+ }
+ #endif /* RAYMAN2_HIGH_FRAMERATE */
++
++/* The original's own arrow for "press to go on", where its scripts put it.
++ * Units of the text routines: thousandths of the picture. */
++int oso_native_arrow(GLD_tdstViewportAttributes *hud,int x,int y,int size)
++{
++    static unsigned char text[]="/o800:t";
++    AGO_JFFTXT line={0};
++    unsigned char rgb[3],force;
++    float alpha;
++    if (!hud || !hud->dwWidth || !hud->dwHeight || !GLI_pGetVisualMaterialForLetter('T'-32+800)) return 0;
++    line.pString=text;
++    line.ucTransparency=255;
++    line.vPos.xX=(float)x;
++    line.vPos.xY=(float)y;
++    line.vPos.xZ=(float)size;
++    alpha=GLI_vGetGlobalAlpha();
++    force=g_GLI_bForceAAAColor;
++    memcpy(rgb,g_GLI_ForcedAAAColor,sizeof rgb);
++    JFFTXT_vDrawString(hud,&line);
++    memcpy(g_GLI_ForcedAAAColor,rgb,sizeof rgb);
++    g_GLI_bForceAAAColor=force;
++    GLI_vSetGlobalAlpha(alpha);
++    return 1;
++}
+ 
+ /* Render through Rayman's loaded alphabet. Never borrow a script text slot,
+  * retain a material across loads, or interpret a player name as markup. */

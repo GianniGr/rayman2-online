@@ -1,0 +1,191 @@
+--- a/src/oso_glob_rescue.h
++++ b/src/oso_glob_rescue.h
+@@ -928,6 +928,15 @@
+ 
+ /* Fixed GLob_10 Lum IDs in World key order, 271 through 285. Preserve native ordering,
+  * health, counters, retired actors and World; never synthesize an item. */
++static int oso_replay_party(const OsoSaved *d,unsigned uid)
++{
++    int tag=oso_rescue_tag(d);
++    const unsigned char *p=(const unsigned char *)d->h.level+16;
++    if (!tag) return (d->health[4]&3u)==3u;
++    return tag==1 && p[4]==uid && (d->health[4]&p[5])==p[5] &&
++           (d->health[4]&1u)==(p[5]&1u);
++}
++
+ static int oso_replay_ledger(const OsoSaved *d,unsigned uid)
+ {
+     static const unsigned ids[]={51,52,53,54,39,40,41,42,43,44,58,59,60,61,62};
+@@ -939,7 +948,7 @@
+         (n && d->h.yellow!=(int)n) || !oso_osc8_awards(d) || d->scripts!=52 ||
+         d->enemies!=1 || d->enemy[0].id!=31 || d->enemy[0].family!=21 ||
+         d->enemy[0].model!=30 || d->enemy[0].hp || !(d->enemy[0].max_hp&OSO_REMOVED) ||
+-        (d->health[4]&3)!=3 || d->health[4]>15 || d->health[5]!=d->health[4] ||
++        !oso_replay_party(d,uid) || d->health[4]>15 || d->health[5]!=d->health[4] ||
+         oso_escort_bit(d,958)!=1 || oso_escort_bit(d,1143)!=0) return 0;
+     for (i=0;i<n;i++) {
+         if (d->items[i].family!=9 || d->items[i].model!=37 || d->awards[i]!=1) return 0;
+@@ -977,20 +986,124 @@
+     }
+ }
+ 
+-static int oso_replay_capture(const OsoSaved *d,unsigned uid)
+-{
+-    /* Held health survives departure. Contact still requires live P2. */
+-    unsigned live=oso_active_roster();
+-    return (live&3u)==3u && (d->health[4]&live)==live && oso_replay_ledger(d,uid);
++static int oso_cp_check_contact(OsoSaved *d,const OsoCpContact *c)
++{
++    OsoHealthTransfer hp;
++    unsigned char *p=(unsigned char *)d->h.level+16;
++    if (!oso_cp_contact_same(c)) return 0;
++    if (!oso_health_requested()) return !c->rescue && !oso_dead_mask();
++    if (!oso_saved_osc8(d) || !oso_health_decode(&hp,d->health,sizeof d->health) ||
++        (hp.presence&c->active)!=c->active || hp.continuation!=hp.presence ||
++        hp.row[c->index].owner!=c->owner) return 0;
++    if (!c->rescue) return 1;
++    if (oso_rescue_tag(d)!=0) return 0;
++    if (c->index!=1 || (c->active&3u)!=3u) {
++        memcpy(p,"GC01",4);
++        p[4]=(unsigned char)c->rescue;
++        p[5]=(unsigned char)c->active;
++        p[6]=(unsigned char)c->index;
++        if (oso_rescue_tag(d)!=1) return 0;
++    }
++    return oso_replay_ledger(d,c->rescue);
+ }
+ 
+ static int oso_replay_restore(const OsoSaved *d,const MTH3D_tdstVector *p,int cp2,unsigned nearby)
+ {
+     unsigned uid=nearby==4 ? 76 : 56;
+-    /* CP1 stores only the live pair even with held guest health.
+-     * CP2 requires upper-seat health and both serialized support slots. */
+-    return (!nearby || nearby==4) && (!cp2 || (d->health[4]&12u)) &&
+-           oso_replay_shape(uid,p,cp2) && oso_replay_ledger(d,uid);
++    const unsigned char *tag=(const unsigned char *)d->h.level+16;
++    int tagged=oso_rescue_tag(d);
++    if ((nearby && nearby!=4) || tagged<0) return 0;
++    if (tagged) {
++        if (tag[4]!=uid || !!(tag[5]&12u)!=!!cp2 ||
++            !oso_replay_geometry(uid,p,cp2,tag[6])) return 0;
++    } else if ((cp2 && !(d->health[4]&12u)) || !oso_replay_shape(uid,p,cp2)) return 0;
++    return oso_replay_ledger(d,uid);
++}
++
++/* GLob_10 full restore only. Keep the arm snapshot through both
++ * candidates, including the interval after the opening goes OFF. */
++extern uint64_t oso_glob_template_generation(void *);
++static struct {
++    HIE_tdstSuperObject *world,*inactive,*ray,*guest[4];
++    tdstEngineObject *object;
++    AI_tdstMind *mind;
++    AI_tdstIntelligence *reflex;
++    unsigned mask;
++    unsigned long owner[4];
++    uint64_t lease[4],allocation[4];
++} oso_glob_arm;
++
++static int oso_glob_identity(int bind)
++{
++    HIE_tdstSuperObject *ray=g_stEngineStructure.g_hMainActor;
++    tdstEngineObject *object;
++    AI_tdstMind *mind;
++    unsigned i,mask=oso_active_roster();
++    uint64_t lease;
++    if (!mask || (mask&~14u) || oso_player_actor(1) || !oso_glob_level() ||
++        !oso_director_host() || g_stEngineStructure.g_hNextMainActor ||
++        !ray || !(lease=oso_glob_template_generation(ray)) ||
++        ray!=oso_ly_find(1,0,0,"Rayman") ||
++        !(object=HIE_fn_hGetSuperObjectObject(ray)) ||
++        !(mind=oso_mine_movie_mind(ray,46,0,0,115,523)) || !mind->p_stReflex)
++        return 0;
++    if (bind) {
++        oso_glob_arm.world=gp_stDynamicWorld;
++        oso_glob_arm.inactive=gp_stInactiveDynamicWorld;
++        oso_glob_arm.ray=ray;
++        oso_glob_arm.object=object;
++        oso_glob_arm.mind=mind;
++        oso_glob_arm.reflex=mind->p_stReflex;
++        oso_glob_arm.mask=mask;
++        oso_glob_arm.owner[0]=oso_owner_id(0);
++        oso_glob_arm.lease[0]=lease;
++    }
++    if (oso_glob_arm.world!=gp_stDynamicWorld || oso_glob_arm.inactive!=gp_stInactiveDynamicWorld ||
++        oso_glob_arm.ray!=ray || oso_glob_arm.object!=object || oso_glob_arm.mind!=mind ||
++        oso_glob_arm.reflex!=mind->p_stReflex || oso_glob_arm.mask!=mask ||
++        oso_glob_arm.lease[0]!=lease) return 0;
++    /* A disconnected P1 can lose its reservation while #37 is moving
++     * the unchanged fixed template. Consume that release exactly once.
++     * A returning owner, a replacement or a new lease invalidates it. */
++    if (oso_glob_arm.owner[0]!=oso_owner_id(0)) {
++        if (!oso_glob_arm.owner[0] || oso_owner_id(0)) return 0;
++        oso_glob_arm.owner[0]=0;
++    }
++    for (i=1;i<4;i++) if (mask&(1u<<i)) {
++        HIE_tdstSuperObject *guest=oso_morb_hero(i+1,mask);
++        uint64_t allocation=oso_clone_allocation(i+1);
++        if (!guest || !allocation || !oso_health_clone_shape(i,ray) ||
++            oso_actor_generation(i+1)==lease) return 0;
++        if (bind) {
++            oso_glob_arm.guest[i]=guest;
++            oso_glob_arm.owner[i]=oso_owner_id(i);
++            oso_glob_arm.lease[i]=oso_actor_generation(i+1);
++            oso_glob_arm.allocation[i]=allocation;
++        }
++        if (oso_glob_arm.guest[i]!=guest || oso_glob_arm.owner[i]!=oso_owner_id(i) ||
++            oso_glob_arm.lease[i]!=oso_actor_generation(i+1) ||
++            oso_glob_arm.allocation[i]!=allocation) return 0;
++    }
++    return 1;
++}
++
++static int oso_glob_recipients(void)
++{
++    unsigned i;
++    if (!oso_cp_open_same() || (oso_fresh_clones()&oso_glob_arm.mask)) return 0;
++    for (i=1;i<4;i++) if (oso_glob_arm.mask&(1u<<i)) {
++        HIE_tdstSuperObject *guest=oso_glob_arm.guest[i];
++        if (!oso_std(guest)->ucHitPoints || !oso_cp_mobile(guest)) return 0;
++    }
++    return 1;
++}
++
++static int oso_glob_witness(void)
++{
++    HIE_tdstSuperObject *ray=oso_glob_arm.ray;
++    MS_tdxHandleToStandardGame st=oso_std(ray);
++    return st && (st->ucMiscFlags&GAM_C_Active) && !(st->ucMiscFlags&GAM_C_DesactivateAtAll) &&
++           st->ulLastTrame==GAM_g_ulEngineTrameNumber && oso_cp_mobile(ray) && oso_reflex(ray,4);
+ }
+ 
+ static int oso_escort_plan(const OsoSaved *data,OsoEscortPlan *plan)
+@@ -1000,8 +1113,11 @@
+     OsoStand floor={0};
+     unsigned i,nearby=0;
+     int freed;
+-    if (!oso_glob_level() || !oso_saved_osc8(data)) return 1;
+-    if (!plan || !plan->pos || !plan->heroes || !plan->heroes[0] || !oso_director_host() ||
++    int guests=oso_cp_opening.guests;
++    if (!oso_glob_level() || !oso_saved_osc8(data)) return !guests;
++    if (!plan || !plan->pos || !plan->heroes ||
++        (guests ? (plan->heroes[0] || !oso_cp_opening.released || !oso_glob_recipients()) :
++                  !plan->heroes[0]) || !oso_director_host() ||
+         oso_cp_opening.status!=oso_cp_glob_status || oso_cp_opening.stage ||
+         oso_cp_glob_status()!=1 || !oso_escort_same() ||
+         !oso_cp_roster(plan->heroes,oso_escort.mask) ||
+@@ -1018,11 +1134,13 @@
+     }
+     freed=oso_escort_bit(data,958);
+     if (oso_escort_bit(data,1143)!=0) return 0;
+-    if (!freed && !nearby) return oso_escort_ordinary(plan->pos,plan->cp2);
++    if (!freed && !nearby) return !oso_rescue_tag(data) && oso_escort_ordinary(plan->pos,plan->cp2);
+     /* A mixture of saved locations is ambiguous. Never move a split
+      * party, or a save lacking the cage award, into the bridge hazard. */
+     if (freed!=1 || !oso_replay_restore(data,plan->pos,plan->cp2,nearby) ||
+-        !oso_life_floor(plan->heroes[0],&floor) || !oso_cp_target(floor.pos) ||
++        (guests && !oso_glob_witness()) ||
++        !oso_life_floor(guests ? oso_glob_arm.ray : plan->heroes[0],&floor) ||
++        (guests && (!oso_sim || floor.tick!=oso_sim)) || !oso_cp_target(floor.pos) ||
+         !floor.sector || floor.sector!=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&floor.pos))
+         return 0;
+     plan->origin=floor.pos;

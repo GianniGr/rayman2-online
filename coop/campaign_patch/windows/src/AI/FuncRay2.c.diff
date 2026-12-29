@@ -1,0 +1,177 @@
+--- a/src/AI/FuncRay2.c
++++ b/src/AI/FuncRay2.c
+@@ -107,6 +107,66 @@
+ #include "GAM/Always.h"
+ #include "GAM/Macros.h"
+ #include "MEC/MecBase.h"
++
++/* Spoken lines: one tag per text slot, rewritten at every allocation. The
++ * number comes from the language table and the text has an end event. */
++typedef struct { HIE_tdstSuperObject *text; unsigned line; unsigned long order; } OsoSpoken;
++static OsoSpoken oso_spoken[MAX_TEXTAFFICHE];
++static unsigned long oso_spoken_order;
++static unsigned oso_spoken_seen;
++static void oso_spoken_bind(unsigned index,HIE_tdstSuperObject *text,unsigned long speaker,
++                            unsigned long handle,const char *s)
++{
++    if (index>=MAX_TEXTAFFICHE) return;
++    oso_spoken[index]=(OsoSpoken){0};
++    if (!text || !s || !handle || handle>=20000ul || !speaker || speaker>65535ul) return;
++    for (;*s;++s)
++        if (s[0]=='/' && (s[1]=='E' || s[1]=='e') && s[2]>='0' && s[2]<='9') break;
++    if (*s) oso_spoken[index]=(OsoSpoken){text,(unsigned)(speaker<<16|handle),++oso_spoken_order};
++}
++static unsigned oso_spoken_slot(unsigned i)
++{
++    return i<MAX_TEXTAFFICHE && !g_bFreeTextAfficheBlocs[i] && oso_spoken[i].text &&
++           gp_SuperObjPersoGenerated[i]==oso_spoken[i].text ? oso_spoken[i].line : 0;
++}
++/* Host: the newest line that still exists. A line of codes only counts. */
++unsigned oso_spoken_live(void)
++{
++    unsigned i,line=0;
++    unsigned long order=0;
++    for (i=0;i<MAX_TEXTAFFICHE;++i)
++        if (oso_spoken_slot(i) && oso_spoken[i].order>order) {
++            order=oso_spoken[i].order;
++            line=oso_spoken[i].line;
++        }
++    return line;
++}
++/* Window: which line did it put on the screen itself since the last call? */
++void oso_spoken_submit(void *viewport,HIE_tdstSuperObject *parent)
++{
++    unsigned i;
++    if (viewport!=&g_stEngineStructure.stFixViewportAttr || !parent) return;
++    for (i=0;i<MAX_TEXTAFFICHE;++i)
++        if (oso_spoken[i].text==parent && oso_spoken_slot(i)) oso_spoken_seen=oso_spoken[i].line;
++}
++/* Window: the newest line this speaker has on the screen, or 0. */
++unsigned oso_spoken_of(unsigned long speaker)
++{
++    unsigned i,line=0;
++    unsigned long order=0;
++    for (i=0;i<MAX_TEXTAFFICHE;++i)
++        if (oso_spoken_slot(i) && oso_spoken[i].line>>16==speaker && oso_spoken[i].order>order) {
++            order=oso_spoken[i].order;
++            line=oso_spoken[i].line & 65535u;
++        }
++    return line;
++}
++unsigned oso_spoken_native(void)
++{
++    unsigned line=oso_spoken_seen;
++    oso_spoken_seen=0;
++    return line & 65535u;
++}
+ 
+ /* 0x00475680 */
+ AI_tdstNodeInterpret *__cdecl fn_p_stCode4TextAffiche(
+@@ -148,6 +208,8 @@
+ 
+     M_EvalNextParameter(&stParam);
+     p_szString = fn_szGetStringFromTextOrStringParam(&stParam);
++    const unsigned long ulSpoken = p_szString && stParam.eType==E_vt_Text ?
++        (unsigned long)stParam.uParam.lValue : 0ul;
+     if (p_szString == NULL)
+         p_szString = "No Text";
+ 
+@@ -223,11 +285,25 @@
+         *psz_Copy = 0;
+         p_szString = szCopy ;
+     }
++#if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
++    { extern void oso_race_word(char *,unsigned long,unsigned long); /* shared/play/scoreword.py */
++      oso_race_word(szCopy,sizeof szCopy,ulSpoken); }
++#endif
+ 
+     ucDelayId = (unsigned char) M_ucVarIdInterpret(p_stTree);
+     M_EvalNextParameter(&stParam);
+     ulDelay = M_GetSetParam_ulValue(&stParam);
+ 
++    int oso_quick=0,oso_turns=0; /* shared/play/latecomer.py */
++    int oso_reads;
++    { extern int oso_lastword_reads(void *,void *);
++      oso_reads=oso_lastword_reads(p_SuperObjPerso,p_SuperObjPersoTreated);
++      if (oso_reads) ulDelay=0; }
++    { extern int oso_once_word(void *,void *);
++      if (!oso_reads && oso_once_word(p_SuperObjPerso,p_SuperObjPersoTreated)) {
++          M_Full_GetSetParam_Integer(p_stValue,104);
++          return p_stTree;
++      } }
+     if ( p_SuperObjPersoTreated != NULL )
+     {
+ 
+@@ -244,12 +320,19 @@
+ 
+         if ( wPositionInString >= (short)strlen(p_szString) )
+         {
++            { extern int oso_latecomer_ahead(void *); if (lEvent==104 && !oso_reads && oso_latecomer_ahead(p_SuperObjPerso)) lEvent=0; }
+ 
+             M_Full_GetSetParam_Integer(p_stValue, lEvent );
+             return(p_stTree);
+         }
+     }
+ 
++    unsigned long oso_need=ulDelay; /* the script's own number stays as it is */
++    if (!oso_reads && p_SuperObjPersoTreated!=NULL) {
++        extern long oso_latecomer_wait(void *,void *,long,int);
++        long oso_wait=oso_latecomer_wait(p_SuperObjPerso,p_SuperObjPersoTreated,(long)ulDelay,(int)wPositionInString);
++        if (oso_wait!=-1) { oso_need=oso_wait>0 ? (unsigned long)oso_wait : 0; oso_quick=oso_wait==-2; }
++    }
+     if (p_SuperObjPersoTreated==NULL)
+     {
+         MTH3D_M_vFillVector( &stVertex, MTH_C_ONE );
+@@ -291,6 +374,10 @@
+                         oso_caption_bind(ucNumberOfCurrentTextAffiche,p_SuperObjPerso,
+                                          TEXT_gc_ViewportFixed ? szCopy : NULL);
+                     }
++
++                    oso_spoken_bind(ucNumberOfCurrentTextAffiche,p_SuperObjPersoGenerated,
++                        (unsigned long)M_GetMSHandle(p_SuperObjPerso,StandardGame)->otObjectPersonalType+1ul,
++                        TEXT_gc_ViewportFixed ? ulSpoken : 0ul,szCopy);
+ 
+                     M_Full_GetSetParam_Perso(&stParam, p_SuperObjPersoGenerated);
+                     ucPersoId = fn_ucSetDsgVar(ucPersoId, 0, AI_M_stGetMindOfSuperObj(p_SuperObjPerso), &stParam);
+@@ -388,13 +475,14 @@
+     else
+     {
+ 
++oso_next_letter:
+         ulTimer      = g_stInfoTextAffiche[ucNumberOfCurrentTextAffiche].ulTimer;
+         ulDeltaTimer = AI_TA_ulCurrentTimerCount-ulTimer;
+ 
+         p_SuperObjPersoGenerated = p_SuperObjPersoTreated;
+         bFirstTime               = g_stInfoTextAffiche[ucNumberOfCurrentTextAffiche].bFirstInit;
+ 
+-        if ( ulDeltaTimer>=ulDelay)
++        if ( ulDeltaTimer>=oso_need)
+         {
+             unsigned long ulTmpDelay = g_stInfoTextAffiche[ucNumberOfCurrentTextAffiche].ulCurrentDelay;
+             ulDelay = ulTmpDelay;
+@@ -446,6 +534,12 @@
+         M_Full_GetSetParam_Integer(p_stValue, 0);
+         return p_stTree;
+     }
++    /* Quick: on to the next order. A letter alone shows nothing worth a picture. */
++    if (oso_quick && !lEvent && wPositionInString<(short)strlen(p_szString) && ++oso_turns<400) {
++        g_stInfoTextAffiche[ucNumberOfCurrentTextAffiche].bFirstInit=bFirstTime;
++        oso_need=0;
++        goto oso_next_letter;
++    }
+     g_stInfoTextAffiche[ucNumberOfCurrentTextAffiche].bFirstInit             = bFirstTime;
+     g_stInfoTextAffiche[ucNumberOfCurrentTextAffiche].ulEvent                = lEvent;
+     g_stInfoTextAffiche[ucNumberOfCurrentTextAffiche].wCurrentLetterInString = wPositionInString;
+@@ -453,6 +547,12 @@
+     M_Full_GetSetParam_Integer( &stParam, ulDelay );
+     ucDelayId = fn_ucSetDsgVar(ucDelayId, 0, AI_M_stGetMindOfSuperObj(p_SuperObjPerso), &stParam);
+ 
++    if (oso_reads && (lEvent==102 || lEvent==103)) lEvent=100; /* no waiting for a speaker, no camera */
++    { extern int oso_latecomer_ahead(void *);
++      if (lEvent==104 && !oso_reads && p_SuperObjPersoTreated!=NULL && oso_latecomer_ahead(p_SuperObjPerso)) {
++          g_stInfoTextAffiche[ucNumberOfCurrentTextAffiche].wCurrentLetterInString=(short)strlen(p_szString);
++          lEvent=0;
++      } }
+     M_Full_GetSetParam_Integer(p_stValue, lEvent);
+     return(p_stTree);
+ }

@@ -1,0 +1,29 @@
+--- a/src/oso_scene_receipt.h
++++ b/src/oso_scene_receipt.h
+@@ -18,7 +18,8 @@
+     {"Bast_20",  102,35,50,9},
+     {"End_10",    12,10,11,6},
+     {"Staff_10",  17,12,16,9},
+-    {"Ski_60",    46,27,34,9}
++    {"Ski_60",    46,27,34,9},
++    {"Vulca_20",  61,19,24,9}
+ };
+ 
+ static struct {
+@@ -160,6 +161,16 @@
+     if (cam->otObjectPersonalType==1 && cam->otObjectFamilyType==1 && cam->otObjectModelType==1)
+         camera_i=oso_receipt_rule(camera,0,0);
+     p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++    if (movie->actor==61) {
++        /* Every picture of a scene and a while after it, otherwise two a second. */
++        static const OsoReceiptMovie last={"Vulca_20",70,19,24,9};
++        static unsigned long until;
++        unsigned long now=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++        unsigned long one=oso_receipt_controller(movie),two=oso_receipt_controller(&last);
++        if (oso_scene_id() || one==4 || one==8 || two==4 || two==8) until=now+240;
++        if (now>until && now%30) return;
++        fprintf(oso_receipt.log,"JANO %lu %lu %lu %lu\n",oso_receipt.frame+1,tick,one,two);
++    }
+     oso_receipt.count=0;
+     oso_receipt.open=fprintf(oso_receipt.log,
+         "PLAY %lu %lu %lu %d %s %lu %lu %ld %lu %lu %ld %d"

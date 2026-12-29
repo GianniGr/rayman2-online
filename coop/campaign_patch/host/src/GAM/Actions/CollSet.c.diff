@@ -1,0 +1,26 @@
+--- a/src/GAM/Actions/CollSet.c
++++ b/src/GAM/Actions/CollSet.c
+@@ -97,6 +97,11 @@
+ /* 0x004175B0 */
+ void __cdecl fn_vCollSetInit(struct tdstEngineObject_ *p_stObject, enum tdeObjectTreeInit_ eObjectInit)
+ {
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_box_reset(void *);
++      oso_cpb_box_reset(p_stObject ? p_stObject->h_CollSet : 0); }
++#endif
++
+     if (p_stObject == NULL)
+         M_GameFatalError(E_uwGameMiniStructObjectNull);
+ 
+@@ -134,6 +139,11 @@
+ /* 0x004176db */
+ void __cdecl fn_vCollSetDesinit(struct tdstEngineObject_ *p_stObject, enum tdeObjectTreeInit_ eObjectInit)
+ {
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_box_reset(void *);
++      oso_cpb_box_reset(p_stObject ? p_stObject->h_CollSet : 0); }
++#endif
++
+     if (p_stObject == NULL)
+         M_GameFatalError(E_uwGameMiniStructObjectNull);
+ 

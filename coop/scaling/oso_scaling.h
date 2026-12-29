@@ -5,12 +5,28 @@
 extern unsigned oso_party_size(void);
 extern unsigned oso_combat_roster(void);
 
+#ifdef OSO_PIRATE_WORLD
+typedef struct {
+    HIE_tdstSuperObject *so,*root,*idle;
+    tdstEngineObject *object;
+    void *data,*sector,*hero;
+    uint64_t lease;
+    unsigned long epoch,visit,tick,trame;
+    int seat;
+    unsigned char hp,maximum,base;
+    char map[sizeof g_stEngineStructure.szLevelName];
+} OsoProxyReceipt;
+#endif
+
 typedef struct {
     long family, model, id;
     MS_tdxHandleToStandardGame actor;
     OsoScaleState stats;
     unsigned char native_ceiling, previous_ceiling, party;
     unsigned long replica_epoch;
+#ifdef OSO_PIRATE_WORLD
+    OsoProxyReceipt proxy;
+#endif
 } OsoScaleEntry;
 
 /* Only stable level actors. A full table fails closed. */
@@ -102,6 +118,228 @@ int oso_enemy_frame(unsigned long tick)
     return 1;
 }
 
+#ifdef OSO_PIRATE_WORLD
+static unsigned oso_spider_profile(MS_tdxHandleToStandardGame st,long id,
+                                   unsigned spawn,unsigned ceiling)
+{
+    static const struct {
+        const char *map;
+        int id,family,model,reset;
+        unsigned spawn,ceiling,base;
+    } sites[]={
+        {"Morb_00",25,16,20,OI_WhenPlayerIsDead,2,2,1},
+        {"Morb_00",28,16,20,OI_Always,3,3,6},
+        {"Morb_00",41,16,20,OI_WhenPlayerIsDead,7,7,6},
+        {"Morb_00",45,16,20,OI_WhenPlayerIsDead,7,7,6},
+        {"Morb_00",78,16,20,OI_WhenPlayerIsDead,0,0,1},
+        {"Morb_00",79,16,20,OI_WhenPlayerIsDead,0,0,1},
+        {"Morb_00",80,16,20,OI_WhenPlayerIsDead,0,0,1},
+        {"Morb_10",104,31,45,OI_WhenMapJustLoaded,10,0,6},
+        {"Plum_20",30,21,26,OI_WhenPlayerIsDead,0,0,1},
+        {"Plum_20",43,21,26,OI_WhenPlayerIsDead,0,0,1},
+        {"Plum_20",50,21,26,OI_WhenPlayerIsDead,0,0,1}
+    };
+    const char *map=g_stEngineStructure.szLevelName;
+    unsigned i;
+    for (i=0;i<sizeof sites/sizeof sites[0];++i)
+        if (id==sites[i].id && st->otObjectFamilyType==sites[i].family &&
+            st->otObjectModelType==sites[i].model &&
+            st->eInitFlagWhenDeadOrTaken==sites[i].reset &&
+            spawn==sites[i].spawn && ceiling==sites[i].ceiling && !strcmp(map,sites[i].map)) break;
+    if (i==sizeof sites/sizeof sites[0]) return 0;
+    return sites[i].base;
+}
+
+/* Only look up an existing slot. Never rebind, allocate or adjust a
+ * ceiling while deciding whether an inactive actor can be retired. */
+static OsoScaleEntry *oso_proxy_record(long personal)
+{
+    for (unsigned i=0;i<1024;++i) {
+        OsoScaleEntry *e=&oso_scales[(personal+i)&1023];
+        if (!e->actor) break;
+        if (e->id==personal) return e;
+    }
+    return NULL;
+}
+
+/* #73 can share the retirement receipt, never proxy AI or wake authority.
+ * The host and guest can independently carry UselessCulling (bit 5). */
+static int oso_plum_receipt_site(const OsoEntity *row)
+{
+    return row->id==73 && !strcmp(g_stEngineStructure.szLevelName,"Plum_20") &&
+        !strcmp(row->family,"araignee") && !strcmp(row->model,"ARG_Araignee");
+}
+
+static int oso_receipt_flags(const OsoEntity *row,int flags,int expected)
+{
+    return flags==expected ||
+        (flags==(expected|GAM_C_UselessCulling) && oso_plum_receipt_site(row));
+}
+
+/* PC profiles: the saved spawn and original ceiling identify the site.
+ * The ordinary scaler can also accept a tier shared by both bases. */
+static int oso_proxy_profile(const OsoEntity *row,OsoScaleEntry *e,MS_tdxHandleToStandardGame s)
+{
+    const char *map=g_stEngineStructure.szLevelName;
+    unsigned spawn=s->ucSaveHitPointsMax,base;
+    int zone=!strcmp(map,"Chase_22") || !strcmp(map,"Learn_31") ?
+        OI_WhenPlayerGoOutOfActionZone : OI_NeverBackWhenTaken;
+    if (e->actor!=s || e->id!=s->otObjectPersonalType || e->id+1!=row->id ||
+        e->family!=s->otObjectFamilyType || e->model!=s->otObjectModelType ||
+        e->replica_epoch!=oso_snapshot_epoch() || !e->replica_epoch ||
+        s->ucSaveMiscFlags!=GAM_C_Activable || s->eInitFlagWhenOutOfZone!=zone ||
+        (s->eInitFlagWhenDeadOrTaken!=OI_WhenPlayerIsDead &&
+         s->eInitFlagWhenDeadOrTaken!=OI_WhenMapJustLoaded) ||
+        s->ucPlatFormType || (s->ulCustomBits&(GAM_C_CustBitProjectile|GAM_C_CustBitRayman|
+            GAM_C_CustBitCollectable|GAM_C_CustBitNoAI|GAM_C_CustBitProtection|GAM_C_CustBitNoAnimPlayer)) ||
+        oso_script_max(map,e->id,row->family,row->model)) return 0;
+    unsigned permissions=oso_enemy_permissions(map,e->id,row->family,row->model);
+    if (oso_plum_receipt_site(row)) {
+        if (permissions!=(OSO_POSE|OSO_BOSS_ACTOR) || row->pose_site ||
+            e->family!=21 || e->model!=26 || e->native_ceiling || spawn ||
+            s->eInitFlagWhenDeadOrTaken!=OI_WhenMapJustLoaded || s->ucTooFarLimit!=70 ||
+            !(s->ulCustomBits&GAM_C_CustBitFightable)) return 0;
+        base=6;
+    } else if (!(permissions&OSO_PROXY_AI)) return 0;
+    else if (!strcmp(row->family,"araignee") && !strcmp(row->model,"ARG_Araignee")) {
+        base=oso_spider_profile(s,row->id,spawn,e->native_ceiling);
+    } else {
+        if (s->eInitFlagWhenDeadOrTaken!=OI_WhenMapJustLoaded || e->native_ceiling!=spawn ||
+            (row->id==53 && !strcmp(map,"Bast_20"))) return 0;
+        base=oso_pirate_pool(map,e->id,row->family,row->model,e->family,e->model,spawn);
+    }
+    return base && s->ucSaveHitPoints==((row->id==28 && !strcmp(map,"GLob_20")) ? 5 : spawn) &&
+        (e->stats.base==base || e->stats.base==spawn) && e->stats.previous_max==row->maximum &&
+        e->stats.previous_max==s->ucHitPointsMax && e->stats.previous_hp==s->ucHitPoints &&
+        e->previous_ceiling==s->ucHitPointsMaxMax &&
+        e->previous_ceiling==oso_scaled_ceiling(e->native_ceiling,e->stats.previous_max) &&
+        oso_scale_valid_replica(base,e->native_ceiling,s->ucHitPoints,row->maximum) &&
+        oso_scale_valid_replica(e->stats.base,e->native_ceiling,s->ucHitPoints,row->maximum);
+}
+
+/* Resolve from the live lists before inspecting any retained pointers. */
+static HIE_tdstSuperObject *oso_unique_proxy(const OsoEntity *row,int active)
+{
+    long id=row->id;
+    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld},*found=NULL;
+    if (!roots[0] || !roots[1]) return NULL;
+    for (int i=0;i<2;++i) {
+        for (HIE_tdstSuperObject *so=roots[i]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+            MS_tdxHandleToStandardGame s=oso_std(so);
+            if (!s || s->otObjectPersonalType!=id-1) continue;
+            tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+            if (found || i!=!active || so->hFatherDyn!=roots[i] || so->hFirstElementDyn ||
+                s->h_SuperObject!=so || !obj->h_3dData || !obj->h_SectInfo ||
+                HIE_fn_SO_bIsHidden(so) || !oso_receipt_flags(row,s->ucMiscFlags,active ? 14 : 10)) return NULL;
+            found=so;
+        }
+    }
+    return found;
+}
+
+/* A guest does not read host presence.txt. Bind to the local hero and
+ * the full native seat generation returned by the actor service. */
+static int oso_proxy_lease(int seat)
+{
+    return oso_actor_generation(seat) && oso_player_actor(seat) &&
+        oso_player_actor(seat)==g_stEngineStructure.g_hMainActor;
+}
+
+static int oso_same_receipt(const OsoProxyReceipt *p,HIE_tdstSuperObject *so)
+{
+    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+    int seat=oso_seat();
+    return p->tick && p->tick<oso_snapshot_tick() && p->visit==oso_scene_visit() &&
+        p->epoch==oso_snapshot_epoch() && p->seat==seat && p->lease==oso_actor_generation(seat) &&
+        oso_proxy_lease(seat) && p->hero==oso_player_actor(seat) &&
+        p->root==gp_stDynamicWorld && p->idle==gp_stInactiveDynamicWorld &&
+        p->so==so && p->object==obj && p->data==obj->h_3dData && p->sector==obj->h_SectInfo &&
+        p->trame && p->trame<=GAM_g_ulEngineTrameNumber &&
+        !strncmp(p->map,g_stEngineStructure.szLevelName,sizeof p->map);
+}
+
+/* Called only after actual active HP acceptance in a fresh complete pair.
+ * A later active zero can continue a positive receipt, never create one. */
+static void oso_proxy_accepted(HIE_tdstSuperObject *so,const OsoEntity *row)
+{
+    OsoScaleEntry *e=oso_proxy_record(row->id-1);
+    MS_tdxHandleToStandardGame s=oso_std(so);
+    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
+    int seat=oso_seat();
+    if (!e || e->actor!=s) return;
+    OsoProxyReceipt *p=&e->proxy;
+    int live=row->hp>0 || (oso_same_receipt(p,so) && p->maximum==row->maximum);
+    p->tick=0;
+    if (!live || !oso_receipt_flags(row,row->flags,14) || row->interaction || row->cast_pose ||
+        row->hp!=s->ucHitPoints || !s->ulLastTrame || s->ulLastTrame!=GAM_g_ulEngineTrameNumber ||
+        !oso_proxy_profile(row,e,s) || oso_unique_proxy(row,1)!=so ||
+        !oso_proxy_lease(seat) ||
+        !oso_scene_visit() || oso_scene_visit()>oso_snapshot_tick()) return;
+    *p=(OsoProxyReceipt){so,gp_stDynamicWorld,gp_stInactiveDynamicWorld,obj,
+        obj->h_3dData,obj->h_SectInfo,oso_player_actor(seat),oso_actor_generation(seat),
+        oso_snapshot_epoch(),oso_scene_visit(),oso_snapshot_tick(),
+        s->ulLastTrame,seat,s->ucHitPoints,s->ucHitPointsMax,e->stats.base};
+    memcpy(p->map,g_stEngineStructure.szLevelName,sizeof p->map);
+}
+
+/* Fresh complete pair, exact inactive shell, unchanged last treatment and
+ * accepted tier. The existing native retirement gate still owns the kill. */
+static int oso_culled_proxy(const OsoEntity *row)
+{
+    if (!oso_receipt_flags(row,row->flags,11) || row->hp || row->maximum<=0 || row->interaction ||
+        row->cast_pose || row->pose_site || row->id<=0 || row->id>C_AlwaysObjectType) return 0;
+    OsoScaleEntry *e=oso_proxy_record(row->id-1);
+    if (!e || !e->proxy.tick || e->proxy.maximum!=row->maximum) return 0;
+    HIE_tdstSuperObject *so=oso_unique_proxy(row,0);
+    int same=so && oso_same_receipt(&e->proxy,so);
+    /* A matching terminal claim spends only this boss's receipt. If the
+     * shell or lease changed, restoring old pointers cannot revive it. */
+    if (oso_plum_receipt_site(row) && !strcmp(e->proxy.map,"Plum_20")) e->proxy.tick=0;
+    if (!same) return 0;
+    MS_tdxHandleToStandardGame s=oso_std(so);
+    return e->proxy.trame==s->ulLastTrame && e->proxy.hp==s->ucHitPoints &&
+        e->proxy.base==e->stats.base && oso_proxy_profile(row,e,s);
+}
+
+/* The complete WORLD pass has matched the guest map, tick and epoch.
+ * A fresh guest may still have the PC spawn pool in an unloaded sector.
+ * Verify the fixed local identity before accepting a script tier. Do not
+ * allocate a scale entry, write HP, infer death from absence, or wake AI. */
+static unsigned oso_late_proxy_base(long id,const char *family,const char *model)
+{
+    const char *map=g_stEngineStructure.szLevelName;
+    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld};
+    MS_tdxHandleToStandardGame st=NULL;
+    int spider=!strcmp(family,"araignee") && !strcmp(model,"ARG_Araignee");
+    if ((!spider && strcmp(family,"pirate_sbire")) || !roots[0] || !roots[1] ||
+        !(oso_enemy_permissions(map,id-1,family,model)&OSO_PROXY_AI) ||
+        !oso_world_line() || oso_reconnecting() || oso_link_stalled() || oso_team_wipe())
+        return 0;
+    for (int i=0;i<2;++i) {
+        for (HIE_tdstSuperObject *so=roots[i]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+            MS_tdxHandleToStandardGame s=oso_std(so);
+            if (!s || s->otObjectPersonalType!=id-1) continue;
+            if (!i || st || so->hFatherDyn!=roots[1] || s->h_SuperObject!=so ||
+                (s->ucMiscFlags&(7|GAM_C_Always|GAM_C_AlwaysActive))!=GAM_C_Activable ||
+                s->ucPlatFormType ||
+                (s->ulCustomBits&(GAM_C_CustBitProjectile|GAM_C_CustBitRayman|GAM_C_CustBitCollectable)) ||
+                (s->eInitFlagWhenDeadOrTaken!=OI_WhenPlayerIsDead &&
+                 s->eInitFlagWhenDeadOrTaken!=OI_WhenMapJustLoaded)) return 0;
+            st=s;
+        }
+    }
+    if (!st) return 0;
+    /* Morb_00 #25 can still display its spawn maximum after admission.
+     * An accepted pool on this same actor must use the receipt path. */
+    OsoScaleEntry *prior=oso_proxy_record(st->otObjectPersonalType);
+    if (prior && prior->actor==st && prior->stats.previous_max) return 0;
+    if (spider) return oso_spider_profile(st,id,st->ucHitPointsMax,st->ucHitPointsMaxMax);
+    return oso_pirate_pool(map,id-1,family,model,st->otObjectFamilyType,
+                           st->otObjectModelType,st->ucHitPointsMax);
+}
+
+#endif
+
 /* A late join can first see GLob_30's spider as 0/9, deactivated but
  * activable again on reset. An omitted or merely culled actor is not dead.
  * Only accept known script pools, never a placeholder 0/0 or a cinematic. */
@@ -117,6 +355,12 @@ int oso_dormant_enemy_pool(long id,const char *family,const char *model,
     if (oso_bast_guard(map,id-1,family,model))
         return (flags&7u)==3 && maximum==3 && (!hp || (id==27 && hp>0 && hp<=3));
     base=oso_script_max(map,id-1,family,model);
+#ifdef OSO_PIRATE_WORLD
+    /* Explicit retired 0/N only. Never accept an active death sequence,
+     * a script's positive-HP departure, or a zero-maximum placeholder. */
+    if (!base && !hp && maximum>0 && (flags&(7|GAM_C_AlwaysActive))==3)
+        base=oso_late_proxy_base(id,family,model);
+#endif
     if (!base || !oso_scale_valid_replica(base,0,hp,maximum)) return 0;
     /* Helic_30 I2/3/4 subtract 13 each. The third reaction enters I7
      * regardless of scaled HP. Accept the exact fixed-tier residue only
@@ -272,6 +516,129 @@ int oso_apply_scaled_hp(void *actor,int hp,int maximum)
     e->replica_epoch=oso_snapshot_epoch();
     return 1;
 }
+
+#ifdef OSO_PIRATE_WORLD
+/* P506: consume a committed tick just once, including rejected frames.
+ * The existing enemy_frame check has already matched epoch, map and tick. */
+static int oso_pirate_frame(const char *line,unsigned long tick,long partial,int seat)
+{
+    static unsigned long epoch,last;
+    static HIE_tdstSuperObject *root;
+    unsigned long visit=oso_snapshot_epoch();
+    if (!gp_stDynamicWorld || !line || line!=oso_world_line() || !visit || !tick ||
+        tick!=oso_snapshot_tick() || seat<1 || seat>4 || seat!=oso_seat()) return 0;
+    if (root==gp_stDynamicWorld && epoch==visit && tick<=last) return 0;
+    root=gp_stDynamicWorld;
+    epoch=visit;
+    last=tick;
+    return !partial && (oso_roster()&oso_active_roster()&~(unsigned)oso_dead()&(1u<<(seat-1))) &&
+        oso_actor_generation(seat) && !oso_control_sequence() &&
+        !g_stEngineStructure.xDemoMode && !GAM_g_bEngineFrozen && !GAM_g_bInGameMenu &&
+        !oso_link_stalled() && !oso_party_paused() && !oso_reconnecting() && !oso_completed() &&
+        !oso_team_wipe() && !oso_encounter_held() && !oso_scripted_entry() &&
+        oso_scene_current(tick) && !oso_scene_active() && oso_encounter_kind()==OSO_FREE_PLAY;
+}
+
+/* Active WORLD only. ARG_Araignee I1.1 uses d2 < 1.0 to choose
+ * 1 or 6 HP. I1.2 copies current to maximum. The guest vetoes the
+ * first write and may still hold the original PC pool or 0/0. */
+static unsigned oso_spider_base(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st,
+                                const OsoEntity *row,unsigned spawn,unsigned ceiling,int plum)
+{
+    int phase;
+    unsigned base;
+    if (strcmp(row->model,"ARG_Araignee") || row->hp<=0 ||
+        (st->ucHitPointsMax ? (!st->ucHitPoints || st->ucHitPoints>st->ucHitPointsMax)
+                            : st->ucHitPoints!=0)) return 0;
+    base=plum ? 6 : oso_spider_profile(st,row->id,spawn,ceiling);
+    if (!base) return 0;
+    phase=OSO_GRAPPLE_PHASE(so);
+    if (!((phase>=2 && phase<=4) || phase==7 || phase==9)) return 0;
+    return base;
+}
+
+
+/* Only reached after WORLD has matched the active fixed actor and the
+ * normal guest policy has refused this pool. No dormant or script grants. */
+static int oso_pirate_start(HIE_tdstSuperObject *so,const OsoEntity *row)
+{
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    OsoScaleEntry *pool;
+    unsigned spawn,base;
+    int phase,frh,plum=0,spider=!strcmp(row->family,"araignee");
+    if (!st || !oso_seat() || !oso_snapshot_epoch() || !gp_stDynamicWorld ||
+        so->hFatherDyn!=gp_stDynamicWorld || st->h_SuperObject!=so ||
+        row->id!=st->otObjectPersonalType+1 || (!spider && strcmp(row->family,"pirate_sbire")) ||
+        row->interaction || row->cast_pose || st->ucPlatFormType || HIE_fn_SO_bIsHidden(so) ||
+        (!spider && st->eInitFlagWhenDeadOrTaken==OI_Always) ||
+        (row->flags&(7|GAM_C_Always|GAM_C_AlwaysActive|GAM_C_TooFar))!=6 ||
+        (st->ucMiscFlags&(7|GAM_C_Always|GAM_C_AlwaysActive|GAM_C_TooFar))!=6 ||
+        (st->ulCustomBits&(GAM_C_CustBitProjectile|GAM_C_CustBitRayman|
+                           GAM_C_CustBitCollectable|GAM_C_CustBitNoAI|GAM_C_CustBitProtection|
+                           GAM_C_CustBitNoAnimPlayer)) ||
+        oso_script_max(g_stEngineStructure.szLevelName,row->id-1,row->family,row->model))
+        return 0;
+    if (spider) {
+        const char *map=g_stEngineStructure.szLevelName;
+        unsigned permissions=oso_enemy_permissions(map,row->id-1,row->family,row->model);
+        if (!(permissions&OSO_PROXY_AI)) {
+            /* Plum_20 #73 shares I1 with the ordinary spiders. At d2=1
+             * it sets 6 then copies current HP to max. The guest vetoes
+             * the first write, leaving 0/0. Admit only the original active
+             * shell; keep the boss's own reactions and sector lifecycle. */
+            if (!(permissions&OSO_BOSS_ACTOR) || strcmp(map,"Plum_20") || row->id!=73 ||
+                st->otObjectFamilyType!=21 || st->otObjectModelType!=26 ||
+                st->eInitFlagWhenDeadOrTaken!=OI_WhenMapJustLoaded ||
+                st->eInitFlagWhenOutOfZone!=OI_NeverBackWhenTaken ||
+                st->ucSaveMiscFlags!=GAM_C_Activable || st->ucSaveHitPoints ||
+                st->ucSaveHitPointsMax || st->ucHitPoints || st->ucHitPointsMax ||
+                st->ucHitPointsMaxMax || row->pose_site || !oso_proxy_lease(oso_seat())) return 0;
+            plum=1;
+        }
+    } else {
+        /* A real zero is final. A missing maximum permits just the original
+         * 0/0 FRH or 5/0 ARG, on its first positive authoritative sample. */
+        frh=!strcmp(row->model,"FRH_sbire_gnak");
+        if (!frh && strcmp(row->model,"ARG_SimpleSbire")) return 0;
+        if (st->ucHitPointsMax ? (!st->ucHitPoints || st->ucHitPoints>st->ucHitPointsMax) :
+            (row->hp<=0 || st->ucHitPoints!=(frh ? 0 : 5))) return 0;
+        /* I1 selects objects and the initial action. Never suppress that pass
+         * or take control during local defeat/escape. */
+        phase=OSO_GRAPPLE_PHASE(so);
+        if (frh ? (phase<2 || phase==11 || phase>=16) :
+            (phase!=2 && phase!=3 && phase!=6)) return 0;
+    }
+    /* A reused or ambiguous fixed ID must not take over a scale record. */
+    {
+        HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld};
+        for (int i=0;i<2;++i) if (roots[i]) {
+            for (HIE_tdstSuperObject *a=roots[i]->hFirstElementDyn;a;a=a->hNextBrotherDyn) {
+                MS_tdxHandleToStandardGame other=oso_std(a);
+                if (a!=so && other && other->otObjectPersonalType==st->otObjectPersonalType) return 0;
+            }
+        }
+    }
+    oso_scale_level();
+    pool=oso_scale_record(st);
+    if (!pool || (pool->stats.previous_max &&
+        (!pool->stats.previous_hp || pool->stats.previous_max!=st->ucHitPointsMax))) return 0;
+    spawn=pool->stats.previous_max ? pool->stats.base : st->ucHitPointsMax;
+    if (spider) base=oso_spider_base(so,st,row,spawn,pool->native_ceiling,plum);
+    else base=oso_pirate_pool(g_stEngineStructure.szLevelName,row->id-1,row->family,row->model,
+                         st->otObjectFamilyType,st->otObjectModelType,spawn);
+    if (!base || !oso_scale_valid_replica(base,pool->native_ceiling,row->hp,row->maximum)) return 0;
+    /* Morb_00 #28 resets immediately on death. Keep its native base
+     * for the ordinary path, including zeros and later reset samples.
+     * Every exceptional live tier must pass this fresh frame gate. */
+    pool->stats.base=(unsigned char)(spider && st->eInitFlagWhenDeadOrTaken==OI_Always ? spawn : base);
+    oso_scale_write(pool,(unsigned)row->hp,(unsigned)row->maximum);
+    pool->stats.previous_hp=(unsigned char)row->hp;
+    pool->stats.previous_max=(unsigned char)row->maximum;
+    pool->replica_epoch=oso_snapshot_epoch();
+    return 1;
+}
+
+#endif
 
 /* A locally zero HP byte alone is ambiguous during script initialization.
  * Require a matching accepted host pool before a guest KillPerso can act.

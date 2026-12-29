@@ -22,6 +22,14 @@ def install(root):
             raise ValueError(f"Ambiguous or missing island anchor: {name} {old!r}")
         edits[path] = data.replace(old, new.replace(b"\n", nl))
 
+    # Both the local and neighboring sectors use this static character
+    # test before checking the actor ZDR and its live physical modules.
+    old = b"    if ( HIE_fn_SO_bIsNotPickable ( hStaticCharacter ) )"
+    replace("GAM/Collisio.c", old, b"""#ifdef RAYMAN2_REGRESS
+    extern int oso_island_passage(void *);
+    if (oso_island_passage(hStaticCharacter)) return;
+#endif
+""" + old)
     game = "GAM/GameEng.c"
     old = b'#include "../oso_whale.h"'
     replace(game, old, old + b'\n#include "../oso_island.h"')

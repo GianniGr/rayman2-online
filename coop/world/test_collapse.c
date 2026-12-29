@@ -471,6 +471,36 @@ static void takeover(const OsoCollapsePlatform *a,int uid,int next)
 static void suite(void)
 {
     unsigned i,j;
+    /* The projectile can enter I5 directly. A chain enters I7 first. */
+    for (i=0;i<sizeof oso_impact_platforms/sizeof *oso_impact_platforms;++i) {
+        const OsoCollapsePlatform *impact=oso_impact_platforms+i;
+        for (j=0;impact->ids[j];++j) {
+            setup(impact,impact->ids[j]);
+            selectRule(5);
+            assert(!matches(tree,0)); /* wrong d3 */
+            pad.vars[28]=0;
+            pad.st.platform=0;
+            assert(!matches(tree,0));
+            pad.st.platform=1;
+            support(2,&pad);
+            run();
+            results(3,0);
+            assert(itemBits==8 && events==1);
+            setup(impact,impact->ids[j]);
+            pad.vars[28]=0;
+            selectRule(2);
+            assert(!matches(tree,0));
+            selectRule(7);
+            support(1,&pad);
+            run();
+            assert(changed==6 && !h[1].d[15] && h[0].d[15]==9 && pad.d[6]==100);
+            support(1,&other);
+            selectRule(5);
+            run();
+            results(0,0);
+            assert(!itemBits && events==1);
+        }
+    }
     int ids[]={85,15,75,14};
     const OsoCollapsePlatform *a=oso_collapse_platforms;
     for (i=0;i<sizeof oso_collapse_platforms/sizeof *a;++i) {
@@ -603,7 +633,7 @@ static void suite(void)
     run();
     results(2,0);
     assert(h[2].hFatherDyn==&pad && collapse==1);
-    printf("PASS x86 collapse (%s): 82 supports, takeover/empty, stale links, native veto, Wait cursors, item & impulse branches, lease loss, scope negatives\n",
+    printf("PASS x86 collapse (%s): 88 supports, takeover/empty, stale links, native veto, Wait cursors, item & impulse branches, lease loss, scope negatives\n",
            mode ? "rumble" : "retail");
 }
 

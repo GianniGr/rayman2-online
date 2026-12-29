@@ -1,0 +1,83 @@
+--- a/src/oso_join_notice.h
++++ b/src/oso_join_notice.h
+@@ -10,7 +10,63 @@
+     unsigned previous, waiting, showing;
+     uint32_t when[4];
+     char text[4][24];
++    /* Who was in before, and whether being away had to do with a load.
++     * shared/play/whojoined.py */
++    unsigned known, hush, cut, drawn;
++    unsigned long cut_visit[4];
++    uint32_t gone[4], settled;
+ } OsoJoinNotices;
++
++#define OSO_JOIN_STEADY 60u
++/* Every poll. A load that starts just after somebody went explains it. */
++static void oso_join_pass(OsoJoinNotices *q, int loading, uint32_t now)
++{
++    int i;
++    if (!loading) return;
++    q->drawn=0;
++    if (!q->previous) return;
++    for (i=0;i<4;++i)
++        if ((q->known & ~q->previous & ~q->cut & (1u<<i)) && (uint32_t)(now-q->gone[i])<5000u) q->hush|=1u<<i;
++}
++/* This window's own connection is gone, and it will try to come back. */
++static void oso_join_cut(OsoJoinNotices *q, int loading, unsigned long visit, uint32_t now)
++{
++    unsigned fresh=q->waiting & ~(q->cut|q->hush), left=q->previous & ~(q->cut|fresh);
++    int i;
++    if (!q->previous) return;
++    for (i=0;i<4;++i) if (left & (1u<<i)) { q->gone[i]=now; q->cut_visit[i]=visit; }
++    q->hush&=~left;
++    if (loading || q->drawn<OSO_JOIN_STEADY) q->hush|=left;
++    q->cut|=left;
++    q->showing=0;
++    q->previous=0;
++}
++/* Before a line is drawn: drop those who were only away for a load. */
++static void oso_join_settle(OsoJoinNotices *q, unsigned long visit)
++{
++    int i;
++    for (i=0;i<4;++i) {
++        unsigned bit=1u<<i;
++        if (!(q->waiting & bit)) continue;
++        if ((uint32_t)(q->when[i]-q->gone[i])<60000u &&
++            ((q->hush & bit) || ((q->cut & bit) && visit!=q->cut_visit[i]))) q->waiting&=~bit;
++        q->hush&=~bit;
++        q->cut&=~bit;
++    }
++}
++/* The own row of a picture with play in it. */
++static void oso_join_drawn(OsoJoinNotices *q, uint32_t now)
++{
++    if (q->drawn<OSO_JOIN_STEADY && ++q->drawn==1) q->settled=now;
++}
++/* Score page and hub: nothing is drawn, and a line waits a minute at most. */
++static void oso_join_hold(OsoJoinNotices *q, uint32_t now)
++{
++    int i;
++    q->waiting|=q->showing;
++    q->showing=0;
++    for (i=0;i<4;++i) if ((uint32_t)(now-q->when[i])>=60000u) q->waiting&=~(1u<<i);
++}
+ 
+ static void oso_join_roster(OsoJoinNotices *q, int local, unsigned mask, uint32_t now)
+ {
+@@ -18,6 +74,16 @@
+     int i;
+     if (local < 1 || local > 4 || mask > 15 || !(mask & (1u << (local-1)))) return;
+     changed = q->previous ? mask & ~q->previous : 1u << (local-1);
++    for (i=0; i<4; ++i) {
++        unsigned bit=1u<<i;
++        if (!q->previous && (mask & bit & ~changed)) { q->cut&=~bit; q->hush&=~bit; } /* stayed */
++        if (!(q->previous & ~mask & bit)) continue;
++        q->gone[i]=now;
++        q->cut&=~bit;
++        q->hush&=~bit;
++        if (q->drawn<OSO_JOIN_STEADY || (uint32_t)(now-q->settled)<20000u) q->hush|=bit;
++    }
++    q->known |= mask;
+     q->previous = mask;
+     q->waiting = (q->waiting & mask) | changed;
+     q->showing &= mask & ~changed;

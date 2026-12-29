@@ -40,6 +40,7 @@ def parse_args(argv=None):
     ])
     options.compatibility = args.compat
     options.local_first = True
+    options.session_status = True
     return options
 
 

@@ -1,0 +1,29 @@
+--- a/src/GLI/Object.c
++++ b/src/GLI/Object.c
+@@ -202,6 +202,26 @@
+ extern int g_lActiveLightCount;                                /* 0x00503D4C */
+ 
+ extern POS_tdstCompletePosition *g_p_stCurrentInCamCoordsMatrix;
++/* Flat pictures take the limits the last solid thing left behind: with black bars
++ * those of the smaller view. on: the whole of this one. off: as before. See shared/play/barwords.py. */
++void oso_barwords_cut(GLD_tdstViewportAttributes *vpt,int on)
++{
++    static float was[4];
++    static int held;
++    if (on && !held && vpt) {
++        was[0]=GLI_BIG_GLOBALS->fXMinClipping;
++        was[1]=GLI_BIG_GLOBALS->fXMaxClipping;
++        was[2]=GLI_BIG_GLOBALS->fYMinClipping;
++        was[3]=GLI_BIG_GLOBALS->fYMaxClipping;
++        held=1;
++        (*GLI_DRV_vSetClipWindow_PTR)((float)(__int64)vpt->dwClipLeftInPix,(float)(__int64)vpt->dwClipRightInPix,
++                                      (float)(__int64)vpt->dwClipTopInPix,(float)(__int64)vpt->dwClipBottomInPix,GLI_BIG_GLOBALS);
++    } else if (!on && held) {
++        held=0;
++        (*GLI_DRV_vSetClipWindow_PTR)(was[0],was[1],was[2],was[3],GLI_BIG_GLOBALS);
++    }
++}
++
+ /* 0x0042AAE0 */
+ void __cdecl GLI_xSendObjectToViewportWithLights(
+     GLD_tdstViewportAttributes        *p_stVpt,

@@ -25,6 +25,15 @@ extern unsigned oso_player_yaw(int seat);
 extern unsigned oso_player_anim(int seat);
 extern int oso_position(int seat, float *xyz);
 extern void oso_apply_world(const char *worldline);
+#if defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+int oso_guest_decode_world(const char *text,unsigned long at,long *partial)
+{
+    static OsoEntity rows[OSO_ENTITY_CAP];
+    long hp[2],count;
+    unsigned long stamp;
+    return oso_decode_world(text,rows,hp,&stamp,&count,partial) && stamp==at;
+}
+#endif
 
 #ifdef OSO_WGL_GAMEPAD
 int oso_pad_context(void)
@@ -33,6 +42,16 @@ int oso_pad_context(void)
     if (GAM_g_bInGameMenu) return 2;
     if (oso_reconnecting()) return -1;
     return oso_scene_active() ? 3 : 0;
+}
+#endif
+
+#if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+extern int oso_pad_enabled(void);
+extern void oso_vote_take(void *);
+int oso_vote_playing(void)
+{
+    return g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
+           oso_pad_context()==3 && !_stricmp(g_stEngineStructure.szLevelName,oso_level());
 }
 #endif
 
@@ -65,6 +84,10 @@ static unsigned oso_view_keys(int *acquired)
     unsigned jano=0;
 #endif
     unsigned mask = 0, i, j;
+#if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+    int interactive=oso_pad_enabled();
+    if (interactive && (!scene || GAM_g_bInGameMenu)) oso_vote_take(NULL);
+#endif
     *acquired=0;
     if (GAM_g_bInGameMenu || (!scene && GAM_g_bEngineFrozen)) return 0;
     for (i = 0; i < INO_C_wNbMaxDevice; ++i) {
@@ -83,6 +106,12 @@ static unsigned oso_view_keys(int *acquired)
             if (keyboard->a_ucTabKey[tab][0xd0] & INO_C_ucKeyDown) jano|=2;
             if (keyboard->a_ucTabKey[tab][0x39] & INO_C_ucKeyDown) jano|=32;
 #endif
+#if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+            if (interactive) {
+                oso_vote_take(device);
+                continue;
+            }
+#endif
             vote |= oso_skip_edge(scene,oso_party_paused() || oso_encounter_held(),
                 keyboard->a_ucTabKey[tab][0x1c] & INO_C_ucKeyDown,
                 keyboard->a_ucTabKey[1-tab][0x1c] & INO_C_ucKeyDown);
@@ -91,9 +120,18 @@ static unsigned oso_view_keys(int *acquired)
         for (j = 0; j < sizeof oso_control_scans; ++j)
             if (keyboard->a_ucTabKey[keyboard->wCurrentTab][oso_control_scans[j]] & INO_C_ucKeyDown)
                 mask |= 1u << j;
+        /* PC Fix entries 10/15 and 14 accept keypad 8 and 9 too.
+           Fold each pair before sending so a held action has one history. */
+        if (keyboard->a_ucTabKey[keyboard->wCurrentTab][0x48] & INO_C_ucKeyDown)
+            mask |= oso_control_bit(0x1e);
+        if (keyboard->a_ucTabKey[keyboard->wCurrentTab][0x49] & INO_C_ucKeyDown)
+            mask |= oso_control_bit(0x2c);
         if (keyboard->a_ucTabKey[keyboard->wCurrentTab][0x40] & INO_C_ucKeyDown)
             cycle = 1; /* F6 */
     }
+#if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+    if (interactive && !*acquired) oso_vote_take(NULL);
+#endif
     if (vote) oso_vote_scene_skip();
 #ifndef OSO_VIEW_TEST
     if (scene) {
@@ -587,6 +625,137 @@ static FILE *oso_view_log;
 static unsigned long oso_view_step;
 static int oso_view_slot;
 static void *oso_view_actors[4];
+#if defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+static unsigned long oso_traversal_tick,oso_traversal_epoch;
+static uint64_t oso_traversal_lease[4];
+#endif
+
+/* In GameEng.c via oso_view.h. A full guest step polls before AI and
+ * applies WORLD after AI. Keep the last placed zero-HP spectator stopped
+ * through that final interval only. No state is copied from a survivor. */
+#if defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+typedef struct {
+    HIE_tdstSuperObject *actor,*world;
+    MS_tdxHandleToStandardGame st;
+    uint64_t generation;
+    unsigned long epoch,visit,tick;
+    int local;
+} OsoGuestReturn;
+static OsoGuestReturn oso_guest_dead[4];
+static int oso_guest_return_pending;
+static FILE *oso_guest_visibility;
+
+/* Dedicated opt-in stream: existing VIEW consumers expect fixed row groups.
+ * Sample roots even in a scene, without assigning a seat to its cast. */
+static void oso_guest_return_trace(int local,int ordinary)
+{
+    static int checked;
+    if (!checked) {
+        const char *path=getenv("OSO_RETURN_VISIBILITY_LOG");
+        checked=1;
+        if (path && *path) oso_guest_visibility=fopen(path,"ab");
+    }
+    if (!oso_guest_visibility) return;
+    for (int i=0;i<4;i++) {
+        HIE_tdstSuperObject *so=oso_player_actor(i+1);
+        MS_tdxHandleToStandardGame st;
+        MS_tdxHandleTo3dData data;
+        tdstAChannel *ch;
+        unsigned channels=0,geometry=0,positive=0;
+        if (!so || !(st=oso_std(so)) || st->otObjectFamilyType || st->otObjectModelType) continue;
+        data=M_GetMSHandle(so,3dData);
+        ch=data ? fn_h3dDataGetFirstActiveChannel(data) : NULL;
+        for (;ch && channels<256;ch=ch->p_stNextActiveChannel) {
+            HIE_tdstSuperObject *part=ch->hSupObject;
+            ++channels;
+            if (!part || part->ulTypeOfLinkedObject!=HIE_C_ulPO ||
+                !HIE_fn_hGetSuperObjectObject(part)) continue;
+            ++geometry;
+            if (!HIE_fn_SO_bIsHidden(part) && part->fTransparenceLevel>0) ++positive;
+        }
+        fprintf(oso_guest_visibility,
+            "RETURN_ROOT %lu %lu %d %d %llu %lu %d %u %u %u %u %lu %lu %ld %.9g %ld %u %u %u %u %d\n",
+            oso_snapshot_epoch(),oso_snapshot_tick(),local,i+1,(unsigned long long)oso_actor_generation(i+1),
+            oso_scene_id(),ordinary && oso_view_actors[i]==so,(unsigned)oso_dead(),
+            (unsigned)st->ucHitPoints,oso_hero_terminal(so),oso_actor_anim(i+1),
+            (unsigned long)st->ulCustomBits,(unsigned long)so->ulFlags,(long)so->lDrawModeMask,
+            (double)so->fTransparenceLevel,(long)so->lNumberOfElementsDyn,(unsigned)oso_reflex(so,14),
+            channels,geometry,positive,ch!=NULL);
+    }
+    fflush(oso_guest_visibility);
+}
+
+/* Called after the normal dead guard, before borrowing a pad. No extra
+ * poll. The ordinary view pass retires all observations, even on failure. */
+int oso_guest_return_wait(void *actor)
+{
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+    extern int oso_m7_wait(void *);
+    if (oso_m7_wait(actor)) return 1;
+#endif
+    if (!oso_guest_return_pending || !actor) return 0;
+    int local=oso_seat();
+    if (local<1 || local>4) return 0;
+    for (int i=0;i<4;i++) {
+        const OsoGuestReturn *r=oso_guest_dead+i;
+        HIE_tdstSuperObject *so=r->actor;
+        MS_tdxHandleToStandardGame st;
+        unsigned long tick;
+        int max=0;
+        if (actor!=so || local!=r->local || gp_stDynamicWorld!=r->world ||
+            so!=oso_player_actor(i+1) || oso_actor_generation(i+1)!=r->generation ||
+            oso_snapshot_epoch()!=r->epoch || oso_scene_visit()!=r->visit ||
+            !(tick=oso_snapshot_tick()) || tick<=r->tick || tick-r->tick>8 ||
+            !oso_guest_return_pair(tick) || oso_scene_active() || oso_control_sequence() ||
+            GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_bonus_view_guest() ||
+            oso_shell_proxy_rider(i+1) || oso_ski_view_rider(i+1) ||
+            oso_mine_view_rider(i+1) || oso_razor_view_rider(i+1) ||
+            g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+            !oso_level() || _stricmp(oso_level(),g_stEngineStructure.szLevelName) ||
+            g_stEngineStructure.g_hNextMainActor ||
+            GAM_g_hMainCharacterSO!=oso_player_actor(local) ||
+            (oso_dead()&(1u<<i)) || oso_health(i+1,&max)<=0 ||
+            !(st=oso_std(so)) || st!=r->st || st->ucHitPoints || !st->ucHitPointsMax ||
+            st->otObjectFamilyType || st->otObjectModelType ||
+            (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
+            (st->ulCustomBits&(GAM_C_CustBitNoAI|GAM_C_CustBitNoAnimPlayer|GAM_C_CustBitNoMechanic)) ||
+            so->hFatherDyn!=gp_stDynamicWorld || HIE_fn_SO_bIsHidden(so) ||
+            HIE_fn_SO_bIsSuperimposed(so) || !so->hGlobalMatrix || !so->hLocalMatrix ||
+            !oso_life_dyn(so) || oso_rider_linked(oso_life_dyn(so)) || oso_has_interaction(so) ||
+            (!oso_reflex(so,4) && oso_hero_terminal(so)!=22)) continue;
+        if (oso_guest_visibility)
+            fprintf(oso_guest_visibility,"RETURN_WAIT %lu %lu %d %d %llu %lu\n",
+                    r->epoch,tick,local,i+1,(unsigned long long)r->generation,r->tick);
+        return 1;
+    }
+    return 0;
+}
+
+/* No observer survives a failed view, visit change, or scene-only pass.
+ * The first following ordinary dead placement can arm a fresh record. */
+static void oso_guest_return_placed(int local)
+{
+    unsigned long tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch(),visit=oso_scene_visit();
+    oso_guest_return_trace(local,1);
+    if (!epoch || !visit || !tick || oso_passengers.tick!=tick || !gp_stDynamicWorld ||
+        !oso_guest_return_pair(tick) || oso_scene_active() || oso_control_sequence() ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || g_stEngineStructure.g_hNextMainActor ||
+        GAM_g_hMainCharacterSO!=oso_player_actor(local)) return;
+    for (int i=0;i<4;i++) {
+        HIE_tdstSuperObject *so=oso_view_actors[i];
+        MS_tdxHandleToStandardGame st;
+        uint64_t generation=oso_actor_generation(i+1);
+        int max=0;
+        if (!so || !generation || so!=oso_player_actor(i+1) || !(st=oso_std(so)) ||
+            st->otObjectFamilyType || st->otObjectModelType) continue;
+        if ((oso_dead()&(1u<<i)) && !st->ucHitPoints && oso_health(i+1,&max)==0 && max>0) {
+            oso_guest_dead[i]=(OsoGuestReturn){so,gp_stDynamicWorld,st,generation,epoch,visit,tick,local};
+            oso_guest_return_pending=1;
+        }
+    }
+}
+#endif
+
 
 #ifdef OSO_SKI_VIEW_H
 /* Ski_60 #19 I2/r1 n4 reads fixed Rayman.Position, not MainActor.
@@ -752,6 +921,9 @@ static void oso_camera_submit(unsigned mask,int acquired);
 static int oso_ski_passenger_view(int,const float [3]);
 #endif
 
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+static void oso_m7_drop(void);
+#endif
 static void oso_view_apply(void)
 {
     float players[4][3] = {{0}};
@@ -762,6 +934,10 @@ static void oso_view_apply(void)
     static int log_checked;
 #endif
     oso_view_slot = 0;
+#if defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+    oso_guest_return_pending=0;
+    memset(oso_guest_dead,0,sizeof oso_guest_dead);
+#endif
     /* The step polled before oso_actor_tick. A second receive here could
        expose a new seat to the camera before its clone has been allocated. */
 #ifndef OSO_VIEW_TEST
@@ -770,6 +946,12 @@ static void oso_view_apply(void)
     seat = oso_seat();
     if (seat < 1 || seat > 4 || g_stEngineStructure.eEngineMode != E_EM_ModePlaying ||
         _stricmp(g_stEngineStructure.szLevelName, oso_level()) != 0) {
+#if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+        oso_vote_take(NULL);
+#endif
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+        oso_m7_drop();
+#endif
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
         oso_ski_passage_offline();
 #endif
@@ -785,6 +967,12 @@ static void oso_view_apply(void)
     /* Polling continues during a unanimous pause. Do not advance input,
        correction history or prediction until the host resumes. */
     if (oso_party_paused() || oso_reconnecting()) {
+#if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+        oso_vote_take(NULL);
+#endif
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+        oso_m7_drop();
+#endif
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
         oso_ski_passage_offline();
 #endif
@@ -800,6 +988,9 @@ static void oso_view_apply(void)
     mask = oso_view_keys(&acquired);
     if (oso_dead() & (1u << (seat - 1))) mask = 0;
     if (!oso_position(seat, players[seat - 1])) {
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+        oso_m7_drop();
+#endif
 #if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
         oso_ski_passage_reset();
 #endif
@@ -817,6 +1008,9 @@ static void oso_view_apply(void)
     memset(oso_view_actors, 0, sizeof(oso_view_actors));
 #ifdef OSO_BONUS_VIEW_H
     if (oso_bonus_view_guest()) {
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+        oso_m7_drop();
+#endif
         oso_send(mask,acquired);
         oso_preview_cancel();
         memset(oso_history,0,sizeof oso_history);
@@ -838,6 +1032,12 @@ static void oso_view_apply(void)
         memset(oso_live_rides,0,sizeof oso_live_rides);
         memset(oso_history, 0, sizeof oso_history);
         oso_preview_cancel();
+#if defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+        oso_guest_return_trace(seat,0);
+#ifdef OSO_CONTACT_GUEST
+        { extern void oso_m7_view(int,int); oso_m7_view(seat,0); }
+#endif
+#endif
         /* Let the native scene move its own cast. */
         oso_apply_world(oso_world_line());
         oso_camera_submit(mask,acquired);
@@ -906,7 +1106,18 @@ static void oso_view_apply(void)
         if (path && *path) oso_view_log = fopen(path, "ab");
     }
 #endif
+#if defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+    oso_traversal_tick=oso_snapshot_tick();
+    oso_traversal_epoch=oso_snapshot_epoch();
+    for (i=0;i<4;i++) oso_traversal_lease[i]=oso_view_actors[i] ? oso_actor_generation(i+1) : 0;
+#endif
     oso_view_slot = seat;
+#if defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+#ifdef OSO_CONTACT_GUEST
+    { extern void oso_m7_view(int,int); oso_m7_view(seat,1); }
+#endif
+    oso_guest_return_placed(seat);
+#endif
     if (oso_view_log) {
 #ifdef OSO_SHELL_PROXY_H
         oso_ski_view_receipt(oso_view_log);
@@ -931,4 +1142,261 @@ static void oso_view_apply(void)
         fflush(oso_view_log);
     }
 }
+/* Guest presentation only. Included at the end of oso_view.h. */
+#if defined(OSO_CONTACT_GUEST) && !defined(OSO_VIEW_TEST)
+#include "GAM/Family.h"
+#include "GAM/A3d.h"
+#include "GAM/a3x_mem.h"
+
+/* PC Fix family: general animation, zero-based family slot, frames.
+ * The wire number is never an index into a native table. */
+static const struct { unsigned short id,slot,frames; } oso_traversal_clips[]={
+    {7,7,12},
+    {10,10,40},{11,11,32},{14,14,27},{15,15,5},{16,16,4},
+    {19,20,41},{20,21,18},{28,30,43},
+    {30,32,46},{31,33,22},{32,34,22},{33,35,22},{34,36,22},
+    {35,37,14},{36,38,16},{37,39,14},{38,40,11},{39,41,12},
+    {40,42,7},{41,43,9},{42,44,9},{43,45,36},
+    {46,48,37},{47,49,19},{48,50,17},{49,51,7},{50,52,29},
+    {51,53,23},{52,54,29},{53,55,22},{54,56,22},{55,57,29},
+    {69,76,47},{71,80,29},{73,82,7},{74,83,17},{75,84,7},
+    {106,119,31},{107,120,32},{108,121,35},{109,122,8},
+    {110,123,12},{111,124,13},{112,125,14},{113,126,11},{114,127,10},
+    {128,145,18},{131,149,6},{135,153,103}
+};
+
+static tdstAnim3d *oso_traversal_clip(MS_tdxHandleTo3dData d,unsigned packed)
+{
+    unsigned number=packed&65535u,id=packed>>16;
+    if (!number || !d || !d->h_Family || d->h_Family->otObjectFamilyType!=0 ||
+        d->ulNumberOfChannels!=49 || d->h_Family->ulNumberOfChannels!=49 ||
+        LST2_M_StaticGetNumberOfElements(&d->h_Family->hForStateArray)!=312 ||
+        !d->h_CurrentObjectsTable || d->h_CurrentObjectsTable!=d->h_InitialObjectsTable ||
+        !d->h_CurrentObjectsTable->d_stObjectsTable ||
+        d->h_CurrentObjectsTable->wNumberOfElement!=165) return NULL;
+    for (unsigned i=0;i<sizeof oso_traversal_clips/sizeof *oso_traversal_clips;i++) {
+        tdxHandleToState s;
+        tdstAnim3d *a;
+        if (id!=oso_traversal_clips[i].id || number>oso_traversal_clips[i].frames) continue;
+        s=LST2_M_StaticGetFirstElement(&d->h_Family->hForStateArray);
+        for (unsigned j=0;s && j<oso_traversal_clips[i].slot;j++)
+            s=LST2_M_StaticGetNextElement(s);
+        if (!s || !(a=s->p_stAnim) || a->uwNumOfA3dGENERAL!=id ||
+            a->uwNumberOfFrames!=oso_traversal_clips[i].frames || a->d_stMorphDataArray)
+            return NULL;
+        return a;
+    }
+    return NULL;
+}
+
+/* Only shared Fix data below the map reset. */
+static int oso_traversal_range(unsigned stack,unsigned long first,unsigned long count)
+{
+    const tdstStackInfos *s=tdstStacks+stack;
+    return s->ulResetPos<=s->ulStackPos && s->ulStackPos<=s->ulMaxPos &&
+        first<s->ulResetPos && count<=s->ulResetPos-first;
+}
+
+/* Valid only inside one synchronous, culled-in actor submission. */
+static struct {
+    HIE_tdstSuperObject *node[14];
+    POS_tdstCompletePosition matrix[14];
+    void *physical[14];
+    unsigned active,split;
+} oso_traversal;
+
+static void oso_traversal_project(MS_tdxHandleTo3dData d,tdstAnim3d *a,
+                                  unsigned short frame,POS_tdstCompletePosition *camera)
+{
+    tdstFrame3d sample={0};
+    tdstAChannel channels[14]={0};
+    HIE_tdstSuperObject nodes[14]={0};
+    POS_tdstCompletePosition local[14],drawn[14];
+    const tdstA3dGENERAL *g;
+    const tdstOnlyFrame *f;
+    const tdstA3dChannel *parts;
+    unsigned parent[14]={0},ready=0,mask=0,n=a->ucMaxNumberOfElements;
+    const tdstAnim3d *shown=d->stFrame3d.p_stAnim;
+    if (!shown || shown->d_stMorphDataArray || !d->hArrayOfChannels ||
+        !d->stFrame3d.ucMatrixUpdated || !d->stFrame3d.p_stArrayOfElts3d ||
+        shown->ucMaxNumberOfElements>d->wSizeOfArrayOfElts3d ||
+        shown->ucMaxNumberOfElements<8 || shown->ucMaxNumberOfElements>11 ||
+        (n!=9 && n!=11) || !p_stA3dGeneral || !p_stChannels || !p_stOnlyFrames ||
+        !p_stFrames || !p_stNTTO || !p_stFramesKF || !p_stKeyFrames ||
+        !p_stAngularSpeedQuats || !p_stSpeedVectors ||
+        !oso_traversal_range(eStackA3dGENERAL,a->uwNumOfA3dGENERAL,1)) return;
+    g=p_stA3dGeneral+a->uwNumOfA3dGENERAL;
+    if (g->uwNumberOfChannels!=n || g->uwNumberOfFrames!=a->uwNumberOfFrames ||
+        g->uwStartFrame || g->uwNumberOfMorphData ||
+        !oso_traversal_range(eStackOnlyFrames,g->uwNumOfFirstOnlyFrame,g->uwNumberOfFrames) ||
+        !oso_traversal_range(eStackChannels,g->uwNumOfFirstChannel,n)) return;
+    f=p_stOnlyFrames+g->uwNumOfFirstOnlyFrame+frame;
+    parts=p_stChannels+g->uwNumOfFirstChannel;
+    for (unsigned i=0;i<n;i++) {
+        unsigned s=parts[i].uwChannelNumber,index;
+        const tdstNTTO *obj;
+        const tdstObjectsTableElement *entry;
+        int key;
+        if (s!=(i<9 ? i : i+3) ||
+            !oso_traversal_range(eStackFrames,parts[i].uwNumOfFirstFrame,1u+f->uwNumOfSavedFrame) ||
+            !oso_traversal_range(eStackFramesKF,parts[i].ulNumOfFirstFrameKF,g->uwNumberOfFrames)) return;
+        key=p_stFramesKF[parts[i].ulNumOfFirstFrameKF+frame];
+        if (key<0 || !oso_traversal_range(eStackKeyFrames,key,1) ||
+            (!(p_stKeyFrames[key].uwMask&SEB_xMaskLastKey) &&
+             !oso_traversal_range(eStackKeyFrames,key,2)) ||
+            ((p_stKeyFrames[key].uwMask&SEB_xTypeWrapLastKey) &&
+             !oso_traversal_range(eStackKeyFrames,p_stFramesKF[parts[i].ulNumOfFirstFrameKF],1))) return;
+        index=p_stFrames[parts[i].uwNumOfFirstFrame+f->uwNumOfSavedFrame].uwNumOfNTTO;
+        if (!oso_traversal_range(eStackNTTO,index,1)) return;
+        obj=p_stNTTO+index;
+        if ((obj->uwTypeOfObject&255)!=TE_GraphicObject || obj->ucTransparency!=255 ||
+            obj->ucNumberInTable>=d->h_CurrentObjectsTable->wNumberOfElement) return;
+        entry=d->h_CurrentObjectsTable->d_stObjectsTable+obj->ucNumberInTable;
+        if (entry->wTypeOfTarget!=C_wTdO_PhysicalObject || !entry->h_Target ||
+            !!entry->p_stCustomZoom!=(s==3 || s==7)) return;
+        oso_traversal.physical[s]=entry->h_Target;
+        nodes[s].hLocalMatrix=&local[s];
+        channels[s].hSupObject=nodes+s;
+        mask|=1u<<s;
+    }
+    if (f->uwHierarchyNbCouples>=n || (f->uwHierarchyNbCouples &&
+        (!p_stHierarchies || !oso_traversal_range(eStackHierarchies,
+            f->uwNumOfFirstHierarchyCouple,f->uwHierarchyNbCouples)))) return;
+    for (unsigned i=0;i<f->uwHierarchyNbCouples;i++) {
+        const tdstCouple *edge=p_stHierarchies+f->uwNumOfFirstHierarchyCouple+i;
+        unsigned child=edge->wChild,p=edge->wFather;
+        if (child>=14 || p>=14 || !(mask&(1u<<child)) || !(mask&(1u<<p)) || parent[child]) return;
+        parent[child]=p+1;
+    }
+    /* a3x_intn.c:284 returns on this private cache key before any allocation
+     * or speed/element update. The forced matrix loop writes only to nodes. */
+    sample.p_stAnim=a;
+    sample.uwFrameNumber=frame;
+    fn_vUpdateFrameMatrix(NULL,&sample,a,frame,1,channels);
+    while (ready!=mask) {
+        unsigned before=ready;
+        for (unsigned s=0;s<14;s++) {
+            unsigned p=parent[s];
+            if (!(mask&(1u<<s)) || (ready&(1u<<s)) || (p && !(ready&(1u<<(p-1))))) continue;
+            POS_fn_vMulMatrixMatrix(drawn+s,p ? drawn+p-1 : camera,local+s);
+            ready|=1u<<s;
+        }
+        if (ready==before) return;
+    }
+    /* Keep native visibility, masks and alpha. The two mirrored channels
+     * have the same (-1,1,1) zoom across all reviewed hand/foot variants.
+     * A helicopter can have one combined hair piece in slot 4; submit the
+     * two target halves through that one visible node. Leave the extra
+     * water channels to the native visibility policy. */
+    for (unsigned i=0;i<shown->ucMaxNumberOfElements;i++) {
+        const tdstElement3d *e=d->stFrame3d.p_stArrayOfElts3d+i;
+        unsigned s=e->ucChannelNumber;
+        if (s==11 && e->eTypeOfElement==TE_EmptyObject) continue; /* fist helper */
+        if (s==5 && e->eTypeOfElement==TE_EmptyObject) continue;
+        if ((s>8 && s!=12 && s!=13) || oso_traversal.node[s]) return;
+        const tdstAChannel *c=d->hArrayOfChannels+s;
+        HIE_tdstSuperObject *node=c->hZoomSupObject ? c->hZoomSupObject : c->hSupObject;
+        if (!node || !c->hSupObject || c->bControlledChannel ||
+            !e->bf1ActiveStatus || e->eTypeOfElement!=TE_GraphicObject ||
+            e->ucTransparency!=255 || e->wElement>=d->h_CurrentObjectsTable->wNumberOfElement ||
+            node->ulTypeOfLinkedObject!=HIE_C_ulPO ||
+            node->hLinkedObject.p_Void!=d->h_CurrentObjectsTable->d_stObjectsTable[e->wElement].h_Target ||
+            !!c->hZoomSupObject!=(s==3 || s==7)) return;
+        oso_traversal.node[s]=node;
+        if (!(mask&(1u<<s))) continue;
+        if (c->hZoomSupObject) {
+            if (!node->hLocalMatrix || node->hFatherDyn!=c->hSupObject) return;
+            POS_fn_vMulMatrixMatrix(oso_traversal.matrix+s,drawn+s,node->hLocalMatrix);
+        } else oso_traversal.matrix[s]=drawn[s];
+    }
+    for (unsigned s=0;s<9;s++) if (!oso_traversal.node[s]) {
+        if (s!=5 || !oso_traversal.node[4] ||
+            d->stFrame3d.p_stArrayOfElts3d[4].ucChannelNumber!=4 ||
+            d->stFrame3d.p_stArrayOfElts3d[4].wElement!=39) return;
+        oso_traversal.split=1;
+        oso_traversal.matrix[5]=drawn[5];
+    }
+    oso_traversal.active=1;
+}
+
+void oso_traversal_camera(HIE_tdstSuperObject *actor,POS_tdstCompletePosition *camera)
+{
+    int local=oso_view_slot;
+    oso_traversal.active=0;
+    if (!actor || !camera || local<1 || local>4 || local!=oso_seat()) return;
+    for (int i=0;i<4;i++) {
+        unsigned packed;
+        MS_tdxHandleTo3dData d;
+        tdstAnim3d *a;
+        if (actor!=oso_view_actors[i]) continue;
+        if (!(packed=oso_player_anim(i+1)) || !oso_traversal_tick ||
+            oso_traversal_tick!=oso_snapshot_tick() || !oso_traversal_epoch ||
+            oso_traversal_epoch!=oso_snapshot_epoch() || !oso_traversal_lease[i] ||
+            oso_traversal_lease[i]!=oso_actor_generation(i+1) || actor!=oso_player_actor(i+1) ||
+            (actor==GAM_g_hMainCharacterSO)!=(i+1==local) || (oso_dead()&(1u<<i)) ||
+            GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_scene_active() || oso_team_wipe() ||
+            oso_link_stalled() || oso_party_paused() || oso_reconnecting() || oso_encounter_held() ||
+            oso_control_sequence() || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+            !oso_level() || _stricmp(g_stEngineStructure.szLevelName,oso_level()) ||
+            !HIE_fn_hGetSuperObjectObject(actor)) return;
+        d=M_GetMSHandle(actor,3dData);
+        a=oso_traversal_clip(d,packed);
+        /* P661: only the missing 7 over an ordinary 6. Leave a predicted
+         * local lead, an already playing 7 and all other actions alone.
+         * The action cursor and the cached mesh can be a step apart. */
+        if (a && a->uwNumOfA3dGENERAL==7) {
+            tdxHandleToState state=fn_h3dDataGetCurrentState(d);
+            const tdstAnim3d *shown=d->stFrame3d.p_stAnim;
+            if (!shown || !state || state->p_stAnim!=shown ||
+                shown->uwNumOfA3dGENERAL!=6 || shown->uwNumberOfFrames!=13 ||
+                shown->ucMaxNumberOfElements!=9 || shown->ucNumberOfEvents ||
+                d->stFrame3d.uwFrameNumber>=13 || fn_uw3dDataGetCurrentFrame(d)>=13 ||
+                a->ucMaxNumberOfElements!=9 || a->ucNumberOfEvents ||
+                (oso_display.actor==actor && (oso_display.dx || oso_display.dy || oso_display.dz)))
+                return;
+        }
+        if (!a || (d->stFrame3d.p_stAnim &&
+            d->stFrame3d.p_stAnim->uwNumOfA3dGENERAL==a->uwNumOfA3dGENERAL &&
+            d->stFrame3d.uwFrameNumber+1u==(packed&65535u))) return;
+        /* P672: fill a missing hit or recovery only over the two idle clips.
+         * The action cursor can be at the end sentinel after DoFrame.
+         * Sample the host's pose on scratch channels; never seek its events. */
+        if (a->uwNumOfA3dGENERAL==128 || a->uwNumOfA3dGENERAL==131 || a->uwNumOfA3dGENERAL==135) {
+            tdxHandleToState state=fn_h3dDataGetCurrentState(d);
+            const tdstAnim3d *shown=d->stFrame3d.p_stAnim;
+            unsigned cursor=fn_uw3dDataGetCurrentFrame(d);
+            if (!shown || !state || state->p_stAnim!=shown || fn_uc3dDataGetFlagModifState(d) ||
+                (shown->uwNumOfA3dGENERAL!=0 && shown->uwNumOfA3dGENERAL!=70) ||
+                shown->uwNumberOfFrames!=15 || shown->ucFrameRate!=30 ||
+                shown->ucMaxNumberOfElements!=9 || shown->ucNumberOfEvents ||
+                d->stFrame3d.uwFrameNumber>=15 || cursor>15 ||
+                (cursor==15 && !fn_uc3dDataGetFlagEndOfAnim(d)) ||
+                a->ucMaxNumberOfElements!=9 || a->ucFrameRate!=30 ||
+                a->ucNumberOfEvents!=(a->uwNumOfA3dGENERAL==128 ? 1 : a->uwNumOfA3dGENERAL==131 ? 2 : 3) ||
+                (oso_display.actor==actor && (oso_display.dx || oso_display.dy || oso_display.dz)))
+                return;
+        }
+        memset(&oso_traversal,0,sizeof oso_traversal);
+        oso_traversal_project(d,a,(unsigned short)((packed&65535u)-1u),camera);
+        return;
+    }
+}
+
+int oso_traversal_module(HIE_tdstSuperObject *node,POS_tdstCompletePosition *matrix,
+                         void **physical,int second)
+{
+    if (oso_traversal.active && node) for (unsigned i=0;i<14;i++) {
+        if (node!=oso_traversal.node[i]) continue;
+        if (second) {
+            if (i!=4 || !oso_traversal.split) return 0;
+            i=5;
+        }
+        if (!oso_traversal.physical[i]) return -1; /* water-only extra during exit */
+        *physical=oso_traversal.physical[i];
+        *matrix=oso_traversal.matrix[i];
+        return i==4 && oso_traversal.split ? 2 : 1;
+    }
+    return 0;
+}
+#endif
 #endif

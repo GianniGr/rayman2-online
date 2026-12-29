@@ -1,0 +1,174 @@
+--- a/src/oso_plum_keys.h
++++ b/src/oso_plum_keys.h
+@@ -132,6 +132,171 @@
+ static AI_tdstMind *oso_key_mind(HIE_tdstSuperObject *so)
+ {
+     return so ? oso_mushroom_mind(HIE_fn_hGetSuperObjectObject(so)) : NULL;
++}
++
++/* Any variable by number and type, whatever the size of the table. */
++static const void *oso_poloc_field_at(AI_tdstMind *m,unsigned i,unsigned type,size_t width)
++{
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *v;
++    AI_tdstDsgVarInfo *f;
++    if (!m || !(mem=m->p_stDsgMem) || !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar ||
++        !(v=*mem->p_p_stDsgVar) || !v->p_stDsgVarInfo || i>=v->ucNbDsgVar) return NULL;
++    f=v->p_stDsgVarInfo+i;
++    return (unsigned)f->eDsgVarTypeId==type && width<=v->ulSize && f->ulOffsetInDsgMem<=v->ulSize-width ?
++        mem->p_cDsgMemBuffer+f->ulOffsetInDsgMem : NULL;
++}
++
++/* Text stones that hold their reader. Their "Ray" is one fixed actor, the
++ * reader can be any seat, and only the reader's own window has the text and
++ * the button. See shared/play/stones.py. */
++#define OSO_STONE_HOLDS 0x40000000ul   /* IsCustomBitSet 31 counts from 1 */
++enum { OSO_STONE_GLANCE=180, OSO_STONE_LONG=600 };
++static struct {
++    HIE_tdstSuperObject *actor,*world,*hero;
++    unsigned long epoch,opened;
++    int reader,leave;
++    double reach;
++    MTH3D_tdstVector place;
++} oso_stone;
++static int oso_stone_holds(HIE_tdstSuperObject *so)
++{
++    char model[16];
++    MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL;
++    if (!s || !(s->ulCustomBits & OSO_STONE_HOLDS)) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    return !strcmp(model,"SDZ_SteleAOJ");
++}
++static int oso_stone_host(void)
++{
++    const char *dir,*players;
++    return !oso_seat() && (dir=getenv("OSO_DIR")) && *dir &&
++           (players=getenv("OSO_PLAYERS")) && *players;
++}
++static double oso_stone_gap(HIE_tdstSuperObject *a,HIE_tdstSuperObject *b)
++{
++    MTH3D_tdstVector p,q;
++    double x,y,z;
++    if (!a || !b || !a->hGlobalMatrix || !b->hGlobalMatrix) return 1e30;
++    POS_fn_vGetTranslationVector(a->hGlobalMatrix,&p);
++    POS_fn_vGetTranslationVector(b->hGlobalMatrix,&q);
++    x=(double)p.xX-q.xX; y=(double)p.xY-q.xY; z=(double)p.xZ-q.xZ;
++    return x*x+y*y+z*z;
++}
++/* In a window: the open stone is this one, of this map and session. */
++static int oso_stone_open(void *actor)
++{
++    return oso_seat() && actor && oso_stone.actor==actor &&
++           oso_stone.world==gp_stDynamicWorld && oso_stone.epoch==oso_snapshot_epoch();
++}
++/* The living player closest to it; the given one if nobody is closer. */
++static HIE_tdstSuperObject *oso_stone_nearest(HIE_tdstSuperObject *actor,HIE_tdstSuperObject *best)
++{
++    HIE_tdstSuperObject *so;
++    double least=oso_stone_gap(actor,best);
++    int i;
++    for (i=1;i<=4;++i) {
++        double gap;
++        if ((oso_dead() & (1u<<(i-1))) || !(so=oso_player_actor(i))) continue;
++        gap=oso_stone_gap(actor,so);
++        if (gap<least) { least=gap; best=so; }
++    }
++    return best;
++}
++/* The stone writes d16 of "Ray". Nonzero: leave the variable alone. */
++int oso_stone_keeps(void *actor,void *target,long value)
++{
++    HIE_tdstSuperObject *so=actor,*hero;
++    const float *range;
++    int i,keep;
++    if (!actor || !target || target==actor || !oso_stone_holds(so)) return 0;
++    for (i=1;i<=4;++i) if (target==oso_player_actor(i)) break;
++    if (i>4) return 0;
++    if (!oso_seat()) return oso_stone_host();
++    if (value) {
++        keep=oso_stone_open(actor) && !oso_stone.reader;
++        oso_stone.actor=NULL;
++        return keep;
++    }
++    hero=oso_player_actor(oso_seat());
++    range=(const float *)oso_poloc_field_at(oso_key_mind(so),2,eDsgVarType_Float,sizeof *range);
++    oso_stone.actor=so;
++    oso_stone.world=gp_stDynamicWorld;
++    oso_stone.hero=hero;
++    oso_stone.epoch=oso_snapshot_epoch();
++    oso_stone.opened=oso_snapshot_tick();
++    oso_stone.leave=0;
++    oso_stone.reach=range && *range>0 ? (double)*range**range : 900.0;
++    oso_stone.reader=target==hero && hero->hGlobalMatrix && oso_stone_gap(hero,so)<=oso_stone.reach &&
++                     oso_stone_nearest(so,hero)==hero;
++    if (oso_stone.reader) POS_fn_vGetTranslationVector(hero->hGlobalMatrix,&oso_stone.place);
++    return !oso_stone.reader;
++}
++/* Its camera belongs to the reader. */
++long oso_stone_waypoint(void *actor,long valid)
++{
++    return oso_stone_open(actor) && !oso_stone.reader ? 0 : valid;
++}
++long oso_stone_button(void *actor,long pressed)
++{
++    unsigned long up;
++    if (!oso_seat()) return pressed || (oso_stone_holds(actor) && oso_stone_host());
++    if (!oso_stone_open(actor)) return pressed;
++    if (oso_stone.reader) return pressed || oso_stone.leave;
++    up=oso_snapshot_tick()-oso_stone.opened;
++    return up>=OSO_STONE_LONG || (pressed && up>=OSO_STONE_GLANCE);
++}
++/* The nearest living player sets it off, in every window. */
++void *oso_stone_visitor(void *actor,void *target)
++{
++    if (!oso_seat() || !target || target!=oso_player_actor(oso_seat()) || !oso_stone_holds(actor)) return target;
++    return oso_stone_nearest(actor,target);
++}
++/* This window's own player is reading: send no keys. */
++int oso_stone_reading(void)
++{
++    return oso_stone_open(oso_stone.actor) && oso_stone.reader && !oso_stone.leave &&
++           oso_stone.hero==oso_player_actor(oso_seat()) && !(oso_dead() & (1u<<(oso_seat()-1)));
++}
++/* The held reader is dead, or further away than the stone reaches. */
++static int oso_stone_moved(void)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor(oso_seat());
++    MTH3D_tdstVector p;
++    double x,y,z;
++    if (!hero || hero!=oso_stone.hero || (oso_dead() & (1u<<(oso_seat()-1)))) return 1;
++    if (!hero->hGlobalMatrix) return 0;
++    POS_fn_vGetTranslationVector(hero->hGlobalMatrix,&p);
++    x=(double)p.xX-oso_stone.place.xX; y=(double)p.xY-oso_stone.place.xY; z=(double)p.xZ-oso_stone.place.xZ;
++    return x*x+y*y+z*z>oso_stone.reach;
++}
++/* Every frame. While the text is up its stone must run to be able to close,
++ * in view or not; one that is taken away meanwhile cannot close itself. */
++static void oso_stone_watch(void)
++{
++    HIE_tdstSuperObject *so;
++    unsigned char *flag;
++    void **text;
++    int i;
++    if (!oso_stone.actor) return;
++    if (oso_stone_open(oso_stone.actor)) {
++        for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) if (so==oso_stone.actor) break;
++        if (so && !(oso_std(so)->ucMiscFlags & GAM_C_DesactivateAtAll)) {
++            oso_std(so)->ulCustomBits&=~(unsigned long)(GAM_C_CustBitUnseenFrozen|GAM_C_CustBitNoAIWhenTooFar);
++            if (oso_stone.reader && !oso_stone.leave && oso_stone_moved()) oso_stone.leave=1;
++            return;
++        }
++        for (i=4;i<=10;i+=6)   /* d10 the text, d4 the word for the button */
++            if ((text=(void **)oso_poloc_field_at(oso_key_mind(oso_stone.actor),i,eDsgVarType_Perso,sizeof *text)) && *text) {
++                MS_tdxHandleToStandardGame s=oso_std((HIE_tdstSuperObject *)*text);
++                if (s && (s->ucMiscFlags & GAM_C_Always) && (s->ucMiscFlags & GAM_C_Active))
++                    fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject((HIE_tdstSuperObject *)*text));
++                *text=NULL;
++            }
++        if (oso_stone.reader && oso_stone.hero && oso_stone.hero==oso_player_actor(oso_seat()) &&
++            (flag=(unsigned char *)oso_key_field(oso_key_mind(oso_stone.hero),115,16,eDsgVarType_Boolean,1))) *flag=1;
++    }
++    oso_stone.actor=NULL;
+ }
+ 
+ /* Water polls #29, #28 then guard invalidity; Vulca waits on BOTH

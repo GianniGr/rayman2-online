@@ -1,0 +1,46 @@
+--- a/src/oso_driver_binding.h
++++ b/src/oso_driver_binding.h
+@@ -44,4 +44,43 @@
+ {
+     return oso_driver_sample(in,active,owners,generations,1);
+ }
++/* Seat by seat, see shared/play/inbetween.py. The relay writes this file
++ * before the one that names the party, so for a moment they differ. The
++ * file must be right in itself; a seat has the connection written there if
++ * it is in both with the same owner, else none. Nothing is remembered. */
++static int oso_driver_seats(FILE *in,unsigned here,const unsigned long owners[4],
++                            unsigned long generations[4])
++{
++    unsigned long said[5]={0},now[4];
++    unsigned i;
++    int c;
++    if (!in || !owners || !generations || here>15) return 0;
++    if (oso_driver_sample(in,here,owners,generations,1)) return 1;
++    if (ferror(in) || fseek(in,0,SEEK_SET)) return 0;
++    for (i=0;i<5;i++) {
++        unsigned digits=0;
++        while ((c=fgetc(in))>='0' && c<='9') {
++            unsigned d=(unsigned)(c-'0');
++            if (++digits>10 || said[i]>(UINT32_MAX-d)/10u) return 0;
++            said[i]=said[i]*10u+d;
++        }
++        if (!digits || c!=' ') return 0;
++    }
++    if (said[0]>15 || ferror(in) || fseek(in,0,SEEK_SET) ||
++        !oso_driver_sample(in,(unsigned)said[0],said+1,now,1)) return 0;
++    for (i=0;i<4;i++)
++        generations[i]=(here&said[0]&(1u<<i)) && owners[i] && owners[i]==said[1+i] ? now[i] : 0;
++    return 1;
++}
++/* For everybody in the party, or not at all. */
++static int oso_driver_everyone(FILE *in,unsigned here,const unsigned long owners[4],
++                               unsigned long generations[4])
++{
++    unsigned long now[4];
++    unsigned i;
++    if (!oso_driver_seats(in,here,owners,now)) return 0;
++    for (i=0;i<4;i++) if ((here&(1u<<i)) && !now[i]) return 0;
++    memcpy(generations,now,sizeof now);
++    return 1;
++}
+ #endif

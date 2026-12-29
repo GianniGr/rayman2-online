@@ -91,7 +91,7 @@ class HeldWipe(unittest.IsolatedAsyncioTestCase):
         self.restart = asyncio.Event()
         clean = {k: v for k, v in os.environ.items() if not k.startswith("OSO_")}
         with patch.object(host, "ROOT", self.root), patch.dict(os.environ, clean, clear=True), \
-                patch.object(host.subprocess, "Popen", launch):
+                patch.object(host, "start_engine", launch):
             task = asyncio.create_task(host.session(self.box, self.args, self.closed))
             resumed = asyncio.create_task(self.restart.wait())
             try:

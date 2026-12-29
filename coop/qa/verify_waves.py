@@ -64,7 +64,7 @@ if os.name == "nt":
 
 
 def sources():
-    files = set("""build.ps1 setup.ps1 install.py refresh.py walking_install.py oso_camera_channel.h metrics.py null_driver.py null_driver.h
+    files = set("""build.ps1 setup.ps1 install.py refresh.py campaign_patch.py walking_install.py oso_camera_channel.h metrics.py null_driver.py null_driver.h
 oso.h oso_net.h oso_net.c runtime.py play.py demo.py capture.py README.md Controllers.cmd
 work/integrate.py work/oso.h""".split())
     for name in """actors labels life menu net qa view world wgl campaign targeting
@@ -73,6 +73,10 @@ checkpoint checkpoint_state scaling abilities combat coop3 private_kit""".split(
             if path.is_file() and (path.suffix in {".py", ".h", ".c", ".inc", ".js", ".md", ".rules", ".labels"}
                                    or path.name in ("join.txt","START-HERE.txt")):
                 files.add(path.relative_to(ROOT).as_posix())
+    files.add("campaign_patch/manifest.json")
+    for path in (ROOT / "campaign_patch").rglob("*"):
+        if path.is_file():
+            files.add(path.relative_to(ROOT).as_posix())
     for name in sorted(files):
         path = ROOT / name
         if not path.is_file() or path.is_symlink() or ROOT not in path.resolve().parents:

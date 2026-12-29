@@ -119,6 +119,78 @@ static void learn30_opening(void)
     oso_cp_opening.stage=OSO_CP_OPEN_OFF;
 }
 
+static void glob_opening(void)
+{
+    HIE_tdstSuperObject intro={37},level={22},other={37};
+    unsigned n,trial;
+    strcpy(g_stEngineStructure.szLevelName,"GLob_10");
+    roster[0]=actors;
+    for (trial=0;trial<15;trial++) for (mask=1;mask<=15;mask++) {
+        memset(&oso_cp_opening,0,sizeof oso_cp_opening);
+        memset(&oso_glob_open,0,sizeof oso_glob_open);
+        oso_cp_open_arm("GLob_10",oso_cp_glob_status,360);
+        if (!(mask&1)) { assert(!oso_cp_opening.stage); continue; }
+        hero_reflex=14;
+        if (trial==1) {
+            assert(!oso_cp_open_wait() && !oso_cp_opening.stage);
+            continue;
+        }
+        for (n=1;n<=316;n++) {
+            if (n==1) {
+                oso_cp_open_edge(actors+1,1,0,0,1,1,14);
+                oso_cp_open_edge(actors,1,0,0,1,1,14);
+            }
+            if (n==2) oso_cp_open_edge(&intro,37,18,trial==2 ? 36 : 35,0,1,4);
+            if (n==7) oso_cp_open_edge(actors,1,0,0,1,14,3);
+            if (n==9) {
+                oso_cp_open_edge(actors,1,0,0,0,3,11);
+                oso_cp_open_edge(actors,1,0,0,1,3,2);
+                oso_cp_open_edge(trial==3 ? &other : &intro,37,18,35,0,4,2);
+            }
+            if (n==314) {
+                oso_cp_open_edge(actors,1,0,0,1,2,14);
+                oso_cp_open_edge(actors,1,0,0,1,14,4);
+                hero_reflex=(trial==4 || trial>=13) ? 3 : 4;
+                if (trial==5) oso_cp_open_edge(&level,22,2,21,0,1,2);
+            }
+            if (n==315) oso_cp_open_edge(&intro,37,18,35,0,2,3);
+            if (n==316 && trial!=6 && trial!=11 && trial!=12)
+                oso_cp_open_edge(trial==7 ? &intro : &level,22,2,trial==8 ? 20 : 21,0,1,2);
+            if (n==316 && trial==9) ++lease;
+            if (n==316 && trial==10) ++primary;
+            if (n==316 && !trial) {
+                assert(!oso_cp_open_wait() && oso_cp_opening.stage==OSO_CP_OPEN_READY);
+                break;
+            }
+            assert(oso_cp_open_wait());
+            if (!oso_cp_open_hold()) {
+                assert(trial==2 || trial==3 || trial==5 || (trial>=7 && trial<=10));
+                break;
+            }
+        }
+        if (trial>=11) {
+            unsigned last=(trial==11 || trial==13) ? 360 : 361;
+            assert(n==317);
+            for (;n<last;n++) assert(oso_cp_open_wait() && oso_cp_open_hold());
+            assert(oso_cp_opening.frames==last-1);
+            if (trial<=12) oso_cp_open_edge(&level,22,2,21,0,1,2);
+            else hero_reflex=4;
+            assert(oso_glob_open.step==9);
+            if (last==360)
+                assert(!oso_cp_open_wait() && oso_cp_opening.stage==OSO_CP_OPEN_READY);
+            else
+                assert(oso_cp_open_wait() && !oso_cp_open_hold());
+        } else if (trial==4 || trial==6) {
+            assert(n==317);
+            for (;n<=360;n++) assert(oso_cp_open_wait() && oso_cp_open_hold());
+            assert(oso_cp_open_wait() && !oso_cp_open_hold());
+        } else assert(n<=316);
+    }
+    memset(&oso_cp_opening,0,sizeof oso_cp_opening);
+    puts("PASS GLob_10: 15 rosters, native handback and World initialization, 10 controls, controller/reflex 360 accepted 361 refused");
+}
+
+
 static void opening(void)
 {
     unsigned n;
@@ -208,6 +280,7 @@ static void opening(void)
     mask=1;
     oso_cp_opening.stage=OSO_CP_OPEN_OFF;
     learn30_opening();
+    glob_opening();
 }
 
 static void markers(void)

@@ -1,0 +1,74 @@
+--- a/src/oso_respawn.h
++++ b/src/oso_respawn.h
+@@ -36,6 +36,9 @@
+     unsigned deaths;                /* New actor-owned events this tick. */
+     unsigned grounded;              /* Surviving actors with confirmed support. */
+     unsigned safe_neighbor;         /* Near that seat: floor + clearance + hazard checks. */
++    unsigned lost;                  /* In a step of the script that ends in death. */
++    unsigned held;                  /* Others are still flying: the ten seconds go on, but nobody returns. */
++    unsigned beside[4];             /* Those past the flight this one crashed in: rather beside them. */
+     int gates_known;                /* Fail closed on a level without verified gate events. */
+ } OsoLifeFrame;
+ typedef struct {
+@@ -47,11 +50,13 @@
+     OsoAction pending;
+     OsoCheckpoint recovery;
+     int clock_paused;                /* Housekeeping and death events continue. */
++    int film;                        /* Only by a shared scene: the ten seconds go on, nobody returns. */
+     unsigned roster;                 /* Zero retains legacy two-player policy. */
+     unsigned ticks[4], issued_dead, cursor;
+     /* Entry eligibility lasts for one encounter and one seat generation.
+        A reserved living participant can be briefly absent from roster. */
+     unsigned participants, reserved_alive;
++    unsigned lost[4];                /* What is left of the ten seconds before the death is reported. */
+ } OsoLife;
+ typedef struct {
+     OsoAction action;
+@@ -191,11 +196,16 @@
+     for (i = 0; i < 4; ++i) {
+         unsigned b = 1u << i;
+         if (s->dead & b) {
+-            if (!s->clock_paused && present == roster && s->ticks[i]) --s->ticks[i];
++            if ((!s->clock_paused || s->film) && present == roster && s->ticks[i]) --s->ticks[i];
+         } else if (f.deaths & present & b) {
+             s->dead |= b;
+-            s->ticks[i] = OSO_RESPAWN_TICKS;
++            s->ticks[i] = s->token || !s->lost[i] ? OSO_RESPAWN_TICKS : s->lost[i]>1 ? s->lost[i]-1 : 1;
+         } else s->ticks[i] = 0;
++        /* No clock inside an encounter, and never a return before the
++           script reports the death: this one stops at 1. */
++        if ((s->dead & b) || s->token || !(f.lost & present & b)) s->lost[i]=0;
++        else if (!s->lost[i]) s->lost[i]=OSO_RESPAWN_TICKS;
++        else if ((!s->clock_paused || s->film) && present == roster && s->lost[i]>1) --s->lost[i];
+     }
+     s->remaining = oso_life_timer(s);
+     d.dead = s->dead;
+@@ -203,6 +213,10 @@
+        Do not pin or issue a checkpoint while their lease is valid. */
+     if (oso_life_waiting(s) || (present & required) != required || (roster & ~15u)) {
+         d.action = OSO_WAIT_FOR_ROSTER;
++        return d;
++    }
++    if (s->dead == roster && s->film) {
++        d.action = OSO_SPECTATE;        /* Everybody is out: the restart waits for the end of the scene. */
+         return d;
+     }
+     if (s->dead == roster) {
+@@ -228,11 +242,16 @@
+         /* One synchronous commit at a time. Rotate past failed placements. */
+         for (i = 0; i < 4; ++i) {
+             unsigned idx = (s->cursor + i) % 4;
+-            if ((s->dead & (1u << idx)) && !s->ticks[idx]) {
++            if ((s->dead & (1u << idx)) && !s->ticks[idx] && !(f.held & (1u << idx))) {
+                 d.dead = 1u << idx;
+                 s->cursor = (idx + 1) % 4;
++                if (safe & f.beside[idx]) safe &= f.beside[idx];
+                 break;
+             }
++        }
++        if (i == 4) {
++            d.action = OSO_SPECTATE;    /* Those whose ten seconds are over still have to wait. */
++            return d;
+         }
+         d.follow = safe & (0u - safe);
+         d.action = OSO_RESPAWN_NEXT_TO_SURVIVOR;

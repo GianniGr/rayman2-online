@@ -1,0 +1,38 @@
+--- a/src/oso_inert_helpers.h
++++ b/src/oso_inert_helpers.h
+@@ -53,14 +53,9 @@
+         (st->ulCustomBits & ~GAM_C_CustBitOutOfVisibility)!=(inert|GAM_C_CustBitProtection) ||
+         st->otObjectPersonalType<C_AlwaysObjectType ||
+         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return 0;
+-    /* GLob_10 #83 I1r1 F66 (0x110387): only the inert BigFile
+-     * template. #85's CKS can run real behaviors; leave it alone. */
+-    if (st->otObjectModelType==19 && !_stricmp(g_stEngineStructure.szLevelName,"GLob_10"))
+-        family=15;
+-    else if ((st->otObjectModelType==14 || st->otObjectModelType==15) &&
+-             !_stricmp(g_stEngineStructure.szLevelName,"Learn_10"))
+-        family=12;
+-    else return 0;
++    /* Every level: the script of both templates ends with KillPerso(Me).
++     * Silenced, it cannot get there. An unmarked CKS still runs. */
++    family=(int)st->otObjectFamilyType;
+ 
+     rank=(unsigned long)(st->otObjectPersonalType-C_AlwaysObjectType);
+     if (rank>=g_stAlways.ulMaxNumberOfAlways || !g_stAlways.d_stAlwaysSuperObject ||
+@@ -77,13 +72,10 @@
+     source=HIE_fn_hGetSuperObjectObject(*slot);
+     if (!oso_inert_actor(*slot,source,GAM_C_AlwaysActive,family)) return 0;
+     owner=source->h_StandardGame;
+-    if ((owner->ulCustomBits & ~GAM_C_CustBitOutOfVisibility)!=inert) return 0;
+-    if (family==15) return owner->otObjectPersonalType==82 && owner->otObjectModelType==52;
+-    /* Personal IDs are zero based. #90 -> BigFile, #92 -> CKS. */
+-    return (owner->otObjectPersonalType==89 && owner->otObjectModelType==45 &&
+-            st->otObjectModelType==14) ||
+-           (owner->otObjectPersonalType==91 && owner->otObjectModelType==47 &&
+-            st->otObjectModelType==15);
++    /* The maker is a placed actor of another model, and just as empty. */
++    return (owner->ulCustomBits & ~GAM_C_CustBitOutOfVisibility)==inert &&
++           owner->otObjectPersonalType<C_AlwaysObjectType &&
++           owner->otObjectModelType!=st->otObjectModelType;
+ }
+ #endif
+ #endif

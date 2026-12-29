@@ -1,0 +1,50 @@
+--- a/src/GAM/Actions/SectInfo.c
++++ b/src/GAM/Actions/SectInfo.c
+@@ -326,6 +326,29 @@
+     }
+ }
+ 
++/* shared/play/firstarea.py: a step before this map has a main area. */
++#ifdef RAYMAN2_REGRESS
++#include <stdio.h>
++#include <stdlib.h>
++#endif
++static void oso_area_none(HIE_tdstSuperObject *actor)
++{
++#ifdef RAYMAN2_REGRESS
++    static unsigned long told;
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *f;
++    if (told && told<=GAM_g_ulEngineTrameNumber+1) return;
++    told=GAM_g_ulEngineTrameNumber+1;
++    if (path && *path && (f=fopen(path,"ab"))!=NULL) {
++        fprintf(f,"AREA_NONE %lu %ld\n",(unsigned long)GAM_g_ulEngineTrameNumber,
++                (long)M_GetMSHandle(actor,StandardGame)->otObjectPersonalType+1);
++        fclose(f);
++    }
++#else
++    (void)actor;
++#endif
++}
++
+ void GAM_fn_vSectInfoTestChangeSectorForCharacter(HIE_tdstSuperObject *_hCharacter)
+ {
+ 	tdstSectInfo * p_stSectInfo;
+@@ -363,7 +386,8 @@
+ 		if( !fn_ucIsAnAlwaysObject((struct tdstEngineObject_ *)HIE_fn_hGetSuperObjectObject(_hCharacter)) &&
+ 		    !(unsigned char)GAM_PC_fn_ulStdGameAlwaysActiveViaTwoHops(_hCharacter) )
+ 		{
+-			bOnInactivedSector = (ACP_tdxBool) (p_stSectInfo->hCurrentSector != g_hSOCurrentMainSector && !oso_sector_retained(p_stSectInfo->hCurrentSector) && !oso_keep_occupied_platform(_hCharacter) && !oso_clark_keep(_hCharacter) && !oso_keep_bast_guide(_hCharacter));
++			if (!g_hSOCurrentMainSector) oso_area_none(_hCharacter);
++			bOnInactivedSector = (ACP_tdxBool) (g_hSOCurrentMainSector && p_stSectInfo->hCurrentSector != g_hSOCurrentMainSector && !oso_sector_retained(p_stSectInfo->hCurrentSector) && !oso_keep_occupied_platform(_hCharacter) && !oso_clark_keep(_hCharacter) && !oso_keep_bast_guide(_hCharacter));
+ 			if( bOnInactivedSector )
+ 			{
+ 				SECT_tdxHandleOfElementLstActivityInteraction hActivityList;
+@@ -394,6 +418,7 @@
+ 						HIE_fn_vSuperObjectAddTail(gp_stInactiveDynamicWorld,_hCharacter);
+ 					}
+           M_UnactivateObject((struct tdstEngineObject_*)HIE_fn_hGetSuperObjectObject(_hCharacter));
++          { extern void oso_shot_asleep(void *); oso_shot_asleep(_hCharacter); } /* shared/play/arrive.py */
+ #ifdef RAYMAN2_REGRESS
+           oso_ri_event("SECTOR_OFF",NULL,_hCharacter,NULL,ri_before,0);
+ #endif

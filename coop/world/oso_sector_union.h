@@ -99,11 +99,20 @@ int oso_keep_bast_guide(void *actor)
     AI_tdstMind *m;
     if (!st || st->otObjectPersonalType!=114 || st->otObjectFamilyType!=39 ||
         st->otObjectModelType!=58 || _stricmp(g_stEngineStructure.szLevelName,"Bast_20") ||
+#ifdef OSO_B115_GUEST
+        (oso_seat() && !oso_b115_flying(so,ray)) ||
+        !oso_impact_online() || !gp_stDynamicWorld ||
+#else
         oso_seat() || !oso_impact_online() || !gp_stDynamicWorld ||
+#endif
         so->hFatherDyn!=gp_stDynamicWorld || fn_h_StandardGameGetSuperObject(st)!=so ||
         (st->ucMiscFlags&(GAM_C_Active|GAM_C_Activable|GAM_C_DesactivateAtAll|GAM_C_Always))
             !=(GAM_C_Active|GAM_C_Activable) ||
+#if defined(OSO_LESSON_HOST) || defined(OSO_B115_GUEST)
+        !ray || (ray!=oso_player_actor(1) && !oso_b115_reserved_flight(so,ray)) || oso_team_wipe() ||
+#else
         !ray || ray!=oso_player_actor(1) || oso_team_wipe() ||
+#endif
         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return 0;
     m=oso_key_mind(so);
     return m && oso_barrel_rule(m->p_stIntelligence)==3 &&
@@ -579,7 +588,7 @@ int oso_sector_controller_due(void *actor)
         FILE *log=path && *path ? fopen(path,"ab") : NULL;
         if (log) {
             fprintf(log,"%s %s %lu %ld %u\n",
-                    st->otObjectPersonalType==80 ? "GATE_WAKE" : "LUM_WAKE",g_stEngineStructure.szLevelName,
+                    st->otObjectPersonalType==80 && !_stricmp(g_stEngineStructure.szLevelName,"Learn_10") ? "GATE_WAKE" : "LUM_WAKE",g_stEngineStructure.szLevelName,
                     (unsigned long)GAM_g_ulEngineTrameNumber,(long)st->otObjectPersonalType+1,
                     oso_interaction_seat(oso_pickup_owner));
             fclose(log);

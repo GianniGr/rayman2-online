@@ -1,0 +1,39 @@
+--- a/src/oso_teensie_animation.h
++++ b/src/oso_teensie_animation.h
+@@ -22,7 +22,9 @@
+     {"Nave_20",161,28,37,400},
+     {"Seat_11",30,23,26,339},
+     {"Earth_30",78,27,40,349},
+-    {"Morb_20",36,24,26,383}
++    {"Morb_20",36,24,26,383},
++    {"Ly_10",48,19,25,361}, /* shared/play/escortpose.py */
++    {"Ly_20",62,21,28,371}
+ };
+ 
+ static const OsoTeensieCast *oso_teensie_cast_site(HIE_tdstSuperObject *so)
+@@ -65,7 +67,8 @@
+         !d->h_CurrentState || !d->stFrame3d.p_stArrayOfElts3d ||
+         d->ulNumberOfChannels!=(cine ? 55u : 13u) ||
+         d->wSizeOfArrayOfElts3d!=(cine ? 45 : 12) ||
+-        !d->h_CurrentObjectsTable || d->h_CurrentObjectsTable!=d->h_InitialObjectsTable ||
++        /* The creature's script gives it a second set of parts at once. */
++        !d->h_CurrentObjectsTable || (cine && d->h_CurrentObjectsTable!=d->h_InitialObjectsTable) ||
+         !d->h_CurrentObjectsTable->d_stObjectsTable ||
+         d->h_CurrentObjectsTable->wNumberOfElement!=(cine ? 40 : 16)) return NULL;
+     elements=cine ? sizes[n] : (n==7 ? 1 : 12);
+@@ -139,6 +142,7 @@
+     return p;
+ }
+ 
++static void oso_teensie_dress(HIE_tdstSuperObject *so,MS_tdxHandleTo3dData d);
+ /* After matching the local WORLD row and placing the root. The two PLA
+  * display calls build the native channel hierarchy and matrices only.
+  * Never advance AI, play events, change a wanted state or move a hero. */
+@@ -154,6 +158,7 @@
+     if (sample==OSO_TEENSIE_HIDDEN) {
+         so->ulFlags|=HIE_C_Flag_ulHidden;
+     } else {
++        if (p!=oso_teensie_cast && (sample>>16)!=(unsigned)p->first) oso_teensie_dress(so,d); /* shared/play/escortpose.py */
+         if (!(anim=oso_teensie_clip(p,d,sample>>16,frame))) return 0;
+         PLA_fn_vInitAllChildInHeapNewAnim(so,anim,(unsigned short)frame);
+         d->stFrame3d.ucMatrixUpdated=0;

@@ -1,0 +1,531 @@
+--- a/src/oso_guide_display.inc
++++ b/src/oso_guide_display.inc
+@@ -653,6 +653,252 @@
+ extern int oso_lesson_display_live(unsigned long,unsigned);
+ extern uint64_t oso_pending_local_lease(int,unsigned long,const char *);
+ 
++/* The host's own row of him at this tick: 2 with a pose (he flies or talks),
++ * 1 at rest, 0 no row. See shared/play/onland.py. */
++static int oso_talk_row(unsigned id,float at[3])
++{
++    static OsoEntity rows[OSO_ENTITY_CAP];
++    static struct { unsigned long tick,epoch; unsigned id; int kind; float at[3]; } last;
++    unsigned long stamp,tick=oso_snapshot_tick(),epoch=oso_snapshot_epoch();
++    long hp[2],n=0,partial,i;
++    const char *line;
++    if (last.tick!=tick || last.epoch!=epoch || last.id!=id) {
++        last.tick=tick;
++        last.epoch=epoch;
++        last.id=id;
++        last.kind=0;
++        if (tick && (line=oso_world_line()) && oso_decode_world(line,rows,hp,&stamp,&n,&partial) && stamp==tick)
++            for (i=0;i<n;++i) if (rows[i].id==(long)id) {
++                last.kind=rows[i].pose_site>=99 && rows[i].pose_site<=106 ? 2 : 1;
++                last.at[0]=rows[i].pos.xX;
++                last.at[1]=rows[i].pos.xY;
++                last.at[2]=rows[i].pos.xZ;
++                break;
++            }
++    }
++    memcpy(at,last.at,sizeof last.at);
++    return last.kind;
++}
++/* The same for window 1's own Murfy. See shared/play/touchdown.py. */
++int oso_talk_host_at(unsigned id,float at[3]) { return oso_talk_row(id,at); }
++/* Does he stand at his place, so that his first page belongs on the screen? */
++int oso_talk_landed(unsigned guide,unsigned long episode)
++{
++    enum { LATEST=240 };
++    static struct { unsigned long visit,episode,tick; unsigned guide; int seen,landed; float at[3]; } h;
++    unsigned long tick=oso_snapshot_tick();
++    float at[3];
++    if (h.guide!=guide || h.episode!=episode || h.visit!=oso_scene_visit() || tick<h.tick) {
++        memset(&h,0,sizeof h);
++        h.guide=guide;
++        h.episode=episode;
++        h.visit=oso_scene_visit();
++    }
++    if (h.landed) return 1;
++    if (tick!=h.tick && oso_talk_row(guide,at)==2) {
++        if (h.seen && !memcmp(at,h.at,sizeof at)) {
++            h.landed=1;
++            oso_steady_note("LANDED",oso_seat(),(float)(tick-episode),(float)guide);
++        }
++        h.seen=1;
++        h.tick=tick;
++        memcpy(h.at,at,sizeof at);
++    }
++    return h.landed || tick-(h.seen ? h.tick : episode)>=LATEST;
++}
++
++/* Murfy's way out in the windows that draw the host's copy of him. See
++ * shared/play/farewell.py. */
++extern int oso_talk_watch(unsigned long *,unsigned *,unsigned *,unsigned *);
++enum { OSO_FAREWELL_FRESH=10, OSO_FAREWELL_LONGEST=480, OSO_FAREWELL_REST=60 };
++static struct {
++    const P956Profile *guide;
++    HIE_tdstSuperObject *actor,*world;
++    unsigned long visit,episode,seen,start,tick,heard;
++    unsigned pages;
++    int state; /* 0 he is here, 1 on his way, 2 gone */
++    float speed;
++    MTH3D_tdstVector at;
++    double turn[9];
++    unsigned long given; /* the last of the host's ticks looked at, */
++    unsigned missed; /* and how many since he was drawn */
++} oso_farewell;
++
++/* The host's copy was drawn here. */
++static void oso_farewell_note(const P956Profile *p,HIE_tdstSuperObject *so,unsigned long tick,
++                              const MTH3D_tdstVector *at,const double turn[9])
++{
++    if (oso_farewell.state && oso_farewell.guide!=p) return;
++    if (oso_farewell.guide!=p || oso_farewell.actor!=so || oso_farewell.world!=gp_stDynamicWorld ||
++        oso_farewell.visit!=oso_scene_visit()) memset(&oso_farewell,0,sizeof oso_farewell);
++    oso_farewell.guide=p;
++    oso_farewell.actor=so;
++    oso_farewell.world=gp_stDynamicWorld;
++    oso_farewell.visit=oso_scene_visit();
++    oso_farewell.seen=tick;
++    oso_farewell.missed=0;
++    oso_farewell.at=*at;
++    memcpy(oso_farewell.turn,turn,sizeof oso_farewell.turn);
++}
++
++/* Beside this window's camera, where his script sends him. */
++static int oso_farewell_goal(MTH3D_tdstVector *to)
++{
++    HIE_tdstSuperObject *cam=g_stEngineStructure.h_StdCamCaracter;
++    MTH3D_tdstVector i,j,k;
++    if (!cam || !cam->hGlobalMatrix) return 0;
++    POS_fn_vGetRotationMatrix(cam->hGlobalMatrix,&i,&j,&k);
++    *to=*POS_fn_p_stGetTranslationVector(cam->hGlobalMatrix);
++    to->xX+=i.xX+j.xX; to->xY+=i.xY+j.xY; to->xZ+=i.xZ+j.xZ;
++    return 1;
++}
++
++/* One tick of behaviour 5, rule 2. Zero: he is there. */
++static int oso_farewell_step(void)
++{
++    MTH3D_tdstVector to;
++    double d[3],length,flat,*v=oso_farewell.turn;
++    if (!oso_farewell_goal(&to)) return 0;
++    d[0]=to.xX-oso_farewell.at.xX; d[1]=to.xY-oso_farewell.at.xY; d[2]=to.xZ-oso_farewell.at.xZ;
++    length=sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
++    if (!(length>oso_farewell.speed) || length<=.1) return 0;
++    d[0]/=length; d[1]/=length; d[2]/=length;
++    oso_farewell.at.xX+=(float)(d[0]*oso_farewell.speed);
++    oso_farewell.at.xY+=(float)(d[1]*oso_farewell.speed);
++    oso_farewell.at.xZ+=(float)(d[2]*oso_farewell.speed);
++    flat=sqrt(d[0]*d[0]+d[1]*d[1]);
++    if (flat>.001) {
++        v[3]=-d[0]; v[4]=-d[1]; v[5]=-d[2];
++        v[0]=v[4]/flat; v[1]=-v[3]/flat; v[2]=0;
++        v[6]=v[1]*v[5]; v[7]=-v[0]*v[5]; v[8]=v[0]*v[4]-v[1]*v[3];
++    }
++    return 1;
++}
++
++/* That rule also leaves sparks, every fourth picture. */
++static void oso_farewell_spark(void)
++{
++    AI_tdstMind *m=oso_key_mind(oso_farewell.actor);
++    AI_tdstIntelligence *ai=m ? m->p_stIntelligence : NULL;
++    AI_tdstScriptAI *table=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++    AI_tdstComport *c=table ? (AI_tdstComport *)table->p_stComport : NULL;
++    AI_tdstNodeInterpret *n;
++    MTH3D_tdstVector none={0,0,0};
++    unsigned i;
++    if ((GAM_g_ulEngineTrameNumber&3) || !c || table->ulNbComport<5 || c[4].ucNbRules<2 ||
++        !c[4].p_stRules || !(n=c[4].p_stRules[1].p_stNodeInterpret)) return;
++    for (i=0;i<64 && n[i].ucDepth;++i) {
++        if (n[i].eType!=E_ti_Procedure || n[i].uId.eProcedureId!=eProc_LaunchAGO) continue;
++        for (unsigned j=1;j<=8;++j) if (!n[i+j].ucDepth) return;
++        n+=i;
++        if (n[1].eType!=E_ti_Constant || n[1].uParam.ulValue!=9 || n[7].eType!=E_ti_GameMaterialRef ||
++            !n[7].uParam.hGameMaterial || n[7].uParam.hGameMaterial==GMT_C_ulInvalidHandle) return;
++        AGO_vAddParticle(9,&oso_farewell.at,&none,GMT_fn_hGetVisualMaterial(n[7].uParam.hGameMaterial),4.f);
++        return;
++    }
++}
++
++static void oso_farewell_over(unsigned long tick)
++{
++    oso_steady_note("FAREWELL_END",oso_seat(),(float)(tick-oso_farewell.start),(float)oso_farewell.guide->id);
++    oso_farewell.state=2;
++}
++
++/* The host's news of the talk has stopped. Does his row say he is done? */
++static int oso_farewell_left(void)
++{
++    const MTH3D_tdstVector *s=&oso_farewell.at;
++    float at[3];
++    int kind=oso_talk_row(oso_farewell.guide->id,at);
++    return kind==1 || (kind==2 && (fabs(at[0]-s->xX)>.02 || fabs(at[1]-s->xY)>.02 || fabs(at[2]-s->xZ)>.02));
++}
++
++/* Once for every drawn picture, before anything is drawn. */
++static void oso_farewell_turn(void)
++{
++    unsigned long episode,tick=oso_snapshot_tick();
++    unsigned guide,pages,released=0;
++    const float *speed;
++    MTH3D_tdstVector to;
++    const OsoLessonSite *site;
++    int talk,n;
++    if (!oso_farewell.guide) return;
++    if (oso_seat()<2 || oso_seat()>4 || !tick || tick<oso_farewell.seen || tick<oso_farewell.tick ||
++        oso_farewell.visit!=oso_scene_visit() || oso_farewell.world!=gp_stDynamicWorld ||
++        !oso_director_map_equal(g_stEngineStructure.szLevelName,oso_farewell.guide->level)) {
++        memset(&oso_farewell,0,sizeof oso_farewell);
++        return;
++    }
++    talk=oso_talk_watch(&episode,&guide,&pages,&released) && guide==oso_farewell.guide->id;
++    if (talk) {
++        if (oso_farewell.episode && oso_farewell.episode!=episode) {
++            memset(&oso_farewell,0,sizeof oso_farewell);
++            return;
++        }
++        oso_farewell.episode=episode;
++        oso_farewell.pages=pages;
++        oso_farewell.heard=tick;
++    }
++    if (!oso_farewell.state) {
++        /* A jump of the ticks after late news is one look, not many. */
++        if (tick!=oso_farewell.given) ++oso_farewell.missed;
++        oso_farewell.given=tick;
++        if (oso_farewell.missed>OSO_FAREWELL_FRESH || tick-oso_farewell.seen>600) {
++            memset(&oso_farewell,0,sizeof oso_farewell);
++            return;
++        }
++        site=oso_lesson_site(oso_farewell.guide->level,oso_farewell.guide->id);
++        if (!oso_farewell.episode || !site || oso_farewell.pages+1<site->pages) return;
++        if (talk) {
++            if (!released || oso_farewell.pages<site->pages) return;
++        } else if (!(tick>oso_farewell.heard && oso_farewell_left()) &&
++                   (oso_farewell.pages<site->pages || tick<=oso_farewell.seen+1)) return;
++        if (!oso_farewell_goal(&to)) return;
++        speed=(const float *)oso_poloc_field_at(oso_key_mind(oso_farewell.actor),10,eDsgVarType_Float,sizeof *speed);
++        /* His script counts 16 thousandths of a second for a tick. */
++        oso_farewell.speed=(speed && *speed>=1 && *speed<=20 ? *speed : 5)*.016f;
++        oso_farewell.state=1;
++        oso_farewell.start=oso_farewell.tick=tick;
++        to.xX-=oso_farewell.at.xX; to.xY-=oso_farewell.at.xY; to.xZ-=oso_farewell.at.xZ;
++        oso_steady_note("FAREWELL",oso_seat(),(float)sqrt(to.xX*to.xX+to.xY*to.xY+to.xZ*to.xZ),(float)oso_farewell.guide->id);
++        return;
++    }
++    if (oso_farewell.state==2) {
++        if (tick-oso_farewell.heard>OSO_FAREWELL_REST) memset(&oso_farewell,0,sizeof oso_farewell);
++        return;
++    }
++    if (tick==oso_farewell.tick) return;
++    n=tick-oso_farewell.tick>8 ? 8 : (int)(tick-oso_farewell.tick);
++    oso_farewell.tick=tick;
++    while (n--) if (!oso_farewell_step()) {
++        oso_farewell_over(tick);
++        return;
++    }
++    if (tick-oso_farewell.start>=OSO_FAREWELL_LONGEST) oso_farewell_over(tick);
++    else oso_farewell_spark();
++}
++
++/* 1 drawn on his way, -1 nothing to draw, 0 the host's copy as before. */
++static int oso_farewell_present(const P956Profile *p,OsoGuideDraw *draw,HIE_tdstSuperObject *so,HIE_tdstSuperObject *sector)
++{
++    tdxHandleToState state[6];
++    MS_tdxHandleTo3dData d;
++    MS_tdxHandleToSectInfo info;
++    const OsoPoseClip *c;
++    unsigned long frame;
++    if (!oso_farewell.state || oso_farewell.guide!=p || oso_farewell.actor!=so ||
++        oso_farewell.world!=gp_stDynamicWorld) return 0;
++    if (oso_farewell.state==2 || oso_local_menu_open() || !sector || !(info=M_GetMSHandle(so,SectInfo)) ||
++        fn_h_SectInfoGetCurrentSector(info)!=sector || !(d=p660_bind(p,so,state)) ||
++        d->h_CurrentState!=state[5] || d->stFrame3d.p_stAnim!=state[5]->p_stAnim ||
++        d->wSizeOfArrayOfElts3d!=1) return -1;
++    frame=(oso_farewell.tick-oso_farewell.start)*25/60;
++    c=p->samples+2;
++    if (frame>=c->frames) { frame-=c->frames; c=p->samples; frame%=c->frames; }
++    return oso_guide_build(draw,so,state[c->slot]->p_stAnim,(unsigned short)frame,
++                           &oso_farewell.at,oso_farewell.turn) ? 1 : -1;
++}
++
+ /* No pose cache. Re-read the current committed pair even on a repeated
+  * display pass. The original, one-element idle belongs to local AI. */
+ static int p660_present(const P956Profile *p,OsoGuideDraw *draw,HIE_tdstSuperObject *so,HIE_tdstSuperObject *sector)
+@@ -694,7 +940,8 @@
+     if (!sample) return 0;
+     for (int j=0;j<count;j++) if (turns[j].id==p->id && turns[j].riders==-1 &&
+         oso_rotation_unpack(v,turns[j].v))
+-        return oso_guide_build(draw,so,state[sample->slot]->p_stAnim,
++        return oso_farewell_note(p,so,tick,&e->pos,v),
++            oso_guide_build(draw,so,state[sample->slot]->p_stAnim,
+             (unsigned short)(e->pose_number-1),&e->pos,v);
+     return 0;
+ }
+@@ -722,6 +969,37 @@
+         (f->pose>>16)==388 && (f->pose&65535u)>=1 && (f->pose&65535u)<=8;
+ }
+ 
++#ifdef OSO_CONTACT_GUEST
++/* Learn_10's shared talks in a window without a Murfy of its own: he comes
++ * and goes there too. See shared/play/guides.py. */
++static const P956Profile oso_shared_guides[OSO_GUIDE_COUNT]={
++    {"Learn_10","JCP_SDZ_MurfyAOJ_Iun","murfy","SDZ_MurfyAOJ",54,23,32},
++    {"Learn_10","JCP_SDZ_MurfyAOJ_I1","murfy","SDZ_MurfyAOJ",79,23,32},
++    {"Learn_10","DS1_SDZ_MurfyAOJ_I1","murfy","SDZ_MurfyAOJ",63,23,32}
++};
++static struct {
++    unsigned long visit,tick,start,moved;
++    unsigned over;      /* his talk began: he doesn't arrive any more */
++    int slot,turned;    /* who is on his way in, one more than his slot */
++    MTH3D_tdstVector at;
++    double turn[9];
++} oso_coming;
++
++static int oso_shared_slot(void)
++{
++    for (int i=0;i<OSO_GUIDE_COUNT;++i) if (oso_farewell.guide==oso_shared_guides+i) return i;
++    return -1;
++}
++
++static void oso_shared_note(int slot,HIE_tdstSuperObject *so,unsigned long tick,
++                            const MTH3D_tdstVector *at,const double turn[9],unsigned page)
++{
++    if (oso_farewell.guide!=oso_shared_guides+slot) memset(&oso_farewell,0,sizeof oso_farewell);
++    oso_farewell_note(oso_shared_guides+slot,so,tick,at,turn);
++    oso_farewell.pages=page;
++}
++
++#endif
+ static int oso_guide_present(OsoGuideDraw *draw,HIE_tdstSuperObject *so,
+                              HIE_tdstSuperObject *sector,int slot,const OsoGuideReceipt *receipt)
+ {
+@@ -742,10 +1020,185 @@
+     for (long i=0;i<n;i++) if (rows[i].id==oso_guides[slot].actor) {
+         if (!oso_guide_row(rows+i,oso_guide_sites+slot) ||
+             SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&rows[i].pos)!=sector) return 0;
++#ifdef OSO_CONTACT_GUEST
++        oso_shared_note(slot,so,f->tick,&rows[i].pos,v,oso_page_number(f->token));
++#endif
+         return oso_guide_build(draw,so,clip,(unsigned short)((f->pose&65535u)-1u),&rows[i].pos,v);
+     }
+     return 0;
+ }
++
++#ifdef OSO_CONTACT_GUEST
++static int oso_shared_leaving(unsigned long tick)
++{
++    MTH3D_tdstVector to;
++    const float *speed;
++    int n,slot=oso_shared_slot();
++    if (slot<0) return 0;
++    if (tick<oso_farewell.seen || tick<oso_farewell.tick || oso_farewell.visit!=oso_scene_visit() ||
++        oso_farewell.world!=gp_stDynamicWorld || (oso_scene_id() && oso_farewell.state) ||
++        (!oso_farewell.state && tick-oso_farewell.seen>OSO_FAREWELL_FRESH)) {
++        memset(&oso_farewell,0,sizeof oso_farewell);
++        return 0;
++    }
++    if (oso_scene_id()) return 0;
++    if (!oso_farewell.state) {
++        if (oso_farewell.pages!=oso_guides[slot].pages || !oso_farewell_goal(&to)) return 0;
++        speed=(const float *)oso_poloc_field_at(oso_key_mind(oso_farewell.actor),10,eDsgVarType_Float,sizeof *speed);
++        oso_farewell.speed=(speed && *speed>=1 && *speed<=20 ? *speed : 5)*.016f;
++        oso_farewell.state=1;
++        oso_farewell.start=oso_farewell.tick=tick;
++        to.xX-=oso_farewell.at.xX; to.xY-=oso_farewell.at.xY; to.xZ-=oso_farewell.at.xZ;
++        oso_steady_note("FAREWELL",oso_seat(),(float)sqrt(to.xX*to.xX+to.xY*to.xY+to.xZ*to.xZ),(float)oso_farewell.guide->id);
++        return 1;
++    }
++    if (tick==oso_farewell.tick) return 1;
++    n=tick-oso_farewell.tick>8 ? 8 : (int)(tick-oso_farewell.tick);
++    oso_farewell.tick=tick;
++    while (n--) if (!oso_farewell_step()) {
++        oso_farewell_over(tick);
++        memset(&oso_farewell,0,sizeof oso_farewell);
++        return 0;
++    }
++    if (tick-oso_farewell.start>=OSO_FAREWELL_LONGEST) {
++        oso_farewell_over(tick);
++        memset(&oso_farewell,0,sizeof oso_farewell);
++        return 0;
++    }
++    oso_farewell_spark();
++    return 1;
++}
++
++static double oso_shared_far(const MTH3D_tdstVector *a,const MTH3D_tdstVector *b)
++{
++    double x=a->xX-b->xX,y=a->xY-b->xY,z=a->xZ-b->xZ;
++    return sqrt(x*x+y*y+z*z);
++}
++
++/* Where the host has him before his first page, from its own rows. */
++static int oso_shared_coming(unsigned long tick)
++{
++    static OsoEntity rows[OSO_ENTITY_CAP];
++    const OsoEntity *found=NULL;
++    const OsoGuideSite *site;
++    HIE_tdstSuperObject *hero=oso_player_actor(oso_seat());
++    unsigned long stamp;
++    long hp[2],n,partial;
++    double gap,flat,*v=oso_coming.turn;
++    int i,slot=oso_guide_token_slot(oso_scene_id());
++    if (oso_coming.visit!=oso_scene_visit() || tick<oso_coming.tick) memset(&oso_coming,0,sizeof oso_coming);
++    oso_coming.visit=oso_scene_visit();
++    if (slot>=0) {
++        oso_coming.over|=1u<<slot;
++        if (oso_coming.slot==slot+1) oso_coming.slot=0;
++        return 0;       /* while a page is up only its speaker is drawn */
++    }
++    if (tick==oso_coming.tick) return oso_coming.slot && oso_coming.turned;
++    oso_coming.tick=tick;
++    if (!hero || !hero->hGlobalMatrix ||
++        !oso_decode_world(oso_world_line(),rows,hp,&stamp,&n,&partial) || partial || stamp!=tick) return 0;
++    for (long k=0;k<n;k++) for (i=0;i<OSO_GUIDE_COUNT;++i) {
++        site=oso_guide_sites+i;
++        if (rows[k].id!=site->id || !oso_guide_row(rows+k,site)) continue;
++        if (oso_shared_far(&rows[k].pos,&site->origin)<.05) oso_coming.over&=~(1u<<i);    /* at rest */
++        else if (!found && !(oso_coming.over&(1u<<i)) &&
++                 oso_shared_far(POS_fn_p_stGetTranslationVector(hero->hGlobalMatrix),&site->origin)>site->range) {
++            found=rows+k;
++            slot=i;
++        }
++    }
++    if (!found) {
++        oso_coming.slot=0;
++        return 0;
++    }
++    if (oso_coming.slot!=slot+1) {
++        oso_coming.slot=slot+1;
++        oso_coming.start=tick;
++        oso_coming.turned=0;
++        oso_coming.at=found->pos;
++        oso_steady_note("ARRIVAL",oso_seat(),(float)oso_shared_far(POS_fn_p_stGetTranslationVector(hero->hGlobalMatrix),&found->pos),(float)found->id);
++        return 0;       /* which way he flies shows on the next one */
++    }
++    if ((gap=oso_shared_far(&found->pos,&oso_coming.at))>.01) {
++        double d[3]={(found->pos.xX-oso_coming.at.xX)/gap,(found->pos.xY-oso_coming.at.xY)/gap,(found->pos.xZ-oso_coming.at.xZ)/gap};
++        flat=sqrt(d[0]*d[0]+d[1]*d[1]);
++        if (flat>.001) {
++            v[3]=-d[0]; v[4]=-d[1]; v[5]=-d[2];
++            v[0]=v[4]/flat; v[1]=-v[3]/flat; v[2]=0;
++            v[6]=v[1]*v[5]; v[7]=-v[0]*v[5]; v[8]=v[0]*v[4]-v[1]*v[3];
++            oso_coming.turned=1;
++        }
++    }
++    oso_coming.at=found->pos;
++    return oso_coming.turned;
++}
++
++/* A dead player watches too. The relay gives them no pose of his, so: the
++ * host's row, and he looks at player 1, as in his script. */
++static int oso_shared_watch(OsoGuideDraw *draw,HIE_tdstSuperObject *so,HIE_tdstSuperObject *sector,int slot)
++{
++    static OsoEntity rows[OSO_ENTITY_CAP];
++    MS_tdxHandleToSectInfo info;
++    tdstAnim3d *clip;
++    unsigned long stamp,tick=oso_snapshot_tick();
++    long hp[2],n,partial;
++    float one[3];
++    double v[9],d[3],gap,flat;
++    int seat=oso_seat();
++    if (seat<1 || seat>4 || !(oso_dead()&(1u<<(seat-1))) || !oso_guide_display_live() || !tick || !oso_scene_current(tick) ||
++        oso_reconnecting() || oso_team_wipe() || oso_local_menu_open() ||
++        !oso_decode_world(oso_world_line(),rows,hp,&stamp,&n,&partial) || partial || stamp!=tick || !oso_position(1,one) ||
++        !sector || !(info=M_GetMSHandle(so,SectInfo)) || fn_h_SectInfoGetCurrentSector(info)!=sector ||
++        !(clip=oso_guide_native(so,slot,oso_page_number(oso_scene_id()),0))) return 0;
++    for (long i=0;i<n;i++) if (rows[i].id==oso_guides[slot].actor && oso_guide_row(rows+i,oso_guide_sites+slot)) {
++        d[0]=one[0]-rows[i].pos.xX; d[1]=one[1]-rows[i].pos.xY; d[2]=one[2]-rows[i].pos.xZ;
++        gap=sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
++        flat=sqrt(d[0]*d[0]+d[1]*d[1]);
++        if (flat<.01) return 0;
++        v[3]=-d[0]/gap; v[4]=-d[1]/gap; v[5]=-d[2]/gap;
++        v[0]=-d[1]/flat; v[1]=d[0]/flat; v[2]=0;
++        v[6]=v[1]*v[5]; v[7]=-v[0]*v[5]; v[8]=v[0]*v[4]-v[1]*v[3];
++        oso_shared_note(slot,so,tick,&rows[i].pos,v,oso_page_number(oso_scene_id()));
++        return oso_guide_build(draw,so,clip,(unsigned short)(tick*25/60%8),&rows[i].pos,v);
++    }
++    return 0;
++}
++
++/* Once for every drawn picture. Is there one to draw outside the pages? */
++static int oso_shared_turn(void)
++{
++    unsigned long tick=oso_snapshot_tick();
++    int leaving,coming;
++    if (!oso_guide_display_live()) return 0;
++    if (oso_seat()<1 || oso_seat()>4 || !tick || !oso_scene_current(tick) || oso_reconnecting() || oso_team_wipe()) {
++        if (oso_shared_slot()>=0) memset(&oso_farewell,0,sizeof oso_farewell);
++        memset(&oso_coming,0,sizeof oso_coming);
++        return 0;
++    }
++    leaving=oso_shared_leaving(tick);
++    coming=oso_shared_coming(tick);
++    return leaving || coming;
++}
++
++static int oso_shared_present(OsoGuideDraw *draw,HIE_tdstSuperObject *so,HIE_tdstSuperObject *sector)
++{
++    MS_tdxHandleToStandardGame st=oso_std(so);
++    MS_tdxHandleToSectInfo info;
++    tdstAnim3d *clip;
++    unsigned long from;
++    int slot=st ? oso_guide_slot(st->otObjectPersonalType+1) : -1,leaving;
++    if (slot<0 || st->otObjectFamilyType!=23 || st->otObjectModelType!=32 || oso_scene_id() ||
++        oso_local_menu_open()) return 0;
++    leaving=oso_farewell.state==1 && oso_shared_slot()==slot && oso_farewell.actor==so;
++    if (!leaving && (oso_coming.slot!=slot+1 || !oso_coming.turned)) return 0;
++    /* His own copy here must be at rest, or it is the one to look at. */
++    if (!sector || !(info=M_GetMSHandle(so,SectInfo)) || fn_h_SectInfoGetCurrentSector(info)!=sector ||
++        !(clip=oso_guide_native(so,slot,1,0))) return 0;
++    from=leaving ? oso_farewell.start : oso_coming.start;
++    return oso_guide_build(draw,so,clip,(unsigned short)((oso_snapshot_tick()-from)*25/60%8),
++                           leaving ? &oso_farewell.at : &oso_coming.at,leaving ? oso_farewell.turn : oso_coming.turn);
++}
++#endif
+ 
+ /* Substitute only the iteration variable at the original sector position.
+  * Every draw (including a repeated wire tick) requires a current receipt. */
+@@ -759,10 +1212,24 @@
+     int slot;
+ #ifdef OSO_CONTACT_GUEST
+     const P956Profile *p;
++    int way;
+     if (oso_guide_drawing==3 && !bViewingInMirror && (st=oso_std(so)) &&
+         (p=p963_profile((unsigned)st->otObjectPersonalType+1)) &&
+         st->otObjectPersonalType==p->id-1 && st->otObjectFamilyType==p->family && st->otObjectModelType==p->model &&
+-        p660_present(p,&oso_guide_draw,so,sector)) {
++        ((way=oso_farewell_present(p,&oso_guide_draw,so,sector))>0 ||
++         (!way && p660_present(p,&oso_guide_draw,so,sector)))) {
++        oso_guide_drawing=2;
++        return &oso_guide_draw.root;
++    }
++#endif
++#ifdef OSO_CONTACT_GUEST
++    if (oso_guide_drawing==4 && !bViewingInMirror && oso_shared_present(&oso_guide_draw,so,sector)) {
++        oso_guide_drawing=2;
++        return &oso_guide_draw.root;
++    }
++    if (oso_guide_drawing==1 && !bViewingInMirror && (st=oso_std(so)) && st->otObjectFamilyType==23 &&
++        st->otObjectModelType==32 && (slot=oso_guide_token_slot(oso_scene_id()))>=0 &&
++        st->otObjectPersonalType==oso_guides[slot].actor-1 && oso_shared_watch(&oso_guide_draw,so,sector,slot)) {
+         oso_guide_drawing=2;
+         return &oso_guide_draw.root;
+     }
+@@ -784,9 +1251,15 @@
+         p963_profile(0))
+         oso_guide_drawing=3; /* remote lesson pass; 2 still means the one scratch copy */
+ #endif
++#ifdef OSO_CONTACT_GUEST
++    if (oso_shared_turn() && !oso_guide_drawing) oso_guide_drawing=4; /* Murfy outside his pages */
++#endif
+ #ifdef RAYMAN2_HIGH_FRAMERATE
+     if (GAM_g_ucEnginePass&GAM_C_ucEnginePassHidden) oso_guide_drawing=0;
+ #endif
++#ifdef OSO_CONTACT_GUEST
++    if (oso_guide_drawing==3) oso_farewell_turn();
++#endif
+ }
+ 
+ static void oso_guide_display_end(void)

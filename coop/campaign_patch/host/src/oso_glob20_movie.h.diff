@@ -1,0 +1,92 @@
+--- a/src/oso_glob20_movie.h
++++ b/src/oso_glob20_movie.h
+@@ -148,6 +148,7 @@
+ 
+ /* Capture the actual F17 operands. Native K3 cadence, C6 comparison and
+  * P200 origin are untouched on the host. An airborne seat cannot win. */
++extern int oso_deadfilm_out(void *); /* shared/play/deadfilm.py */
+ float oso_g20_range(void *actor,void *origin,void *wp,void *next,float native)
+ {
+     OsoGlob20 *s=&oso_g20;
+@@ -182,13 +183,13 @@
+         if (oso_g20_paired(1)) s->phase=G20_RANGE;
+         return native;
+     }
+-    if (!oso_g20_free() || oso_clark_bit(1109)<0 || (oso_std(s->ray)->ulCustomBits&0x12000ul)) return best;
++    if (!oso_g20_free() || oso_clark_bit(1109)<0 || (oso_std(s->ray)->ulCustomBits&(oso_deadfilm_out(s->ray) ? 0x10000ul : 0x12000ul))) return best;
+     live=oso_campaign_live(1)&~oso_fresh_clones();
+     s->seat=0;
+     for (unsigned i=1;i<=4;i++) {
+         HIE_tdstSuperObject *h=oso_morb_hero(i,live);
+         float d;
+-        if (!h || (oso_std(h)->ulCustomBits&0x12000ul)) continue;
++        if (!h || (oso_std(h)->ulCustomBits&0x12000ul) || (i==1 && oso_deadfilm_out(h))) continue; /* nor while he is dying */
+         d=i==1 ? native : fn_xDistanceBetweenPersoAndWP(h,wp);
+         if (d>=0 && d<5.f && d<best && oso_g20_supported(h)) {
+             best=d; s->seat=i; s->visitor=h;
+@@ -218,9 +219,11 @@
+     return 1;
+ }
+ 
++extern void oso_deadfilm_take(void *); /* shared/play/deadfilm.py */
+ int oso_g20_ground(void *actor,void *origin,void *next,long *out)
+ {
+     OsoGlob20 *s=&oso_g20;
++    if (oso_vulca_ground(actor,origin,next,out)) return 1;
+     if (!actor || actor!=s->actor || !s->gate || next!=s->gate+12) return 0;
+     *out=0;
+     if (s->phase!=G20_NEAR) return 1;
+@@ -230,6 +233,7 @@
+         if (!oso_g20_paired(0)) return 1;
+         oso_g20_view.used_epoch=oso_g20_view.epoch;
+         oso_g20_view.used_scene=oso_g20_view.scene;
++        oso_deadfilm_take(actor);
+     } else {
+         float d;
+         if (!oso_g20_free() || !oso_g20_connections(NULL) ||
+@@ -238,6 +242,7 @@
+         d=fn_xDistanceBetweenPersoAndWP(s->visitor,s->wp);
+         if (!(d>=0 && d<5.f)) return 1;
+         s->phase=G20_FLOOR;
++        oso_deadfilm_take(actor);
+     }
+     *out=1;
+     return 1;
+@@ -366,6 +371,13 @@
+     if (++s->landing==6) s->control=2;
+ }
+ 
++/* Player 1 is out: his I10 never comes. The film's own last message has. See shared/play/deadfilm.py. */
++static int oso_g20_unwalked(OsoGlob20 *s)
++{
++    return s->phase==G20_104 && s->frame==oso_tm_now() && oso_deadfilm_out(s->ray) &&
++           oso_ly_value(s->movie,46,604,eDsgVarType_Integer,104);
++}
++
+ static int oso_g20_edge(void *actor,OsoRule *r,unsigned long count)
+ {
+     OsoGlob20 *s=&oso_g20;
+@@ -424,7 +436,7 @@
+         if (r->from==4 && r->to==6 && s->phase==G20_PLAY && oso_ly_rule(m,2) &&
+             s->approved && s->approved==oso_tm_now() && oso_g20_locked(s) && oso_g20_cast(s))
+             s->track=6;
+-        else if (r->to==2 && s->phase==G20_I10 && oso_ly_rule(m,s->track==6 ? 2 : 3) &&
++        else if (r->to==2 && (s->phase==G20_I10 || oso_g20_unwalked(s)) && oso_ly_rule(m,s->track==6 ? 2 : 3) &&
+                  oso_ly_value(m,48,1533,eDsgVarType_Boolean,1) &&
+                  oso_ly_value(s->hero,16,515,eDsgVarType_Boolean,1) &&
+                  !(oso_std(s->ray)->ulCustomBits&0x12000ul)) s->phase=G20_I2;
+@@ -439,6 +451,14 @@
+ {
+     OsoGlob20 *s=&oso_g20;
+     OsoRule end={0};
++    if (oso_g20_prompt() && (s->phase==G20_I2 || s->phase==G20_TAIL) && !s->control && s->frame!=oso_tm_now() && oso_director_host() &&
++        oso_deadfilm_out(s->ray) && oso_g20_bound(s) && oso_clark_bit(1109)==1 && !(oso_std(s->actor)->ucMiscFlags&GAM_C_Active)) {
++        if (oso_trace) fprintf(oso_trace,"G20_RETURN %lu %lu %u 0\n",oso_tm_now(),s->token,s->track);
++        strcpy(end.event,"END_SCENE");
++        oso_dispatch(&end);
++        if (!oso_cut) { oso_movie_actor=0; oso_g20_reset(); }
++        return;
++    }
+     if (!oso_g20_prompt() || s->phase!=G20_TAIL || !s->control || !oso_director_host() ||
+         !oso_g20_bound(s) || s->hero!=oso_mine_movie_mind(s->ray,46,s->landing==6 ? 41 : 10,s->control,115,523) ||
+         !oso_reflex(s->ray,s->control==2 ? 4 : 15) ||

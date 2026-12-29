@@ -628,11 +628,22 @@ static void oso_ri_begin(void);
 #include "oso_temple_fight.h"
 #endif
 
+#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST) && !defined(OSO_DIRECTOR_TEST)
+#define OSO_LESSON_HOST
+static void oso_water_visit(void);
+static void oso_lesson_clear(void);
+static void oso_lesson_retire(void *);
+static void oso_lesson_poll(void *,void *,void *,int,long);
+#endif
 /* One boundary per native visit, including restarts on the same level. */
 static void oso_director_visit(void)
 {
     if (oso_visit_started || !oso_director_host()) return;
     if (!oso_ready) oso_director_init();
+#ifdef OSO_LESSON_HOST
+    oso_water_visit();
+    oso_lesson_clear();
+#endif
     oso_visit_started = 1;
 #ifndef OSO_DIRECTOR_TEST
     oso_razor_begin();
@@ -660,9 +671,19 @@ static void oso_applied(const OsoRule *r, unsigned long token)
 
 /* A permanently removed boss body can be one phase of a longer encounter.
    Record its native identity separately from reviewed terminal events. */
+#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS) && !defined(OSO_DIRECTOR_TEST)
+#define OSO_B115_GUEST
+static void oso_b115_retire(void *actor);
+#endif
 void oso_director_retired(void *actor)
 {
     MS_tdxHandleToStandardGame st;
+#ifdef OSO_LESSON_HOST
+    oso_lesson_retire(actor);
+#endif
+#ifdef OSO_B115_GUEST
+    oso_b115_retire(actor);
+#endif
     if (!oso_trace || !oso_visit_started || !oso_director_host() || !actor) return;
     st = oso_std((HIE_tdstSuperObject *)actor);
     if (!st || !st->ucHitPointsMax || st->ucHitPoints>st->ucHitPointsMax ||
@@ -852,6 +873,9 @@ void oso_publish_movie(FILE *out,unsigned long tick,unsigned long published)
 #endif
     if (!((oso_movie_actor==102 && oso_director_map_equal(map,"Bast_20")) ||
 #ifndef OSO_DIRECTOR_TEST
+          (oso_movie_actor==55 && oso_director_map_equal(map,"Ski_10") &&
+           !oso_entry_actor && !oso_outer && !oso_cut_group && !oso_scene_destination &&
+           oso_scene_id()==published) ||
           (oso_movie_actor==63 && oso_director_map_equal(map,"GLob_20") &&
            oso_g20_prompt()==published) ||
           (oso_movie_actor==51 && oso_director_map_equal(map,"Learn_10") &&
@@ -1039,15 +1063,965 @@ static int oso_sync_guide(void)
     return 1;
 }
 
+#ifdef OSO_B115_GUEST
+/* Guest only, in GameEng.c. The host still reads its real Fire input.
+ * The transport must qualify each sample against this pair and generation. */
+extern int oso_lesson_snapshot(unsigned long *,unsigned *,unsigned *,unsigned *);
+
+#ifndef OSO_LESSON_SITES
+#define OSO_LESSON_SITES
+typedef struct {
+    const char *level;
+    unsigned id,family,model;
+    const char *name;
+    unsigned pages,radius,flight,key,texts[9];
+} OsoLessonSite;
+static const OsoLessonSite oso_lesson_sites[]={
+    {"Bast_20",115,39,58,"DS1_Aide_Murfy_Straff",5,13,0,1178,{476,480,482,483,484}},
+    {"Learn_60",49,20,26,"OLP_Murfy",2,13,1,1179,{536,537}},
+    {"Plum_00",114,31,41,"YAL_SDZ_MurfyAOJ_I1",9,18,0,1183,{551,552,553,554,555,556,557,558,559}},
+    {"Rodeo_10",43,27,37,"OLP_murfy_aide_missile",3,11,0,1182,{560,561,562}},
+    {"Water_10",91,30,41,"DS1_SDZ_MurfyAOJ_bleu",8,12,0,1180,{563,564,565,566,567,568,569,570}},
+    {"Water_10",92,30,41,"DS1_SDZ_MurfyAOJ_red",8,12,0,1180,{563,564,565,566,567,568,569,570}},
+    {"Water_20",56,21,27,"MIC_MurfyAOJ",4,2,0,1184,{573,574,575,576}},
+    {"Whale_05",48,26,35,"XAP_SDZ_Murfy",4,5,2,1181,{577,578,579,580}},
+};
+static inline const OsoLessonSite *oso_lesson_site(const char *level,unsigned id)
+{
+    unsigned i;
+    if (!level) return NULL;
+    for (i=0;i<sizeof oso_lesson_sites/sizeof *oso_lesson_sites;i++) {
+        const OsoLessonSite *p=oso_lesson_sites+i;
+        if (id==p->id && !_stricmp(level,p->level)) return p;
+    }
+    return NULL;
+}
+#endif
+typedef struct {
+    unsigned long visit,epoch,tick,episode;
+    uint64_t lease,scope;
+    unsigned pages,released,guide;
+} OsoB115Sample;
+
+typedef struct {
+    OsoB115Sample key;
+    HIE_tdstSuperObject *world,*actor,*ray;
+    AI_tdstMind *mind,*hero;
+    const unsigned char *field;
+    unsigned phase;
+} OsoWaterProof;
+
+typedef struct {
+    OsoB115Sample last;
+    OsoWaterProof water;
+    HIE_tdstSuperObject *world,*actor,*ray;
+    AI_tdstMind *mind;
+    unsigned long frame;
+    AI_tdstMind *hero;
+    unsigned from,state,pending,running,waiting,used,finished;
+    const unsigned char *field;
+    int before;
+} OsoB115;
+static OsoB115 oso_b115;
+extern uint64_t oso_lesson_scope(unsigned long *);
+extern uint64_t oso_lesson_local_lease(unsigned long);
+
+static void oso_b115_stop(void)
+{
+    /* A cancelled flight must not be reattached to a subsequent local I11.
+     * Keep the high-water mark until a new episode or level teardown. */
+    OsoB115 *s=&oso_b115;
+    s->water.phase=0;
+    if (s->running) s->finished=1;
+    s->field=NULL;
+    s->before=0;
+    s->world=s->actor=s->ray=NULL;
+    s->mind=s->hero=NULL;
+    s->pending=s->running=s->waiting=s->used=0;
+}
+
+static void oso_b115_retire(void *actor)
+{
+    OsoWaterProof *q=&oso_b115.water;
+    if (actor && actor==q->ray) q->phase=0;
+    if (actor && actor==q->actor) {
+        if (q->phase!=3) q->phase=0;
+        q->actor=NULL;
+        q->mind=NULL;
+    }
+    if (actor && (actor==oso_b115.actor || actor==oso_b115.ray)) oso_b115_stop();
+}
+
+static const OsoLessonSite *oso_b115_bound(void)
+{
+    return oso_lesson_site(g_stEngineStructure.szLevelName,oso_b115.last.guide);
+}
+
+static const OsoLessonSite *oso_b115_site(HIE_tdstSuperObject *so)
+{
+    MS_tdxHandleToStandardGame st;
+    const OsoLessonSite *p;
+    int seat=oso_seat();
+    if (seat<1 || seat>4 || !so || g_stEngineStructure.xDemoMode ||
+        !(st=oso_std(so)) || st->otObjectPersonalType<0) return NULL;
+    p=oso_lesson_site(g_stEngineStructure.szLevelName,(unsigned)st->otObjectPersonalType+1);
+    return p && st->otObjectFamilyType==(long)p->family &&
+        st->otObjectModelType==(long)p->model ? p : NULL;
+}
+
+static HIE_tdstSuperObject *oso_b115_find(const OsoLessonSite *p)
+{
+    return p ? oso_ly_find(p->id,p->family,p->model,p->name) : NULL;
+}
+
+/* Only transport-confirmed remote roster/lease changes or a WORLD without
+ * ACTIVE can explain a reconstructed local seat. A fresh complete sample
+ * still has to match this binding before the next page can be consumed. */
+static int oso_b115_schema(AI_tdstMind *,int);
+static int oso_b115_prompt(AI_tdstMind *,HIE_tdstSuperObject *);
+
+static int oso_b115_rebuilt(const OsoB115 *s,unsigned long epoch,unsigned long gap)
+{
+    return epoch>s->last.epoch || gap>s->last.tick;
+}
+
+static int oso_b115_continuous(const OsoB115 *s)
+{
+    AI_tdstMind *m;
+    const OsoLessonSite *p=oso_b115_bound();
+    if (!p || !s->running || s->used>=p->pages || s->world!=gp_stDynamicWorld ||
+        s->ray!=g_stEngineStructure.g_hMainActor || s->ray!=oso_ly_find(1,0,0,"Rayman") ||
+        s->actor!=oso_b115_find(p) ||
+        s->hero!=oso_key_mind(s->ray) || oso_key_bool(s->hero,115,16)!=0 ||
+        !(m=oso_ly_mind(s->actor,11,42,675,s->from,s->state)) || m!=s->mind ||
+        !oso_b115_schema(m,(int)s->used+1) || !oso_b115_prompt(m,s->ray)) return 0;
+    if (s->state==3 || s->state==10)
+        return !s->waiting && !s->used && oso_barrel_rule(m->p_stReflex)==2;
+    return (s->state==4 || s->state==11) && s->waiting==(s->state==11) &&
+        oso_barrel_rule(m->p_stReflex)==3;
+}
+
+static int oso_b115_reserved_flight(HIE_tdstSuperObject *so,HIE_tdstSuperObject *ray)
+{
+    const OsoB115 *s=&oso_b115;
+    unsigned long gap;
+    return s->running && s->state==3 && s->actor==so && s->ray==ray && oso_seat()==1 &&
+        !oso_reconnecting() && !oso_scene_active() && !oso_team_wipe() && !(oso_dead()&1) &&
+        s->last.visit==oso_scene_visit() && s->last.scope==oso_lesson_scope(&gap) &&
+        gap>s->last.tick && oso_b115_continuous(s);
+}
+
+/* The final approved poll enters ExecuteAction with d33 clear and d34=pages+1.
+ * That interval is still locked, but must never qualify for another tap. */
+int oso_b115_copy_walk(void *ray,void *source_mind)
+{
+    const OsoB115 *s=&oso_b115;
+    AI_tdstMind *m;
+    const OsoLessonSite *p=oso_b115_bound();
+    if (!s->running || s->pending || s->finished || s->before!=1 ||
+        oso_seat()!=1 || ray!=s->ray || source_mind!=s->hero ||
+        s->world!=gp_stDynamicWorld || ray!=g_stEngineStructure.g_hMainActor ||
+        !p ||
+        g_stEngineStructure.xDemoMode || g_stEngineStructure.g_hNextMainActor ||
+        oso_scene_active() || oso_team_wipe() || (oso_dead()&1) || oso_reconnecting() ||
+        !s->last.scope || s->last.scope!=oso_lesson_scope(NULL) ||
+        s->last.visit!=oso_scene_visit() || s->hero!=oso_key_mind(s->ray) ||
+        s->field!=oso_key_field(s->hero,115,16,eDsgVarType_Boolean,1)) return 0;
+    if (s->used<p->pages) return oso_b115_continuous(s) ? s->before : 0;
+    if (s->used!=p->pages || s->waiting || s->from!=4 || s->state!=11 ||
+        ray!=oso_ly_find(1,0,0,"Rayman") ||
+        s->actor!=oso_b115_find(p) ||
+        !(m=oso_ly_mind(s->actor,11,42,675,4,11)) || m!=s->mind ||
+        oso_barrel_rule(m->p_stReflex)!=3 || !oso_b115_prompt(m,s->ray) ||
+        !oso_ly_value(m,19,336,eDsgVarType_Integer,p->key) ||
+        !oso_ly_value(m,33,669,eDsgVarType_Boolean,0) ||
+        !oso_ly_value(m,34,668,eDsgVarType_0To255,p->pages+1)) return 0;
+    return s->before;
+}
+
+/* Read again at the actual poll. last records ordering only: a missing pair,
+ * pause or incomplete snapshot can never spend a cached approval. */
+static int oso_b115_current(const OsoLessonSite *expected)
+{
+    OsoB115 *s=&oso_b115;
+    OsoB115Sample a={0},*b=&s->last;
+    unsigned long gap;
+    const OsoVehicleFrame *ride;
+    const OsoLessonSite *p;
+    if (oso_seat()!=1 || !oso_level() ||
+        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.xDemoMode ||
+        g_stEngineStructure.g_hNextMainActor || !gp_stDynamicWorld ||
+        !g_stEngineStructure.g_hMainActor || g_stEngineStructure.g_hMainActor!=oso_player_actor(1) ||
+        GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() || oso_reconnecting() ||
+        oso_link_stalled() || oso_team_wipe() || oso_scene_active() || oso_encounter_held() ||
+        !(oso_roster()&1u) || (oso_dead()&1) ||
+        !(a.tick=oso_snapshot_tick()) || !oso_scene_current(a.tick) ||
+        !(a.visit=oso_scene_visit()) || a.tick<a.visit || !(a.epoch=oso_snapshot_epoch()) ||
+        !(a.scope=oso_lesson_scope(&gap)) || !(a.lease=oso_lesson_local_lease(a.epoch)) ||
+        ((ride=oso_vehicle_frame(a.tick)) && ride->phase && (oso_vehicle_members(ride)&1u)) ||
+        !oso_lesson_snapshot(&a.episode,&a.guide,&a.pages,&a.released) ||
+        a.episode<a.visit || a.episode>a.tick || !(p=oso_lesson_site(oso_level(),a.guide)) ||
+        p!=oso_lesson_site(g_stEngineStructure.szLevelName,a.guide) ||
+        (expected && expected!=p) || a.pages>p->pages || a.released>1) return 0;
+    /* A sibling cannot revoke a local lock or inherit this episode. */
+    if (b->guide!=a.guide && (s->pending || s->running ||
+        (a.visit==b->visit && a.episode==b->episode))) return 0;
+    if (b->episode && b->visit==a.visit && (a.tick<b->tick || a.episode<b->episode)) return 0;
+    if (a.visit==b->visit && a.episode==b->episode) {
+        if (a.scope!=b->scope || a.epoch<b->epoch || (a.epoch>b->epoch && a.lease<=b->lease) ||
+            (a.lease!=b->lease && !oso_b115_rebuilt(s,a.epoch,gap))) {
+            oso_b115_stop();
+            return 0;
+        }
+        if (a.pages<b->pages || a.released<b->released ||
+            (a.tick==b->tick && (a.pages!=b->pages || a.released!=b->released))) return 0;
+        if (a.epoch!=b->epoch || a.lease!=b->lease) {
+            if (a.tick<=b->tick || a.lease<=b->lease || s->pending ||
+                (s->running && !oso_b115_continuous(s))) return 0;
+        }
+    } else {
+        if (b->episode && b->visit==a.visit && a.tick==b->tick) return 0;
+        if (s->pending || s->running) oso_b115_stop();
+        if (b->visit!=a.visit || b->episode!=a.episode) s->finished=0;
+    }
+    *b=a;
+    /* A partial terminal record is an interruption, never full approval. */
+    if (a.released && a.pages!=p->pages) {
+        oso_b115_stop();
+        s->finished=1;
+        return 0;
+    }
+    return !s->finished;
+}
+
+
+static int oso_water_owner(const OsoWaterProof *q)
+{
+    const OsoB115Sample *b=&oso_b115.last;
+    const OsoB115Sample *a=&q->key;
+    const OsoLessonSite *p=oso_b115_bound();
+    return p && (a->guide==91 || a->guide==92) && !strcmp(p->level,"Water_10") &&
+        oso_level() && !strcmp(oso_level(),p->level) &&
+        a->guide==b->guide && a->episode==b->episode && a->visit==b->visit &&
+        a->scope==b->scope && a->epoch==b->epoch && a->lease==b->lease &&
+        oso_seat()==1 && (oso_roster()&1u) && !(oso_dead()&1) &&
+        !oso_team_wipe() && !oso_scene_active() && !oso_reconnecting() &&
+        !oso_link_stalled() && !g_stEngineStructure.g_hNextMainActor &&
+        !g_stEngineStructure.xDemoMode && a->visit==oso_scene_visit() &&
+        a->scope && a->scope==oso_lesson_scope(NULL) &&
+        a->epoch==oso_snapshot_epoch() && a->lease && a->lease==oso_actor_generation(1) &&
+        a->lease==oso_lesson_local_lease(a->epoch) &&
+        q->world==gp_stDynamicWorld &&
+        ((q->phase==3 && !q->actor && !q->mind) ||
+         (q->actor && q->actor==oso_b115_find(p) && q->mind==oso_key_mind(q->actor))) &&
+        q->ray==g_stEngineStructure.g_hMainActor &&
+        q->ray==oso_player_actor(1) && q->ray==oso_ly_find(1,0,0,"Rayman") &&
+        q->hero==oso_key_mind(q->ray) && q->field &&
+        q->field==oso_key_field(q->hero,115,16,eDsgVarType_Boolean,1);
+}
+
+/* Simulation thread. Only the local motion stamp may advance. */
+int oso_water_native_kept(unsigned long previous,unsigned long epoch,uint64_t scope,
+                          uint64_t lease,unsigned long visit,unsigned long episode,unsigned guide)
+{
+    OsoB115 *s=&oso_b115;
+    OsoB115Sample *b=&s->last;
+    OsoWaterProof *q=&s->water;
+    if (!scope || !lease || b->scope!=scope || b->lease!=lease || b->visit!=visit ||
+        b->episode!=episode || b->guide!=guide || b->epoch!=previous ||
+        !q->phase || q->key.epoch!=previous || s->pending ||
+        (q->phase==1 && (!s->running || (s->used<8 && !oso_b115_continuous(s))))) return 0;
+    b->epoch=q->key.epoch=epoch;
+    if (oso_water_owner(q)) return 1;
+    b->epoch=q->key.epoch=previous;
+    return 0;
+}
+
+static int oso_water_restored(const OsoWaterProof *q)
+{
+    return oso_ly_mind(q->actor,11,42,675,11,5)==q->mind &&
+        oso_key_bool(q->hero,115,16)==1 && *q->field==1 &&
+        oso_ly_value(q->mind,19,336,eDsgVarType_Integer,1180) &&
+        oso_ly_value(q->mind,33,669,eDsgVarType_Boolean,0) &&
+        oso_ly_value(q->mind,34,668,eDsgVarType_0To255,9);
+}
+
+/* Game thread only. Output arguments are valid only on success.
+ * 1 = native binding, 2 = native handback (includes binding). */
+int oso_water_feedback(uint64_t *scope_out,uint64_t *lease_out,unsigned long *epoch_out,
+                       unsigned long *visit_out,unsigned long *episode_out,unsigned *speaker_out)
+{
+    OsoWaterProof *q=&oso_b115.water;
+    if (!q->phase) return 0;
+    if (!oso_water_owner(q)) { q->phase=0; return 0; }
+    if (q->phase==1 && (!oso_b115.running || *q->field!=0)) return 0;
+    if (q->phase==2) {
+        if (!oso_water_restored(q)) { q->phase=0; return 0; }
+        if (oso_barrel_rule(q->mind->p_stReflex)!=1) return 0;
+        q->phase=3;
+    }
+    *scope_out=q->key.scope;
+    *lease_out=q->key.lease;
+    *epoch_out=q->key.epoch;
+    *visit_out=q->key.visit;
+    *episode_out=q->key.episode;
+    *speaker_out=q->key.guide;
+    return q->phase==3 ? 2 : 1;
+}
+
+static void oso_b115_poll(void)
+{
+    OsoB115 *s=&oso_b115;
+    unsigned long gap;
+    uint64_t scope=oso_lesson_scope(&gap);
+    const OsoLessonSite *p=oso_b115_bound();
+    if (s->water.phase==2) {
+        if (!oso_water_owner(&s->water) || !oso_water_restored(&s->water) ||
+            oso_barrel_rule(s->water.mind->p_stReflex)!=1) s->water.phase=0;
+        else s->water.phase=3;
+    }
+    /* Distance and ground can still fail after our F3 callback. */
+    if (s->pending) oso_b115_stop();
+    if (s->running && (s->world!=gp_stDynamicWorld ||
+        s->ray!=g_stEngineStructure.g_hMainActor || oso_seat()!=1 ||
+        oso_team_wipe() || (oso_dead()&1) || oso_reconnecting() ||
+        s->last.visit!=oso_scene_visit() || s->last.scope!=scope ||
+        (s->last.lease!=oso_actor_generation(1) &&
+         !oso_b115_rebuilt(s,oso_snapshot_epoch(),gap)) ||
+        s->hero!=oso_key_mind(s->ray) ||
+        s->actor!=oso_b115_find(p) ||
+        s->mind!=oso_key_mind(s->actor))) oso_b115_stop();
+    if (oso_seat()==1) (void)oso_b115_current(NULL);
+}
+
+static int oso_b115_flying(HIE_tdstSuperObject *so,HIE_tdstSuperObject *ray)
+{
+    const OsoB115 *s=&oso_b115;
+    unsigned long gap;
+    uint64_t scope=oso_lesson_scope(&gap);
+    if (!(oso_roster()&1u)) return oso_b115_reserved_flight(so,ray);
+    return s->running && oso_seat()==1 && !(oso_dead()&1) && (oso_roster()&1u) &&
+        !oso_scene_active() && !oso_reconnecting() && s->actor==so && s->world==gp_stDynamicWorld &&
+        s->ray==ray && s->last.visit==oso_scene_visit() && s->last.scope==scope &&
+        s->hero==oso_key_mind(ray) && s->mind==oso_key_mind(so) &&
+        ((s->last.epoch==oso_snapshot_epoch() && s->last.lease==oso_actor_generation(1)) ||
+         (s->state==3 && oso_b115_rebuilt(s,oso_snapshot_epoch(),gap)));
+}
+
+static int oso_b115_schema(AI_tdstMind *m,int page)
+{
+    const OsoLessonSite *p=oso_b115_bound();
+    return p && m && oso_ly_value(m,0,674,eDsgVarType_0To255,p->pages) &&
+        oso_ly_value(m,3,96,eDsgVarType_Integer,p->radius) &&
+        oso_ly_value(m,11,673,eDsgVarType_0To255,p->flight) &&
+        oso_ly_value(m,19,336,eDsgVarType_Integer,p->key) &&
+        oso_ly_value(m,33,669,eDsgVarType_Boolean,1) &&
+        oso_ly_value(m,34,668,eDsgVarType_0To255,page);
+}
+
+#define OSO_B115_NODE(k,d,t,v) (n[k].ucDepth==(d) && n[k].eType==E_ti_##t && n[k].uParam.lValue==(v))
+#define OSO_B115_RAY(k,d) (n[k].ucDepth==(d) && n[k].eType==E_ti_PersoRef && \
+                            n[k].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(ray))
+
+/* Qualify the entire approval site before permitting the lock, then check
+ * the live tree again at each read. A changed action or exit fails closed. */
+static int oso_b115_prompt(AI_tdstMind *m,HIE_tdstSuperObject *ray)
+{
+    AI_tdstComport *base=(*m->p_stIntelligence->p_p_stScriptAI)->p_stComport;
+    AI_tdstComport *c=base+10;
+    AI_tdstNodeInterpret *n;
+    if (c->ucNbRules!=1 || !c->p_stRules || !(n=AI_M_GetNodeInterpret(c->p_stRules)) ||
+        !IPT_g_hInputStructure.d_stEntryElementArray || IPT_g_hInputStructure.ulNumberOfEntryElement<=21)
+        return 0;
+    for (unsigned i=0;i<76;i++) if (n[i].eType==E_ti_EndTree || !n[i].ucDepth) return 0;
+    return n[76].eType==E_ti_EndTree && OSO_B115_NODE(2,2,Condition,eCond_JustPressedBut) &&
+        n[3].ucDepth==3 && n[3].eType==E_ti_Button &&
+        n[3].uId.hInputAction==IPT_g_hInputStructure.d_stEntryElementArray+21 &&
+        OSO_B115_NODE(14,2,Operator,eOperator_PlusAffect) && OSO_B115_NODE(15,3,DsgVarRef,34) &&
+        OSO_B115_NODE(16,3,Constant,1) && OSO_B115_NODE(18,3,Condition,eCond_Greater) &&
+        OSO_B115_NODE(19,4,DsgVarRef,34) && OSO_B115_NODE(20,4,DsgVarRef,0) &&
+        OSO_B115_NODE(36,3,MetaAction,eMetaAction_ExecuteAction) &&
+        n[37].eType==E_ti_ActionRef && n[37].ucDepth==4 && n[37].uParam.lValue &&
+        OSO_B115_NODE(45,3,Operator,eOperator_Affect) && OSO_B115_NODE(46,4,Operator,eOperator_Dot) &&
+        OSO_B115_RAY(47,5) && OSO_B115_NODE(48,5,DsgVarRef,16) && OSO_B115_NODE(49,4,Constant,1) &&
+        OSO_B115_NODE(52,3,Procedure,eProc_ChangeMyComportAndMyReflex) &&
+        n[53].eType==E_ti_ComportRef && n[53].ucDepth==4 && n[53].uParam.pComport==base+4 &&
+        OSO_B115_NODE(74,3,Procedure,eProc_ChangeMyComport) &&
+        n[75].eType==E_ti_ComportRef && n[75].ucDepth==4 && n[75].uParam.pComport==base+3;
+}
+
+/* P507's exact I2r2 poll, before the native ground check and Ray lock.
+ * Identifying the site is separate from permission to enter it. */
+static int oso_b115_closed(HIE_tdstSuperObject *so,HIE_tdstSuperObject *ray,void *after)
+{
+    OsoB115 *s=&oso_b115;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    HIE_tdstSuperObject *cam;
+    OsoAxisOwner owner;
+    unsigned i;
+    const OsoLessonSite *p;
+    if (!ray || !after || !(p=oso_b115_site(so)) || !(m=oso_key_mind(so)) ||
+        oso_barrel_rule(m->p_stIntelligence)!=2 || !oso_ly_rule(m,2)) return 0;
+    c=m->p_stIntelligence->p_stCurrentComport;
+    if (c->ucNbRules!=2 || !c->p_stRules || !(n=AI_M_GetNodeInterpret(c->p_stRules+1)) ||
+        after!=n+8) return 0;
+    if (s->pending && s->actor!=so) return 1;
+    if (s->pending) oso_b115_stop();
+    if (oso_seat()!=1 || s->running ||
+        so!=oso_b115_find(p) || ray!=oso_ly_find(1,0,0,"Rayman") ||
+        m!=oso_ly_mind(so,11,42,675,1,2) || !oso_b115_current(p) || !oso_b115_schema(m,1) ||
+        oso_barrel_rule(m->p_stReflex)!=4 || !oso_b115_prompt(m,ray) ||
+        !oso_reflex(ray,4) || oso_key_bool(oso_key_mind(ray),115,16)!=1 ||
+        s->last.released || s->last.pages) return 1;
+    for (i=0;i<18;i++) if (n[i].eType==E_ti_EndTree || !n[i].ucDepth) return 1;
+    if (!OSO_B115_NODE(3,1,KeyWord,eKeyWord_If4) || !OSO_B115_NODE(4,2,Condition,eCond_Et) ||
+        !OSO_B115_NODE(5,3,Condition,eCond_Lesser) || !OSO_B115_NODE(6,4,Function,eFunc_DistanceToPerso) ||
+        !OSO_B115_RAY(7,5) || !OSO_B115_NODE(8,4,DsgVarRef,3) ||
+        !OSO_B115_NODE(9,3,Operator,eOperator_Ultra) || !OSO_B115_RAY(10,4) ||
+        !OSO_B115_NODE(11,4,Condition,eCond_CollideWithGround) || !OSO_B115_NODE(12,1,KeyWord,eKeyWord_Then) ||
+        !OSO_B115_NODE(13,2,Operator,eOperator_Affect) || !OSO_B115_NODE(14,3,Operator,eOperator_Dot) ||
+        !OSO_B115_RAY(15,4) || !OSO_B115_NODE(16,4,DsgVarRef,16) ||
+        !OSO_B115_NODE(17,3,Constant,0)) return 1;
+    cam=g_stEngineStructure.h_StdCamCaracter;
+    if (!cam || cam!=oso_ly_find(2,1,1,"StdCamer") || !ray->hGlobalMatrix || !cam->hGlobalMatrix)
+        return 1;
+    /* The AI poll precedes this frame's camera pass. Use the last
+     * accepted local placement, and reject a still-pending warp. */
+    owner=oso_axis_owner();
+    if (owner.seat!=1 || owner.vehicle || !oso_camera_anchor.tick ||
+        oso_camera_anchor.tick>oso_snapshot_tick() ||
+        !oso_same_axis_owner(owner,oso_camera_anchor.owner) ||
+        !oso_same_axis_owner(owner,oso_rendered_owner) ||
+        oso_camera_postpone(owner)) return 1;
+    s->actor=so;
+    s->ray=ray;
+    s->world=gp_stDynamicWorld;
+    s->mind=m;
+    s->hero=oso_key_mind(ray);
+    s->field=oso_key_field(s->hero,115,16,eDsgVarType_Boolean,1);
+    s->before=s->field ? *s->field : 0;
+    s->frame=GAM_g_ulEngineTrameNumber;
+    s->pending=1;
+    return 0;
+}
+
+static void oso_b115_edge(void *actor,AI_tdstIntelligence *ai,void *old)
+{
+    OsoB115 *s=&oso_b115;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    int to;
+    const OsoLessonSite *p=oso_b115_bound();
+    if (!actor || actor!=s->actor) return;
+    if (!p || oso_b115_site(actor)!=p || !(m=oso_key_mind(actor)) || m!=s->mind ||
+        !ai || ai!=m->p_stIntelligence || !(to=oso_barrel_rule(ai)) ||
+        (*ai->p_p_stScriptAI)->ulNbComport!=11) {
+        oso_b115_stop();
+        return;
+    }
+    c=(*ai->p_p_stScriptAI)->p_stComport;
+    if (s->running && (!s->state || old!=c+s->state-1)) {
+        oso_b115_stop();
+        return;
+    }
+    s->from=s->pending ? 2 : s->state;
+    s->state=(unsigned)to;
+    if (s->pending && old==c+1 && to==3 && s->frame==GAM_g_ulEngineTrameNumber &&
+        s->last.scope==oso_lesson_scope(NULL) && s->hero==oso_key_mind(s->ray) &&
+        s->last.tick==oso_snapshot_tick() && s->last.epoch==oso_snapshot_epoch() &&
+        s->last.visit==oso_scene_visit() && s->last.lease==oso_actor_generation(1) &&
+        s->world==gp_stDynamicWorld && s->ray==g_stEngineStructure.g_hMainActor &&
+        oso_key_bool(oso_key_mind(s->ray),115,16)==0) {
+        s->pending=0;
+        s->running=1;
+        if (p->id==91 || p->id==92) {
+            OsoWaterProof *q=&s->water;
+            q->key=s->last;
+            q->world=s->world; q->actor=s->actor; q->ray=s->ray;
+            q->mind=s->mind; q->hero=s->hero; q->field=s->field;
+            q->phase=s->before==1 && oso_water_owner(q) && *q->field==0;
+        }
+        return;
+    }
+    if (s->running && old==c+10 && to==5 && s->water.phase==1 &&
+        !s->waiting && s->used==8 && p->pages==8 && oso_water_owner(&s->water) &&
+        oso_barrel_rule(m->p_stReflex)==3 && oso_water_restored(&s->water)) {
+        oso_b115_stop();
+        s->water.phase=2;
+        return;
+    }
+    /* I3 can fly via I10. The normal I11->5 handback and every other
+     * unexpected exit close this binding, including a new I1 or I6. */
+    if (s->running && old==c+3 && to==11 && !s->waiting && s->used<p->pages &&
+        oso_b115_schema(m,(int)s->used+1)) {
+        s->waiting=1;
+        return;
+    }
+    if (!s->running || !((old==c+2 && (to==10 || to==4)) ||
+        (old==c+9 && to==4) ||
+        (old==c+10 && to==4 && !s->waiting && s->used && s->used<p->pages))) oso_b115_stop();
+}
+
+static long oso_b115_button(HIE_tdstSuperObject *so,void *entry,void *next,long native)
+{
+    OsoB115 *s=&oso_b115;
+    HIE_tdstSuperObject *ray=g_stEngineStructure.g_hMainActor;
+    AI_tdstMind *m;
+    AI_tdstComport *c;
+    AI_tdstNodeInterpret *n;
+    int page;
+    const OsoLessonSite *p;
+    if (!(p=oso_b115_site(so)) || !(m=oso_key_mind(so)) ||
+        oso_barrel_rule(m->p_stIntelligence)!=11 || !oso_ly_rule(m,1)) return native;
+    c=m->p_stIntelligence->p_stCurrentComport;
+    if (c->ucNbRules!=1 || !c->p_stRules || !(n=AI_M_GetNodeInterpret(c->p_stRules)) ||
+        next!=n+4) return native;
+    /* In particular, do not adopt an already running local lesson from
+     * its page number, and do not fall back to a real local tap on a gap. */
+    if (!s->running || !s->waiting || so!=s->actor || !oso_b115_current(p) || !oso_b115_flying(so,ray) ||
+        so!=oso_b115_find(p) || ray!=oso_ly_find(1,0,0,"Rayman") ||
+        m!=oso_ly_mind(so,11,42,675,4,11) || oso_barrel_rule(m->p_stReflex)!=3 ||
+        oso_key_bool(oso_key_mind(ray),115,16)!=0 ||
+        (page=oso_key_byte(m,42,34))<1 || (unsigned)page>p->pages || !oso_b115_schema(m,page) ||
+        (unsigned)page!=s->used+1 || (unsigned)page>s->last.pages ||
+        !oso_b115_prompt(m,ray) || entry!=n[3].uId.hInputAction) return 0;
+    s->waiting=0;
+    ++s->used;
+    return 1;
+}
+#undef OSO_B115_RAY
+#undef OSO_B115_NODE
+#endif
+
 void oso_guide_poll(void)
 {
     /* Poll even while the local guide has not reached its first prompt.
        An off-camera client can miss entire redraws between AI checks. */
+#ifdef OSO_B115_GUEST
+    oso_b115_poll();
+#endif
     if (oso_seat()) (void)oso_sync_guide();
 }
 #endif
 
 #ifndef OSO_DIRECTOR_TEST
+#ifdef OSO_LESSON_HOST
+#ifndef OSO_LESSON_SITES
+#define OSO_LESSON_SITES
+typedef struct {
+    const char *level;
+    unsigned id,family,model;
+    const char *name;
+    unsigned pages,radius,flight,key,texts[9];
+} OsoLessonSite;
+static const OsoLessonSite oso_lesson_sites[]={
+    {"Bast_20",115,39,58,"DS1_Aide_Murfy_Straff",5,13,0,1178,{476,480,482,483,484}},
+    {"Learn_60",49,20,26,"OLP_Murfy",2,13,1,1179,{536,537}},
+    {"Plum_00",114,31,41,"YAL_SDZ_MurfyAOJ_I1",9,18,0,1183,{551,552,553,554,555,556,557,558,559}},
+    {"Rodeo_10",43,27,37,"OLP_murfy_aide_missile",3,11,0,1182,{560,561,562}},
+    {"Water_10",91,30,41,"DS1_SDZ_MurfyAOJ_bleu",8,12,0,1180,{563,564,565,566,567,568,569,570}},
+    {"Water_10",92,30,41,"DS1_SDZ_MurfyAOJ_red",8,12,0,1180,{563,564,565,566,567,568,569,570}},
+    {"Water_20",56,21,27,"MIC_MurfyAOJ",4,2,0,1184,{573,574,575,576}},
+    {"Whale_05",48,26,35,"XAP_SDZ_Murfy",4,5,2,1181,{577,578,579,580}},
+};
+static inline const OsoLessonSite *oso_lesson_site(const char *level,unsigned id)
+{
+    unsigned i;
+    if (!level) return NULL;
+    for (i=0;i<sizeof oso_lesson_sites/sizeof *oso_lesson_sites;i++) {
+        const OsoLessonSite *p=oso_lesson_sites+i;
+        if (id==p->id && !_stricmp(level,p->level)) return p;
+    }
+    return NULL;
+}
+#endif
+/* GameEng.c, simulation thread only. Record evidence, never change the
+ * interpreter's result. The host clock is advanced AFTER the AI pass. */
+extern unsigned long oso_lesson_connection(void);
+typedef struct {
+    HIE_tdstSuperObject *world,*ray,*actor;
+    AI_tdstMind *mind;
+    AI_tdstComport *intel,*reflex;
+    unsigned long epoch,visit,owner,connection,episode,last,held,press;
+    uint64_t lease;
+    unsigned from,state,pages,reserved,available;
+    const OsoLessonSite *site;
+} OsoLessonRecord;
+static OsoLessonRecord oso_bast_lesson;
+#ifndef OSO_WATER_ACK_H
+#define OSO_WATER_ACK_H
+#include <stdint.h>
+typedef struct {
+    uint64_t visit,lease;
+    unsigned long epoch,owner,connection,episode;
+    unsigned guide;
+} OsoWaterKey;
+typedef enum { OSO_WATER_BOUND=1, OSO_WATER_HANDBACK=2 } OsoWaterEvent;
+int oso_water_lesson_pending(OsoWaterKey *out);
+int oso_water_ack(const OsoWaterKey *key,OsoWaterEvent event);
+#endif
+static struct {
+    OsoWaterKey key;
+    unsigned pending,bound,terminal;
+} oso_water;
+
+static void oso_water_visit(void)
+{
+    uint64_t visit=oso_water.key.visit;
+    oso_water.key=(OsoWaterKey){0};
+    oso_water.key.visit=visit==UINT64_MAX ? visit : visit+1;
+    oso_water.pending=oso_water.bound=oso_water.terminal=0;
+}
+
+static int oso_water_live(void)
+{
+    const OsoWaterKey *k=&oso_water.key;
+    return oso_water.pending && oso_visit_started && oso_director_host() &&
+        !oso_seat() && !oso_reconnecting() && (oso_campaign_live(1)&1u) &&
+        oso_director_map_equal(g_stEngineStructure.szLevelName,"Water_10") &&
+        k->epoch==oso_snapshot_epoch() && k->owner==oso_owner_id(0) &&
+        k->lease==oso_actor_generation(1) && k->connection==oso_lesson_connection();
+}
+
+int oso_water_lesson_pending(OsoWaterKey *out)
+{
+    if (!out) return 0;
+    *out=(OsoWaterKey){0};
+    if (!oso_water_live()) return 0;
+    *out=oso_water.key;
+    return 1;
+}
+
+int oso_water_ack(const OsoWaterKey *k,OsoWaterEvent event)
+{
+    OsoWaterKey a;
+    if (!k || !oso_water_lesson_pending(&a) || k->visit!=a.visit || k->lease!=a.lease ||
+        k->epoch!=a.epoch || k->owner!=a.owner || k->connection!=a.connection ||
+        k->episode!=a.episode || k->guide!=a.guide) return 0;
+    if (event==OSO_WATER_BOUND) {
+        oso_water.bound=1;
+        return 1;
+    }
+    if (event!=OSO_WATER_HANDBACK || !oso_water.bound || !oso_water.terminal) return 0;
+    oso_water.pending=0;
+    return 1;
+}
+
+static void oso_water_arm(const OsoLessonRecord *s)
+{
+    if (oso_water.pending || (s->site->id!=91 && s->site->id!=92) ||
+        !oso_director_map_equal(s->site->level,"Water_10")) return;
+    oso_water.key=(OsoWaterKey){oso_water.key.visit,s->lease,s->epoch,s->owner,
+                                s->connection,s->episode,s->site->id};
+    oso_water.pending=1;
+    oso_water.bound=oso_water.terminal=0;
+}
+
+static void oso_water_sample(const OsoLessonRecord *s)
+{
+    const OsoWaterKey *k=&oso_water.key;
+    /* Only after validated available sampling. Never migrate proof. */
+    if (oso_water.pending && !oso_water.bound && !oso_water.terminal &&
+        !s->pages && s->state!=5 && s->episode==k->episode && s->site->id==k->guide &&
+        s->owner==k->owner && s->lease==k->lease && s->epoch==k->epoch &&
+        s->connection>k->connection && s->connection==oso_lesson_connection())
+        oso_water.key.connection=s->connection;
+    if (s->state==5 && s->pages==8 && s->episode==k->episode && s->site->id==k->guide &&
+        s->owner==k->owner && s->connection==k->connection && s->lease==k->lease &&
+        s->epoch==k->epoch && oso_water_live()) oso_water.terminal=1;
+}
+
+
+static void oso_lesson_clear(void)
+{
+    oso_bast_lesson=(OsoLessonRecord){0};
+}
+
+static void oso_lesson_retire(void *actor)
+{
+    if (actor && (actor==oso_bast_lesson.actor || actor==oso_bast_lesson.ray))
+        oso_lesson_clear();
+}
+
+/* Keep observing a reservation, never lend it input or publish it. The
+ * validated drivers record may lag presence by a simulation step. */
+extern int oso_lesson_fire(unsigned long);
+extern int oso_lesson_split_fire(unsigned long);
+static int oso_lesson_context(OsoLessonRecord *s)
+{
+    MS_tdxHandleToStandardGame st;
+    unsigned long connection=oso_lesson_connection();
+    int active;
+    if (!s->actor || !s->world || s->world!=gp_stDynamicWorld || !oso_visit_started ||
+        oso_seat() || !oso_director_host() ||
+        !s->site || oso_lesson_site(g_stEngineStructure.szLevelName,s->site->id)!=s->site ||
+        g_stEngineStructure.xDemoMode || g_stEngineStructure.g_hNextMainActor ||
+        oso_scene_active() || oso_life_wiped() || oso_encounter_waiting() || oso_reconnecting() ||
+        !s->epoch || s->epoch!=oso_snapshot_epoch() || s->visit!=oso_scene_visit() ||
+        !s->owner || s->owner!=oso_owner_id(0) || !s->lease || !s->connection ||
+        !s->ray || s->ray!=g_stEngineStructure.g_hMainActor ||
+        !(st=oso_std(s->ray)) || st->h_SuperObject!=s->ray ||
+        st->otObjectPersonalType || st->otObjectFamilyType || st->otObjectModelType ||
+        (st->ucMiscFlags&GAM_C_Always) ||
+        s->actor!=oso_ly_find(s->site->id,s->site->family,s->site->model,s->site->name)) return 0;
+    active=s->ray==oso_player_actor(1);
+    if (!active) {
+        if (s->state==2 || connection || s->lease!=oso_reserved_main_generation(s->ray) ||
+            (oso_campaign_deaths()&1u) || !st->ucHitPoints || oso_hero_terminal(s->ray)) return 0;
+        s->reserved=1;
+    } else {
+        if (s->lease!=oso_actor_generation(1) || !(oso_campaign_live(1)&1u) ||
+            (connection && connection<s->connection)) return 0;
+        if (connection>s->connection) {
+            if (s->state==2 || s->press) return 0;
+            s->connection=connection;
+            s->reserved=0;
+        }
+    }
+    s->available=active && !s->reserved && connection==s->connection &&
+        !oso_party_paused() && !GAM_g_bEngineFrozen && !GAM_g_bInGameMenu;
+    return s->state!=2 || s->available;
+}
+
+static int oso_lesson_walk(const OsoLessonRecord *s,int enabled)
+{
+    AI_tdstMind *m=oso_key_mind(s->ray);
+    AI_tdstDsgVar *v;
+    return m && m->p_stAIModel && (v=m->p_stAIModel->p_stDsgVar) &&
+        v->ucNbDsgVar==115 && v->ulSize==523 && m->p_stDsgMem && m->p_stDsgMem->p_p_stDsgVar &&
+        *m->p_stDsgMem->p_p_stDsgVar==v && oso_ly_value(m,16,515,eDsgVarType_Boolean,enabled) &&
+        !v->p_stDsgVarInfo[16].eSaveType;
+}
+
+static int oso_lesson_phase(const OsoLessonRecord *s,unsigned from,unsigned to,unsigned reaction,unsigned pages)
+{
+    AI_tdstMind *m=oso_ly_mind(s->actor,11,42,675,from,to);
+    AI_tdstAIModel *model;
+    AI_tdstIntelligence *r;
+    AI_tdstScriptAI *table;
+    return m && m==s->mind && (model=m->p_stAIModel) &&
+        model->p_stDsgVar==*m->p_stDsgMem->p_p_stDsgVar &&
+        model->p_stScriptAIIntell==*m->p_stIntelligence->p_p_stScriptAI &&
+        model->p_stScriptAIIntell->p_stComport==s->intel &&
+        (r=m->p_stReflex) && r->p_p_stScriptAI && (table=*r->p_p_stScriptAI) &&
+        table==model->p_stScriptAIReflex && table->ulNbComport==4 &&
+        table->p_stComport==s->reflex && r->p_stCurrentComport==s->reflex+reaction-1 &&
+        oso_ly_value(m,0,674,eDsgVarType_0To255,(int)s->site->pages) &&
+        oso_ly_value(m,3,96,eDsgVarType_Integer,(int)s->site->radius) &&
+        oso_ly_value(m,11,673,eDsgVarType_0To255,(int)s->site->flight) &&
+        oso_ly_value(m,19,336,eDsgVarType_Integer,(int)s->site->key) &&
+        oso_ly_value(m,33,669,eDsgVarType_Boolean,pages<s->site->pages) &&
+        oso_ly_value(m,34,668,eDsgVarType_0To255,(int)pages+1);
+}
+
+/* Test a copy: sector traversal cannot update driver authority. */
+static int oso_b115_reserved_flight(HIE_tdstSuperObject *so,HIE_tdstSuperObject *ray)
+{
+    OsoLessonRecord probe=oso_bast_lesson;
+    return probe.state==3 && probe.actor==so && probe.ray==ray && !oso_player_actor(1) &&
+        oso_lesson_context(&probe) && probe.reserved && oso_lesson_phase(&probe,2,3,2,0) &&
+        oso_lesson_walk(&probe,0);
+}
+
+static AI_tdstNodeInterpret *oso_lesson_tree(AI_tdstComport *c,unsigned count,unsigned rule,unsigned end)
+{
+    AI_tdstNodeInterpret *n;
+    if (c->ucNbRules!=count || !c->p_stRules || !(n=AI_M_GetNodeInterpret(c->p_stRules+rule-1))) return NULL;
+    for (unsigned i=0;i<end;i++) if (!n[i].ucDepth || n[i].eType==E_ti_EndTree) return NULL;
+    return n[end].eType==E_ti_EndTree ? n : NULL;
+}
+
+#define OSO_LN(k,d,t,v) (n[k].ucDepth==(d) && n[k].eType==E_ti_##t && n[k].uParam.lValue==(v))
+#define OSO_LR(k,d) (n[k].ucDepth==(d) && n[k].eType==E_ti_PersoRef && \
+                     n[k].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(s->ray))
+#define OSO_LC(k,d,c) (n[k].ucDepth==(d) && n[k].eType==E_ti_ComportRef && n[k].uParam.pComport==(c))
+
+static int oso_lesson_script(const OsoLessonRecord *,int,void *,void *);
+
+/* A distance read is a candidate for this step only. Its result, the ground
+ * predicate, the lock and the actual I2 -> I3 transition remain native. */
+static int oso_lesson_range(void *actor,void *origin,void *target,void *after)
+{
+    OsoLessonRecord candidate={0},*s=&candidate;
+    AI_tdstMind *m;
+    AI_tdstNodeInterpret *n;
+    MS_tdxHandleToStandardGame st;
+    if (!actor || actor!=origin || !target || target!=g_stEngineStructure.g_hMainActor ||
+        !(st=oso_std(actor)) || oso_seat() ||
+        !(s->site=oso_lesson_site(g_stEngineStructure.szLevelName,(unsigned)st->otObjectPersonalType+1u)) ||
+        /* A second Water guide can run the same rule with the same key.
+         * Only a provisional range or completed release can be superseded. */
+        (oso_bast_lesson.actor && oso_bast_lesson.state!=2 && oso_bast_lesson.state!=5) ||
+        !(m=oso_ly_mind(actor,11,42,675,1,2)) || !oso_ly_rule(m,2)) return 0;
+    s->world=gp_stDynamicWorld;
+    s->actor=actor;
+    s->ray=target;
+    s->mind=m;
+    s->epoch=oso_snapshot_epoch();
+    s->visit=oso_scene_visit(); /* zero on a dedicated host; director resets delimit visits */
+    s->owner=oso_owner_id(0);
+    s->lease=oso_actor_generation(1);
+    s->connection=oso_lesson_connection();
+    s->episode=oso_cp_publish_key();
+    s->from=1;
+    s->state=2;
+    if (!s->episode || !oso_lesson_context(s) || !oso_lesson_walk(s,1) ||
+        !(s->intel=(*m->p_stIntelligence->p_p_stScriptAI)->p_stComport) ||
+        !m->p_stAIModel || !m->p_stAIModel->p_stScriptAIReflex ||
+        !(s->reflex=m->p_stAIModel->p_stScriptAIReflex->p_stComport) ||
+        !oso_lesson_phase(s,1,2,4,0) || !(n=oso_lesson_tree(s->intel+1,2,2,477)) ||
+        after!=n+8 || !OSO_LN(3,1,KeyWord,eKeyWord_If4) || !OSO_LN(4,2,Condition,eCond_Et) ||
+        !OSO_LN(5,3,Condition,eCond_Lesser) || !OSO_LN(6,4,Function,eFunc_DistanceToPerso) ||
+        !OSO_LR(7,5) || !OSO_LN(8,4,DsgVarRef,3) || !OSO_LN(9,3,Operator,eOperator_Ultra) ||
+        !OSO_LR(10,4) || !OSO_LN(11,4,Condition,eCond_CollideWithGround) ||
+        !OSO_LN(12,1,KeyWord,eKeyWord_Then) || !OSO_LN(13,2,Operator,eOperator_Affect) ||
+        !OSO_LN(14,3,Operator,eOperator_Dot) || !OSO_LR(15,4) ||
+        !OSO_LN(16,4,DsgVarRef,16) || !OSO_LN(17,3,Constant,0) ||
+        !OSO_LN(474,2,Procedure,eProc_ChangeMyComportAndMyReflex) ||
+        !OSO_LC(475,3,s->intel+2) || !OSO_LC(476,3,s->reflex+1) ||
+        !oso_lesson_script(s,0,NULL,NULL) || !oso_lesson_script(s,1,NULL,NULL)) return 0;
+    oso_bast_lesson=candidate;
+    return 1;
+}
+
+static int oso_lesson_script(const OsoLessonRecord *s,int just,void *entry,void *next)
+{
+    AI_tdstNodeInterpret *n=just ? oso_lesson_tree(s->intel+10,1,1,76) :
+                                  oso_lesson_tree(s->intel+3,2,1,17);
+    if (!n || !IPT_g_hInputStructure.d_stEntryElementArray ||
+        IPT_g_hInputStructure.ulNumberOfEntryElement<=21 ||
+        n[3].uId.hInputAction!=IPT_g_hInputStructure.d_stEntryElementArray+21 ||
+        !OSO_LN(1,1,KeyWord,eKeyWord_If) ||
+        !OSO_LN(2,2,Condition,(just ? eCond_JustPressedBut : eCond_PressedBut)) ||
+        n[3].ucDepth!=3 || n[3].eType!=E_ti_Button ||
+        !OSO_LN(4,1,KeyWord,eKeyWord_Then) || oso_bound_key(n[3].uId.hInputAction)!=32 ||
+        (entry && (next!=n+4 || n[3].uId.hInputAction!=entry))) return 0;
+    if (!just) {
+        n=oso_lesson_tree(s->intel+3,2,2,58);
+        return n && OSO_LN(56,3,Procedure,eProc_ChangeMyComport) && OSO_LC(57,4,s->intel+10);
+    }
+    return OSO_LN(14,2,Operator,eOperator_PlusAffect) && OSO_LN(15,3,DsgVarRef,34) &&
+        OSO_LN(16,3,Constant,1) && OSO_LN(18,3,Condition,eCond_Greater) &&
+        OSO_LN(19,4,DsgVarRef,34) && OSO_LN(20,4,DsgVarRef,0) &&
+        OSO_LN(22,3,Operator,eOperator_Affect) && OSO_LN(23,4,DsgVarRef,33) &&
+        OSO_LN(24,4,Constant,0) && OSO_LN(36,3,MetaAction,eMetaAction_ExecuteAction) &&
+        n[37].eType==E_ti_ActionRef && n[37].ucDepth==4 && n[37].uParam.lValue &&
+        OSO_LN(45,3,Operator,eOperator_Affect) && OSO_LN(46,4,Operator,eOperator_Dot) &&
+        OSO_LR(47,5) && OSO_LN(48,5,DsgVarRef,16) && OSO_LN(49,4,Constant,1) &&
+        OSO_LN(50,3,Procedure,eProc_SetActionReturn) && OSO_LN(51,4,Constant,1) &&
+        OSO_LN(52,3,Procedure,eProc_ChangeMyComportAndMyReflex) &&
+        OSO_LC(53,4,s->intel+4) && OSO_LC(54,4,s->reflex) &&
+        OSO_LN(74,3,Procedure,eProc_ChangeMyComport) && OSO_LC(75,4,s->intel+3);
+}
+#undef OSO_LN
+#undef OSO_LR
+#undef OSO_LC
+
+/* The existing Ly tap receives the resolved input entry and post-operand
+ * cursor. A true input is provisional until the script also changes d34. */
+static void oso_lesson_poll(void *actor,void *entry,void *next,int just,long native)
+{
+    OsoLessonRecord *s=&oso_bast_lesson;
+    if (!actor || actor!=s->actor || !entry || !next || (just!=0 && just!=1) ||
+        s->state!=(just ? 11u : 4u) || s->pages>=s->site->pages) return;
+    if (!oso_lesson_context(s) || !oso_lesson_phase(s,s->from,s->state,3,s->pages) ||
+        !oso_lesson_walk(s,0)) { oso_lesson_clear(); return; }
+    if (!oso_ly_rule(s->mind,1) || !oso_lesson_script(s,just,entry,next)) return;
+    /* I4 may finish drawing without held Fire. Either result is only evidence
+     * of a poll; neither is evidence of an approved page. */
+    if (!just) s->held=oso_cp_publish_key();
+    else if (native && !s->press &&
+        ((s->available && oso_lesson_fire(s->connection)) ||
+         (!s->available && !s->reserved && !oso_party_paused() &&
+          !GAM_g_bEngineFrozen && !GAM_g_bInGameMenu && oso_lesson_split_fire(s->connection))))
+        s->press=oso_cp_publish_key();
+}
+
+static void oso_lesson_change(void *actor,AI_tdstIntelligence *ai,const OsoRule *e)
+{
+    OsoLessonRecord *s=&oso_bast_lesson;
+    unsigned long tick;
+    unsigned pages,reaction;
+    if (!actor || actor!=s->actor || e->reflex) return;
+    tick=oso_cp_publish_key();
+    pages=s->pages;
+    reaction=s->state==2 ? 4 : (s->state==3 || s->state==10) ? 2 : 3;
+    if (!tick || e->actor!=s->site->id || e->family!=s->site->family || e->model!=s->site->model || e->from!=s->state ||
+        !oso_lesson_context(s)) goto invalid;
+    switch (s->state) {
+    case 2:
+        if (tick!=s->episode || e->to!=3) goto invalid;
+        break;
+    case 3:
+        if (e->to!=4 && e->to!=10) goto invalid;
+        break;
+    case 10:
+        if (e->to!=4) goto invalid;
+        break;
+    case 4:
+        if (e->to!=11 || s->held!=tick || pages>=s->site->pages) goto invalid;
+        s->held=0;
+        break;
+    case 11:
+        if (e->to==4 && pages+1<s->site->pages && s->press==tick) ++pages;
+        else if (e->to==5 && pages+1==s->site->pages && s->press==tick) ++pages;
+        else if (e->to!=5 || pages!=s->site->pages || s->press) goto invalid;
+        s->press=0;
+        break;
+    default: goto invalid;
+    }
+    /* A combined change reports intelligence before it switches reflex. */
+    if (!oso_lesson_phase(s,e->from,e->to,reaction,pages) ||
+        ai!=s->mind->p_stIntelligence || !oso_ly_rule(s->mind,e->from==11 ? 1 : 2) ||
+        (e->from==11 && !oso_lesson_script(s,1,NULL,NULL)) ||
+        !oso_lesson_walk(s,e->to==5)) goto invalid;
+    s->pages=pages;
+    s->from=e->from;
+    s->state=e->to;
+    if (e->from==2) oso_water_arm(s);
+    return;
+invalid:
+    oso_lesson_clear();
+}
+
+/* Call after oso_cp_clock(tick) once per WORLD, including unsent frames.
+ * The last accepted press is visible throughout the blocking action. */
+int oso_lesson_state(unsigned long *episode,unsigned *guide,unsigned *pages,unsigned *released)
+{
+    OsoLessonRecord *s=&oso_bast_lesson;
+    unsigned long tick=oso_cp_previous;
+    unsigned count=s->pages;
+    if (!episode || !guide || !pages || !released) return 0;
+    *episode=0;
+    *guide=*pages=*released=0;
+    if (!s->actor) return 0;
+    if (s->state==2 || !tick || (s->last ? tick!=s->last && tick!=s->last+1 : tick!=s->episode) ||
+        !oso_lesson_context(s)) goto invalid;
+    if (s->press) {
+        if (s->press!=tick || s->state!=11 || count+1!=s->site->pages) goto invalid;
+        count=s->site->pages;
+    }
+    if (!oso_lesson_phase(s,s->from,s->state,s->state==5 ? 1 :
+                         (s->state==3 || s->state==10) ? 2 : 3,count) ||
+        (s->state==11 && !oso_lesson_script(s,1,NULL,NULL)) ||
+        (s->state!=5 && !oso_lesson_walk(s,0))) goto invalid;
+    s->press=0;
+    s->last=tick;
+    s->pages=count;
+    if (!s->available) return 0;
+    *episode=s->episode;
+    *guide=s->site->id;
+    *pages=count;
+    *released=s->state==5;
+    oso_water_sample(s);
+    return 1;
+invalid:
+    oso_lesson_clear();
+    return 0;
+}
+#endif
 /* I2r2 runs before the first local 4 -> 11. A distant guest can have
    received the entire lesson while this guide is still waiting for Ray.
    Reject only its initial F3 poll; I3 onward owns the native handback. */
@@ -1059,6 +2033,23 @@ int oso_guide_range_closed(void *actor,void *origin,void *target,void *after)
     AI_tdstComport *c;
     AI_tdstNodeInterpret *n;
     OsoGuideSync *s=oso_guest_guide;
+#ifdef OSO_B115_GUEST
+    if (actor==origin && target==ray && oso_b115_closed(actor,ray,after)) return 1;
+#endif
+#ifdef OSO_LESSON_HOST
+    if (actor && actor==origin && ray && target==ray && !oso_seat() &&
+        oso_director_host() && oso_director_map_equal(g_stEngineStructure.szLevelName,"Water_10") &&
+        (st=oso_std(actor)) && (st->otObjectPersonalType==90 || st->otObjectPersonalType==91) &&
+        (m=oso_ly_mind(actor,11,42,675,1,2)) && oso_ly_rule(m,2) &&
+        (c=m->p_stIntelligence->p_stCurrentComport) && (n=oso_lesson_tree(c,2,2,477)) &&
+        after==n+8 && n[6].eType==E_ti_Function && n[6].uId.eFuncId==eFunc_DistanceToPerso &&
+        n[7].eType==E_ti_PersoRef && n[7].uParam.p_stEngObjValue==HIE_fn_hGetSuperObjectObject(ray) &&
+        n[8].eType==E_ti_DsgVarRef && n[8].uParam.lValue==3) {
+        if (oso_water.pending || !oso_water.key.visit || oso_water.key.visit==UINT64_MAX ||
+            oso_cp_publish_key()<=oso_water.key.episode) return 1;
+        if (!oso_lesson_range(actor,origin,target,after)) return 1;
+    } else oso_lesson_range(actor,origin,target,after);
+#endif
     /* Learn_10 #79, before its first flight only. The controller arms
        d3 locally; that says nothing about the host's walk. */
     if (actor==origin && ray && target==ray && oso_seat()>=1 && oso_seat()<=4 &&
@@ -1684,6 +2675,9 @@ void oso_director_change(void *actor, int reflex, void *intel, void *old)
     int i;
     if (!oso_director_host()) {
 #if !defined(OSO_DIRECTOR_TEST) || defined(OSO_GUIDE_FIXTURE)
+#ifdef OSO_B115_GUEST
+        if (!reflex) oso_b115_edge(actor,ai,old);
+#endif
         if (reflex || !oso_seat() || !oso_director_map_equal(level,"Learn_10") ||
             !actor || !(st=oso_std((HIE_tdstSuperObject *)actor)) ||
             st->otObjectPersonalType<0 || st->otObjectPersonalType>=79 ||
@@ -1716,6 +2710,9 @@ void oso_director_change(void *actor, int reflex, void *intel, void *old)
     edge.family = st->otObjectFamilyType;
     edge.model = st->otObjectModelType;
     edge.reflex = reflex;
+#ifdef OSO_LESSON_HOST
+    oso_lesson_change(actor,ai,&edge);
+#endif
     oso_recap_edge(actor,&edge);
     oso_chair_edge(actor,&edge);
 #ifndef OSO_DIRECTOR_TEST
@@ -1876,6 +2873,9 @@ void oso_director_reset(void)
 #endif
     oso_guide=NULL;
     oso_guide_waiting=0;
+#ifdef OSO_B115_GUEST
+    oso_b115=(OsoB115){0};
+#endif
     oso_guide_page=0;
 #if !defined(OSO_DIRECTOR_TEST) || defined(OSO_GUIDE_FIXTURE)
     oso_reset_guides();
@@ -1891,6 +2891,9 @@ void oso_director_reset(void)
     memset(&oso_guardian_outro,0,sizeof oso_guardian_outro);
     oso_scene_destination = NULL;
     oso_cancel_finale();
+#ifdef OSO_LESSON_HOST
+    oso_lesson_clear();
+#endif
     oso_visit_started = 0;
     oso_kind = 0;
 }

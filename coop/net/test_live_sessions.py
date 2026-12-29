@@ -4,6 +4,7 @@ from contextlib import redirect_stderr, redirect_stdout, suppress
 from io import StringIO
 import json
 from pathlib import Path
+import time
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -52,7 +53,8 @@ class LiveSessions(unittest.IsolatedAsyncioTestCase):
             output.write(data)
 
     async def expect(self, filename, value):
-        for _ in range(150):
+        deadline = time.perf_counter() + 1.5
+        while time.perf_counter() < deadline:
             with suppress(PermissionError):
                 if (self.root / filename).read_bytes() == value + b"\n":
                     return
@@ -992,20 +994,24 @@ class OfflinePeers(unittest.TestCase):
 
         root = self.root / role
         tree = root / self.check.ROLES[role]
-        src = tree / "Rayman2.exe/src"
+        installed = self.check.ROOT / tree.name
         game = root / "PrivateLocation"
         levels = game / "Data/World/Levels"
         write(tree / "local.json", json.dumps({"gog": str(game / "Rayman2.exe")}).encode())
         line = b"shared\n" if role == "host" else b"shared\r\n"
         for name in self.check.PROTOCOL:
             write(root / "net" / name, line)
+        # Exercise the installed sources and patch bundle without editing the installation.
         for name in self.check.COPIES:
-            write(root / name, line)
-            installed = src / "GAM" if name.startswith("menu/") else src
-            write(installed / Path(name).name, line)
-        for name in self.check.HOOKS:
-            folder = src.parent if name.startswith("include/") else src
-            write(folder / name, line)
+            write(root / name, (self.check.ROOT / name).read_bytes())
+        for folder in ("include", "src"):
+            for path in self.check.source_files(installed / "Rayman2.exe" / folder):
+                write(tree / path.relative_to(installed), path.read_bytes())
+        if role == "guest":
+            gl = "GliGL3vf.dll/src/oso_wgl.c"
+            write(tree / gl, (installed / gl).read_bytes())
+            write(root / "wgl/oso_wgl.c", (self.check.ROOT / "wgl/oso_wgl.c").read_bytes())
+            write(tree / "build/Release/DLL/GliGL3vf.dll", b"renderer")
         write(tree / "build/Release/Rayman2.exe", role.encode())
         for name in self.check.SHARED:
             write(levels / name, b"common")
@@ -1040,8 +1046,9 @@ class OfflinePeers(unittest.TestCase):
         self.assertEqual(self.check.differences(self.check.fingerprint("guest", guest), code),
                          ["installed level data"])
         (guest / "net/protocol.py").write_bytes(b"other")
-        (guest / "client/Rayman2.exe/src/oso.h").write_bytes(b"other")
-        (guest / "client/build/Release/Rayman2.exe").write_bytes(b"rebuilt")
+        # A different valid remote code can disagree in all three groups.
+        # Local native drift must instead prevent a code from being issued.
+        code = code[:-1] + ("1" if code[-1] == "0" else "0")
         result = StringIO()
         with redirect_stdout(result):
             self.assertEqual(self.check.main(["guest", "--compare", code], root=guest), 1)
@@ -1059,20 +1066,32 @@ class OfflinePeers(unittest.TestCase):
         for name in ("oso_life.h", "AI/Intell.c", "AI/Keyword.c", "app/regress.c",
                      "GAM/Basic.c", "GAM/GamSave.c", "GAM/GAM_advset.c",
                      "GAM/Objinit.c", "HIE/HieDraw.c"):
-            (src / name).write_bytes(b"modified hook")
-            (guest / "client/build/Release/Rayman2.exe").write_bytes(b"rebuilt")
-            changed = self.check.fingerprint("guest", guest)
-            self.assertEqual(self.check.differences(code, changed), ["native co-op code"])
-            code = changed
+            with self.subTest(hook=name):
+                self.assertRefusedChange("guest", guest, src / name)
         for name in ("campaign/oso_ai_watch.h", "menu/oso_menu.h",
                      "menu/oso_destination.h", "combat/combat_policy.h"):
             with self.subTest(name=name):
                 source = guest / name
-                original = source.read_bytes()
-                source.write_bytes(b"unbuilt change")
-                with self.assertRaisesRegex(self.check.CheckError, "stale"):
-                    self.check.fingerprint("guest", guest)
-                source.write_bytes(original)
+                self.assertRefusedChange("guest", guest, source, authored=True)
+        self.assertEqual(self.check.fingerprint("guest", guest), code)
+
+    def assertRefusedChange(self, role, root, source, *, authored=False):
+        tree = root / self.check.ROLES[role]
+        exe = tree / "build/Release/Rayman2.exe"
+        original = source.read_bytes()
+        try:
+            source.write_bytes(b"changed")
+            exe.write_bytes(b"rebuilt")
+            if authored:
+                with self.assertRaisesRegex(self.check.CheckError, "Native sources changed"):
+                    self.check.fingerprint(role, root)
+            else:
+                with self.assertRaisesRegex((self.check.CheckError, ValueError),
+                                            "Unexpected native source inventory|Postimage mismatch"):
+                    self.check.fingerprint(role, root)
+        finally:
+            source.write_bytes(original)
+            exe.write_bytes(b"rebuilt")
 
     def test_offline_every_packaged_relay_module_affects_the_code(self):
         from qa.private_build import NET
@@ -1095,22 +1114,65 @@ class OfflinePeers(unittest.TestCase):
             for name in ("campaign/oso_jano_travel.h", "world/oso_earth_animation.h"):
                 with self.subTest(role=role, header=name):
                     self.assertIn(name, self.check.COPIES)
+                    self.assertRefusedChange(role, root, root / name, authored=True)
+                    installed = tree / "Rayman2.exe/src" / Path(name).name
+                    original = (root / name).read_bytes()
                     (root / name).write_bytes(b"changed")
-                    with self.assertRaisesRegex(self.check.CheckError, "stale"):
+                    self.assertRefusedChange(role, root, installed)
+                    (root / name).write_bytes(original)
+            self.assertEqual(self.check.fingerprint(role, root), code)
+
+    def test_offline_wrong_role_and_equal_native_drift_are_refused(self):
+        roots = {role: self.create(role) for role in self.check.ROLES}
+        engines = {role: root / self.check.ROLES[role] / "Rayman2.exe"
+                   for role, root in roots.items()}
+        code = self.check.fingerprint("host", roots["host"])
+        self.assertEqual(self.check.fingerprint("guest", roots["guest"]), code)
+        spare = self.root / "spare"
+        for swapped in (True, False):
+            engines["host"].rename(spare)
+            engines["guest"].rename(engines["host"])
+            spare.rename(engines["guest"])
+            for role, root in roots.items():
+                if swapped:
+                    with self.assertRaisesRegex(ValueError, "Postimage mismatch"):
                         self.check.fingerprint(role, root)
-                    (tree / "Rayman2.exe/src" / Path(name).name).write_bytes(b"changed")
-                    (tree / "build/Release/Rayman2.exe").write_bytes(b"rebuilt")
-                    changed = self.check.fingerprint(role, root)
-                    self.assertEqual(self.check.differences(code, changed), ["native co-op code"])
-                    code = changed
+                else:
+                    self.assertEqual(self.check.fingerprint(role, root), code)
+        for role in roots:
+            (engines[role] / "src/oso.h").write_bytes(b"same drift")
+            (engines[role].parent / "build/Release/Rayman2.exe").write_bytes(b"rebuilt")
+        for role, root in roots.items():
+            output = StringIO()
+            with redirect_stdout(output), redirect_stderr(StringIO()):
+                self.assertEqual(self.check.main([role, "--compare", code], root=root), 2)
+            self.assertEqual(output.getvalue(), "")
 
     def test_offline_stale_build_and_missing_assets_are_inconclusive(self):
+        import os
+
+        guest = self.create("guest")
+        code = self.check.fingerprint("guest", guest)
+        dll = guest / "client/build/Release/DLL/GliGL3vf.dll"
+        os.utime(dll, (946684800, 946684800))
+        with self.assertRaisesRegex(self.check.CheckError, "stale"):
+            self.check.fingerprint("guest", guest)
+        dll.write_bytes(b"rebuilt")
+        self.assertEqual(self.check.fingerprint("guest", guest), code)
+
         root = self.create("host")
-        (root / "oso_net.c").write_bytes(b"changed")
+        code = self.check.fingerprint("host", root)
+        exe = root / "patched/build/Release/Rayman2.exe"
+        os.utime(exe, (946684800, 946684800))
         with self.assertRaisesRegex(self.check.CheckError, "stale"):
             self.check.fingerprint("host", root)
-        (root / "oso_net.c").write_bytes(b"shared\n")
-        (root / "PrivateLocation/Data/World/Levels/Fix.sna").unlink()
+        exe.write_bytes(b"rebuilt")
+        self.assertEqual(self.check.fingerprint("host", root), code)
+        missing = root / "PrivateLocation/Data/World/Levels/Fix.sna"
+        missing.unlink()
+        with self.assertRaises(FileNotFoundError) as caught:
+            self.check.fingerprint("host", root)
+        self.assertEqual(Path(caught.exception.filename), missing)
         result = StringIO()
         with redirect_stderr(result):
             self.assertEqual(self.check.main(["host"], root=root), 2)

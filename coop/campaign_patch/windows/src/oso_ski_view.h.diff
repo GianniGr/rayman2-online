@@ -1,0 +1,64 @@
+--- a/src/oso_ski_view.h
++++ b/src/oso_ski_view.h
+@@ -208,8 +208,8 @@
+                     !so->hGlobalMatrix || !so->hLocalMatrix || HIE_fn_SO_bIsSuperimposed(so) ||
+                     !obj || !obj->h_SectInfo || !obj->h_3dData ||
+                     (st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
+-                    (r ? (st->ucMiscFlags&(GAM_C_Active|GAM_C_Activable))!=GAM_C_Activable :
+-                         !(st->ucMiscFlags&GAM_C_Active))) return 0;
++                    /* Switched off here is no reason, the host has it: shared/play/rideup.py. */
++                    (r && (st->ucMiscFlags&GAM_C_Active))) return 0; /* off among the waking: rideon.py */
+                 for (int j=0;j<4;j++) if (so==s->adult[j]) return 0;
+                 b->actor=so;
+                 b->sector=SECT_fn_hResearchInWhatSectorIAm(s->root,&b->to);
+@@ -235,12 +235,35 @@
+     return 1;
+ }
+ 
++/* WORLD has no rotation for the serpent. It looks along the way it has come
++ * in the last 16 ticks. See shared/play/towline.py. */
++typedef struct { unsigned long epoch,tick,at[16]; float xy[16][2],to[2]; int known; } OsoTowWay;
++static OsoTowWay oso_tow_way;
++static int oso_tow_heading(OsoTowWay *w,unsigned long epoch,unsigned long tick,float x,float y)
++{
++    unsigned long back;
++    float a,b,d;
++    if (w->epoch!=epoch || tick<w->tick || tick-w->tick>30) memset(w,0,sizeof *w);
++    w->epoch=epoch;
++    if (tick==w->tick) return w->known;
++    w->tick=tick;
++    for (back=16;back>=4;--back) {
++        unsigned i=(unsigned)((tick-back)&15);
++        if (tick<=back || w->at[i]!=tick-back) continue;
++        a=x-w->xy[i][0]; b=y-w->xy[i][1]; d=sqrtf(a*a+b*b);
++        if (d>.05f*back && d<3.f*back) { w->to[0]=a/d; w->to[1]=b/d; w->known=1; }
++        break;
++    }
++    w->at[tick&15]=tick; w->xy[tick&15][0]=x; w->xy[tick&15][1]=y;
++    return w->known;
++}
+ static int oso_ski_view_place(OsoSkiView *s,MTH3D_tdstVector axes[3])
+ {
+     for (int i=0;i<2;i++) {
+         OsoSkiBody *b=s->body+i;
+         tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(b->actor);
+-        if (b->actor->hFatherDyn==gp_stInactiveDynamicWorld) fn_vForceActiveAnObject(obj);
++        if (b->actor->hFatherDyn==gp_stInactiveDynamicWorld ||
++            !(oso_std(b->actor)->ucMiscFlags&GAM_C_Active)) fn_vForceActiveAnObject(obj);
+         if (b->actor->hFatherDyn!=s->world || !(oso_std(b->actor)->ucMiscFlags&GAM_C_Active))
+             return 0;
+         if (fn_h_SectInfoGetCurrentSector(obj->h_SectInfo)!=b->sector)
+@@ -255,6 +278,13 @@
+         POS_fn_vSetTranslationVector(m,&s->body[i].to);
+         /* WORLD supplies no serpent rotation. Never copy the skier's bank. */
+         if (!i) POS_fn_vSetRotationMatrix(m,axes,axes+1,axes+2);
++        else if (oso_tow_heading(&oso_tow_way,oso_snapshot_epoch(),s->frame.tick,s->body[1].to.xX,s->body[1].to.xY)) {
++            MTH3D_tdstVector i0,j0,k0; /* they look along -Y */
++            i0.xX=-oso_tow_way.to[1]; i0.xY=oso_tow_way.to[0]; i0.xZ=0;
++            j0.xX=-oso_tow_way.to[0]; j0.xY=-oso_tow_way.to[1]; j0.xZ=0;
++            k0.xX=k0.xY=0; k0.xZ=1;
++            POS_fn_vSetRotationMatrix(m,&i0,&j0,&k0);
++        }
+         HIE_fn_vValidateGlobalMatrix(so);
+         HIE_fn_vComputeNewRelativeMatrix(so);
+         oso_view_refresh(so);

@@ -732,6 +732,21 @@ int oso_impact_consume(void *target,void *collider,unsigned priority)
         allowed=!(p->pending && oso_ship_input(oso_std(actor),priority)) &&
             oso_report_current(p) && (!oso_seat() || !oso_enemy_driven(actor));
     }
+#ifdef OSO_COMBAT_H
+    /* FRH R1/R3/R4 read current HP after a guest-vetoed subtraction.
+     * At spawn 0/0 they can start I11's fade before KillPerso is vetoed.
+     * Drain this contact in Cond.c; retain all real pools, including 0/N. */
+    if (oso_seat()) {
+        MS_tdxHandleToStandardGame st=oso_std(actor);
+        char family[16],model[16];
+        if (st && !st->ucHitPoints && !st->ucHitPointsMax &&
+            (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))==GAM_C_Active &&
+            oso_fixed_combat_identity(actor,family,model) && !strcmp(model,"FRH_sbire_gnak") &&
+            oso_pirate_pool(g_stEngineStructure.szLevelName,st->otObjectPersonalType,
+                            family,model,st->otObjectFamilyType,st->otObjectModelType,0))
+            allowed=0;
+    }
+#endif
     /* A single area hit may be read by several actors in one frame.
      * Keep each recipient's one-use scalar proof on its own mailbox. */
     if (p && p->rhop_phase && (GAM_g_ulEngineTrameNumber-p->rhop_frame>4 ||

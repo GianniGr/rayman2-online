@@ -1,0 +1,436 @@
+--- a/src/oso_targeting.h
++++ b/src/oso_targeting.h
+@@ -7,6 +7,7 @@
+     HIE_tdstSuperObject *actor, *target;
+     unsigned reads, pirate, spatial_only, main_reads, guardian_vector, guardian_pair, clark_step, whale;
+     unsigned rhop_bomb;
++    unsigned whole; /* mode 4 */
+ } OsoEnemyScope;
+ static OsoEnemyScope oso_enemy;
+ 
+@@ -38,6 +39,34 @@
+     return oso_pickup_target(actor);
+ }
+ 
++/* A script's own word for the first Rayman, and its variables that hold a
++ * player, while that one enemy thinks. See shared/play/fight.py. */
++void *oso_whole_ref(void *actor,void *object)
++{
++    HIE_tdstSuperObject *hero=g_stEngineStructure.g_hMainActor;
++    if (!oso_enemy.whole || !actor || actor!=oso_enemy.actor || !oso_enemy.target || !hero ||
++        !object || object!=HIE_fn_hGetSuperObjectObject(hero)) return object;
++    ++oso_enemy.reads;
++    return HIE_fn_hGetSuperObjectObject(oso_enemy.target);
++}
++static void oso_whole_vars(HIE_tdstSuperObject *actor,HIE_tdstSuperObject *target)
++{
++    AI_tdstMind *m=oso_act_mind(actor);
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *v;
++    unsigned i;
++    if (!m || !(mem=m->p_stDsgMem) || !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar ||
++        !(v=*mem->p_p_stDsgVar) || !v->p_stDsgVarInfo) return;
++    for (i=0;i<v->ucNbDsgVar;++i) {
++        AI_tdstDsgVarInfo *f=v->p_stDsgVarInfo+i;
++        HIE_tdstSuperObject *held;
++        if (f->eDsgVarTypeId!=eDsgVarType_Perso || v->ulSize<sizeof held || f->ulOffsetInDsgMem>v->ulSize-sizeof held) continue;
++        memcpy(&held,mem->p_cDsgMemBuffer+f->ulOffsetInDsgMem,sizeof held);
++        if (held && held!=target && oso_is_player_actor(held))
++            memcpy(mem->p_cDsgMemBuffer+f->ulOffsetInDsgMem,&target,sizeof target);
++    }
++}
++
+ /* The Whale piranha asks the original hero for a state bit and its
+  * distance to the actor in DSG 0. Its reflex also queries angle and range
+  * in the opposite direction. Keep both origins on the contact recipient. */
+@@ -54,8 +83,15 @@
+ /* Some scripts use a cached hero reference instead of MainActor. Override
+  * only approved read-only spatial queries. Keep the original reference in
+  * variables, hit attribution, collisions and all other script operations. */
++void *oso_skull_hero(void *,int); /* shared/play/skulls.py */
++void *oso_razor_prey(void *); /* shared/play/prey.py */
+ HIE_tdstSuperObject *oso_aim_at(HIE_tdstSuperObject *actor, HIE_tdstSuperObject *query)
+ {
++    if (actor && query && query==g_stEngineStructure.g_hMainActor && query!=actor) {
++        void *hero=oso_skull_hero(actor,0);
++        if (hero) return hero;
++        if ((hero=oso_razor_prey(actor))) return hero; /* shared/play/prey.py */
++    }
+     if (oso_enemy.rhop_bomb && actor==oso_enemy.actor && query &&
+         query==g_stEngineStructure.g_hMainActor) return oso_enemy.target;
+     if (oso_enemy.whale) return oso_whale_origin(actor,query);
+@@ -76,6 +112,14 @@
+  * computing a spawn's direction. Never rewrite a waypoint or a setter. */
+ void *oso_jano_position(void *actor,void *query)
+ {
++    { extern void *oso_jano_facing(void *,void *,int); /* shared/play/facing.py */
++      void *seen=oso_jano_facing(actor,query,1);
++      if (seen!=query) return seen; }
++    if (actor && query && query==g_stEngineStructure.g_hMainActor && query!=actor) {
++        void *hero=oso_skull_hero(actor,1);
++        if (hero) return hero;
++        if ((hero=oso_razor_prey(actor))) return hero; /* shared/play/prey.py */
++    }
+ #if defined(OSO_COMBAT_TARGETING) && defined(RAYMAN2_REGRESS)
+     if (actor && actor==oso_enemy.actor && oso_enemy.spatial_only && oso_enemy.target &&
+         query && query==g_stEngineStructure.g_hMainActor &&
+@@ -277,6 +321,321 @@
+ static void oso_gunner_react(HIE_tdstSuperObject *,int);
+ #endif
+ 
++#if defined(RAYMAN2_REGRESS) && defined(OSO_COMBAT_TARGETING)
++/* The plant's end: whoever was put into the pose is let out of it. */
++static unsigned oso_jaws_step(void *); /* in oso_combat.h */
++static struct { HIE_tdstSuperObject *so,*world; uint64_t lease; int seat; } oso_jaws_last;
++static int oso_jaws_seat(HIE_tdstSuperObject *so,int slot,const double *d)
++{
++    unsigned step=oso_jaws_step(so);
++    int seat=oso_jaws_last.seat;
++    if (step==8 || step==11) {
++        oso_jaws_last.so=so;
++        oso_jaws_last.world=gp_stDynamicWorld;
++        oso_jaws_last.lease=slot ? oso_actor_generation(slot) : 0;
++        oso_jaws_last.seat=slot;
++    }
++    if (step!=12 || oso_jaws_last.so!=so || oso_jaws_last.world!=gp_stDynamicWorld || !seat ||
++        oso_actor_generation(seat)!=oso_jaws_last.lease) return slot;
++    return d[seat-1]>=0.0 ? seat : 0;
++}
++#endif
++#if defined(RAYMAN2_REGRESS) && defined(OSO_COMBAT_TARGETING)
++/* What grabs a player keeps that one until it is over. See shared/play/grip.py. */
++extern int oso_impact_online(void);
++extern int oso_scene_active(void);
++typedef struct {
++    HIE_tdstSuperObject *so,*world,*hero;
++    uint64_t lease;
++    int seat,held;
++} OsoGrip;
++static OsoGrip oso_grips[8];
++static int oso_grip_kind(void *actor)
++{
++    MS_tdxHandleToStandardGame s=actor ? oso_std(actor) : NULL;
++    AI_tdstMind *m;
++    unsigned n;
++    int kind;
++    char model[16];
++    if (!s || s->otObjectModelType<0) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    if (!(kind=oso_grip_model(model)) || !(m=oso_act_mind(actor)) || !m->p_stIntelligence ||
++        !oso_act_steps(m->p_stIntelligence,&n)) return 0;
++    return n==(kind==OSO_GRIP_SPIT ? 16u : kind==OSO_GRIP_ARM ? 7u : 6u) ? kind : 0;
++}
++/* The figure in an arm's hand is a second one of its kind: this is its arm. */
++static HIE_tdstSuperObject *oso_grip_arm(HIE_tdstSuperObject *so,int kind)
++{
++    HIE_tdstSuperObject **arm;
++    if (kind==OSO_GRIP_SPIT || !(oso_std(so)->ucMiscFlags & GAM_C_Always)) return NULL;
++    arm=(HIE_tdstSuperObject **)oso_act_var(oso_act_mind(so),kind==OSO_GRIP_ARM ? 5 : 0,eDsgVarType_Perso,sizeof *arm);
++    return arm ? *arm : NULL;
++}
++static OsoGrip *oso_grip_find(HIE_tdstSuperObject *so)
++{
++    int i;
++    for (i=0;i<8;++i) if (oso_grips[i].so==so && oso_grips[i].world==gp_stDynamicWorld) return oso_grips+i;
++    return NULL;
++}
++static OsoGrip *oso_grip_note(HIE_tdstSuperObject *so,int seat)
++{
++    OsoGrip *g=oso_grip_find(so);
++    int i;
++    for (i=0;i<8 && !g;++i) if (!oso_grips[i].so || oso_grips[i].world!=gp_stDynamicWorld) g=oso_grips+i;
++    for (i=0;i<8 && !g;++i) if (!oso_grips[i].held) g=oso_grips+i;
++    if (g) *g=(OsoGrip){so,gp_stDynamicWorld,seat ? (HIE_tdstSuperObject *)oso_player_actor(seat) : NULL,seat ? oso_actor_generation(seat) : 0,seat,0};
++    return g;
++}
++/* In a hand: what a grab does to a player's own script. */
++static int oso_grip_held(HIE_tdstSuperObject *hero)
++{
++    AI_tdstMind *m=hero ? oso_act_mind(hero) : NULL;
++    const long *how;
++    unsigned step;
++    if (!m || !m->p_stIntelligence || !(how=(const long *)oso_act_var(m,8,eDsgVarType_Integer,sizeof *how)) || *how!=9) return 0;
++    step=oso_act_step(m->p_stIntelligence);
++    return step==10 || step==11;
++}
++/* 0: free. 1: has begun to reach for somebody. 2: holds somebody. */
++static int oso_grip_phase(HIE_tdstSuperObject *so,int kind,const OsoGrip *g)
++{
++    AI_tdstMind *m=oso_act_mind(so);
++    unsigned step=oso_act_step(m->p_stIntelligence),reflex=m->p_stReflex ? oso_act_step(m->p_stReflex) : 0;
++    if (kind==OSO_GRIP_SPIT) return step==14 || (step==13 && reflex==4) ? 2 : step==13;
++    /* The arms wait a moment in the very line that takes somebody. */
++    if (kind==OSO_GRIP_ARM) return step==3 || (step==2 && g && oso_grip_held(g->hero)) ? 2 : 0;
++    return (oso_std(so)->ulCustomBits & 0x08000000ul) || (reflex==2 && g && oso_grip_held(g->hero)) ? 2 : 0;
++}
++/* The grip goes on, or the one in I12 has to start again. Not only outside
++ * of films: then it waits, and nobody else is meant instead. */
++static int oso_grip_aim(void *actor)
++{
++    HIE_tdstSuperObject *so=actor,*arm;
++    int kind;
++    if (oso_seat() || !oso_impact_online() || !(kind=oso_grip_kind(so))) return 0;
++    if ((arm=oso_grip_arm(so,kind))!=NULL) return oso_grip_find(arm)!=NULL;
++    return oso_grip_phase(so,kind,oso_grip_find(so))==2;
++}
++static void oso_grip_log(const char *what,HIE_tdstSuperObject *so,int kind,int seat)
++{
++    if (!oso_life_log) return;
++    fprintf(oso_life_log,"%s %lu %ld %d %d\n",what,oso_sim,(long)oso_std(so)->otObjectPersonalType+1,kind,seat);
++    fflush(oso_life_log);
++}
++static void oso_grip_go(HIE_tdstSuperObject *so,unsigned step,unsigned reflex)
++{
++    AI_tdstMind *m=oso_act_mind(so);
++    AI_tdstComport *c;
++    unsigned n;
++    if ((c=oso_act_steps(m->p_stIntelligence,&n))!=NULL && step<=n) (void)fn_ucChangeComportIntell(m->p_stIntelligence,c+step-1);
++    if (reflex && m->p_stReflex && (c=oso_act_steps(m->p_stReflex,&n))!=NULL && reflex<=n)
++        (void)fn_ucChangeComportIntell(m->p_stReflex,c+reflex-1);
++}
++/* Before its turn. slot: the nearest, 0: nobody. The answer: whom it means;
++ * 0: it doesn't have a turn now. */
++static int oso_grip_seat(HIE_tdstSuperObject *so,int slot,const double *d)
++{
++    extern void __cdecl fn_vForceActiveAnObject(struct tdstEngineObject_ *);
++    HIE_tdstSuperObject *arm;
++    OsoGrip *g;
++    int kind=oso_grip_kind(so),phase,i,best=0;
++    if (!kind) return slot;
++    if (kind!=OSO_GRIP_SPIT && (oso_std(so)->ucMiscFlags & GAM_C_Always)) {
++        arm=oso_grip_arm(so,kind);
++        return arm && (g=oso_grip_find(arm))!=NULL ? g->seat : slot;
++    }
++    g=oso_grip_find(so);
++    phase=oso_grip_phase(so,kind,g);
++    if (phase==2) {
++        int here=g && g->seat && oso_player_actor(g->seat)==(void *)g->hero && oso_actor_generation(g->seat)==g->lease;
++        if (here && oso_grip_held(g->hero)) {
++            if (!g->held) oso_grip_log("GRIP",so,kind,g->seat);
++            g->held=1;
++            if (oso_scene_active()) return 0;
++            /* It is far from player 1, and the held one doesn't count as near. */
++            fn_vStandardGameSetTooFar(oso_std(so),FALSE);
++            return g->seat;
++        }
++        oso_grip_log("GRIP_LOST",so,kind,g ? g->seat : 0);
++        if (here && !(oso_std(g->hero)->ucMiscFlags & (GAM_C_Active|GAM_C_DesactivateAtAll)))
++            fn_vForceActiveAnObject(HIE_fn_hGetSuperObjectObject(g->hero));
++        if (here && kind==OSO_GRIP_CLAW) oso_std(g->hero)->ulCustomBits&=~(unsigned long)GAM_C_CustBitNoAI; /* its own lock */
++        if (g) *g=(OsoGrip){0};
++        if (kind!=OSO_GRIP_SPIT) {
++            HIE_tdstSuperObject **copy=(HIE_tdstSuperObject **)oso_act_var(oso_act_mind(so),kind==OSO_GRIP_ARM ? 4 : 0,eDsgVarType_Perso,sizeof *copy);
++            if (copy && *copy && oso_std(*copy) && fn_ucIsAlwaysGeneratedByMe(*copy,so))
++                fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(*copy));
++            fn_vKillEngineObjectOrAlwaysByPointer(HIE_fn_hGetSuperObjectObject(so));
++            return 0;
++        }
++        oso_std(so)->ulCustomBits&=~0x20ul;
++        oso_grip_go(so,1,2);
++    } else if (phase==1) {
++        if (g && g->seat && d[g->seat-1]>=0.0 && oso_actor_generation(g->seat)==g->lease) return g->seat;
++        oso_grip_go(so,8,0); /* the one it reached for is gone: as after a fire */
++    } else if (kind==OSO_GRIP_SPIT && oso_act_step(oso_act_mind(so)->p_stIntelligence)==12) {
++        oso_grip_log("GRIP_AGAIN",so,kind,g ? g->seat : 0);
++        oso_std(so)->ulCustomBits&=~0x20ul;
++        oso_grip_go(so,1,2);
++    }
++    for (i=1;i<=4;++i)
++        if (d[i-1]>=0.0 && !oso_grip_held((HIE_tdstSuperObject *)oso_player_actor(i)) && (!best || d[i-1]<d[best-1])) best=i;
++    if (!best) best=slot;
++    (void)oso_grip_note(so,best);
++    return best;
++}
++/* Their orders to player 1's camera. target: the camera's actor. */
++int oso_grip_camera(void *actor,void *target)
++{
++    return target && target==(void *)g_stEngineStructure.h_StdCamCaracter && !oso_seat() && oso_impact_online() && oso_grip_kind(actor)!=0;
++}
++#endif
++#if defined(RAYMAN2_REGRESS) && defined(OSO_COMBAT_TARGETING)
++/* The fish that jump at whoever climbs: the nearest of those, 3 to 20 away
++ * as its script asks. See shared/play/prowl.py. */
++static int oso_prowl_seat(HIE_tdstSuperObject *so,int slot,const double *d)
++{
++    MS_tdxHandleToStandardGame s=oso_std(so);
++    AI_tdstMind *m;
++    const unsigned char *wall,*on;
++    const float *reach;
++    const MTH3D_tdstVector *a,*b;
++    unsigned step,n;
++    double x,y;
++    char model[16];
++    int i,best=0;
++    if (!s || s->otObjectModelType<0) return slot;
++    oso_type_label(model,s->otObjectModelType,1);
++    if (strcmp(model,"MIC_Piranha_Nia") || !(m=oso_act_mind(so)) || !m->p_stIntelligence ||
++        !oso_act_steps(m->p_stIntelligence,&n) || n!=5 || ((step=oso_act_step(m->p_stIntelligence))!=2 && step!=4) ||
++        !so->hGlobalMatrix || !(wall=(const unsigned char *)oso_act_var(m,9,eDsgVarType_0To255,1)) ||
++        !(reach=(const float *)oso_act_var(m,2,eDsgVarType_Float,sizeof *reach))) return slot;
++    a=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    for (i=1;i<=4;++i) {
++        HIE_tdstSuperObject *hero=(HIE_tdstSuperObject *)oso_player_actor(i);
++        if (d[i-1]<0.0 || !hero || !hero->hGlobalMatrix || !(m=oso_act_mind(hero)) ||
++            !(on=(const unsigned char *)oso_act_var(m,9,eDsgVarType_0To255,1)) || *on!=*wall) continue;
++        b=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++        x=a->xX-b->xX;
++        y=a->xY-b->xY;
++        x=x*x+y*y;
++        if (x>9.0 && x<(double)*reach**reach && (!best || d[i-1]<d[best-1])) best=i;
++    }
++    return best ? best : slot;
++}
++#endif
++#if defined(RAYMAN2_REGRESS) && defined(OSO_COMBAT_TARGETING)
++/* Clark takes the one he touches, whoever it is. See shared/play/clarkgrip.py. */
++extern ACP_tdxBool __cdecl fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(HIE_tdstSuperObject *,unsigned char,unsigned char,HIE_tdstSuperObject *);
++enum { OSO_CLARK_CHASE=2, OSO_CLARK_SLEEP=3, OSO_CLARK_SWING=6, OSO_CLARK_HOLD=8 };
++static struct {
++    HIE_tdstSuperObject *so,*world,*hero;
++    uint64_t lease;
++    int seat,tied;
++} oso_clark_hand;
++/* A body he had when its player went. */
++static struct { HIE_tdstSuperObject *hero,*world; } oso_clark_owed;
++static unsigned oso_clark_step(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s=so ? oso_std(so) : NULL;
++    AI_tdstMind *m;
++    unsigned n;
++    char model[16];
++    if (!s || s->otObjectModelType<0) return 0;
++    oso_type_label(model,s->otObjectModelType,1);
++    if (strcmp(model,"SUN_Clarky") || !(m=oso_act_mind(so)) || !m->p_stIntelligence ||
++        !oso_act_steps(m->p_stIntelligence,&n) || n!=9) return 0;
++    return oso_act_step(m->p_stIntelligence);
++}
++/* What he takes from a player: keys and movement. */
++static int oso_clark_tied(HIE_tdstSuperObject *hero)
++{
++    const unsigned long marks=GAM_C_CustBitNoAI|GAM_C_CustBitNoAnimPlayer;
++    return (oso_std(hero)->ulCustomBits&marks)==marks;
++}
++/* While he swings or holds he is asked in a film too: nobody else is meant then. */
++int oso_clark_aim(void *actor)
++{
++    HIE_tdstSuperObject *so=actor;
++    unsigned step;
++    if (oso_seat() || !oso_impact_online() || !(step=oso_clark_step(so))) return 0;
++    if (step==OSO_CLARK_SWING || step==OSO_CLARK_HOLD) return 1;
++    return step>1 && step!=OSO_CLARK_SLEEP && oso_std(so)->ucHitPoints && !oso_scene_active() && oso_encounter_kind()!=OSO_SCRIPTED_PART;
++}
++static void oso_clark_unhand(HIE_tdstSuperObject *hero)
++{
++    if (!oso_clark_tied(hero)) return;
++    oso_std(hero)->ulCustomBits&=~(unsigned long)(GAM_C_CustBitNoAI|GAM_C_CustBitNoAnimPlayer);
++    oso_std(hero)->ulCustomBits|=GAM_C_CustBitActorHasShadow;
++    hero->ulFlags&=~HIE_C_Flag_ulHidden;
++}
++/* The next one in that body starts without it. */
++static void oso_clark_settle(void)
++{
++    int i;
++    if (!oso_clark_owed.hero) return;
++    if (oso_clark_owed.world==gp_stDynamicWorld) {
++        for (i=1;i<=4 && oso_player_actor(i)!=(void *)oso_clark_owed.hero;++i) {}
++        if (i>4) return;
++        oso_clark_unhand(oso_clark_owed.hero);
++    }
++    memset(&oso_clark_owed,0,sizeof oso_clark_owed);
++}
++static void oso_clark_note(const char *what,int seat,int why)
++{
++    if (!oso_life_log) return;
++    if (why) fprintf(oso_life_log,"%s %lu %d %d\n",what,oso_sim,seat,why);
++    else fprintf(oso_life_log,"%s %lu %d\n",what,oso_sim,seat);
++    fflush(oso_life_log);
++}
++/* Before his turn. slot: the nearest, 0: nobody. The answer: whom he means;
++ * 0: he has no turn now. */
++static int oso_clark_seat(HIE_tdstSuperObject *so,int slot,const double *d)
++{
++    unsigned step=oso_clark_step(so);
++    int i,best=0,film,here;
++    if (!step) return slot;
++    film=oso_scene_active();
++    oso_clark_settle();
++    here=oso_clark_hand.so==so && oso_clark_hand.world==gp_stDynamicWorld && oso_clark_hand.seat &&
++         oso_player_actor(oso_clark_hand.seat)==(void *)oso_clark_hand.hero &&
++         oso_actor_generation(oso_clark_hand.seat)==oso_clark_hand.lease;
++    if (step==OSO_CLARK_HOLD) {
++        int seat=here ? oso_clark_hand.seat : 0,tied=here && oso_clark_tied(oso_clark_hand.hero);
++        /* Thrown already: the script's last lines are still about this one, dead or not. */
++        if (here && !film && (!tied || d[seat-1]>=0.0)) {
++            if (tied!=oso_clark_hand.tied) oso_clark_note(tied ? "CLARK_GRAB" : "CLARK_THROWN",seat,0);
++            oso_clark_hand.tied=tied;
++            fn_vStandardGameSetTooFar(oso_std(so),FALSE); /* it is asked of player 1 */
++            return seat;
++        }
++        if (oso_clark_hand.so==so && oso_clark_hand.hero && oso_clark_hand.tied) {
++            oso_clark_owed.hero=oso_clark_hand.hero;
++            oso_clark_owed.world=oso_clark_hand.world;
++        }
++        if (tied) oso_clark_unhand(oso_clark_hand.hero);
++        oso_clark_settle();
++        oso_clark_note("CLARK_LOST",seat,film ? 2 : 1);
++        memset(&oso_clark_hand,0,sizeof oso_clark_hand);
++        here=0;
++        step=OSO_CLARK_SWING;
++        oso_grip_go(so,step,0); /* misses, and goes on with its own animation */
++    }
++    if (film) return step==OSO_CLARK_SWING ? 0 : slot;
++    if (step==OSO_CLARK_CHASE || step==OSO_CLARK_SWING)
++        for (i=1;i<=4;++i)
++            if (best!=1 && d[i-1]>=0.0 && (!best || d[i-1]<d[best-1]) &&
++                fn_bIsCharacterTWODetectedByThisZddOfCharacterOne(so,0,2,(HIE_tdstSuperObject *)oso_player_actor(i))) best=i;
++    if (!best) best=step==OSO_CLARK_SWING && here && d[oso_clark_hand.seat-1]>=0.0 ? oso_clark_hand.seat : slot;
++    oso_clark_hand.so=so;
++    oso_clark_hand.world=gp_stDynamicWorld;
++    oso_clark_hand.hero=best ? (HIE_tdstSuperObject *)oso_player_actor(best) : NULL;
++    oso_clark_hand.lease=best ? oso_actor_generation(best) : 0;
++    oso_clark_hand.seat=best;
++    oso_clark_hand.tied=0;
++    return best;
++}
++#endif
+ static void oso_react_enemy(HIE_tdstSuperObject *so)
+ {
+ #ifdef RAYMAN2_REGRESS
+@@ -344,6 +703,28 @@
+             slot=captured;
+             chosen=recipient;
+         }
++#if defined(OSO_COMBAT_TARGETING)
++        if (mode==4 && (i=oso_prowl_seat(so,slot,d))!=slot) {
++            slot=i;
++            chosen=(HIE_tdstSuperObject *)oso_player_actor(i);
++        }
++#endif
++#if defined(OSO_COMBAT_TARGETING)
++        if (mode==4 && (i=oso_grip_seat(so,slot,d))!=slot) {
++            slot=i;
++            chosen=i ? (HIE_tdstSuperObject *)oso_player_actor(i) : NULL;
++        }
++        if (mode==4 && (i=oso_clark_seat(so,slot,d))!=slot) { /* shared/play/clarkgrip.py */
++            slot=i;
++            chosen=i ? (HIE_tdstSuperObject *)oso_player_actor(i) : NULL;
++        }
++#endif
++#if defined(OSO_COMBAT_TARGETING)
++        if (mode==4 && (i=oso_jaws_seat(so,slot,d))!=slot) {
++            slot=i;
++            chosen=i ? (HIE_tdstSuperObject *)oso_player_actor(i) : NULL;
++        }
++#endif
+         /* Preserve ordinary play before the co-op actor table is installed. */
+         if (!present) {
+             oso_react_pickup(so);
+@@ -366,6 +747,8 @@
+             scope_mode = (unsigned)mode;
+             oso_enemy.spatial_only = mode == 2;
+             oso_enemy.pirate = mode >= 2 || !_stricmp(family, "pirate_sbire");
++            oso_enemy.whole = mode==4;
++            if (oso_enemy.whole) oso_whole_vars(so,chosen);
+             oso_enemy.whale = mode==1 && !strcmp(family,"piranha") && oso_whale_predator(so);
+ #else
+             oso_enemy.spatial_only = 0;

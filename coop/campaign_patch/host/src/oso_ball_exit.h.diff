@@ -1,0 +1,27 @@
+--- a/src/oso_ball_exit.h
++++ b/src/oso_ball_exit.h
+@@ -166,6 +166,15 @@
+     return 1;
+ }
+ 
++/* The way out lies in the middle of the jump that ends Ball's opening: #15
++ * still carries the first player there, and nothing solid follows. Only its
++ * own opening passes, no film and no other scripted part. See basket.py. */
++static int oso_ball_basket(void)
++{
++    return oso_entry_controller()==15 && oso_control_sequence()>0 &&
++        !oso_scene_active() && oso_encounter_kind()!=OSO_SCRIPTED_PART;
++}
++
+ static int oso_ball_ready(OsoBall *b)
+ {
+     const char *expected=getenv("OSO_EXPECT_MAP");
+@@ -174,7 +183,7 @@
+         !g_stEngineStructure.g_hNextMainActor && !g_stEngineStructure.xDemoMode &&
+         oso_stage!=OSO_ENCOUNTER_DEFEATED && !oso_life_wiped() && !oso_reconnecting() &&
+         !oso_party_paused() && !GAM_g_bEngineFrozen && !GAM_g_bInGameMenu &&
+-        !oso_scene_active() && !oso_control_sequence() && oso_world_required() &&
++        !oso_scene_active() && (!oso_control_sequence() || oso_ball_basket()) && oso_world_required() &&
+         !oso_world_preview.active && b->who.frame==g_stEngineStructure.stEngineTimer.ulTrameNumber &&
+         g_ucNRule==b->rule && oso_ball_script(b,0);
+ }

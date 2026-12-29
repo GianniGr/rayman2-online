@@ -308,6 +308,10 @@ static int oso_razor_view_camera(HIE_tdstSuperObject *hero,unsigned target,void 
         *DNM_M_p_stDynamicsGetAbsolutePreviousMatrix(&copy)=s->pose;
         *DNM_M_p_stDynamicsGetPrevPreviousMatrix(&copy)=s->pose;
     }
+#ifdef OSO_CONTACT_GUEST
+    { extern void oso_contact_copy(const DNM_tdstReport *,const DNM_tdstReport *);
+      oso_contact_copy(&report,NULL); }
+#endif
     DNM_M_p_stDynamicsGetReport(&copy)=&report;
     report.m_stAbsoluteCurrPosition.m_stLinear=*POS_fn_p_stGetTranslationVector(&s->pose);
     report.m_stAbsolutePrevPosition=report.m_stAbsoluteCurrPosition;
@@ -327,6 +331,10 @@ static int oso_razor_view_camera(HIE_tdstSuperObject *hero,unsigned target,void 
     oso_camera_follow(hero,so,continuous==target);
     fn_vSectInfoSetCurrentSector(s->object->h_SectInfo,sector);
     s->object->h_Dynam->p_stDynamics=native;
+#ifdef OSO_CONTACT_GUEST
+    { extern void oso_contact_copy(const DNM_tdstReport *,const DNM_tdstReport *);
+      oso_contact_copy(&report,NULL); }
+#endif
     so->hGlobalMatrix=global; so->hLocalMatrix=local; so->lLastComputeFrame=stamp;
     s->following=target;
     oso_razor_was_subject=1;

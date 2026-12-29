@@ -126,9 +126,91 @@ static int oso_in_lobby(void)
     return oso_waiting && oso_lobby_status.capacity && oso_seat()>0;
 }
 
+void *oso_online_pause_page(void)
+{
+    return oso_online_save_lock && !oso_returning && !oso_waiting && oso_panel==OSO_HOME
+        ? &oso_page.stComport : NULL;
+}
+
+/* Keep the stock page, font, camera and Back rule. A refusal must never
+ * dispatch Connect, start a host or edit a field underneath the message. */
+static int oso_version_panel;
+static int oso_version_return;
+static DWORD oso_version_since;
+
+static int oso_incompatible(const char *reason)
+{
+    return !strcmp(reason,OSO_JOIN_VERSION) || !strcmp(reason,OSO_JOIN_PROTOCOL);
+}
+
+static char *oso_version_text(long handle)
+{
+    switch (handle) {
+    case OSO_JOIN_TITLE: case OSO_HOST_TITLE: return "/C:CANNOT JOIN";
+    case OSO_IP: case OSO_SLOT1: return "/C:YOU AND THE HOST";
+    case OSO_PORT: case OSO_SLOT2: return "/C:ARE USING DIFFERENT";
+    case OSO_JOIN: case OSO_SLOT3: return "/C:MOD VERSIONS";
+    case OSO_LABEL: case OSO_CAPACITY: return "/C:UPDATE BOTH GAMES";
+    case OSO_NAME: return "/C:TO THE SAME VERSION";
+    case OSO_BACK: return "/C:BACK";
+    default: return "/C: ";
+    }
+}
+
+/* A refused automatic RESUME can arrive during gameplay. Let the usual
+ * teardown finish. Start the notice clock only on the returned Menu. */
+/* Stock Menu intelligence (PLAN, "Menu (measured)"): I0/I1 set up the
+ * front end; I2 owns its confirm rule. Bind only the actor found by the
+ * native website-call scan, before the stock rules are patched. */
+static AI_tdstMind *oso_notice_mind;
+static AI_tdstComport *oso_notice_pages;
+
+static void oso_notice_detach(void)
+{
+    /* 1 is the pending reason, still crossing the online teardown. */
+    if (oso_version_return>=2) oso_version_return=0;
+    oso_notice_mind=NULL;
+    oso_notice_pages=NULL;
+}
+
+int oso_version_return_notice(void)
+{
+    AI_tdstIntelligence *ai;
+    AI_tdstScriptAI *script;
+    AI_tdstComport *first=oso_notice_pages;
+    if (oso_version_return<2) return 0;
+    if (GetTickCount()-oso_version_since<7000u && !oso_online_save_lock &&
+        g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
+        !_stricmp(fn_p_szGetLevelName(),"Menu") && first && oso_notice_mind &&
+        (ai=oso_notice_mind->p_stIntelligence) && ai->p_p_stScriptAI &&
+        (script=*ai->p_p_stScriptAI) && script->p_stComport==first && script->ulNbComport>2) {
+        void *page=ai->p_stCurrentComport, *prev=ai->p_stPrevComport;
+        /* Even a round trip between draws leaves the last comport in prev. */
+        /* The PC return observed in route39-91d4b551 is I0 -> I11.
+         * Options is I3, then I1 -> I11 on Back. Never rearm on Back.
+         * Stay on the same initial page until dismissal or expiry. */
+        if (script->ulNbComport==27 && page==first+11 && prev==first &&
+            (oso_version_return==2 || oso_version_return==4)) {
+            oso_version_return=4;
+            return 1;
+        }
+        if (oso_version_return!=4 && (!prev || prev==first || prev==first+1 || prev==first+2)) {
+            if (page==first+2) {
+                oso_version_return=3;
+                return 1;
+            }
+            if (oso_version_return==2 && (page==first || page==first+1)) return 0;
+        }
+    }
+    oso_notice_detach();
+    return 0;
+}
+
 static int oso_info_row(const tdstPage *page,long row)
 {
     if (!oso_multiplayer_page(page)) return 0;
+    if (oso_version_panel && (page==&oso_join_page || page==&oso_host_page))
+        return row!=6;
     if (row==7) return 1;
     if (page==&oso_page) return row==3 && oso_lobby.port && !oso_online_save_lock;
     if (page==&oso_host_page && oso_panel==OSO_LOBBY) return row>1 && row<6;
@@ -178,10 +260,61 @@ static char *oso_lobby_text(long handle)
     return lines[seat];
 }
 
+/* The offline Host and Join actions have no subpage during a live game.
+ * The same two selectable rows become personal recovery controls. */
+static unsigned oso_destination_seat;
+static unsigned long oso_destination_generation;
+
+static unsigned oso_next_destination(unsigned previous,int step)
+{
+    int i=(int)previous;
+    for (unsigned j=0;j<4;j++) {
+        i=step<0 ? (i<=1 ? 4 : i-1) : (i>=4 ? 1 : i+1);
+        if (oso_rescue_generation(i)) return (unsigned)i;
+    }
+    return 0;
+}
+
+static int oso_destination_keys(void)
+{
+    for (unsigned d=0;d<INO_C_wNbMaxDevice;d++) {
+        INO_tdhDevice dev=INO_PC_g_a_hDevices[d];
+        INO_tdstKeyboardState *state;
+        if (!dev || !dev->p_stState || INO_M_uwType(dev)!=INO_C_uwKeyboard ||
+            !INO_M_bDeviceReady(dev)) continue;
+        state=(INO_tdstKeyboardState *)dev->p_stState;
+        if (state->wCurrentTab>1 || (state->ucStatus&INO_C_ucAccessError)) continue;
+        const unsigned char *a=state->a_ucTabKey[state->wCurrentTab];
+        const unsigned char *b=state->a_ucTabKey[1-state->wCurrentTab];
+        int right=!!(a[0xcd]&~b[0xcd]&INO_C_ucKeyDown);
+        int left=!!(a[0xcb]&~b[0xcb]&INO_C_ucKeyDown);
+        if (left!=right) {
+            oso_destination_seat=oso_next_destination(oso_destination_seat,right-left);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static char *oso_rescue_label(void)
+{
+    static char line[52];
+    char clean[16];
+    if (!oso_rescue_generation(oso_destination_seat))
+        oso_destination_seat=oso_next_destination(0,1);
+    oso_destination_generation=oso_rescue_generation(oso_destination_seat);
+    if (!oso_destination_generation) return "/C:TELEPORT - NO TEAMMATE";
+    oso_display_name(clean,oso_name(oso_destination_seat));
+    snprintf(line,sizeof line,"/C:TELEPORT TO P%u %.12s",oso_destination_seat,clean);
+    return line;
+}
+
+
 static char *oso_text(long handle)
 {
     static char ip[40], port[32], name[48], players[2][64], slots[3][64], address[64];
     char clean[16];
+    if (oso_version_panel) return oso_version_text(handle);
     if (oso_panel==OSO_LOBBY || oso_in_lobby()) {
         char *line=oso_lobby_text(handle);
         if (line) return line;
@@ -192,13 +325,18 @@ static char *oso_text(long handle)
     if (handle == OSO_HOST_GAME || handle == OSO_JOIN_GAME) {
         if (!oso_online_save_lock || oso_returning)
             return handle == OSO_HOST_GAME ? "/C:HOST GAME" : "/C:JOIN GAME";
-        handle = handle == OSO_HOST_GAME ? OSO_IP : OSO_PORT;
+        return handle==OSO_HOST_GAME ? "/C:I AM STUCK" : oso_rescue_label();
     }
     if (handle == OSO_ADDRESS && oso_online_save_lock && !oso_returning)
         return "/C:DISCONNECT";
     if (handle==OSO_ADDRESS && oso_lobby.port && !oso_online_save_lock) {
         snprintf(address,sizeof address,"/C:LOCAL PORT - %u",oso_lobby.port);
         return address;
+    }
+    if (handle==OSO_INFO && oso_online_save_lock && !oso_returning &&
+        !oso_editing_name && !oso_reconnecting()) {
+        const char *move=oso_rescue_notice();
+        if (move) return (char *)move;
     }
     if (handle == OSO_ADDRESS || (handle == OSO_INFO && oso_online_save_lock &&
             !oso_returning && !oso_editing_name && !oso_reconnecting() && oso_host_active())) {
@@ -505,6 +643,10 @@ static void oso_load_host_level(const char *event)
 void oso_menu_frame(void)
 {
     static int retries;
+#ifdef OSO_CONTACT_GUEST
+    /* A hidden frame or invalid viewport can skip the HUD entirely. */
+    if (oso_version_return>=2) oso_version_return_notice();
+#endif
     if (!oso_online_save_lock || g_stEngineStructure.eEngineMode != E_EM_ModePlaying) return;
     if (!_stricmp(fn_p_szGetLevelName(), "Menu")) {
         retries = 0;
@@ -513,6 +655,10 @@ void oso_menu_frame(void)
         oso_panel = OSO_HOME;
         oso_starting = oso_slot_selected = oso_waiting = 0;
         oso_returning = oso_online_save_lock = 0;
+        if (oso_version_return==1) {
+            oso_version_return=2;
+            oso_version_since=GetTickCount();
+        }
         oso_menu_debug("offline");
     } else if (oso_returning) return;
     else if (oso_reconnecting()) return;
@@ -521,6 +667,7 @@ void oso_menu_frame(void)
          * the next Multiplayer visit, until an edit or explicit action. */
         char reason[48];
         snprintf(reason,sizeof reason,"%s",oso_status());
+        oso_version_return=oso_incompatible(reason);
         oso_exit_online();
         oso_note_set(reason);
         oso_disconnect_note=1;
@@ -551,6 +698,8 @@ static int oso_menu_tick(int row)
     int changed = 0;
     int field = oso_panel == OSO_JOINING && !oso_online_save_lock && !oso_waiting &&
                 (row==1 || row==2) ? row : 0;
+    if (oso_version_panel) return 0;
+    oso_notice_detach();
     if (!oso_online_save_lock && oso_panel!=OSO_JOINING && oso_lobby_refresh(0)) {
         if (!oso_waiting && !oso_editing_name && !oso_disconnect_note)
             oso_note_set(oso_panel==OSO_HOSTING && oso_lobby.port ? "BACK FOR MY SERVER" : oso_hint());
@@ -581,6 +730,13 @@ static int oso_menu_tick(int row)
     if (row != 5 && oso_editing_name) { oso_commit_name(); changed = 1; }
     if (!oso_waiting) {
         if (oso_online_save_lock && !oso_returning) {
+            static const char *notice;
+            const char *next=oso_rescue_notice();
+            if (row==2 && oso_destination_keys()) changed=1;
+            if (notice!=next || oso_destination_generation!=oso_rescue_generation(oso_destination_seat) ||
+                (!oso_destination_seat && oso_next_destination(0,1)))
+                changed=1;
+            notice=next;
             char current[80];
             snprintf(current, sizeof(current), "%u:%.15s:%.15s:%.15s:%.15s",
                      oso_roster(), oso_name(1), oso_name(2), oso_name(3), oso_name(4));
@@ -657,6 +813,13 @@ static int oso_menu_tick(int row)
         return 0;
     }
     if (oso_pending()) return changed;
+    if (oso_incompatible(oso_status())) {
+        oso_menu_cancel();
+        oso_version_panel=1;
+        oso_note_set(OSO_JOIN_VERSION);
+        oso_menu_debug("version-refused");
+        return 1;
+    }
     if (oso_slot_selected) {
         oso_host_failed(oso_status());
         return 1;
@@ -673,6 +836,14 @@ static void oso_action(const char *action)
         oso_field = 0;
     }
     oso_menu_debug(action);
+    oso_notice_detach();
+    if (oso_version_panel) {
+        oso_version_panel=0;
+        if (strcmp(action,"OSO:Back")) {
+            oso_menu_cancel();
+            return;
+        }
+    }
     if (!strcmp(action, "OSO:Back")) {
         oso_panel = OSO_HOME;
         oso_menu_cancel();
@@ -683,7 +854,14 @@ static void oso_action(const char *action)
             !strcmp(action,"OSO:Join") || (!strncmp(action,"OSO:Slot",8) &&
             action[8] == '0' + oso_slot_selected)) oso_menu_cancel();
     } else if (!strcmp(action,"OSO:HostGame") || !strcmp(action,"OSO:JoinGame")) {
-        if (oso_online_save_lock) return;
+        if (oso_online_save_lock) {
+            if (!oso_returning && !oso_reconnecting()) {
+                if (!strcmp(action,"OSO:HostGame")) oso_request_rescue(0,0);
+                else oso_request_rescue(oso_destination_seat ? oso_destination_seat : 5,
+                                        oso_destination_generation);
+            }
+            return;
+        }
         oso_preview = 0;
         oso_lobby_refresh(1);
         oso_panel = !strcmp(action,"OSO:JoinGame") ? OSO_JOINING :

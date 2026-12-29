@@ -1,0 +1,18 @@
+--- a/src/oso_vehicle.h
++++ b/src/oso_vehicle.h
+@@ -69,6 +69,7 @@
+     {"Rodeo_60","OLP_Obus_1",15,11,14,0},
+     {"Whale_05","XAP_MIC_Obus_Complexe_I1",23,15,21,0},
+     {"Ile_10","MIC_ObusCavaleur",17,12,16,0},
++    {"Plum_20","Missile",110,27,39,0}, /* shared/play/missile.py */
+     {"Astro_00","MIC_ObusViolent",14,11,13,0},
+     {"Astro_10","fhf_ObusKiVole",14,11,13,1}
+ };
+@@ -97,6 +98,7 @@
+     if (f->id==24 && f->family==17 && f->model==22) return "Rhop_10";
+     if (f->id==27 && f->family==14 && f->model==18) return "Ski_10";
+     if (f->id==36 && f->family==20 && f->model==26) return "Ski_60";
++    if (f->id==13 && f->family==10 && f->model==12) return "Bonux";
+     return NULL;
+ }
+ 

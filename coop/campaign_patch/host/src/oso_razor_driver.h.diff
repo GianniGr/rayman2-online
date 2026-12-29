@@ -1,0 +1,217 @@
+--- a/src/oso_razor_driver.h
++++ b/src/oso_razor_driver.h
+@@ -4,6 +4,130 @@
+ #ifndef OSO_RAZOR_DRIVER_H
+ #define OSO_RAZOR_DRIVER_H
+ #include "oso_actor_io.h"
++#ifndef OSO_INPUT_GAP_H
++#define OSO_INPUT_GAP_H
++/* A driver whose reading fails to come for a moment. See shared/play/helm.py. After oso_actor_io.h; host only. */
++typedef struct {
++    uint64_t lease;
++    unsigned long owner,connection;
++    void *craft;
++    unsigned seat;
++} OsoGapWho;
++typedef struct {
++    OsoGapWho who;
++    uint64_t tick,good; /* good: clock of the last usable reading */
++    unsigned long seq,pause;
++    unsigned count,keys,latch,carry;
++    unsigned hold; /* the vehicle's own script holds it, and this driver steered up to then */
++} OsoInputGap;
++
++static inline OsoGapWho oso_gap_who(unsigned seat,unsigned long owner,uint64_t lease,
++                                    unsigned long connection,void *craft)
++{
++    OsoGapWho w={0};
++    w.seat=seat;
++    w.owner=owner;
++    w.lease=lease;
++    w.connection=connection;
++    w.craft=craft;
++    return w;
++}
++static inline int oso_gap_same(const OsoGapWho *a,const OsoGapWho *b)
++{
++    return b->seat && b->owner && b->lease && b->connection && b->craft && a->seat==b->seat &&
++           a->owner==b->owner && a->lease==b->lease && a->connection==b->connection && a->craft==b->craft;
++}
++/* Same driver, connection and craft, no step and no pause in between. */
++static inline int oso_gap_chain(const OsoInputGap *g,const OsoGapWho *w,uint64_t tick)
++{
++    extern unsigned long oso_pause_count(void);
++    return oso_gap_same(&g->who,w) && tick==g->tick+1 && g->pause==oso_pause_count();
++}
++
++/* This step has no usable reading. 1: the guard may keep the driver, who
++ * steers nothing in this step. Only for a reading that is absent; one that
++ * contradicts the last or names another connection is no gap. */
++static inline int oso_gap_missing(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a,int armed)
++{
++    /* out of order, or the packet of before with other keys */
++    int wrong=a && a->valid && a->generation && (a->seq<g->seq || (a->seq==g->seq && a->raw!=g->keys));
++    if (a && !wrong && !g->hold && armed && oso_gap_chain(g,&w,tick) &&
++        !(a->valid && a->sampled) && (!a->generation || a->generation==w.connection) &&
++        a->seen && a->seq && a->age<15 && g->count+1<15) {
++        ++g->count;
++        g->tick=tick;
++        return 1;
++    }
++    *g=(OsoInputGap){0};
++    return 0;
++}
++
++/* A usable reading, and the driver steered before. 1: steer. -1: a gap is on
++ * and this is no fresh packet yet: nothing is steered. 0: too late, or
++ * somebody else: the guard starts anew. */
++static inline int oso_gap_back(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a)
++{
++    if (!g->count) return 1;
++    if (oso_gap_chain(g,&w,tick) && oso_mailbox_ns()-g->good<350000000ull) {
++        if (!a->age && a->seq>g->seq) return 1;
++        if (g->count+1<15) {
++            ++g->count;
++            g->tick=tick;
++            return -1;
++        }
++    }
++    *g=(OsoInputGap){0};
++    return 0;
++}
++
++/* A step in which the vehicle's own script holds it. The caller has made
++ * sure of that. armed: this driver steered in the step before. */
++static inline void oso_gap_hold(OsoInputGap *g,OsoGapWho w,uint64_t tick,int armed)
++{
++    if ((g->hold || (armed && g->good && !g->count)) && oso_gap_chain(g,&w,tick)) {
++        g->hold=1;
++        g->tick=tick;
++    } else *g=(OsoInputGap){0};
++}
++/* The first step after the hold, with a current reading: it needn't be the
++ * first of its packet. The caller still wants nothing pressed in it. */
++static inline int oso_gap_free(const OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a)
++{
++    return g->hold && oso_gap_chain(g,&w,tick) && a->seen && a->valid && a->sampled && a->age<15 &&
++           a->generation==w.connection;
++}
++
++/* The driver steers in this step. buttons: those that need a release of
++ * their own when they were down on both sides of a gap. carry: what was
++ * down on both sides isn't newly pressed. */
++static inline void oso_gap_good(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a,unsigned buttons)
++{
++    extern unsigned long oso_pause_count(void);
++    if (!oso_gap_same(&g->who,&w)) *g=(OsoInputGap){0};
++    g->carry=g->count ? g->keys&a->raw : 0;
++    if (g->count) {
++#ifdef RAYMAN2_REGRESS
++        extern void oso_ai_observe(void *,unsigned,const char *,int);
++        oso_ai_observe(w.craft,0,"INPUT_GAP",(int)g->count);
++#endif
++        g->latch|=g->carry&buttons;
++    }
++    g->latch&=a->raw;
++    g->who=w;
++    g->tick=tick;
++    g->seq=a->seq;
++    g->pause=oso_pause_count();
++    g->keys=a->raw;
++    g->count=g->hold=0;
++    g->good=oso_mailbox_ns();
++}
++
++/* Buttons that this vehicle must not see yet; from bit 16 on: keys that are
++ * down in this step without being newly pressed. */
++unsigned oso_mine_latched(void *actor);
++unsigned oso_ski_latched(void *actor);
++unsigned oso_razor_latched(void *actor);
++#endif
+ 
+ void oso_razor_driver_reset(void);
+ void oso_razor_driver_prepare(OsoSeats *,OsoSeatFrame *,unsigned,const unsigned long [4]);
+@@ -46,6 +170,7 @@
+     unsigned long frame,owner[4],connection[4],seq[4];
+     unsigned keys[4],vacant,pilot,passengers,committed,armed,authorized,reset_pad;
+     unsigned primary_timed, repeat_allowed;
++    OsoInputGap gap;
+ } OsoRazorDriver;
+ static OsoRazorDriver oso_rd;
+ 
+@@ -213,6 +338,14 @@
+         s->pilot=0;
+         oso_rd_disarm();
+         for (unsigned i=0;i<4;i++) if (eligible&(1u<<i)) { s->pilot=i+1; break; }
++    } else {
++        /* No loss: the recovery doesn't hear of it. */
++        extern unsigned oso_takeover(unsigned,unsigned);
++        unsigned next=oso_takeover(s->pilot,eligible);
++        if (next) {
++            oso_rd_disarm();
++            s->pilot=next;
++        }
+     }
+     s->passengers=eligible&~oso_seat_bit(s->pilot);
+     /* Only the input history is live. P75 still skips the guest actor. */
+@@ -225,7 +358,7 @@
+                              const OsoInputAge applied[4])
+ {
+     OsoRazorDriver *s=&oso_rd;
+-    const OsoInputAge *a;
++    const OsoInputAge *a=NULL;
+     unsigned i=s->pilot-1;
+     int repeated=0;
+ #ifdef RAYMAN2_REGRESS
+@@ -250,7 +383,17 @@
+         s->primary_timed=1;
+         oso_rd_disarm(); /* A legacy neutral cannot arm the measured stream. */
+     }
+-    if (!s->armed && a->seq==s->seq[i]) return;
++    if (s->armed) {
++        int back=oso_gap_back(&s->gap,oso_gap_who(s->pilot,s->owner[i],s->lease[i],s->connection[i],s->vehicle),s->ticket,a);
++        if (back<0) {
++            s->authorized=0;
++            s->pending=s->fire=NULL;
++            s->reset_pad=1;
++            return;
++        }
++        if (!back) oso_rd_disarm();
++    }
++    if (!s->armed && (a->seq==s->seq[i] || !oso_role_told(i+1))) return; /* shared/play/rolekeys.py */
+     s->seq[i]=a->seq;
+     s->keys[i]=a->raw;
+     if (!s->armed) {
+@@ -262,12 +405,32 @@
+ #endif
+         }
+         s->armed=1;
++        oso_gap_good(&s->gap,oso_gap_who(s->pilot,s->owner[i],s->lease[i],s->connection[i],s->vehicle),s->ticket,a,32u);
+         return; /* swallow the entire neutral/release step */
+     }
++    oso_gap_good(&s->gap,oso_gap_who(s->pilot,s->owner[i],s->lease[i],s->connection[i],s->vehicle),s->ticket,a,32u);
++    if (!i && s->gap.latch) goto lost; /* the engine's own keyboard can't be silenced for one key */
+     s->authorized=s->pilot;
+     return;
+ invalid:
++    if (i<4 && oso_gap_missing(&s->gap,oso_gap_who(s->pilot,s->owner[i],s->lease[i],s->connection[i],s->vehicle),s->ticket,a,s->armed)) {
++        s->authorized=0;
++        s->pending=s->fire=NULL;
++        s->reset_pad=1;
++        return;
++    }
++    if (i>=4) s->gap=(OsoInputGap){0};
+     oso_rd_disarm();
++    return;
++lost:
++    s->gap=(OsoInputGap){0};
++    oso_rd_disarm();
++}
++
++/* Both readers of the buttons: the vehicle and what shoots from it. */
++unsigned oso_razor_latched(void *actor)
++{
++    return actor && (actor==oso_rd.vehicle || actor==oso_rd.pending) ? oso_rd.gap.latch|oso_rd.gap.carry<<16 : 0;
+ }
+ 
+ static int oso_rd_authorized(void)

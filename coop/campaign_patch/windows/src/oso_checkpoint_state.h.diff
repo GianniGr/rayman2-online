@@ -1,0 +1,198 @@
+--- a/src/oso_checkpoint_state.h
++++ b/src/oso_checkpoint_state.h
+@@ -323,7 +323,26 @@
+ {
+     return *oso_observed_world && !_stricmp(oso_observed_world,g_stEngineStructure.szLevelName);
+ }
+-static int oso_flag_addresses(unsigned char **addr, int departure)
++/* The team's progress on a map without bodies: its script has put World away,
++ * and the map was sorted again since. Only the progress on the wire looks here,
++ * never a save, a cage, an award or an exit. See shared/play/nobody.py. */
++extern int oso_bodiless(void);
++extern void oso_nobody_world(int,int,int,int);
++static HIE_tdstSuperObject *oso_sleeping_world(void)
++{
++    HIE_tdstSuperObject *so;
++    char family[16],model[16];
++    if (!oso_bodiless() || oso_credit_world() || !gp_stInactiveDynamicWorld) return NULL;
++    for (so=gp_stInactiveDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame s=oso_std(so);
++        if (!s || s->otObjectFamilyType<0 || s->otObjectModelType<0) continue;
++        oso_type_label(family,s->otObjectFamilyType,0);
++        oso_type_label(model,s->otObjectModelType,1);
++        if (!strcmp(family,"World") && !strcmp(model,"GlobalActorMode")) return so;
++    }
++    return NULL;
++}
++static int oso_flag_addresses_in(unsigned char **addr, int departure, int asleep)
+ {
+     HIE_tdstSuperObject *so;
+     MS_tdxHandleToStandardGame s;
+@@ -337,7 +356,7 @@
+      * Network writes and entry application still require ModePlaying. */
+     if ((g_stEngineStructure.eEngineMode!=E_EM_ModePlaying &&
+          !(departure && !oso_seat() && g_stEngineStructure.eEngineMode==E_EM_ModeChangeLevel)) ||
+-        !(so=oso_credit_world()) || !(s=oso_std(so)) || s->otObjectPersonalType!=2 ||
++        !(so=asleep ? oso_sleeping_world() : oso_credit_world()) || !(s=oso_std(so)) || s->otObjectPersonalType!=2 ||
+         (s->ucMiscFlags&GAM_C_Always) || HIE_fn_SO_bIsSuperimposed(so)) return 0;
+     obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so);
+     if (!obj || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
+@@ -364,11 +383,39 @@
+     }
+     return seen==(1u<<OSO_FLAG_COUNT)-1;
+ }
++static int oso_flag_addresses(unsigned char **addr, int departure)
++{
++    return oso_flag_addresses_in(addr,departure,0);
++}
++/* For the log only: the first check that fails, in the order above. */
++static int oso_progress_why(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s;
++    tdstEngineObject *obj;
++    if (g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return 2;
++    if (!so || !(s=oso_std(so))) return 1;
++    if (s->otObjectPersonalType!=2) return 3;
++    if (s->ucMiscFlags&GAM_C_Always) return 4;
++    if (HIE_fn_SO_bIsSuperimposed(so)) return 5;
++    obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so);
++    return obj && obj->h_Brain && obj->h_Brain->p_stMind && obj->h_Brain->p_stMind->p_stDsgMem ? 7 : 6;
++}
++static int oso_progress_told(int what,int list)
++{
++    if (oso_bodiless()) oso_nobody_world(what,list,list==1 ? 0 : oso_progress_why(oso_credit_world()),
++                                         list==1 || list==2 ? 0 : oso_progress_why(oso_sleeping_world()));
++    return list;
++}
++/* 1: World is active, 2: it sleeps, on a map without bodies only. */
++static int oso_progress_flags(unsigned char **addr)
++{
++    return oso_progress_told('F',oso_flag_addresses(addr,0) ? 1 : oso_flag_addresses_in(addr,0,1) ? 2 : 0);
++}
+ 
+ /* AI_fn_vInsertDsgVarInSAI registers IntegerArray cells individually.
+  * The serialized ordinal identifies a verified designer element, never a
+  * memory offset. These are the only 45 array cells supported. */
+-static int oso_world_cells(SAI_tdxHandleToListEntry *cells, int departure)
++static int oso_world_cells_in(SAI_tdxHandleToListEntry *cells, int departure, int asleep)
+ {
+     unsigned char *fields[OSO_FLAG_COUNT];
+     HIE_tdstSuperObject *so;
+@@ -380,7 +427,7 @@
+     unsigned i,found=0;
+     size_t bytes=offsetof(tdstArray,d_ArrayElement)+OSO_WORLD_CELLS*sizeof(array->d_ArrayElement[0]);
+     SAI_tdxHandleToListEntry e;
+-    if (!oso_flag_addresses(fields,departure) || !(so=oso_credit_world())) return 0;
++    if (!oso_flag_addresses_in(fields,departure,asleep) || !(so=asleep ? oso_sleeping_world() : oso_credit_world())) return 0;
+     obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so);
+     mem=obj->h_Brain->p_stMind->p_stDsgMem;
+     model=*mem->p_p_stDsgVar;
+@@ -406,6 +453,14 @@
+     }
+     return found==OSO_WORLD_CELLS;
+ }
++static int oso_world_cells(SAI_tdxHandleToListEntry *cells, int departure)
++{
++    return oso_world_cells_in(cells,departure,0);
++}
++static int oso_progress_cells(SAI_tdxHandleToListEntry *cells)
++{
++    return oso_progress_told('C',oso_world_cells(cells,0) ? 1 : oso_world_cells_in(cells,0,1) ? 2 : 0);
++}
+ 
+ static void oso_emit_cells(FILE *out, unsigned long tick, SAI_tdxHandleToListEntry *cells)
+ {
+@@ -443,9 +498,10 @@
+ void oso_publish_cells(FILE *out,unsigned long tick)
+ {
+     SAI_tdxHandleToListEntry cells[OSO_WORLD_CELLS];
+-    if (!oso_seat() && out && tick && oso_world_cells(cells,0)) {
++    int list;
++    if (!oso_seat() && out && tick && (list=oso_progress_cells(cells))!=0) {
+         const char *level=g_stEngineStructure.szLevelName;
+-        if (!oso_world_required() && *level && strlen(level)<sizeof oso_observed_world)
++        if (list==1 && !oso_world_required() && *level && strlen(level)<sizeof oso_observed_world)
+             strcpy(oso_observed_world,level);
+         oso_emit_cells(out,tick,cells);
+     }
+@@ -457,7 +513,7 @@
+     SAI_tdxHandleToListEntry cells[OSO_WORLD_CELLS];
+     unsigned i;
+     if (!oso_seat() || !level || _stricmp(level,g_stEngineStructure.szLevelName) ||
+-        !frame || !frame->tick || !oso_world_cells(cells,0)) {
++        !frame || !frame->tick || !oso_progress_cells(cells)) {
+ #if defined(OSO_CONTACT_GUEST) && defined(OSO_PICKUPS_H)
+         oso_cage_view.interrupted|=(oso_cage_view.stamp.tick==oso_snapshot_tick() ? 2 : 1);
+ #endif
+@@ -488,7 +544,7 @@
+     /* World cell resolution includes ModePlaying, all seven flag fields
+      * and the exact per-word registrations. Retain no engine addresses. */
+     if (oso_seat() && level && !_stricmp(level,g_stEngineStructure.szLevelName) &&
+-        oso_world_cells(cells,0)) return 1;
++        oso_progress_cells(cells)) return 1;
+     oso_apply_cells(level,NULL); /* existing rejection clears the Lum audio stamp */
+     return 0;
+ }
+@@ -499,7 +555,7 @@
+     unsigned char *addr[OSO_FLAG_COUNT];
+     OsoFlagFrame frame={0};
+     unsigned i;
+-    if (oso_seat() || !out || !tick || !oso_flag_addresses(addr,0)) return;
++    if (oso_seat() || !out || !tick || !oso_progress_flags(addr)) return;
+     frame.tick=tick;
+     for (i=0;i<OSO_FLAG_COUNT;++i)
+         memcpy(&frame.value[i],addr[i],oso_flag_width[i]);
+@@ -512,7 +568,7 @@
+     unsigned char *addr[OSO_FLAG_COUNT];
+     unsigned i;
+     if (!oso_seat() || !level || _stricmp(level,g_stEngineStructure.szLevelName) ||
+-        !oso_flags_valid(frame) || !oso_flag_addresses(addr,0)) return;
++        !oso_flags_valid(frame) || !oso_progress_flags(addr)) return;
+     /* Update only the guest's current runtime values. Never alter the
+      * guest save table or stage a host checkpoint from the network. */
+     for (i=0;i<OSO_FLAG_COUNT;++i)
+@@ -1253,6 +1309,44 @@
+     return left;
+ }
+ 
++#if defined(OSO_CONTACT_GUEST) && defined(OSO_CREDIT_H)
++/* World's count of missing Lums, for a text only. See shared/play/lumtext.py. */
++static signed char *oso_missing_at,oso_missing_was;
++void oso_missing_hide(void)
++{
++    if (oso_missing_at) *oso_missing_at=oso_missing_was;
++    oso_missing_at=NULL;
++}
++void oso_missing_show(void)
++{
++    SAI_tdxHandleToListEntry cells[OSO_WORLD_CELLS];
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *model;
++    AI_tdstDsgVarInfo *v;
++    const char *path=getenv("OSO_CLIENT_FLAGS_LOG");
++    unsigned first=0,count,left,key;
++    FILE *out;
++    oso_missing_hide();
++    if (!oso_seat() || !(count=oso_stage_yellows(g_stEngineStructure.szLevelName,&first)) || !oso_world_cells(cells,0)) return;
++    mem=((tdstEngineObject *)HIE_fn_hGetSuperObjectObject(oso_credit_world()))->h_Brain->p_stMind->p_stDsgMem;
++    model=*mem->p_p_stDsgVar;
++    v=&model->p_stDsgVarInfo[43];
++    if (v->eDsgVarTypeId!=eDsgVarType__128To127 || v->ulOffsetInDsgMem>=model->ulSize) return;
++    for (left=count,key=first;key<first+count;++key) {
++        uint32_t word;
++        memcpy(&word,cells[(key-1)/32]->p_vDataPointer,4);
++        if (word & (1u<<((key-1)%32))) --left;
++    }
++    oso_missing_at=(signed char *)mem->p_cDsgMemBuffer+v->ulOffsetInDsgMem;
++    oso_missing_was=*oso_missing_at;
++    *oso_missing_at=(signed char)left;
++    if (path && *path && (out=fopen(path,"ab"))!=NULL) {
++        fprintf(out,"MISSING %lu %u %d\n",(unsigned long)oso_snapshot_tick(),left,(int)oso_missing_was);
++        fclose(out);
++    }
++}
++#endif
++
+ /* Only inspect the live cells validated by oso_validate_award_bits, before
+  * merging the ledger. A five-Lum award may cross a word boundary. */
+ static int oso_awards_already_owned(const OsoAwardBits *bits)

@@ -11,6 +11,8 @@ typedef struct {
 /* The two automatic movies enter playback from OLD_THX. The reviewed
  * End_10 rule owns the earlier edge, before THX_Spielberg reaches 4. */
 static const OsoCinematicOpening oso_cinematic_openings[] = {
+    /* Player-triggered; only this exact opening has a dynamic frame. */
+    {{"Vulca_20", "SCENE", "", 61,19,24,0,3,4,0},0},
     {{"Jail_10",  "SCENE",         "",         15,12,14,0,6,4,0},3},
     {{"End_10",   "SCENE_TO_EXIT", "staff_10", 12,10,11,0,1,5,1},1},
     {{"Staff_10", "SCENE",         "",         17,12,16,0,6,4,0},2}
@@ -50,7 +52,7 @@ static void oso_cinematic_scene(const OsoRule *r)
     for (unsigned i=0;i<sizeof oso_cinematic_openings/sizeof oso_cinematic_openings[0];++i) {
         const OsoCinematicOpening *opening=oso_cinematic_openings+i;
         const OsoRule *p=&opening->start;
-        if (opening->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+        if ((opening->frame && opening->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber) ||
             !oso_same_edge(r,p) || r->group!=p->group || strcmp(r->event,p->event) ||
             !oso_director_map_equal(r->destination,p->destination) || !oso_cinematic_current(p))
             continue;
@@ -94,7 +96,15 @@ static int oso_staging_current(const OsoCinematicHold *s)
                oso_director_map_equal("Raycap",g_stEngineStructure.szLevelName) &&
                st && (st->ulCustomBits&GAM_C_CustBitNoAI);
     }
-    return s->profile && oso_cinematic_current(s->profile) && oso_reflex(s->main,14);
+    if (!s->profile || !oso_cinematic_current(s->profile)) return 0;
+    if (s->profile->actor==61) {
+        /* Vulca publishes its token after dispatch. The native script
+         * holds Ray via NoAI + NoAnimPlayer; reflex 14 starts at handback. */
+        MS_tdxHandleToStandardGame st=oso_std(s->main);
+        return oso_vulca_prompt()==s->token && st &&
+               (st->ulCustomBits&0x12000ul)==0x12000ul;
+    }
+    return oso_reflex(s->main,14);
 }
 
 /* Only the native tally controller reads the global confirmation here.

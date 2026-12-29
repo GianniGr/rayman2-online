@@ -26,9 +26,16 @@ typedef struct {
 } OsoDeathProof;
 static OsoDeathProof oso_deaths[4];
 
+#ifdef OSO_CHECKPOINT_H
+static void oso_retry_death_reset(void);
+#endif
 static void oso_death_reset(void)
 {
     memset(oso_deaths,0,sizeof oso_deaths);
+#ifdef OSO_CHECKPOINT_H
+    oso_retry_death_reset();
+#endif
+
 }
 
 /* P78's live-adult lookup deliberately rejects terminal AI and H=0.
@@ -223,12 +230,18 @@ static int oso_death_unchanged(const OsoDeathProof *p)
 
 /* Immediately before life forces H=0, including subsequent dead frames.
  * Never classify a previous life zero as damage or undo a later setter. */
+#ifdef OSO_CHECKPOINT_H
+static void oso_retry_zero(unsigned,void *);
+#endif
 static void oso_death_zero(unsigned i,void *actor)
 {
     OsoDeathProof *p;
     OsoHealth hp;
     unsigned bit;
     if (i>=4) return;
+#ifdef OSO_CHECKPOINT_H
+    oso_retry_zero(i,actor);
+#endif
     p=&oso_deaths[i];
     if (!p->epoch) return;
     bit=1u<<i;

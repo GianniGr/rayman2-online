@@ -1,0 +1,102 @@
+--- a/src/oso_driver_pad.h
++++ b/src/oso_driver_pad.h
+@@ -152,7 +152,8 @@
+         "Seat_10", "Seat_11", "Ski_10", "Vulca_10", "Vulca_20",
+         "Water_10", "Water_20", "Whale_00", "Whale_05", "Whale_10"
+     };
+-    int marker=0;
++    int marker=!_stricmp(level,"GLob_30") || !_stricmp(level,"Learn_10") ||
++        !_stricmp(level,"Rodeo_40") || !_stricmp(level,"Rodeo_60") || !_stricmp(level,"Ski_60");
+     for (unsigned i=0;i<sizeof maps/sizeof maps[0];i++)
+         if (!_stricmp(level,maps[i])) { marker=1; break; }
+ #endif
+@@ -170,18 +171,18 @@
+         _stricmp(level,"Jail_20")) {
+ #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
+         if (marker) {
+-            FILE *snapshot=oso_actor_file("drivers.txt","rb");
++            FILE *snapshot=oso_open_driver_snapshot();
+             if (snapshot) {
+-                oso_driver_binding(snapshot,oso_connected,oso_owners,oso_marker786_generation);
++                oso_driver_seats(snapshot,oso_connected,oso_owners,oso_marker786_generation);
+                 fclose(snapshot);
+             }
+         }
+ #endif
+         return;
+     } /* #18 I9: visitor's own JustPressed(21) */
+-    f=oso_actor_file("drivers.txt","rb");
++    f=oso_open_driver_snapshot();
+     if (!f) return;
+-    if (oso_driver_binding(f,oso_connected,oso_owners,oso_socket_generation) &&
++    if (oso_driver_seats(f,oso_connected,oso_owners,oso_socket_generation) && /* shared/play/inbetween.py */
+         oso_shell_active()) {
+         for (unsigned i=0;i<4;i++) if (oso_socket_generation[i])
+             oso_shell_connection(i+1,oso_owners[i],oso_socket_generation[i]);
+@@ -210,6 +211,29 @@
+ /* Only P1's native keyboard can use the legacy two-field mailbox.
+    A guest taking over the runner needs the current applied TIMED sample.
+    Absence/expiry is not a physical release of a menu button. */
++const OsoInputAge *oso_gap_sample(unsigned seat)
++{
++    return seat>=1 && seat<=4 ? oso_axis_sample(seat) : NULL;
++}
++unsigned long oso_talk_sample(unsigned seat)
++{
++    const OsoInputAge *a=seat>=1 && seat<=4 ? oso_axis_sample(seat) : NULL;
++    return a ? a->seq : 0;
++}
++/* oso_bonus_sample for a teammate, but also after SAMPLES has marked this
++ * tick's sample as published: the lesson's row is written after that. */
++unsigned long oso_talk_keys(unsigned seat,unsigned *keys)
++{
++    const OsoInputAge *a;
++    unsigned long generation;
++    if (seat<2 || seat>4 || !keys || !oso_player_actor((int)seat)) return 0;
++    generation=oso_socket_generation[seat-1];
++    a=oso_axis_sample(seat);
++    if (!generation || !a || !a->valid || !a->seen || !a->seq || a->age>=15 ||
++        a->generation!=generation || a->raw!=oso_actor_keys((int)seat)) return 0;
++    *keys=a->raw;
++    return generation;
++}
+ unsigned long oso_bonus_sample(unsigned seat,unsigned *keys)
+ {
+     const OsoInputAge *a;
+@@ -241,4 +265,35 @@
+     }
+     return &oso_driver.pad;
+ }
+-#endif
++
++/* A passenger takes the controls over (the relay's take.txt, after the
++ * driver said yes): the new driver's seat once, else 0. The callers ask only
++ * while the ride can be steered, with the seats that could drive now. */
++unsigned oso_takeover(unsigned pilot,unsigned eligible)
++{
++    static unsigned long done;
++    extern int oso_finish_busy(void),oso_life_wiped(void);
++    unsigned long v[5];
++    unsigned to;
++    const char *path;
++    char more;
++    FILE *f;
++    int n;
++    if (!(eligible&oso_seat_bit(pilot)) || oso_scene_active() || oso_control_sequence() ||
++        oso_life_wiped() || oso_party_paused() || oso_reconnecting() || oso_finish_busy()) return 0;
++    if (!(f=oso_actor_file("take.txt","rb"))) return 0;
++    n=fscanf(f,"%10lu %1lu %10lu %1lu %10lu %c",v,v+1,v+2,v+3,v+4,&more);
++    fclose(f);
++    if (n!=5 || !v[0] || v[0]==done || v[1]!=pilot || v[3]==pilot) return 0;
++    to=(unsigned)v[3];
++    if (!(eligible&oso_seat_bit(to)) || !v[2] || !v[4] ||
++        v[2]!=oso_socket_generation[pilot-1] || v[4]!=oso_socket_generation[to-1]) return 0;
++    done=v[0];
++    path=getenv("OSO_TAKEOVER_LOG");
++    if (path && *path && (f=fopen(path,"ab"))) {
++        fprintf(f,"TAKEOVER %lu %lu %u %u\n",g_stEngineStructure.stEngineTimer.ulTrameNumber,v[0],pilot,to);
++        fclose(f);
++    }
++    return to;
++}
++#endif

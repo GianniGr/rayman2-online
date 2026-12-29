@@ -1,0 +1,49 @@
+--- a/src/AI/Functio1.c
++++ b/src/AI/Functio1.c
+@@ -1034,6 +1034,11 @@
+ 		if ( _hCollSet )
+ 			{ wIndex = fn_ucCollSetGetColliderType(_hCollSet);
+               if (p_SuperObjPerso==hNewSuperObjPerso) oso_charge_type(p_SuperObjPerso,_hCollSet,wIndex,p_stTree);
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_read(void *,void *,int,int,double,void *,void *);
++      oso_cpb_read(p_SuperObjPerso,p_SuperObjPerso==hNewSuperObjPerso ? _hCollSet : NULL,4,0,wIndex,p_stTree,NULL); }
++#endif
++
+ 			  if (p_SuperObjPerso==hNewSuperObjPerso) oso_rebound_get(p_SuperObjPerso,_hCollSet,OSO_RB_TYPE,wIndex); }
+ 		M_Full_GetSetParam_Integer(p_stValue, wIndex);
+ 		break;
+@@ -1048,6 +1053,11 @@
+ 
+ 			if ( _hCollSet )
+ 				{ *p_stDstVect = fn_stCollSetGetColliderVector(_hCollSet, wIndex);
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_read(void *,void *,int,int,double,void *,void *);
++      oso_cpb_read(p_SuperObjPerso,p_SuperObjPerso==hNewSuperObjPerso ? _hCollSet : NULL,1,wIndex,0,p_stTree,p_stDstVect); }
++#endif
++
+ 			  if (p_SuperObjPerso==hNewSuperObjPerso) oso_rebound_get(p_SuperObjPerso,_hCollSet,OSO_RB_VECTOR,wIndex); }
+ 			else
+ 				MTH3D_M_vNullVector(p_stDstVect);
+@@ -1059,8 +1069,21 @@
+ 		{
+ 			M_EvalNextParameter(p_stValue);
+ 			wIndex = M_GetSetParam_wValue(p_stValue);
+-			M_Full_GetSetParam_Float(p_stValue, _hCollSet ? fn_xCollSetGetColliderReal(_hCollSet, wIndex) : MTH_C_ZERO );
++			{ float oso_amount=_hCollSet ? fn_xCollSetGetColliderReal(_hCollSet, wIndex) : MTH_C_ZERO;
++#ifdef RAYMAN2_REGRESS
++			  extern float oso_caught_amount(void *,void *,void *,int,float);
++			  oso_amount=oso_caught_amount(p_SuperObjPerso,hNewSuperObjPerso,_hCollSet,wIndex,oso_amount);
++#endif
++			  M_Full_GetSetParam_Float(p_stValue, oso_amount ); }
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_read(void *,void *,int,int,double,void *,void *);
++      oso_cpb_read(p_SuperObjPerso,p_SuperObjPerso==hNewSuperObjPerso ? _hCollSet : NULL,3,wIndex,(double)M_GetSetParam_xValue(p_stValue),p_stTree,NULL); }
++#endif
++
+             oso_operand_read(p_SuperObjPerso,_hCollSet,wIndex,(double)M_GetSetParam_xValue(p_stValue));
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cps_read(void *,void *,void *,int,double); oso_cps_read(p_SuperObjPerso,hNewSuperObjPerso,_hCollSet,wIndex,(double)M_GetSetParam_xValue(p_stValue)); }
++#endif
+ 		}
+ 		break;
+ 	default:

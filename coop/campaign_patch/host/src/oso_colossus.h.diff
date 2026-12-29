@@ -1,0 +1,44 @@
+--- a/src/oso_colossus.h
++++ b/src/oso_colossus.h
+@@ -281,7 +281,7 @@
+     return 1;
+ }
+ 
+-enum { COL_LEFT=2, COL_UNCERTAIN };
++enum { COL_LEFT=2, COL_UNCERTAIN, COL_BACK };
+ 
+ /* GameEng polls before actor_tick. The relay publishes drivers first, so
+  * the old roster may not match until presence is applied. -1 defers only
+@@ -300,8 +300,12 @@
+         if (!s->lost && !oso_col_pending(s)) s->lost=COL_UNCERTAIN;
+         return -1;
+     }
+-    if (sockets[s->seat-1]==s->connection)
+-        return s->lost<COL_LEFT && oso_col_pending(s);
++    if (sockets[s->seat-1]==s->connection) {
++        /* Lost with health left: they are back in a moment, and the head may
++         * take longer than that. It has seen it, and goes on without them. */
++        if (s->lost!=COL_BACK && s->lost<COL_LEFT && oso_col_pending(s) && (oso_spared&(1u<<(s->seat-1)))) s->lost=COL_BACK;
++        return s->lost==COL_BACK || (s->lost<COL_LEFT && oso_col_pending(s));
++    }
+ 
+     /* A held seat keeps its owner. A resume can keep even its actor and
+      * lease across a host pause, but the relay generation always advances. */
+@@ -374,7 +378,7 @@
+         if (s->lost) {
+             if (at==12 && prev==10) return 1;
+             if (at==10 && prev==0 && oso_col_waiting(s) &&
+-                (s->lost==COL_LEFT || (oso_campaign_deaths()&(1u<<(s->seat-1))))) return 1;
++                (s->lost==COL_LEFT || s->lost==COL_BACK || (oso_campaign_deaths()&(1u<<(s->seat-1))))) return 1;
+             goto fail;
+         }
+         if (at==38 && prev==36) return 1;
+@@ -442,7 +446,7 @@
+     }
+     if (s->lost) {
+         /* Keep the native camera test and P88/P69 pair, omit all hero commands. */
+-        if (s->lost!=COL_LEFT && !(oso_campaign_deaths()&(1u<<(s->seat-1)))) return -1;
++        if (s->lost!=COL_LEFT && s->lost!=COL_BACK && !(oso_campaign_deaths()&(1u<<(s->seat-1)))) return -1;
+         memcpy(copy+10,copy+36,5*sizeof *copy);
+     } else if (!run.boarding) {
+         oso_col_subject(copy+11,s->recipient);

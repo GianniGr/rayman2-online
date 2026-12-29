@@ -102,7 +102,9 @@ class PrivateLauncher(unittest.TestCase):
             for ext in peer_check.MAP_TYPES:
                 (levels/level/(level+ext)).write_bytes(level.encode())
         (self.root/"example").write_bytes(b"fixture")
-        manifest = json.dumps({"example":hashlib.sha256(b"fixture").hexdigest()}).encode()
+        (self.root/"launch.py").write_bytes(Path(launch.__file__).read_bytes())
+        sums = {n:hashlib.sha256((self.root/n).read_bytes()).hexdigest() for n in ("example", "launch.py")}
+        manifest = json.dumps(sums, indent=2, sort_keys=True).encode()
         (self.root/"checksums.json").write_bytes(manifest)
         self.build = hashlib.sha256(manifest).hexdigest()[:12]
         self.cfg = self.root/"client/local.json"
@@ -440,10 +442,31 @@ class PrivateLauncher(unittest.TestCase):
         self.assertFalse(self.servers)
 
     def test_v1_waits_for_supervisor_and_propagates_exit_status(self):
-        with patch.object(subprocess,"call",return_value=17) as call:
-            self.assertEqual(self.launch("--launcher-v1","play",str(self.game)),17)
         code = self.build+"-"+peer_check.group(peer_check.level_files(self.root/"client"))
-        call.assert_called_once_with([sys.executable,"-B","play.py","--compatibility",code])
+        inherited = dict.fromkeys(("OSO_TEST","R2_REGRESS_TEST","QA_TEST","P1081_TEST",
+                                   "RAYMAN2_USER_DIR"),"discard")
+        play = ModuleType("play")
+        def supervise():
+            self.assertEqual(sys.argv,["play.py","--compatibility",code])
+            self.assertTrue(inherited.keys().isdisjoint(os.environ))
+            self.assertEqual(os.environ["PLAY_TEST_KEEP"],"keep")
+            return 17
+
+        # self.launch substitutes a platform-only sys stub. Play shares sys with launch.
+        original = launch.launcher_v1
+        def dispatch(*args):
+            previous = sys.argv
+            with patch.object(launch,"sys",sys):
+                result = original(*args)
+                self.assertIs(sys.argv,previous)
+                return result
+
+        with patch.dict(os.environ,inherited,PLAY_TEST_KEEP="keep"), \
+                patch.dict(sys.modules,play=play), \
+                patch.object(play,"main",create=True,side_effect=supervise) as call, \
+                patch.object(launch,"launcher_v1",dispatch):
+            self.assertEqual(self.launch("--launcher-v1","play",str(self.game)),17)
+        call.assert_called_once_with()
         self.assertFalse(self.servers or self.saved.exists())
 
     def test_play_starts_only_the_windowless_client_supervisor(self):

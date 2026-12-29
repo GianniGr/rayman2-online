@@ -1,0 +1,38 @@
+--- a/src/oso_chair_arrival.h
++++ b/src/oso_chair_arrival.h
+@@ -65,6 +65,9 @@
+     return oso_chair.chair && oso_chair_current();
+ }
+ 
++/* From its first step until the camera lets go. See shared/play/firsttick.py. */
++static int oso_chair_shown(void) { return oso_chair.next && oso_chair_current(); }
++
+ /* Only pass validated director edges (clones already excluded). Retained
+  * controller identities are for comparison only, including after removal. */
+ static void oso_chair_edge(void *actor,const OsoRule *r)
+@@ -183,6 +186,7 @@
+            !oso_has_interaction(so);
+ }
+ 
++static int oso_off_leave(OsoSeats *n,const OsoSeatFrame *frame,HIE_tdstSuperObject *hero);
+ /* Always.c: after oso_actor_frame, before generic handoff and seats_apply.
+  * While nonzero, clear/skip generic handoff and mask these ready bits. The
+  * next allocation batch restores each refreshed guest's own HP and max. */
+@@ -201,6 +205,17 @@
+         if (!oso_chair_riding(s)) goto done;
+     } else if (!s->chair || s->main->hFatherDyn!=s->world ||
+                oso_rider_linked(oso_life_dyn(s->main))) goto done;
++    if (group>=184) { /* off the chair. shared/play/offride.py */
++        for (unsigned i=1;i<4;i++) {
++            HIE_tdstSuperObject *so=native->slot[i].actor;
++            DNM_tdstDynamics *dyn;
++            if (!so || so!=oso_player_actor(i+1) || !oso_chair_guest(so,s) || !(dyn=oso_life_dyn(so)) ||
++                !DNM_M_bDynamicsIsComplexSize(dyn) || DNM_M_hDynamicsGetPlatformSO(dyn)!=s->chair) continue;
++            DNM_M_vDynamicsSetPlatformSO(dyn,NULL); /* copied from player 1, they never sat on it */
++            DNM_M_bDynamicsSetLockPlatform(dyn,0);
++        }
++        if (oso_off_leave(native,batch,s->main)) goto done;
++    }
+     if (group<243 || !oso_chair_floor(s) || s->next!=OSO_CHAIR_END) return 14u;
+ 
+     live=oso_campaign_live(1) & batch->ready & ~batch->dead;

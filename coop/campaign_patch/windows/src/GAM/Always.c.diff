@@ -1,0 +1,12 @@
+--- a/src/GAM/Always.c
++++ b/src/GAM/Always.c
+@@ -386,6 +386,9 @@
+             if (!oso_source) oso_pool_created(i);
+             { extern void oso_staged_allocated(void *,void *);
+               oso_staged_allocated(h_stSuperObject,_hGenerator); }
++#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
++            { extern void oso_bomb_born(void *,void *); oso_bomb_born(h_stSuperObject,_hGenerator); }
++#endif
+             return h_stSuperObject;
+         }
+     }

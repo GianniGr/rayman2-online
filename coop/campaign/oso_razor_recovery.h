@@ -425,6 +425,221 @@ void *oso_razor_recovery_template(OsoSeats *n,void *main)
     return s->ray;
 }
 
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
+/* The guest's original fixed Ray represents the local seat, even for
+ * P2-P4. Track only its own previously clear Fix M7 writes. The actor
+ * can be stopped before M58; LIFE, never a local P92, confirms death. */
+extern uint64_t oso_pending_local_lease(int local,unsigned long epoch,const char *map);
+extern int oso_m7_wire(int start);
+typedef struct {
+    HIE_tdstSuperObject *so,*world;
+    MS_tdxHandleToStandardGame st;
+    AI_tdstMind *mind;
+    AI_tdstNodeInterpret *site,*body;
+    AI_tdstAIModel *model;
+    AI_tdstDsgMem *mem;
+    AI_tdstIntelligence *intel,*reflex;
+    uint64_t generation;
+    unsigned long visit,epoch,tick,step,wait;
+    unsigned long prior;
+    int local,stage,terminal,dead,scene,placed;
+} OsoLocalM7;
+static OsoLocalM7 oso_m7;
+
+static void oso_m7_drop(void)
+{
+    oso_m7=(OsoLocalM7){0};
+    oso_m7_wire(-1);
+}
+
+static int oso_m7_bound(const OsoLocalM7 *d)
+{
+    int seat=d->local;
+    HIE_tdstSuperObject *so=d->so;
+    MS_tdxHandleToStandardGame st=d->st;
+    DNM_tdstDynamics *dyn;
+    return seat>=1 && seat<=4 && seat==oso_seat() &&
+        d->epoch && d->epoch==oso_snapshot_epoch() && d->visit && d->visit==oso_scene_visit() &&
+        d->generation && d->generation==oso_actor_generation(seat) &&
+        d->generation==oso_pending_local_lease(seat,d->epoch,oso_level()) &&
+        d->world && d->world==gp_stDynamicWorld && so && so==oso_player_actor(seat) &&
+        so==GAM_g_hMainCharacterSO && so==g_stEngineStructure.g_hMainActor &&
+        !g_stEngineStructure.g_hNextMainActor && !GAM_g_bEngineFrozen && !GAM_g_bInGameMenu &&
+        g_stEngineStructure.eEngineMode==E_EM_ModePlaying && oso_level() &&
+        !_stricmp(oso_level(),g_stEngineStructure.szLevelName) && !(!_stricmp(oso_level(),"Whale_00") || !_stricmp(oso_level(),"Whale_05")) &&
+        !oso_bonus_view_guest() && !oso_shell_proxy_rider(seat) && !oso_ski_view_rider(seat) &&
+        !oso_mine_view_rider(seat) && !oso_razor_view_rider(seat) &&
+        so->hFatherDyn==d->world && so->hGlobalMatrix && so->hLocalMatrix &&
+        !HIE_fn_SO_bIsSuperimposed(so) && so->ulTypeOfLinkedObject==HIE_C_ulActor &&
+        st && st==oso_std(so) && st->h_SuperObject==so && !st->otObjectPersonalType &&
+        !st->otObjectFamilyType && !st->otObjectModelType && st->ucHitPointsMax &&
+        (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll|GAM_C_Always))==GAM_C_Active &&
+        !(st->ulCustomBits&GAM_C_CustBitNoAI) && (dyn=oso_life_dyn(so)) &&
+        !oso_rider_linked(dyn) && !DNM_M_bDynamicsIsSwim(dyn) && !DNM_M_bDynamicsIsHanging(dyn) &&
+        !oso_has_interaction(so) && oso_reflex(so,1) && d->mind &&
+        d->mind==oso_mine_movie_mind(so,46,0,0,115,523) &&
+#ifdef OSO_B115_GUEST
+        /* P1's private lesson can own d16 without a shared SCENE. */
+        (seat!=1 || _stricmp(oso_level(),"Bast_20") ||
+         (!oso_b115.pending && !oso_b115.running && oso_key_bool(d->mind,115,16)==1)) &&
+#endif
+        d->intel==d->mind->p_stIntelligence && d->reflex==d->mind->p_stReflex &&
+        d->model && d->model==d->mind->p_stAIModel && d->mem==d->mind->p_stDsgMem &&
+        d->model->p_stDsgVar==*d->mem->p_p_stDsgVar &&
+        d->model->p_stScriptAIIntell==*d->intel->p_p_stScriptAI &&
+        d->model->p_stScriptAIReflex==*d->reflex->p_p_stScriptAI;
+}
+
+/* Every relevant single, masked and SPO script setter notifies here,
+ * including a later script setting the same value again. */
+void oso_m7_write(void *caller,void *target,void *next,unsigned long before,int kind)
+{
+    extern AI_tdstNodeInterpret *g_p_stTreeMacro;
+    OsoLocalM7 *d=&oso_m7;
+    HIE_tdstSuperObject *so=target;
+    unsigned long step=g_stEngineStructure.stEngineTimer.ulTrameNumber;
+    unsigned long both=GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAnimPlayer;
+    AI_tdstComport *c;
+    AI_tdstListOfMacro *list;
+    AI_tdstMacro *macro;
+    AI_tdstNodeInterpret *site,*n;
+    if (d->stage && target==d->so) {
+        if (caller!=target || kind!=d->stage+1 || kind>3 || step!=d->step ||
+            !oso_m7_bound(d) || d->site!=g_p_stTreeMacro ||
+            d->intel!=g_p_stIntelligence || g_ucIsInMacro!=1 ||
+            ucIsInSchedule || g_ucNRule!=1 || d->st->ucHitPoints ||
+            d->st->ulCustomBits!=(d->prior|both) ||
+            (kind==2 && (next!=d->body+41 || before!=(d->prior|GAM_C_CustBitNoMechanic) ||
+                         HIE_fn_SO_bIsHidden(so))) ||
+            (kind==3 && (next!=d->body+44 || (before&HIE_C_Flag_ulHidden) ||
+                         so->ulFlags!=(before|HIE_C_Flag_ulHidden)))) oso_m7_drop();
+        else d->stage=kind;
+        return;
+    }
+    if (kind!=1 || !so || caller!=target || so!=GAM_g_hMainCharacterSO ||
+        (before&both) || HIE_fn_SO_bIsHidden(so) || !step || oso_control_sequence() ||
+        oso_seat()<1 || oso_seat()>4) return;
+    oso_m7_drop();
+    d->local=oso_seat();
+    d->so=so;
+    d->st=oso_std(so);
+    d->world=gp_stDynamicWorld;
+    d->generation=oso_actor_generation(d->local);
+    d->visit=oso_scene_visit();
+    d->epoch=oso_snapshot_epoch();
+    d->tick=oso_snapshot_tick();
+    d->mind=oso_mine_movie_mind(so,46,0,22,115,523);
+    if (!d->mind) return;
+    d->intel=d->mind->p_stIntelligence;
+    d->reflex=d->mind->p_stReflex;
+    d->model=d->mind->p_stAIModel;
+    d->mem=d->mind->p_stDsgMem;
+    if (!oso_m7_bound(d) || d->st->ucHitPoints ||
+        d->st->ulCustomBits!=(before|GAM_C_CustBitNoMechanic) ||
+        d->intel!=g_p_stIntelligence || ucIsInSchedule || g_ucIsInMacro!=1 || g_ucNRule!=1 ||
+        !(c=d->intel->p_stCurrentComport) || c->ucNbRules!=1 || !c->p_stRules ||
+        !(site=c->p_stRules[0].p_stNodeInterpret) ||
+        !(list=d->model->p_stListOfMacro) || list->ucNbMacro!=65 || !list->p_stMacro)
+        return;
+    site+=oso_water_rumble(site+30,45,2) ? 36 : 32;
+    if (site!=g_p_stTreeMacro || site->eType!=E_ti_MacroRef || site->ucDepth!=3 ||
+        (macro=site->uParam.p_stMacro)!=list->p_stMacro+7 || !macro->p_stInitTree ||
+        !(n=macro->p_stInitTree->p_stNodeInterpret)) return;
+    if (oso_water_rumble(n,30,0)) n+=4;
+    if (next!=n+38) return;
+    for (int i=35;i<=41;i+=3)
+        if (n[i].eType!=E_ti_Procedure || n[i].ucDepth!=3 ||
+            n[i].uId.eProcedureId!=(i==41 ? eProc_ActChangeSpoFlag : eProc_ChangeOneCustomBit) ||
+            n[i+1].ucDepth!=4 || n[i+1].eType!=E_ti_Constant ||
+            n[i+1].uParam.lValue!=(i==35 ? 16 : i==38 ? 14 : 1) ||
+            n[i+2].ucDepth!=4 || n[i+2].eType!=E_ti_Constant || n[i+2].uParam.lValue!=1) return;
+    if (oso_m7_wire(1)!=1) return;
+    d->prior=before;
+    d->step=step;
+    d->site=site;
+    d->body=n;
+    d->stage=1;
+}
+
+/* As for P523, prevent just the first stale native step. Never let a
+ * successful wait authorize a later placement or a different snapshot. */
+int oso_m7_wait(void *actor)
+{
+    OsoLocalM7 *d=&oso_m7;
+    unsigned long step=g_stEngineStructure.stEngineTimer.ulTrameNumber,t=oso_snapshot_tick();
+    if (d->stage!=3 || actor!=d->so || !d->dead || !d->placed || !d->scene ||
+        !step || step!=d->step+1 || t<=d->tick || t-d->tick>8 ||
+        oso_m7_wire(0)!=3 || !oso_m7_bound(d) || !oso_rr_death_held(d->so) ||
+        d->st->ucHitPoints || oso_control_sequence() || oso_death_clip(d->so)!=106 ||
+        d->mind!=oso_mine_movie_mind(d->so,46,44,45,115,523)) return 0;
+    d->wait=t;
+    return 1;
+}
+
+void oso_m7_view(int local,int ordinary)
+{
+    OsoLocalM7 *d=&oso_m7;
+    unsigned long step=g_stEngineStructure.stEngineTimer.ulTrameNumber,t=oso_snapshot_tick();
+    AI_tdstIntelligence *a,*r;
+    AI_tdstDsgMem *mem;
+    const MTH3D_tdstVector *position;
+    float xyz[3];
+    int phase,hp,maximum=0;
+    if (!d->stage) return;
+    if (d->stage!=3 || local!=d->local || !step || step!=d->step+(d->terminal!=0) ||
+        !t || t<d->tick || t-d->tick>8 || !oso_m7_bound(d) || !oso_rr_death_held(d->so) ||
+        !(phase=oso_m7_wire(0)) || ordinary==!!oso_scene_active() ||
+        (ordinary && (oso_control_sequence() || oso_view_actors[local-1]!=d->so ||
+         oso_passengers.tick!=t || oso_platform_riding(&oso_passengers,t,local))) ||
+        (hp=oso_health(local,&maximum))!=d->st->ucHitPoints || maximum!=d->st->ucHitPointsMax)
+        goto done;
+    d->tick=t;
+    d->step=step;
+    if (phase==1 && d->terminal!=45 && d->mind==oso_mine_movie_mind(d->so,46,22,44,115,523)) {
+        d->terminal=44;
+        return;
+    }
+    if (!d->terminal || d->mind!=oso_mine_movie_mind(d->so,46,44,45,115,523) ||
+        oso_death_clip(d->so)!=106) goto done;
+    d->terminal=45;
+    if (phase==1 && !d->dead) return;
+    if (phase==2) {
+        d->dead=1;
+        if (!ordinary) d->scene=1;
+        d->placed=ordinary;
+        return;
+    }
+    if (phase!=3 || !ordinary || !d->dead || !d->scene || !d->placed || d->wait!=t || !hp)
+        goto done;
+    position=POS_fn_vGetTranslationVectorReadOnly(d->so->hGlobalMatrix);
+    if (!position || !oso_position(local,xyz) || position->xX!=xyz[0] ||
+        position->xY!=xyz[1] || position->xZ!=xyz[2]) goto done;
+    a=d->intel;
+    r=d->reflex;
+    mem=d->mind->p_stDsgMem;
+    if (!a->p_stActionTable || !r->p_stActionTable ||
+        (a->p_stActionTable->ucNbEntries && !a->p_stActionTable->p_stEntry) ||
+        (r->p_stActionTable->ucNbEntries && !r->p_stActionTable->p_stEntry) ||
+        (*r->p_p_stScriptAI)->ulNbComport<4 ||
+        (!mem->p_cDsgMemBufferInit && !(*mem->p_p_stDsgVar)->p_cDsgMemDefaultInit)) goto done;
+    /* Same per-mind reset as survivor placement, after WORLD has applied
+     * health and position. Never touch the cast, camera, or wire health. */
+    fn_vReinitDesignerVariablesWithFlags(d->mind,OTI_PlayerDead);
+    if (!fn_ucChangeComportIntell(a,(AI_tdstComport *)(*a->p_p_stScriptAI)->p_stComport+1) ||
+        !fn_ucChangeComportIntell(r,(AI_tdstComport *)(*r->p_p_stScriptAI)->p_stComport+3) ||
+        d->mind!=oso_mine_movie_mind(d->so,46,45,2,115,523) || !oso_reflex(d->so,4) ||
+        !oso_rr_death_held(d->so)) goto done;
+    oso_discard_old_contacts(d->so,oso_life_dyn(d->so));
+    d->st->ulCustomBits&=~(GAM_C_CustBitNoMechanic|GAM_C_CustBitNoAnimPlayer);
+    d->so->ulFlags&=~HIE_C_Flag_ulHidden;
+    if (oso_guest_visibility)
+        fprintf(oso_guest_visibility,"RETURN_M7 %lu %lu %d %llu\n",
+                d->epoch,t,local,(unsigned long long)d->generation);
+done:
+    oso_m7_drop();
+}
+#endif
+
 /* Fix I45r1 n27 -> M58. No timer- or zero-HP-only loss. */
 static int oso_rr_ray_death(HIE_tdstSuperObject *ray,void *next,void *first,void *second)
 {

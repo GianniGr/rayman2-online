@@ -1,0 +1,309 @@
+--- a/src/oso_teensie_portal.h
++++ b/src/oso_teensie_portal.h
+@@ -7,6 +7,7 @@
+     const char *level,*name;
+     int uid,family,model,previous,delay;
+     float inner,outer;
++    int back,arrive; /* leaving.py: exit number 0; the level begins here */
+ } OsoTPProfile;
+ static const OsoTPProfile oso_tp_profiles[]={
+     {"Learn_60","OLP_Pastille",47,18,24,220,0,1.5,8},
+@@ -19,6 +20,36 @@
+     {"Seat_11","VIM_YAM_PastilleVersLaMapMonde",41,26,33,41,1000,3,8},
+     {"Earth_30","SpiraleMapMonde",41,20,26,103,0,3,8},
+     {"Morb_20","DS1_YAM_PastilleVersLaMapMonde_I1",30,21,23,215,0,4,8},
++    {"Bast_10","JEZ_PastilMapMonde_01",74,31,41,130,0,2,8,1,0},
++    {"Boat01","JEZ_PastilleVersLaMapMonde_01",20,12,14,140,0,2,8,1,0},
++    {"Chase_10","FRG_YAM_PastilleVersLaMapMonde_I1",110,31,42,15,3000,2,8,1,0},
++    {"Earth_10","ZOR_RetourMapMonde",29,18,22,95,1000,2.5f,8,1,1},
++    {"GLob_30","ARG_PastilleVersLaMapMonde_Glob30",42,15,23,210,1000,1.2f,8,1,1},
++    {"Helic_10","JEZ_PastilleVersLaMapMonde_Debut",76,25,38,105,3000,2,8,1,0},
++    {"Helic_20","JEZ_PastilleVersLaMapMonde_01",70,27,32,110,0,5,8,0,0},
++    {"Learn_10","DS1_PastilleVersLaMapMonde",83,30,43,0,0,10,8,1,0},
++    {"Learn_10","SDZ_PastilleRetourALaMapMonde",88,30,43,0,2000,1,8,1,1},
++    {"Learn_30","JCP_YAM_PastilleVersLaMapMonde_I1",75,28,39,10,1000,2,8,1,1},
++    {"Learn_40","JCP_YAM_PastilleVersLaMapMonde_I1",77,27,42,12,1000,2,8,1,0},
++    {"Ly_10","GRP_YAM_PastilleVersLaMapMonde_I1",46,18,24,20,0,2,8,1,0},
++    {"Ly_10","GRP_YAM_PastilleVersLaMapMonde_I2",47,18,24,20,0,5,8,0,0},
++    {"Ly_20","GRP_YAM_PastilleVersLaMapMonde_I1",60,20,27,115,0,3,5,1,0},
++    {"Ly_20","GRP_YAM_PastilleVersLaMapMonde_I2",61,20,27,115,0,3.75f,8,0,0},
++    {"Mine_10","MIC_PastilleDeSortie",50,25,35,125,0,6,8,0,0},
++    {"Morb_00","ARG_PastilleVersLaMapMonde_DebutMob00",29,19,23,118,1000,1.2f,8,1,1},
++    {"Nave_10","STH_YAM_PastilleVersLaMapMonde_I1",152,28,34,80,2000,2,10,1,1},
++    {"Plum_00","DS1_YAM_PastilleVersLaMapMonde_I1",62,26,34,195,2500,2,4.1f,1,1},
++    {"Plum_10","ECO_YAM_PastilleVersLaMapMonde_I1",216,35,53,90,0,3,8,0,0},
++    {"Rodeo_10","OLP_Tourbillon_Vers_Monde",24,18,23,55,0,1.5f,5,1,0},
++    {"Rodeo_40","DS1_PastilleVersMonde",85,32,42,60,0,2,8,1,0},
++    {"Ski_10","MIC_PastilleRetour",42,20,26,25,2000,2,5,1,1},
++    {"Ski_10","MIC_PastilleVersMM_Vulcan",49,20,26,25,0,3,8,1,0},
++    {"Vulca_10","DS1_YAM_PastilleVersLaMapMonde_I1",97,27,41,135,1000,3,8,1,1},
++    {"Vulca_20","XAP_Pastille",92,25,32,135,0,15,20,0,0},
++    {"Water_10","DOT_YAM_PastilleVersLaMapMonde_I1",25,17,23,160,2000,2,5,1,1},
++    {"Water_20","STN_PastilleVersLaMapMonde",50,18,24,165,0,3,8,0,0},
++    {"Whale_00","XAP_YAM_PastilleVersLaMapMonde_I1",33,17,25,45,1000,3,8,1,1},
++    {"Seat_10","VIM_YAM_PastilleVersLaMapMonde_retour_entree",36,22,28,40,500,3,4,1,0},
+ };
+ 
+ /* PC rule order, including terminator. Fingerprint depth/type and scalar
+@@ -52,9 +83,67 @@
+     int at,transition,sampled,failed,read,saving,consumed,motion;
+     float distance;
+ } OsoTPRun;
+-static OsoTP oso_tp;
++/* One for each spiral of a level; two at most. */
++static OsoTP oso_tps[2],*oso_tp_at=oso_tps;
++#define oso_tp (*oso_tp_at)
+ static OsoTPRun *oso_tp_run;
+ int oso_tp_running;
++
++/* An exit takes whoever touches it. See shared/play/toucher.py.
++ * came: the owner of each seat that has been outside the inner reach since
++ * the level began or since they were last dead. */
++static struct { void *actor,*world; long submap; unsigned long came[4]; } oso_tp_ways[2];
++
++static unsigned long *oso_tp_came(void *actor,int make)
++{
++    int i;
++    for (i=0;i<2;i++) if (oso_tp_ways[i].actor==actor && oso_tp_ways[i].world==(void *)gp_stDynamicWorld &&
++        oso_tp_ways[i].submap==g_stEngineStructure.lSubMapNumber) return oso_tp_ways[i].came;
++    if (!make) return NULL;
++    i=oso_tp_ways[0].actor && oso_tp_ways[0].actor!=actor && oso_tp_ways[0].world==(void *)gp_stDynamicWorld &&
++        oso_tp_ways[0].submap==g_stEngineStructure.lSubMapNumber;
++    memset(oso_tp_ways+i,0,sizeof *oso_tp_ways);
++    oso_tp_ways[i].actor=actor;
++    oso_tp_ways[i].world=(void *)gp_stDynamicWorld;
++    oso_tp_ways[i].submap=g_stEngineStructure.lSubMapNumber;
++    return oso_tp_ways[i].came;
++}
++
++static void oso_tp_watch(HIE_tdstSuperObject *actor,float inner)
++{
++    unsigned long *came=oso_tp_came(actor,1);
++    unsigned here=oso_campaign_live(1)&~oso_fresh_clones();
++    double edge=(double)inner+.1;
++    int i;
++    if (!actor->hGlobalMatrix) return;
++    for (i=0;i<4;i++) {
++        HIE_tdstSuperObject *hero=(here&(1u<<i)) ? (HIE_tdstSuperObject *)oso_player_actor(i+1) : NULL;
++        unsigned long owner=hero && hero->hGlobalMatrix ? oso_owner_id(i) : 0;
++        if (came[i]!=owner) came[i]=0;
++        if (owner && oso_lum_distance2(actor,hero)>edge*edge) came[i]=owner;
++    }
++}
++
++/* reach 0: the nearest. Otherwise the nearest of those who touch and could go now. */
++static int oso_tp_pick(OsoFade *s,float reach)
++{
++    unsigned seat,here=oso_campaign_live(1)&~oso_fresh_clones();
++    unsigned long *came=oso_tp_came(s->actor,0);
++    double best=reach>0 ? (double)reach*reach : MTH_C_InfinitPlus,d;
++    OsoFade found={0};
++    for (seat=1;seat<=4;seat++) {
++        OsoFade c=*s;
++        if ((seat!=1 && (!came || !came[seat-1])) || !oso_fade_body(&c,seat,here,1) ||
++            (c.standard->ulCustomBits&GAM_C_CustBitNoAI) || (reach>0 && c.vars[519]==19)) continue;
++        d=reach>0 ? oso_lum_distance2(s->actor,c.hero) : oso_morb_square(s->actor,c.hero);
++        if (!(d>=0 && d<best) || !(c.connection=oso_direct_connection(seat))) continue;
++        best=d;
++        found=c;
++    }
++    if (!found.seat) return 0;
++    *s=found;
++    return 1;
++}
+ 
+ /* Only I7 may elect. A first-clear handoff supplies an operand, never a
+  * distance result. A pending NPC or a failed bind cannot choose a rival. */
+@@ -66,11 +155,9 @@
+     /* A revoked/recycled body can still be locked at the portal center.
+      * Don't write it or let it block a survivor's fresh approach. */
+     if (!seat) {
+-        if (!oso_fade_choose_except(s,GAM_C_CustBitNoAI)) return 0;
+         /* No escort pin survived. Bind before I7 measures this hero: a
+          * replacement socket must run its own DistanceToPerso comparison. */
+-        s->connection=oso_direct_connection(s->seat);
+-        return s->connection!=0;
++        return oso_tp_pick(s,0);
+     }
+     if (seat<1 || seat>4 || !owner || !lease || !connection ||
+         !oso_fade_body(s,(unsigned)seat,oso_campaign_live(1)&~oso_fresh_clones(),1) ||
+@@ -112,13 +199,15 @@
+     for (i=0;i<2;i++) {
+         const char *b=i ? g->vars : m->p_cDsgMemBufferInit;
+         int fields[3];
+-        float radius[2];
+-        if (!b || b[57] || b[56]) return 0;
++        float radius[2],outer;
++        if (!b || b[57]!=(char)p->arrive || (b[56] && !(i && p->arrive && b[56]==1))) return 0;
++        outer=p->outer;
++        if (i) outer+=p->inner;
+         memcpy(radius,b,8);
+         memcpy(fields,b+8,12);
+         /* I1 node 11: d2 += d1. Never replace the live comparison by 8. */
+-        if (radius[0]!=p->inner || radius[1]!=p->outer+(i ? p->inner : 0) ||
+-            fields[0]!=p->delay || fields[1]!=p->previous || fields[2]!=1) return 0;
++        if (radius[0]!=p->inner || radius[1]!=outer ||
++            fields[0]!=p->delay || fields[1]!=p->previous || fields[2]!=!p->back) return 0;
+     }
+     return 1;
+ }
+@@ -275,10 +364,26 @@
+         s->ai->p_stPrevComport==s->table+g->from-1 && oso_tp_fields(g);
+ }
+ 
++/* Where I6 rule 2 asks for the map: exit number 0 first, then the level. */
++static int oso_tp_request(const OsoTPProfile *p)
++{
++    if (p->back) return 22;
++    switch (p->previous) {
++    case 3: return 30;
++    case 20: return 38;
++    case 135: return 46;
++    case 137: return 54;
++    case 115: return 62;
++    case 240: return 70;
++    case 242: return 78;
++    }
++    return 81;
++}
++
+ static int oso_tp_pair(OsoTP *g)
+ {
+     return g->pair && g_stEngineStructure.ucPreviousLevel==g->profile->previous &&
+-        g_stEngineStructure.ucExitIdToQuitPrevLevel==1;
++        g_stEngineStructure.ucExitIdToQuitPrevLevel==!g->profile->back;
+ }
+ 
+ static void oso_tp_drop(int rearm)
+@@ -330,24 +435,40 @@
+     *g=(OsoTP){0};
+ }
+ 
+-void oso_tp_reset(void) { oso_tp_drop(0); }
++void oso_tp_reset(void)
++{
++    memset(oso_tp_ways,0,sizeof oso_tp_ways);
++    for (oso_tp_at=oso_tps;oso_tp_at<oso_tps+2;oso_tp_at++) {
++        oso_tp_drop(0);
++    }
++    oso_tp_at=oso_tps;
++}
+ 
+ static void oso_tp_tick(void)
+ {
+-    OsoTP *g=&oso_tp;
+-    if (g->who.seat && (!oso_tp_controller(g,0) || !oso_tp_live(g) ||
+-        !oso_fade_connected(&g->who) || oso_tp_rules[g->site].rule!=1 ||
+-        (g->pair && !oso_tp_pair(g)))) oso_tp_drop(1);
++    for (oso_tp_at=oso_tps;oso_tp_at<oso_tps+2;oso_tp_at++) {
++        OsoTP *g=&oso_tp;
++        if (g->who.seat && (!oso_tp_controller(g,0) || !oso_tp_live(g) ||
++            !oso_fade_connected(&g->who) || oso_tp_rules[g->site].rule!=1 ||
++            (g->pair && !oso_tp_pair(g)))) oso_tp_drop(1);
++    }
++    oso_tp_at=oso_tps;
+ }
+ 
+ void oso_tp_presence(unsigned ready,const unsigned long *incoming)
+ {
+-    OsoFade *s=&oso_tp.who;
+-    if (s->seat && (!(ready&(1u<<(s->seat-1))) || incoming[s->seat-1]!=s->owner)) oso_tp_drop(1);
++    for (oso_tp_at=oso_tps;oso_tp_at<oso_tps+2;oso_tp_at++) {
++        OsoFade *s=&oso_tp.who;
++        if (s->seat && (!(ready&(1u<<(s->seat-1))) || incoming[s->seat-1]!=s->owner)) oso_tp_drop(1);
++    }
++    oso_tp_at=oso_tps;
+ }
+ 
+ /* A late clone must not copy a locked/shrunken P1 as its native template. */
+-int oso_tp_template_busy(void) { return oso_tp.locked && oso_tp.who.seat==1; }
++int oso_tp_template_busy(void)
++{
++    return (oso_tps[0].locked && oso_tps[0].who.seat==1) || (oso_tps[1].locked && oso_tps[1].who.seat==1);
++}
+ 
+ static int oso_tp_current(void)
+ {
+@@ -408,6 +529,9 @@
+     OsoFade *s=&g->who;
+     int at;
+     if (!r) return 1;
++    /* The map is asked for: only the Else beside it still comes by. */
++    if (r->consumed && !r->failed && actor==s->actor && g->site==TP_EXIT && r->at<81 &&
++        node==r->copy+r->at+2 && !node->eType && node->uParam.lValue==9) return 1;
+     if (actor!=s->actor || !oso_tp_current()) goto fail;
+     for (at=0;at<oso_tp_rules[g->site].count && node!=r->copy+at;at++) {}
+     if (at>=oso_tp_rules[g->site].count-1 || at<=r->at || (r->at<0 && at)) goto fail;
+@@ -520,8 +644,8 @@
+     OsoFade *s=&g->who;
+     int ok;
+     if (!r) return !oso_tp_profile(actor) && (!s->actor || actor!=s->actor);
+-    ok=actor==s->actor && g->site==TP_EXIT && r->at==81 && next==r->copy+83 &&
+-        autosave==1 && literal && literal==g->trees[TP_EXIT][82].uParam.szString &&
++    ok=actor==s->actor && g->site==TP_EXIT && r->at==oso_tp_request(g->profile) && next==r->copy+r->at+2 &&
++        autosave==1 && literal && literal==g->trees[TP_EXIT][r->at+1].uParam.szString &&
+         oso_tp_controller(g,0) && oso_tp_current() && oso_tp_pair(g) &&
+         g->saved && g->saved==s->standard->ucHitPoints && g->saved==s->standard->ucSaveHitPoints &&
+         oso_fade_connected(s);
+@@ -530,13 +654,36 @@
+     return ok;
+ }
+ 
++/* The one it has doesn't touch it, or can't go, and somebody else does: theirs. */
++static void oso_tp_touch(OsoTP *g)
++{
++    OsoFade *s=&g->who;
++    OsoTP old=*g;
++    float inner=g->profile->inner;
++    if (!oso_tp_live(g) || (oso_lum_distance2(s->actor,s->hero)<(double)inner*inner && s->vars[519]!=19 &&
++        !(s->standard->ulCustomBits&GAM_C_CustBitNoAI)) || !oso_tp_pick(s,inner)) return;
++    if (!oso_tp_body(g,1)) { *g=old; return; }
++    if (!oso_life_log) return;
++    fprintf(oso_life_log,"SPIRAL %lu %d TOUCH %u %u\n",oso_sim,g->profile->uid,s->seat,old.who.seat);
++    fflush(oso_life_log);
++}
++
++static OsoTP *oso_tp_slot(void *actor)
++{
++    unsigned i;
++    if (oso_tp_run) return oso_tp_at;
++    for (i=0;i<2;i++) if (oso_tps[i].who.actor==actor) return oso_tp_at=oso_tps+i;
++    for (i=0;i<2;i++) if (!oso_tps[i].who.actor) return oso_tp_at=oso_tps+i;
++    return oso_tp_at=oso_tps;
++}
++
+ /* All seven outbound rules are immediate. Never retain a stack tree across
+  * a Wait, or let the old independent nearest-seat query run on the copy. */
+ int oso_tp_rule(HIE_tdstSuperObject *actor,AI_tdstIntelligence *ai,
+                 AI_tdstNodeInterpret *tree,AI_tdstGetSetParam *value,int start)
+ {
+     const OsoTPProfile *p=oso_tp_profile(actor);
+-    OsoTP *g=&oso_tp;
++    OsoTP *g=oso_tp_slot(actor);
+     OsoFade *s=&g->who;
+     OsoTPRun run={0};
+     AI_tdstNodeInterpret copy[84];
+@@ -547,11 +694,15 @@
+     if (oso_tp_run) { oso_tp_run->failed=1; return -1; }
+     if (!p || !(c=oso_staged_table(ai,7))) goto reject;
+     if (ai->p_stCurrentComport==c || ai->p_stCurrentComport==c+3 || ai->p_stCurrentComport==c+4) {
++        unsigned long *came=oso_tp_came(actor,0);
++        if (came) memset(came,0,4*sizeof *came);
+         if (s->actor) oso_tp_drop(0);
+         return 0;
+     }
+     if (!start || !tree || !g_ucNRule || g_p_stIntelligence!=ai || ucIsInSchedule || g_ucIsInMacro)
+         goto reject;
++    oso_tp_watch(actor,p->inner);
++    if (g->site==TP_NEAR && s->seat && s->actor==actor && g->profile==p && s->ai==ai) oso_tp_touch(g);
+     if (ai->p_stCurrentComport==c+6) {
+         if (s->actor) goto reject;
+         g->profile=p;
+@@ -563,6 +714,7 @@
+         for (i=0;i<7;i++) if (ai->p_stPrevComport==c+i) g->from=i+1;
+         if (!g->from || !oso_tp_controller(g,1) || !oso_tp_choose(s) ||
+             !oso_tp_body(g,1) || (s->standard->ulCustomBits&GAM_C_CustBitNoAI)) goto reject;
++        oso_tp_touch(g);
+     } else if (s->actor!=actor || g->profile!=p || s->ai!=ai || !oso_tp_controller(g,0) ||
+         !oso_fade_connected(s) || (oso_tp_rules[g->site].rule==2 && now!=g->frame)) goto reject;
+     if (oso_fade_paused() || g_ucNRule!=oso_tp_rules[g->site].rule ||

@@ -1,0 +1,332 @@
+--- a/src/oso_combat.h
++++ b/src/oso_combat.h
+@@ -162,6 +162,54 @@
+     return 1;
+ }
+ 
++/* Hazards that ask for one Rayman. Labels end after 15 letters.
++ * 1: hurts whoever is in it. 2: goes for one. See shared/play/hazards.py. */
++static int oso_harm_kind(HIE_tdstSuperObject *actor)
++{
++#ifdef RAYMAN2_REGRESS
++    static const struct { const char *model; int kind; } kinds[]={
++        {"MIC_BoiteDisco",1},{"SUN_Barriere_La",1},{"SUN_Barriere_El",1},{"OLP_PorteLaser_",1},
++        {"JEZ_PorteLaser",1},{"OLD_coulee_lave",1},{"OLD_crystaux",1},{"OLD_fumee_toxiq",1},
++        {"JEZ_SlashRonce",1},{"SUN_PtiteRonce",1},{"SUN_Damocles",1},{"MIC_FireWorm",1},
++        {"Alw_Feu_model",1},{"MIC_FlammeGlobo",1},{"OLD_mas_broken",1},{"STN_kapoueh",1},
++        {"JEZ_plateHelice",1},{"MIC_Colonne",1},{"ARG_Chenille_Re",1},{"MIC_MonstroPlan",1},
++        {"STH_generateur_",2}, /* shared/play/anyone2.py */
++        {"ARG_Tonneau_Don",1},{"ARG_Gen_Tono_Ro",3}, /* 3: only known by name. shared/play/rollbarrel.py */
++        {"MIC_OctusDiabol",2},{"STN_tonogear",2},{"XAP_TonoGear_li",2},{"MIC_Tir_Starwar",2},
++        {"Alw_Bombe_Model",2},{"MIC_BombeQuiTom",2},{"MIC_PouletFanto",2},
++        /* makers: shared/play/made.py */
++        {"STN_bombginreit",2},{"STN_Spoutz_gene",2},{"STN_bato",2},{"SUN_Mur_Ronce",2},{"ZOR_PyramideCra",2},{"SUN_Pyramide_Fe",2}};
++    static signed char known[512];
++    static char level[sizeof g_stEngineStructure.szLevelName];
++    MS_tdxHandleToStandardGame s=actor ? oso_std(actor) : NULL;
++    char model[16];
++    unsigned i;
++    if (!s || s->otObjectModelType<=0 || s->otObjectModelType>=(long)sizeof known || oso_is_player_actor(actor)) return 0;
++    if (strncmp(level,g_stEngineStructure.szLevelName,sizeof level)) {
++        memcpy(level,g_stEngineStructure.szLevelName,sizeof level);
++        memset(known,-1,sizeof known);
++    }
++    if (known[s->otObjectModelType]<0) {
++        known[s->otObjectModelType]=0;
++        oso_type_label(model,s->otObjectModelType,1);
++        for (i=0;i<sizeof kinds/sizeof *kinds;++i)
++            if (!strcmp(model,kinds[i].model)) known[s->otObjectModelType]=(signed char)kinds[i].kind;
++    }
++    /* A ship's ball. A player's shot has the same label, in another family. See shared/play/cannon.py. */
++    if (known[s->otObjectModelType]!=2) {
++        oso_type_label(model,s->otObjectModelType,1);
++        if (!strcmp(model,"Alw_Projectile_")) {
++            oso_type_label(model,s->otObjectFamilyType,0);
++            if (strcmp(model,"projectiles")) known[s->otObjectModelType]=2;
++        }
++    }
++    return known[s->otObjectModelType];
++#else
++    (void)actor;
++    return 0;
++#endif
++}
++
+ static int oso_guard_standard(MS_tdxHandleToStandardGame s)
+ {
+     return s && s->otObjectFamilyType==18 && s->otObjectModelType==25 &&
+@@ -651,6 +699,126 @@
+ static OsoGrappleContact oso_grapples[4];
+ extern int oso_reflex(void *,unsigned);
+ 
++static int oso_grapple_lum(HIE_tdstSuperObject *anchor);
++/* A window's own answer to "whose shot is this?": its maker's seat; 0 for
++ * anything but a hero's kind of shot; -1 when the maker is nobody here. */
++static int oso_swing_owner(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s;
++    char family[16],model[16];
++    unsigned long i;
++    int seat;
++    if (!so || !oso_seat() || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !(s=oso_std(so)) ||
++        s->otObjectPersonalType<C_AlwaysObjectType || s->otObjectFamilyType<0 || s->otObjectModelType<0) return 0;
++    oso_type_label(family,s->otObjectFamilyType,0);
++    oso_type_label(model,s->otObjectModelType,1);
++    if (strcmp(family,"projectiles") || strcmp(model,"Alw_Projectile_")) return 0;
++    i=(unsigned long)(s->otObjectPersonalType-C_AlwaysObjectType);
++    if (i>=g_stAlways.ulMaxNumberOfAlways || !g_stAlways.d_stAlwaysSuperObject || !g_stAlways.d_hAlwaysGenerator ||
++        so!=&g_stAlways.d_stAlwaysSuperObject[i] || !g_stAlways.d_hAlwaysGenerator[i]) return -1;
++    for (seat=1;seat<=4;++seat)
++        if (g_stAlways.d_hAlwaysGenerator[i]==(HIE_tdstSuperObject *)oso_player_actor(seat))
++            return (unsigned)oso_dead() & (1u<<(seat-1)) ? -1 : seat;
++    return -1;
++}
++/* Whose shot is near him now? See shared/play/bars.py. */
++void oso_bar_shots(void *enemy,unsigned long *when,unsigned long tick)
++{
++    HIE_tdstSuperObject *him=(HIE_tdstSuperObject *)enemy,*so;
++    const MTH3D_tdstVector *a,*b;
++    unsigned long i;
++    int seat;
++    if (!him || !him->hGlobalMatrix || !g_stAlways.d_stAlwaysSuperObject || !g_stAlways.d_hAlwaysGenerator) return;
++    a=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(him));
++    for (i=0;i<g_stAlways.ulMaxNumberOfAlways;++i) {
++        so=&g_stAlways.d_stAlwaysSuperObject[i];
++        if (!g_stAlways.d_hAlwaysGenerator[i] || !so->hFatherDyn || !so->hGlobalMatrix) continue;
++        b=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        if ((a->xX-b->xX)*(a->xX-b->xX)+(a->xY-b->xY)*(a->xY-b->xY)+(a->xZ-b->xZ)*(a->xZ-b->xZ)>25.f) continue;
++        if ((seat=oso_swing_owner(so))>=1 && seat<=4) when[seat-1]=tick;
++    }
++}
++/* Behavior 4 takes hold, 3 swings. */
++static int oso_swing_holds(HIE_tdstSuperObject *so)
++{
++    int phase=OSO_GRAPPLE_PHASE(so);
++    return phase==3 || phase==4;
++}
++static unsigned char *oso_swing_field(HIE_tdstSuperObject *so,unsigned i,unsigned *type)
++{
++    struct tdstEngineObject_ *obj=so ? HIE_fn_hGetSuperObjectObject(so) : NULL;
++    AI_tdstMind *m=obj && obj->h_Brain ? obj->h_Brain->p_stMind : NULL;
++    AI_tdstDsgMem *mem=m ? m->p_stDsgMem : NULL;
++    AI_tdstDsgVar *v=mem && mem->p_cDsgMemBuffer && mem->p_p_stDsgVar ? *mem->p_p_stDsgVar : NULL;
++    if (!v || !v->p_stDsgVarInfo || i>=v->ucNbDsgVar || v->p_stDsgVarInfo[i].ulOffsetInDsgMem+4>v->ulSize) return NULL;
++    *type=(unsigned)v->p_stDsgVarInfo[i].eDsgVarTypeId;
++    return (unsigned char *)mem->p_cDsgMemBuffer+v->p_stDsgVarInfo[i].ulOffsetInDsgMem;
++}
++static HIE_tdstSuperObject *oso_swing_perso(HIE_tdstSuperObject *so,unsigned i)
++{
++    unsigned type;
++    unsigned char *p=oso_swing_field(so,i,&type);
++    HIE_tdstSuperObject *value=NULL;
++    if (p && type==eDsgVarType_Perso) memcpy(&value,p,sizeof value);
++    return value;
++}
++/* The shot that holds this seat's player on a Lum here, or NULL. */
++static HIE_tdstSuperObject *oso_swing_shot(int seat)
++{
++    HIE_tdstSuperObject *hero=(HIE_tdstSuperObject *)oso_player_actor(seat),*so;
++    unsigned long i;
++    if (!hero || !g_stAlways.d_stAlwaysSuperObject || !g_stAlways.d_hAlwaysGenerator) return NULL;
++    for (i=0;i<g_stAlways.ulMaxNumberOfAlways;++i) {
++        if (g_stAlways.d_hAlwaysGenerator[i]!=hero) continue;
++        so=&g_stAlways.d_stAlwaysSuperObject[i];
++        if (so->hFatherDyn && oso_swing_owner(so)==seat && oso_swing_holds(so)) return so;
++    }
++    return NULL;
++}
++/* Who hangs on this Lum? This window's own player first. */
++static int oso_swing_on(HIE_tdstSuperObject *lum)
++{
++    int own=oso_seat(),i;
++    for (i=0;i<=4;++i) {
++        int seat=i ? i : own;
++        HIE_tdstSuperObject *shot;
++        if ((i && i==own) || !(shot=oso_swing_shot(seat))) continue;
++        if (oso_swing_perso(shot,21)==lum) return seat;
++    }
++    return 0;
++}
++/* "How far is Rayman?", asked by a Lum to swing on: from whoever hangs on
++ * it, else from the nearest living player, as the host does. */
++void *oso_swing_near(void *actor,void *target)
++{
++    HIE_tdstSuperObject *lum=actor,*so,*best=NULL;
++    const MTH3D_tdstVector *a,*b;
++    float d,low=0;
++    unsigned living;
++    int seat;
++    if (!oso_seat() || !lum || !target || target!=g_stEngineStructure.g_hMainActor || !lum->hGlobalMatrix ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !oso_grapple_lum(lum)) return target;
++    if ((seat=oso_swing_on(lum)) && (so=(HIE_tdstSuperObject *)oso_player_actor(seat)) && so->hGlobalMatrix) return so;
++    living=(unsigned)oso_roster() & ~(unsigned)oso_dead();
++    a=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(lum));
++    for (seat=1;seat<=4;++seat) {
++        if (!(living & (1u<<(seat-1))) || !(so=(HIE_tdstSuperObject *)oso_player_actor(seat)) || !so->hGlobalMatrix) continue;
++        b=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        d=(a->xX-b->xX)*(a->xX-b->xX)+(a->xY-b->xY)*(a->xY-b->xY)+(a->xZ-b->xZ)*(a->xZ-b->xZ);
++        if (!best || d<low) { best=so; low=d; }
++    }
++    return best ? (void *)best : target;
++}
++/* The swing reads the stick through the camera: only for one's own. */
++int oso_swing_mute(void *actor,void *target,int procedure)
++{
++    int owner;
++    if (!oso_seat() || procedure!=eProc_ReadAnalogJoystick || !target ||
++        target!=g_stEngineStructure.h_StdCamCaracter || !(owner=oso_swing_owner(actor)) ||
++        !oso_swing_holds(actor)) return 0;
++    return owner!=oso_seat();
++}
++
+ static int oso_grapple_owner(HIE_tdstSuperObject *so,int gate)
+ {
+     int owner=oso_projectile_owner(so),phase;
+@@ -695,6 +863,35 @@
+ 
+ #endif
+ 
++#ifdef OSO_CONTACT_GUEST
++/* A window runs its own copy of another player's shot. The launch script's
++ * literal hero is the window's player there. Answer with the shot's direct
++ * shooter, on the same first pass as the host. Reads 2 to 6 are the launch
++ * geometry, 0 is the launch state (count, activity and charge). */
++int oso_generator_eligible(unsigned seat);
++static void *oso_guest_shot(HIE_tdstSuperObject *shot,void *query,int read)
++{
++    MS_tdxHandleToStandardGame s;
++    char family[16],model[16];
++    unsigned long index;
++    void *shooter;
++    int owner,seat=oso_seat();
++    if (!shot || !query || query!=g_stEngineStructure.g_hMainActor || seat<1 || seat>4 ||
++        (read && (read<2 || read>6)) || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
++        oso_scene_active() || !(s=oso_std(shot)) || s->otObjectPersonalType<C_AlwaysObjectType ||
++        s->otObjectFamilyType<0 || s->otObjectModelType<0) return query;
++    oso_type_label(family,s->otObjectFamilyType,0);
++    oso_type_label(model,s->otObjectModelType,1);
++    if (strcmp(family,"projectiles") || strcmp(model,"Alw_Projectile_")) return query;
++    index=(unsigned long)(s->otObjectPersonalType-C_AlwaysObjectType);
++    if (read) owner=oso_direct_shooter(shot,index,read);
++    else owner=OSO_GRAPPLE_PHASE(shot)==1 && oso_launch_tick(index) ? oso_direct_owner(shot,index) : 0;
++    if (owner<1 || owner>4 || owner==seat || !oso_generator_eligible((unsigned)owner) ||
++        !(shooter=oso_player_actor(owner))) return query;
++    return shooter;
++}
++#endif
++
+ /* Launch behavior 1 checks the shooter's current activity (9), computes
+  * damage from the charge timer (19) and clears that same timer. The two
+  * CountGeneratedObjects calls use the native shooter's count (id 0). */
+@@ -705,6 +902,9 @@
+     int owner;
+     if (!query || query!=g_stEngineStructure.g_hMainActor ||
+         (id!=0 && id!=9 && id!=19)) return query;
++#ifdef OSO_CONTACT_GUEST
++    if (oso_seat()) return oso_guest_shot(shot,query,0);
++#endif
+     owner=oso_projectile_owner(shot);
+     if (owner>1 && oso_attack_allowed(owner) && OSO_GRAPPLE_PHASE(shot)==1 &&
+         oso_launch_tick((unsigned long)(oso_std(shot)->otObjectPersonalType-C_AlwaysObjectType)) &&
+@@ -721,6 +921,12 @@
+ {
+ #ifdef RAYMAN2_REGRESS
+     int i,known=0,owner=0;
++    if (oso_seat()) {
++        if (!actor || !query || query!=g_stEngineStructure.g_hMainActor || (id!=59 && id!=9) ||
++            !oso_grapple_lum(actor)) return query;
++        owner=oso_swing_on(actor);
++        return owner ? oso_player_actor(owner) : NULL;
++    }
+     if (!actor || !query || query!=g_stEngineStructure.g_hMainActor ||
+         (id!=59 && id!=9) || oso_seat()) return query;
+     for (i=0;i<4;++i) {
+@@ -759,6 +965,13 @@
+ void *oso_grapple_gate(void *actor,void *query)
+ {
+ #ifdef RAYMAN2_REGRESS
++    if (oso_seat()) {
++        int owner,phase;
++        if (!query || query!=g_stEngineStructure.g_hMainActor || !(owner=oso_swing_owner(actor))) return query;
++        phase=OSO_GRAPPLE_PHASE(actor);
++        if (phase!=2 && phase!=4) return query;
++        return owner<0 || oso_scene_active() ? NULL : oso_player_actor(owner);
++    }
+     if (query && query==g_stEngineStructure.g_hMainActor) {
+         int owner=oso_grapple_owner(actor,1);
+         if (owner<0) return NULL;
+@@ -777,6 +990,12 @@
+ {
+ #ifdef RAYMAN2_REGRESS
+     HIE_tdstSuperObject *hero=g_stEngineStructure.g_hMainActor;
++    if (oso_seat()) {
++        int owner;
++        if (!object || !hero || object!=HIE_fn_hGetSuperObjectObject(hero) ||
++            (owner=oso_swing_owner(actor))<=0 || !oso_swing_holds(actor)) return object;
++        return HIE_fn_hGetSuperObjectObject((HIE_tdstSuperObject *)oso_player_actor(owner));
++    }
+     if (object && hero && object==HIE_fn_hGetSuperObjectObject(hero)) {
+         int owner=oso_grapple_owner(actor,0);
+         if (owner>1) {
+@@ -800,6 +1019,9 @@
+     char family[16], model[16];
+     int seat=0, owner=0, target;
+     void *result=query;
++#ifdef OSO_CONTACT_GUEST
++    if (oso_seat()) return oso_guest_shot(actor,query,read<2 ? 1 : read);
++#endif
+     if (!actor || !query || oso_seat() ||
+         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return query;
+ #ifdef OSO_TARGETING_H
+@@ -917,6 +1139,8 @@
+ #ifdef RAYMAN2_REGRESS
+     int i;
+     if (!actor) return 0;
++    /* The Lum somebody hangs on here keeps thinking, however far away. */
++    if (oso_seat()) return oso_grapple_lum(actor) && oso_swing_on(actor);
+     for (i=1;i<4;++i) {
+         OsoGrappleContact *c=&oso_grapples[i];
+         MS_tdxHandleToStandardGame s;
+@@ -1332,7 +1556,11 @@
+     /* GameEng calls us after animation and before particles and sector updates.
+      * Only skip the duplicate decision when the host just drove this enemy. */
+     if (oso_seat() && g_stEngineStructure.eEngineMode == E_EM_ModePlaying &&
+-        oso_enemy_driven(so)) return;
++        (oso_enemy_driven(so) || oso_act_held(so))) return;
++    { extern int oso_burst_held(void *);
++      if (oso_seat() && g_stEngineStructure.eEngineMode==E_EM_ModePlaying && oso_burst_held(so)) return; }
++    { extern int oso_hosted_held(void *);
++      if (oso_seat() && g_stEngineStructure.eEngineMode==E_EM_ModePlaying && oso_hosted_held(so)) return; }
+ #ifdef OSO_BAST_GUNNER
+     if (oso_gunner_flight(so)) return;
+ #endif
+@@ -1360,6 +1588,29 @@
+         return;
+     }
+ #endif
++#if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
++    /* What goes for one player goes for the nearest, as on the host. */
++    if (oso_seat() && g_stEngineStructure.eEngineMode==E_EM_ModePlaying && oso_harm_kind(so)==2 && !oso_scene_active() &&
++        oso_std(so)->otObjectPersonalType>=0 && oso_std(so)->otObjectPersonalType<C_AlwaysObjectType) {
++        HIE_tdstSuperObject *hero,*chosen=NULL;
++        OsoEnemyScope previous=oso_enemy;
++        double d,best=0;
++        int seat;
++        for (seat=1;seat<=4;++seat) {
++            hero=(HIE_tdstSuperObject *)oso_player_actor(seat);
++            if (!hero || (d=oso_enemy_dist(so,hero,1u<<(seat-1),0,0))<0.0) continue;
++            if (!chosen || d<best) { chosen=hero; best=d; }
++        }
++        if (chosen) {
++            oso_enemy=(OsoEnemyScope){0};
++            oso_enemy.actor=so;
++            oso_enemy.target=chosen;
++            oso_react_enemy(so);
++            oso_enemy=previous;
++            return;
++        }
++    }
++#endif
+     oso_react_enemy(so);
+ }
+ #endif

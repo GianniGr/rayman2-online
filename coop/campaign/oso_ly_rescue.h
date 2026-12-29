@@ -384,6 +384,9 @@ long oso_ly_button(void *actor,void *entry,void *next,int just,long native)
     AI_tdstMind *m=oso_ly.reader;
     AI_tdstComport *c;
     AI_tdstNodeInterpret *n;
+#ifdef OSO_LESSON_HOST
+    oso_lesson_poll(actor,entry,next,just,native);
+#endif
     if (!actor || !oso_ly.token || !entry || !IPT_g_hInputStructure.d_stEntryElementArray ||
         IPT_g_hInputStructure.ulNumberOfEntryElement<=(just ? 20u : 21u) ||
         entry!=IPT_g_hInputStructure.d_stEntryElementArray+(just ? 20 : 21) ||

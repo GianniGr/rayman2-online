@@ -1,0 +1,72 @@
+--- a/src/oso_rodeo_movie.h
++++ b/src/oso_rodeo_movie.h
+@@ -213,24 +213,53 @@
+ 
+ /* ModeChangeLevel may already have reinitialized AI or run E104. Do not
+  * dereference retired actors. Revalidate the session and pilot at publication. */
++/* The first condition that says no, by name; NULL when none does. The engine
++ * has counted one step between the script's request and the publication:
++ * see shared/play/filmexit.py. */
++static const char *oso_rodeo_refused;
++static const char *oso_rodeo_refusal(const char *name,int forced)
++{
++    OsoFinish *s=&oso_finish;
++    unsigned i=s->seat-1;
++#define OSO_RODEO_NEED(ok,why) do { if (!(ok)) return why; } while (0)
++    if (!oso_rodeo.token) {
++        OSO_RODEO_NEED(oso_finish_scope()!=62 || !oso_rodeo_raycap(name),"no ticket");
++        return NULL;
++    }
++    OSO_RODEO_NEED(!forced,"forced");
++    OSO_RODEO_NEED(oso_rodeo.accepted,"request not accepted");
++    OSO_RODEO_NEED(oso_finish_scope()==62,"level");
++    OSO_RODEO_NEED(oso_visit_started,"visit");
++    OSO_RODEO_NEED(oso_rodeo_control(s),"film or scene");
++    OSO_RODEO_NEED(oso_finish_now()==s->frame+1UL,"not the step after the request");
++    OSO_RODEO_NEED(oso_finish_pair_ok(s),"level number and exit");
++    OSO_RODEO_NEED(s->root==gp_stDynamicWorld,"world");
++    OSO_RODEO_NEED(g_stEngineStructure.eEngineMode==E_EM_ModeChangeLevel,"engine mode");
++    OSO_RODEO_NEED(name && oso_director_map_equal(name,oso_rodeo_target) &&
++        oso_director_map_equal(g_stEngineStructure.szNextLevelName,oso_rodeo_target),"next level");
++    OSO_RODEO_NEED(!g_stEngineStructure.g_hNextMainActor,"main actor changing");
++    OSO_RODEO_NEED(s->shell==oso_shell_vehicle(),"shell");
++    OSO_RODEO_NEED(i<4 && (oso_campaign_survivors()&(1u<<i)),"pilot not alive");
++    OSO_RODEO_NEED(s->pilot==oso_player_actor(s->seat),"pilot's body");
++    OSO_RODEO_NEED(s->lease==oso_actor_generation(s->seat),"pilot's lease");
++    OSO_RODEO_NEED(s->owner==oso_owner_id(i),"pilot's owner");
++    OSO_RODEO_NEED(s->session==oso_ride.session && s->revision==oso_ride.revision,"ride session");
++    OSO_RODEO_NEED(s->seat==oso_ride.pilot,"another pilot");
++    OSO_RODEO_NEED(!oso_ride.crash,"crash");
++    OSO_RODEO_NEED(!oso_ride.boarding,"boarding");
++    OSO_RODEO_NEED(!(oso_ride.vacant&(1u<<i)),"pilot's place empty");
++    OSO_RODEO_NEED(s->lease==oso_ride.lease[i],"ride lease");
++    OSO_RODEO_NEED(s->owner==oso_ride.owner[i],"ride owner");
++    OSO_RODEO_NEED(s->connection==oso_ride.generation[i],"ride connection");
++    OSO_RODEO_NEED(s->connection==oso_direct_connection(s->seat),"pilot's connection");
++#undef OSO_RODEO_NEED
++    return NULL;
++}
++const char *oso_rodeo_reason(void) { return oso_rodeo_refused ? oso_rodeo_refused : "none"; }
+ int oso_rodeo_departure(const char *name,int forced)
+ {
+-    OsoFinish *s=&oso_finish;
+-    unsigned i=s->seat-1;
+-    if (!oso_rodeo.token) return oso_finish_scope()!=62 || !oso_rodeo_raycap(name);
+-    return !forced && oso_rodeo.accepted && oso_finish_scope()==62 && oso_visit_started &&
+-        oso_rodeo_control(s) && s->frame==oso_finish_now() && oso_finish_pair_ok(s) &&
+-        s->root==gp_stDynamicWorld && g_stEngineStructure.eEngineMode==E_EM_ModeChangeLevel &&
+-        name && oso_director_map_equal(name,oso_rodeo_target) &&
+-        oso_director_map_equal(g_stEngineStructure.szNextLevelName,oso_rodeo_target) &&
+-        !g_stEngineStructure.g_hNextMainActor && s->shell==oso_shell_vehicle() &&
+-        i<4 && (oso_campaign_survivors()&(1u<<i)) && s->pilot==oso_player_actor(s->seat) &&
+-        s->lease==oso_actor_generation(s->seat) && s->owner==oso_owner_id(i) &&
+-        s->session==oso_ride.session && s->revision==oso_ride.revision &&
+-        s->seat==oso_ride.pilot && !oso_ride.crash && !oso_ride.boarding &&
+-        !(oso_ride.vacant&(1u<<i)) && s->lease==oso_ride.lease[i] &&
+-        s->owner==oso_ride.owner[i] && s->connection==oso_ride.generation[i] &&
+-        s->connection==oso_direct_connection(s->seat);
++    oso_rodeo_refused=oso_rodeo_refusal(name,forced);
++    return !oso_rodeo_refused;
+ }
+ 
+ static void oso_rodeo_trace(unsigned long tick)

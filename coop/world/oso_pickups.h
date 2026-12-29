@@ -117,17 +117,142 @@ static const OsoCageClips oso_cage_clips[]={
     {368,369,370}, /* 919 Ile_10 #45 */
 };
 
+/* PC slots 0,6,9,10 for standard cages. DSG[1]==1 uses slot 6 as
+ * both idle and still pose, slot 8 for impact and no settling clip. */
+typedef struct { unsigned short id,initial,idle,still,hit,settle; } OsoCageWound;
+static const OsoCageWound oso_cage_wounds[OSO_WOUND_SLOTS]={
+    {78,6,427,433,436,437}, /* 840 Learn_10 */
+    {64,6,427,433,436,437}, /* 841 Learn_10 */
+    {52,6,334,340,343,344}, /* 842 Learn_30 */
+    {24,6,334,340,343,344}, /* 843 Learn_30 */
+    {53,6,386,392,395,396}, /* 844 Learn_31 */
+    {28,6,311,317,320,321}, /* 845 Bast_20 */
+    {84,6,311,317,320,321}, /* 846 Bast_20 */
+    {19,6,362,362,364,0}, /* 847 Learn_60 */
+    {43,6,356,362,365,366}, /* 848 Learn_60 */
+    {34,6,351,351,353,0}, /* 849 Ski_10 */
+    {35,6,351,351,353,0}, /* 850 Ski_10 */
+    {36,6,351,351,353,0}, /* 851 Ski_10 */
+    {54,6,351,351,353,0}, /* 852 Ski_10 */
+    {34,6,312,318,321,322}, /* 853 Ski_60 */
+    {38,6,350,350,352,0}, /* 854 Chase_10 */
+    {55,6,344,350,353,354}, /* 855 Chase_10 */
+    {58,6,344,350,353,354}, /* 856 Chase_10 */
+    {63,6,344,350,353,354}, /* 857 Chase_10 */
+    {88,6,344,350,353,354}, /* 858 Chase_10 */
+    {53,6,354,360,363,364}, /* 859 Chase_22 */
+    {55,6,354,360,363,364}, /* 860 Chase_22 */
+    {37,6,380,380,382,0}, /* 861 Water_10 */
+    {74,6,374,380,383,384}, /* 862 Water_10 */
+    {44,6,303,303,305,0}, /* 863 Rodeo_10 */
+    {31,6,297,303,306,307}, /* 864 Rodeo_10 */
+    {17,6,303,303,305,0}, /* 865 Rodeo_10 */
+    {66,6,307,313,316,317}, /* 866 Rodeo_40 */
+    {22,6,313,313,315,0}, /* 867 Rodeo_40 */
+    {32,6,307,313,316,317}, /* 868 Rodeo_40 */
+    {39,6,323,323,325,0}, /* 869 Rodeo_60 */
+    {37,6,323,323,325,0}, /* 870 Rodeo_60 */
+    {17,6,300,306,309,310}, /* 871 GLob_30 */
+    {40,6,300,306,309,310}, /* 872 GLob_30 */
+    {55,6,426,432,435,436}, /* 873 GLob_20 */
+    {37,6,426,432,435,436}, /* 874 GLob_20 */
+    {39,6,366,372,375,376}, /* 875 Whale_00 */
+    {42,6,350,356,359,360}, /* 876 Whale_05 */
+    {64,6,311,311,313,0}, /* 877 Whale_10 */
+    {19,6,305,311,314,315}, /* 878 Whale_10 */
+    {56,6,355,355,357,0}, /* 879 Plum_20 */
+    {38,6,355,355,357,0}, /* 880 Plum_20 */
+    {36,6,349,355,358,359}, /* 881 Plum_20 */
+    {60,6,349,355,358,359}, /* 882 Plum_20 */
+    {43,6,423,429,432,433}, /* 883 Plum_00 */
+    {78,6,423,429,432,433}, /* 884 Plum_00 */
+    {54,6,429,429,431,0}, /* 885 Plum_00 */
+    {51,6,349,355,358,359}, /* 886 Plum_10 */
+    {55,6,321,321,323,0}, /* 887 Cask_10 */
+    {33,6,315,321,324,325}, /* 888 Cask_10 */
+    {42,6,313,319,322,323}, /* 889 Cask_30 */
+    {44,6,313,319,322,323}, /* 890 Cask_30 */
+    {98,6,313,319,322,323}, /* 891 Cask_30 */
+    {138,6,323,329,332,333}, /* 892 Nave_10 */
+    {139,6,323,329,332,333}, /* 893 Nave_10 */
+    {140,6,323,329,332,333}, /* 894 Nave_10 */
+    {48,6,334,334,336,0}, /* 895 Nave_15 */
+    {100,6,328,334,337,338}, /* 896 Nave_15 */
+    {96,6,334,334,336,0}, /* 897 Nave_20 */
+    {34,6,331,331,333,0}, /* 898 Seat_11 */
+    {43,6,331,331,333,0}, /* 899 Seat_11 */
+    {52,6,309,315,318,319}, /* 900 Earth_10 */
+    {28,6,309,315,318,319}, /* 901 Earth_10 */
+    {61,6,334,340,343,344}, /* 902 Earth_20 */
+    {62,6,334,340,343,344}, /* 903 Earth_20 */
+    {56,6,335,341,344,345}, /* 904 Earth_30 */
+    {55,6,335,341,344,345}, /* 905 Earth_30 */
+    {77,6,335,341,344,345}, /* 906 Earth_30 */
+    {46,6,331,337,340,341}, /* 907 Helic_10 */
+    {54,6,331,337,340,341}, /* 908 Helic_10 */
+    {41,6,336,342,345,346}, /* 909 Helic_20 */
+    {42,6,336,342,345,346}, /* 910 Helic_20 */
+    {53,6,441,447,450,451}, /* 911 Morb_00 */
+    {106,6,407,413,416,417}, /* 912 Morb_10 */
+    {78,6,407,413,416,417}, /* 913 Morb_10 */
+    {84,6,407,413,416,417}, /* 914 Morb_10 */
+    {161,6,407,413,416,417}, /* 915 Morb_10 */
+    {37,0,398,404,407,408}, /* 916 Morb_20 */
+    {57,6,313,319,322,323}, /* 917 Learn_40 */
+    {58,6,313,319,322,323}, /* 918 Learn_40 */
+    {45,0,368,374,377,378}, /* 919 Ile_10 */
+};
+
+/* Numeric WORLD match first; the CELLS visitor additionally requires the
+ * native object, typed key, variant, live action, matrices and owned tree. */
+static unsigned oso_cage_live_key(MS_tdxHandleToStandardGame s)
+{
+    const OsoCageProfile *p=oso_cage_profile(g_stEngineStructure.szLevelName,
+                                             s->otObjectPersonalType+1u);
+    if (!p || p->key<840 || p->key>919 || p->family!=(unsigned)s->otObjectFamilyType ||
+        p->model!=(unsigned)s->otObjectModelType || p->reset!=(unsigned)s->eInitFlagWhenDeadOrTaken ||
+        p->id!=oso_cage_wounds[p->key-840u].id ||
+        !!oso_cage_clips[p->key-840u].end!=!!oso_cage_wounds[p->key-840u].settle) return 0;
+    return p->key;
+}
+
+/* Compare identity only. Never dereference a handle saved on an earlier pass. */
+typedef struct {
+    uintptr_t root,actor,object,standard,data,table,hit,settle;
+    unsigned long tick;
+} OsoCageWitness;
+
+static OsoCageWitness oso_cage_identity(HIE_tdstSuperObject *so,tdstEngineObject *obj,
+                                        tdxHandleToState hit,tdxHandleToState settle,unsigned long tick)
+{
+    return (OsoCageWitness){(uintptr_t)gp_stDynamicWorld,(uintptr_t)so,(uintptr_t)obj,
+        (uintptr_t)obj->h_StandardGame,(uintptr_t)obj->h_3dData,
+        (uintptr_t)obj->h_3dData->h_CurrentObjectsTable,(uintptr_t)hit,(uintptr_t)settle,tick};
+}
+
+static int oso_cage_same(OsoCageWitness a,OsoCageWitness b)
+{
+    return a.tick && a.tick<=b.tick && a.root==b.root && a.actor==b.actor &&
+        a.object==b.object && a.standard==b.standard && a.data==b.data &&
+        a.table==b.table && a.hit==b.hit && a.settle==b.settle;
+}
+
 /* Sample once per accepted CELLS call, including calls with no local
  * mesh. Two rescues in the same word can rise independently. */
 static struct {
     OsoGuestSwitch stamp;
     char level[sizeof g_stEngineStructure.szLevelName];
     uint32_t owned[3],fresh[3],playing[3];
+#ifdef OSO_CONTACT_GUEST
+    int interrupted; /* bit 1: skipped tick; bit 2: refused redisplay */
+#endif
     unsigned long upper_yield;
     unsigned long learn_serial;
     unsigned long wound_tick;
-    unsigned intact,wound_edge;
+    unsigned long wound_visit;
+    unsigned char intact[OSO_WOUND_SLOTS],wound_edge[OSO_WOUND_SLOTS];
     unsigned long upper_visit,movie_grant;
+    OsoCageWitness upper,wound[OSO_WOUND_SLOTS];
 } oso_cage_view;
 
 extern unsigned long oso_scene_visit(void);
@@ -152,18 +277,18 @@ static const OsoEntity *oso_learn_evidence(const char *line,unsigned long at,lon
     return NULL;
 }
 
-/* Preserve P404's unlocked, unowned 2+ 1+ test for both cages. */
+/* Preserve P404's unlocked, unowned 2+ 1+ test for all 80 cages. */
 static int oso_learn_wound_run(OsoGuestSwitch prev,unsigned long tick,unsigned slot)
 {
     extern const char *oso_learn_world(unsigned long,unsigned long,unsigned long,
                                        int,unsigned,unsigned long);
     MTH3D_tdstVector origin={0};
     int wounded=0;
-    if (slot>1 || !prev.tick || tick<=prev.tick || tick-prev.tick<2ul) return 0;
+    if (slot>=OSO_WOUND_SLOTS || !oso_cage_wounds[slot].id || !prev.tick || tick<=prev.tick || tick-prev.tick<2ul) return 0;
     for (unsigned long at=prev.tick;;++at) {
         const char *line=oso_learn_world(at,tick,prev.epoch,prev.seat,840u+slot,0);
-        const OsoEntity *e=oso_learn_evidence(line,at,slot ? 64 : 78);
-        if (!e || e->flags!=14 || (e->hp!=1 && e->hp!=2)) return 0;
+        const OsoEntity *e=oso_learn_evidence(line,at,oso_cage_wounds[slot].id);
+        if (!e || !oso_cage_hit_flags(840u+slot,e->flags) || (e->hp!=1 && e->hp!=2)) return 0;
         if (at==prev.tick) {
             if (e->hp!=2) return 0;
             origin=e->pos;
@@ -179,10 +304,21 @@ static void oso_cage_frame(const char *level,unsigned long tick,unsigned long ep
 {
     OsoGuestSwitch prev=oso_cage_view.stamp;
     int same=prev.tick && prev.tick<=tick && prev.epoch==epoch && prev.seat==seat &&
+             oso_cage_view.wound_visit==oso_scene_visit() &&
              !_stricmp(oso_cage_view.level,level);
+    /* Keep P564's visit check, existing actions and the upper movie.
+     * Only the rising ownership and damage edges need continuity. */
+    int edges=same;
+#ifdef OSO_CONTACT_GUEST
+    extern int oso_cage_uninterrupted(unsigned long);
+    edges=edges && (!oso_cage_view.interrupted ||
+        (oso_cage_view.interrupted==2 && tick-prev.tick==1ul)) &&
+        oso_cage_uninterrupted(prev.tick);
+    oso_cage_view.interrupted=0;
+#endif
     for (unsigned i=0;i<3;i++) {
         uint32_t bits=cells[26+i];
-        oso_cage_view.fresh[i]=same && prev.tick<tick ? bits & ~oso_cage_view.owned[i] : 0;
+        oso_cage_view.fresh[i]=edges && prev.tick<tick ? bits & ~oso_cage_view.owned[i] : 0;
         oso_cage_view.playing[i]=same ? bits & oso_cage_view.playing[i] : 0;
         oso_cage_view.owned[i]=bits;
     }
@@ -193,34 +329,37 @@ static void oso_cage_frame(const char *level,unsigned long tick,unsigned long ep
         oso_cage_view.upper_visit=0;
         oso_cage_view.movie_grant=0;
     }
-    /* No baseline survives an omitted actor, failed validation, ownership,
-     * missing WORLD or discontinuity. A duplicate cannot create an edge. */
-    if (prev.epoch!=epoch || prev.seat!=seat || _stricmp(oso_cage_view.level,level))
-        oso_cage_view.wound_tick=0;
+    /* A validated unowned idle arms only this key for the next sample.
+     * Gaps require contiguous committed WORLD evidence. Repeated deliveries
+     * cannot arm a missing baseline or reset an impact on the same tick. */
+    unsigned long visit=oso_scene_visit();
+    int continuous=edges && visit && visit==oso_cage_view.wound_visit;
+    if (prev.epoch!=epoch || prev.seat!=seat || _stricmp(oso_cage_view.level,level) ||
+        visit!=oso_cage_view.wound_visit) oso_cage_view.wound_tick=0;
     if (oso_learn_cages.stamp.tick!=tick || oso_learn_cages.stamp.epoch!=epoch ||
-        oso_learn_cages.stamp.seat!=seat || _stricmp(level,"Learn_10") ||
-        tick<oso_cage_view.wound_tick || oso_reconnecting() || oso_link_stalled())
+        oso_learn_cages.stamp.seat!=seat || tick<oso_cage_view.wound_tick ||
+        oso_reconnecting() || oso_link_stalled())
         oso_learn_cages=(OsoLearnCageSample){0};
-    oso_cage_view.wound_edge=same && tick>oso_cage_view.wound_tick &&
-        tick-prev.tick==1ul ? oso_cage_view.intact : 0;
-    /* A rejected intervening WORLD application is not a skipped display.
-     * Keep P394's adjacent path, high-water mark and duplicate rules. */
-    if (same && prev.tick==oso_cage_view.wound_tick && tick-prev.tick>1ul &&
-        oso_learn_apply_serial==oso_cage_view.learn_serial+1ul) {
-        for (unsigned slot=0;slot<2;++slot)
-            if ((oso_cage_view.intact&(1u<<slot)) && oso_learn_cages.hp[slot]==1 &&
-                oso_learn_wound_run(prev,tick,slot))
-                oso_cage_view.wound_edge|=1u<<slot;
+    for (unsigned slot=0;slot<OSO_WOUND_SLOTS;++slot) {
+        int intact=oso_cage_view.intact[slot];
+        OsoCageWitness *w=&oso_cage_view.wound[slot];
+        /* Carry a successful local hit through consecutive accepted visits only. */
+        if (w->tick && (!continuous || w->tick!=prev.tick || tick<oso_cage_view.wound_tick ||
+            oso_owned_key(cells,840u+slot,1))) w->tick=0;
+        oso_cage_view.intact[slot]=0;
+        oso_cage_view.wound_edge[slot]=0;
+        if (tick==oso_cage_view.wound_tick && !intact && oso_learn_cages.hp[slot]==2)
+            oso_learn_cages.hp[slot]=0;
+        if (!intact || oso_learn_cages.hp[slot]!=1 || !continuous ||
+            prev.tick!=oso_cage_view.wound_tick || tick<=prev.tick) continue;
+        if (tick-prev.tick==1ul ||
+            (tick-prev.tick<=8ul && oso_learn_apply_serial==oso_cage_view.learn_serial+1ul &&
+             oso_learn_wound_run(prev,tick,slot)))
+            oso_cage_view.wound_edge[slot]=1;
     }
     oso_cage_view.learn_serial=oso_learn_apply_serial;
-    if (tick==oso_cage_view.wound_tick) {
-        /* A second delivery may confirm an intact actor, never arm a new
-         * one or cancel an impact with a conflicting HP=2 for this tick. */
-        for (unsigned i=0;i<2;i++)
-            if (oso_learn_cages.hp[i]==2 && !(oso_cage_view.intact&(1u<<i)))
-                oso_learn_cages.hp[i]=0;
-    } else if (tick>oso_cage_view.wound_tick) oso_cage_view.wound_tick=tick;
-    oso_cage_view.intact=0;
+    oso_cage_view.wound_visit=visit;
+    if (tick>oso_cage_view.wound_tick) oso_cage_view.wound_tick=tick;
     memcpy(oso_cage_view.level,g_stEngineStructure.szLevelName,sizeof oso_cage_view.level);
     oso_cage_view.stamp=(OsoGuestSwitch){tick,epoch,seat};
 }
@@ -270,7 +409,7 @@ static int oso_cage_clip(tdxHandleToState st,unsigned id,unsigned frames,unsigne
 
 /* WORLD asks before removal; registered CELLS asks again before PlayAnim.
  * The preceding accepted display must be the last attempted application. */
-static unsigned long oso_upper_movie_edge(unsigned long tick)
+static unsigned long oso_upper_movie_edge(unsigned long tick,int live)
 {
     extern unsigned long oso_upper_movie_candidate(unsigned long,unsigned long);
     extern const char *oso_learn_world(unsigned long,unsigned long,unsigned long,
@@ -283,15 +422,18 @@ static unsigned long oso_upper_movie_edge(unsigned long tick)
         oso_learn_apply_serial!=oso_cage_view.learn_serial+1ul ||
         _stricmp(oso_cage_view.level,"Learn_10") ||
         (oso_cage_view.owned[0]&0x100u) || oso_cage_view.movie_grant ||
-        !oso_learn_cages.upper_removed || row.tick!=tick ||
+        !(live ? oso_learn_cages.upper_live : oso_learn_cages.upper_removed) || row.tick!=tick ||
         row.epoch!=prev.epoch || row.seat!=prev.seat) return 0;
     grant=oso_upper_movie_candidate(tick,oso_cage_view.upper_visit);
-    if (grant<=prev.tick) return 0;
+    /* Only the movie entry wire can recover a live grant. If any row
+     * was already removed, WORLD owns retirement. Keep the original
+     * same-grant removal path and its deadline independent. */
+    if (grant<=prev.tick || (live && tick-grant!=2ul)) return 0;
     for (unsigned long at=prev.tick;;++at) {
         const char *line=oso_learn_world(at,tick,prev.epoch,prev.seat,841,grant);
         const OsoEntity *e=oso_learn_evidence(line,at,64);
         if (!e || e->pos.xX!=32.6047f || e->pos.xY!=106.09f || e->pos.xZ!=33.8677f ||
-            e->flags!=(at<grant ? 14 : 11) || e->hp!=(at<grant ? 1 : 0)) return 0;
+            e->flags!=((at<grant || live) ? 14 : 11) || e->hp!=(at<grant ? 1 : 0)) return 0;
         if (at==tick) return grant;
     }
 }
@@ -319,15 +461,14 @@ static int oso_upper_break_wait(int in_action)
                (oso_cage_view.playing[0]&0x100u);
     if (prev.tick==tick || (oso_cage_view.owned[0]&0x100u) ||
         (start && start!=tick) || GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
-        oso_party_paused() || !(oso_scene_active() ? oso_upper_movie_edge(tick) : oso_upper_grant_snapshot(tick)))
+        oso_party_paused() || !(oso_scene_active() ? oso_upper_movie_edge(tick,0) : oso_upper_grant_snapshot(tick)))
         return 0;
     oso_cage_view.upper_yield=tick;
     return 1;
 }
 
 #include "GAM/PlayAnim/PlayAnim.h"
-/* Only the two PC Learn_10 variant-zero profiles can enter these states.
- * The handles below live on the caller's stack for one validated request. */
+/* Validated action handles are used only during this visit to the actor. */
 typedef struct { tdxHandleToState idle,hit,settle; } OsoLearnCageAction;
 
 static int oso_learn_cage_state(tdxHandleToState st,unsigned clip,unsigned frames,
@@ -346,17 +487,18 @@ static int oso_learn_cage_state(tdxHandleToState st,unsigned clip,unsigned frame
 }
 
 static int oso_learn_cage_chain(MS_tdxHandleTo3dData d,tdxHandleToState *st,
-                                OsoLearnCageAction *out)
+                                const OsoCageWound *w,OsoLearnCageAction *out)
 {
     tdxHandleToState cur=d->h_CurrentState;
-    if (d->h_InitialState!=st[6] || !oso_learn_cage_state(st[6],433,1,1,st[6]) ||
-        !oso_learn_cage_state(st[0],427,48,4,st[0]) ||
-        !oso_learn_cage_state(st[9],436,69,4,st[10]) ||
-        !oso_learn_cage_state(st[10],437,36,4,NULL) ||
+    if (!w->id || d->h_InitialState!=st[w->initial] ||
+        !oso_learn_cage_state(st[6],w->still,1,1,st[6]) ||
+        !oso_learn_cage_state(st[0],w->idle,48,4,st[0]) ||
+        !oso_learn_cage_state(st[9],w->hit,69,4,st[10]) ||
+        !oso_learn_cage_state(st[10],w->settle,36,4,NULL) ||
         !st[0]->h_LinkedMechanicsIdCard ||
         st[0]->h_LinkedMechanicsIdCard!=st[9]->h_LinkedMechanicsIdCard ||
         st[0]->h_LinkedMechanicsIdCard!=st[10]->h_LinkedMechanicsIdCard ||
-        (cur!=st[0] && cur!=st[6] && cur!=st[9] && cur!=st[10]) ||
+        (cur!=st[0] && cur!=d->h_InitialState && cur!=st[9] && cur!=st[10]) ||
         d->h_WantedState!=cur || d->h_FirstStateOfAction!=(cur==st[10]?st[9]:cur) ||
         d->ucRepeatAnimation || d->ucFlagModifState || d->uwForcedFrame ||
         d->uwCurrentFrame>cur->p_stAnim->uwNumberOfFrames) return 0;
@@ -369,8 +511,8 @@ static int oso_learn_cage_chain(MS_tdxHandleTo3dData d,tdxHandleToState *st,
 static int oso_learn_cage_channels(MS_tdxHandleTo3dData d)
 {
     CHN_tdxHandleToChannel c=d->hFirstActiveChannel;
-    if (d->h_CurrentState==d->h_InitialState) {
-        if (!c || c->p_stNextActiveChannel) return 0;
+    if (d->h_CurrentState->p_stAnim->ucMaxNumberOfElements==1) {
+        if (c!=d->hArrayOfChannels+18 || c->p_stNextActiveChannel) return 0;
         /* PlayAnim can reuse a previously allocated object when expanding
          * to four channels. Do not adopt an unaccounted-for object. */
         for (unsigned i=0;i<4;i++) {
@@ -385,6 +527,88 @@ static int oso_learn_cage_channels(MS_tdxHandleTo3dData d)
         c=c->p_stNextActiveChannel;
     }
     return !c;
+}
+
+/* P441: place after oso_learn_cage_channels in oso_pickups.h.
+ * The caller has verified the object, profile, DSG 0/1, family, distinct
+ * slots 0..7, initial loop and break. Only called for !clips->end.
+ * Return the validated break to CELLS even when the wound is unfinished.
+ * WORLD can validate removal using the same path with both outputs NULL. */
+static int oso_alt_cage_state(tdxHandleToState st,unsigned clip,unsigned frames,
+                              unsigned channels,int speed,tdxHandleToState next)
+{
+    return st && oso_cage_clip(st,clip,frames,channels,speed) && st->h_NextState==next &&
+           !st->ucTransitionStatusFlag &&
+           !LST2_M_StaticGetFirstElement(&st->hForTransitionArray) &&
+           !LST2_M_StaticGetLastElement(&st->hForTransitionArray) &&
+           !LST2_M_StaticGetNumberOfElements(&st->hForTransitionArray) &&
+           !LST2_M_StaticGetFirstElement(&st->hForProhibitArray) &&
+           !LST2_M_StaticGetLastElement(&st->hForProhibitArray) &&
+           !LST2_M_StaticGetNumberOfElements(&st->hForProhibitArray) &&
+           st->p_stAnim->stOffsetMatrix.xX==0 && st->p_stAnim->stOffsetMatrix.xY==0 &&
+           st->p_stAnim->stOffsetMatrix.xZ==0;
+}
+
+static int oso_alt_cage_chain(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame s,
+                              MS_tdxHandleTo3dData d,tdxHandleToState *st,unsigned key,
+                              tdxHandleToState *action_out,OsoLearnCageAction *out)
+{
+    const OsoCageClips *clips;
+    tdxHandleToState hit,cur=d->h_CurrentState;
+    CHN_tdxHandleToChannel c;
+    if (key<840 || key>919 || s->ucPlatFormType!=(key==852)) return 0;
+    clips=oso_cage_clips+(key-840);
+    if (clips->end || clips->action!=clips->initial+1u || d->h_InitialState!=st[6]) return 0;
+    hit=LST2_M_StaticGetNextElement(st[7]);
+    for (unsigned i=0;i<8;i++) if (hit==st[i]) return 0;
+    if (!oso_alt_cage_state(st[6],clips->initial,1,1,30,st[6]) ||
+        !oso_alt_cage_state(st[7],clips->action,25,5,20,NULL) ||
+        !oso_alt_cage_state(hit,oso_cage_wounds[key-840u].hit,7,5,45,NULL) ||
+        !st[6]->h_LinkedMechanicsIdCard ||
+        st[6]->h_LinkedMechanicsIdCard!=hit->h_LinkedMechanicsIdCard ||
+        st[6]->h_LinkedMechanicsIdCard!=st[7]->h_LinkedMechanicsIdCard ||
+        (cur!=st[6] && cur!=hit) || d->h_WantedState!=cur || d->h_FirstStateOfAction!=cur ||
+        d->ucRepeatAnimation || d->ucFlagModifState || d->uwForcedFrame || d->wCurrentHieNbCouples ||
+        d->uwCurrentFrame>cur->p_stAnim->uwNumberOfFrames ||
+        !oso_cage_mesh(so,d,cur==hit ? 5u : 1u)) return 0;
+
+    /* No hierarchy couples in these three PC clips. PlayAnim reuses
+     * channel objects on expansion. Reject occupied inactive targets. */
+    c=d->hFirstActiveChannel;
+    for (unsigned i=4;i<=7;i++) {
+        CHN_tdxHandleToChannel target=d->hArrayOfChannels+i;
+        if (target->bControlledChannel || target->p_stFatherChannel) return 0;
+        if (cur==hit) {
+            if (c!=target || c->hSupObject->hFatherDyn!=so) return 0;
+            c=c->p_stNextActiveChannel;
+        } else if (target->hSupObject || target->hZoomSupObject) return 0;
+    }
+    if (c!=d->hArrayOfChannels+18 || c->p_stFatherChannel ||
+        c->p_stNextActiveChannel || c->hSupObject->hFatherDyn!=so) return 0;
+    if (out) *out=(OsoLearnCageAction){st[6],hit,NULL};
+    if (action_out) *action_out=st[7];
+    return 1;
+}
+
+/* Use only for an active, unowned key from accepted CELLS, after
+ * oso_cage_check(...,key,NULL,&a). A true return arms the next HP edge.
+ * A missing WORLD sample can still finish an already verified local pose. */
+static int oso_alt_cage_pose(HIE_tdstSuperObject *so,MS_tdxHandleTo3dData d,
+                             OsoLearnCageAction a,unsigned hp,int edge)
+{
+    if (!a.idle || !a.hit || a.settle || !so->hLocalMatrix || !so->hGlobalMatrix ||
+        !gp_stDynamicWorld->hGlobalMatrix || !d->h_CurrentObjectsTable ||
+        d->h_CurrentObjectsTable!=d->h_InitialObjectsTable ||
+        !d->h_CurrentObjectsTable->d_stObjectsTable ||
+        d->h_CurrentObjectsTable->wNumberOfElement!=17) return 0;
+    if (d->h_CurrentState==a.hit) {
+        if (hp==2 || PLA_fn_bTestIfEndOfAction(so))
+            PLA_fn_bSetNewState(so,a.idle,FALSE,FALSE,FALSE);
+        return 0;
+    }
+    if (d->h_CurrentState!=a.idle) return 0;
+    if (hp==1 && edge) PLA_fn_bSetNewState(so,a.hit,FALSE,FALSE,FALSE);
+    return hp==2;
 }
 
 /* The callers already selected a fixed world actor on this root. Native
@@ -437,16 +661,15 @@ static int oso_cage_check(HIE_tdstSuperObject *so,HIE_tdstSuperObject *root,
             !oso_cage_clip(action,clips->action,54,8,30) ||
             !oso_cage_clip(state[2],clips->end,1,3,30)) return 0;
         if (current==state[2]) return oso_cage_mesh(so,d,3);
-        if ((profile->key==840 || profile->key==841) &&
-            (learn || (current!=initial && current!=state[0] && current!=action))) {
-            if (_stricmp(profile->level,"Learn_10") || profile->family!=27 ||
-                profile->model!=36 || profile->id!=(profile->key==840 ? 78u : 64u)) return 0;
+        if (learn || (current!=initial && current!=state[0] && current!=action)) {
+            const OsoCageWound *w=oso_cage_wounds+(profile->key-840u);
+            if (profile->id!=w->id) return 0;
             for (unsigned i=8;i<11;i++) {
                 if (!(state[i]=LST2_M_StaticGetNextElement(state[i-1]))) return 0;
                 for (unsigned j=0;j<i;j++) if (state[i]==state[j]) return 0;
             }
             wound=current==state[9] || current==state[10];
-            if ((learn || wound) && !oso_learn_cage_chain(d,state,learn)) return 0;
+            if ((learn || wound) && !oso_learn_cage_chain(d,state,w,learn)) return 0;
         }
         /* Preserve explicit WORLD removal of I1's saved broken pose. CELLS
          * retains P352's behavior for slot 11. Matching clip IDs alone do
@@ -462,11 +685,13 @@ static int oso_cage_check(HIE_tdstSuperObject *so,HIE_tdstSuperObject *root,
     } else {
         action=state[7];
         if (action->h_NextState || !oso_cage_clip(action,clips->action,25,5,20)) return 0;
+        if (current!=action && (learn || current!=initial))
+            return oso_alt_cage_chain(so,s,d,state,profile->key,action_out,learn);
     }
     if (current==action) {
         if (d->h_FirstStateOfAction!=action || d->h_WantedState!=action) return 0;
     } else if (!wound && current!=initial && (!clips->end || current!=state[0] ||
-               current->h_NextState!=current || !oso_cage_clip(current,clips->action-1u,48,4,30)))
+               current->h_NextState!=current || !oso_cage_clip(current,oso_cage_wounds[profile->key-840u].idle,48,4,30)))
         return 0;
     if (!oso_cage_mesh(so,d,current->p_stAnim->ucMaxNumberOfElements)) return 0;
     if ((learn || wound) && !oso_learn_cage_channels(d)) return 0;
@@ -484,17 +709,109 @@ static int oso_cage_cleanup(HIE_tdstSuperObject *so,HIE_tdstSuperObject *root,
     return oso_cage_check(so,root,obj,s,owned_key,action_out,NULL);
 }
 
+/* A full current WORLD can arrive before the guest sector is visible.
+ * Stage values, never actor handles. This is separate from the hit edge:
+ * an unobserved earlier hit does not authorize an impact or a rescue. */
+static void oso_cage_stage_health(const OsoEntity *rows,long count,unsigned long tick,
+                                  unsigned long epoch,int seat)
+{
+    oso_cage_health.stamp=(OsoGuestSwitch){tick,epoch,seat};
+    oso_cage_health.visit=oso_scene_visit();
+    for (long i=0;i<count;i++) {
+        const OsoEntity *e=rows+i;
+        const OsoCageProfile *p;
+        /* A rejected or changed row is not an omission. */
+        if ((unsigned long)e->id<sizeof oso_cage_health.present)
+            oso_cage_health.present[e->id]=1;
+        if ((e->hp!=1 && e->hp!=2) || e->maximum || e->interaction || e->cast_pose ||
+            strcmp(e->family,"Cage") || strcmp(e->model,"ARG_CageLums")) continue;
+        p=oso_cage_profile(g_stEngineStructure.szLevelName,(unsigned)e->id);
+        if (!p || p->key<840 || p->key>919 || !oso_cage_hit_flags(p->key,e->flags)) continue;
+        oso_cage_health.hp[p->key-840]=(unsigned char)e->hp;
+    }
+}
+
+/* PC cages initialize at 0/0 and I1 writes 2 without a maximum.
+ * Only registered, unowned CELLS can consume this tick's positive HP. */
+static void oso_cage_apply_health(HIE_tdstSuperObject *so,HIE_tdstSuperObject *root,
+                                  MS_tdxHandleToStandardGame s,unsigned key,
+                                  unsigned long tick,unsigned long epoch,int seat)
+{
+    OsoGuestSwitch stamp=oso_cage_health.stamp;
+    OsoLearnCageAction a={0};
+    tdstEngineObject *obj;
+    MS_tdxHandleTo3dData d;
+    unsigned hp;
+    if (key<840 || key>919 || !(hp=oso_cage_health.hp[key-840]) ||
+        stamp.tick!=tick || stamp.epoch!=epoch || stamp.seat!=seat ||
+        !oso_cage_health.visit || oso_cage_health.visit!=oso_scene_visit() ||
+        !oso_scene_current(tick) || oso_reconnecting() || oso_link_stalled() ||
+        s->ucHitPointsMax || s->ucHitPointsMaxMax || s->ucHitPoints>2 ||
+        s->ucPlatFormType!=(key==852) || oso_cage_live_key(s)!=key) return;
+    obj=HIE_fn_hGetSuperObjectObject(so);
+    if (!oso_cage_check(so,root,obj,s,key,NULL,&a)) return;
+    d=obj->h_3dData;
+    if (so->hFirstElementDyn && (!a.idle || !so->hLocalMatrix || !so->hGlobalMatrix ||
+        !root->hGlobalMatrix || !d->h_CurrentObjectsTable ||
+        d->h_CurrentObjectsTable!=d->h_InitialObjectsTable ||
+        !d->h_CurrentObjectsTable->d_stObjectsTable ||
+        d->h_CurrentObjectsTable->wNumberOfElement!=17)) return;
+    if (s->ucHitPoints!=hp) fn_vStandardGameSetHitPoints(s,(unsigned char)hp);
+    /* Standard I5 returns to slot 0. A newly loaded slot 6 must reach
+     * that same rest pose even if the first observed HP was already 1.
+     * Alternate cages rest in slot 6. Leave live impacts to the player. */
+    if (hp==1 && a.idle && a.settle && d->h_CurrentState==d->h_InitialState &&
+        d->h_CurrentState!=a.idle && !(s->ulCustomBits&GAM_C_CustBitNoAnimPlayer))
+        PLA_fn_bSetNewState(so,a.idle,FALSE,FALSE,FALSE);
+}
+
+/* Optional P440 caller, after oso_cage_check. Only the active, unowned
+ * guest CELLS visitor calls this. Reuse its per-key samples and edge. */
+static void oso_alt_cage_display(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame s,unsigned key)
+{
+    unsigned slot=key-840u;
+    OsoLearnCageAction a={0};
+    tdstEngineObject *obj;
+    int edge;
+    if (slot>=OSO_WOUND_SLOTS || oso_cage_clips[slot].end || !so->hFirstElementDyn) return;
+    /* A native NoAnimPlayer override can hold a NULL-successor pose
+     * indefinitely. Never alter that override or start an impact under it. */
+    edge=oso_cage_view.wound_edge[slot] && !(s->ulCustomBits&GAM_C_CustBitNoAnimPlayer);
+    oso_cage_view.wound_edge[slot]=0;
+    obj=HIE_fn_hGetSuperObjectObject(so);
+    if (!oso_cage_check(so,gp_stDynamicWorld,obj,s,key,NULL,&a) || !a.hit) return;
+    oso_cage_view.intact[slot]=(unsigned char)oso_alt_cage_pose(
+        so,obj->h_3dData,a,oso_learn_cages.hp[slot],edge);
+}
+
 /* Called only for an unowned key in the accepted guest CELLS loop.
  * Native PlayAnim owns timing and 9 -> 10. WORLD has no cage yaw. */
 static void oso_learn_cage_display(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame s,
                                    unsigned key)
 {
-    unsigned slot=key-840u,bit=1u<<slot,hp=oso_learn_cages.hp[slot];
+    unsigned slot=key-840u,hp;
     tdstEngineObject *obj;
     MS_tdxHandleTo3dData d;
     OsoLearnCageAction a={0};
     tdxHandleToState cur;
-    if (!hp || !so->hFirstElementDyn || s->ucPlatFormType) return;
+    if (slot>=OSO_WOUND_SLOTS || !oso_cage_wounds[slot].id) return;
+    if (!oso_cage_clips[slot].end) {
+        oso_alt_cage_display(so,s,key);
+        return;
+    }
+    hp=oso_learn_cages.hp[slot];
+    OsoGuestSwitch frame=oso_cage_view.stamp;
+    OsoCageWitness prior=oso_cage_view.wound[slot];
+    unsigned id=oso_cage_wounds[slot].id;
+    oso_cage_view.wound[slot].tick=0;
+    if (!hp && (!prior.tick || id>=sizeof oso_cage_health.present ||
+        oso_cage_health.present[id] || oso_cage_health.stamp.tick!=frame.tick ||
+        oso_cage_health.stamp.epoch!=frame.epoch || oso_cage_health.stamp.seat!=frame.seat ||
+        !oso_cage_health.visit || oso_cage_health.visit!=oso_scene_visit() ||
+        !oso_scene_current(frame.tick) || oso_reconnecting() || oso_link_stalled() ||
+        s->ucHitPoints!=1 || s->ucHitPointsMax || s->ucHitPointsMaxMax ||
+        (s->ulCustomBits&GAM_C_CustBitNoAnimPlayer))) return;
+    if (!so->hFirstElementDyn || s->ucPlatFormType) return;
     obj=HIE_fn_hGetSuperObjectObject(so);
     if (!oso_cage_check(so,gp_stDynamicWorld,obj,s,key,NULL,&a) || !a.idle) return;
     d=obj->h_3dData;
@@ -503,22 +820,32 @@ static void oso_learn_cage_display(HIE_tdstSuperObject *so,MS_tdxHandleToStandar
         !d->h_CurrentObjectsTable || d->h_CurrentObjectsTable!=d->h_InitialObjectsTable ||
         !d->h_CurrentObjectsTable->d_stObjectsTable ||
         d->h_CurrentObjectsTable->wNumberOfElement!=17) return;
+    OsoCageWitness here=oso_cage_identity(so,obj,a.hit,a.settle,frame.tick);
+    int running=(cur==a.hit || cur==a.settle) && oso_cage_same(prior,here);
+    /* An omission can finish only the exact 9 -> 10 action started here. */
+    if (!hp && !running) return;
+    if (running && hp!=2) oso_cage_view.wound[slot]=here;
     /* Only the registered, unowned visitor can arm a movie edge. */
     if (key==841 && hp==1 && oso_scene_current(oso_cage_view.stamp.tick)) {
         unsigned long visit=oso_movie_preroll();
         if (visit && visit<=oso_cage_view.stamp.tick && visit==oso_scene_visit())
+        {
             oso_cage_view.upper_visit=visit;
+            oso_cage_view.upper=here;
+        }
     }
     if (hp==2) {
         if (cur!=a.idle && !PLA_fn_bSetNewState(so,a.idle,FALSE,FALSE,FALSE)) return;
         if (d->h_CurrentState==a.idle && d->h_WantedState==a.idle &&
             d->h_FirstStateOfAction==a.idle && oso_cage_mesh(so,d,4) &&
-            oso_learn_cage_channels(d)) oso_cage_view.intact|=bit;
-    } else if (cur==a.idle && (oso_cage_view.wound_edge&bit)) {
-        oso_cage_view.wound_edge&=~bit;
-        PLA_fn_bSetNewState(so,a.hit,FALSE,FALSE,FALSE);
+            oso_learn_cage_channels(d)) oso_cage_view.intact[slot]=1;
+    } else if (cur==a.idle && oso_cage_view.wound_edge[slot]) {
+        oso_cage_view.wound_edge[slot]=0;
+        if (PLA_fn_bSetNewState(so,a.hit,FALSE,FALSE,FALSE))
+            oso_cage_view.wound[slot]=here;
     } else if (cur==a.settle && PLA_fn_bTestIfEndOfAction(so)) {
-        PLA_fn_bSetNewState(so,a.idle,FALSE,FALSE,FALSE);
+        if (PLA_fn_bSetNewState(so,a.idle,FALSE,FALSE,FALSE))
+            oso_cage_view.wound[slot].tick=0;
     }
 }
 
@@ -532,14 +859,41 @@ static int oso_cage_start(HIE_tdstSuperObject *so,MS_tdxHandleTo3dData d,tdxHand
     return 1;
 }
 
+#ifdef OSO_CONTACT_GUEST
+#include "GAM/ToolCam.h"
+/* GameEng includes the read-only behavior resolver after this header. */
+static unsigned long oso_receipt_rule(HIE_tdstSuperObject *,int,unsigned long);
+static int oso_upper_gameplay_eye(void)
+{
+    tdxHandleToViewportManagement viewport=(tdxHandleToViewportManagement)
+        g_stEngineStructure.a_hViewportArray;
+    HIE_tdstSuperObject *camera;
+    MS_tdxHandleToStandardGame st;
+    return viewport && viewport->bValid && (camera=viewport->hCamera) &&
+        camera->hGlobalMatrix && (st=oso_std(camera)) && st->otObjectPersonalType==1 &&
+        st->otObjectFamilyType==1 && st->otObjectModelType==1 &&
+        !(st->ucMiscFlags&GAM_C_Always) && oso_receipt_rule(camera,0,0)==1;
+}
+#endif
+
 /* No general scene pass. This callback runs only after registered CELLS
  * was copied. Re-resolve the one active actor; never retire from here. */
 static void oso_upper_movie_start(unsigned long tick,const uint32_t *cells)
 {
     HIE_tdstSuperObject *root=gp_stDynamicWorld;
     unsigned long grant;
-    if (oso_cage_view.upper_yield!=tick || !oso_owned_key(cells,841,1) ||
-        !(grant=oso_upper_movie_edge(tick))) return;
+    int live=oso_learn_cages.upper_live;
+    if (!oso_owned_key(cells,841,1)) return;
+    if (live) {
+#ifdef OSO_CONTACT_GUEST
+        if (oso_cage_view.upper_yield || oso_cage_view.interrupted ||
+            oso_cage_view.upper.tick!=oso_cage_view.stamp.tick ||
+            !oso_upper_gameplay_eye()) return;
+#else
+        return;
+#endif
+    } else if (oso_cage_view.upper_yield!=tick) return;
+    if (!(grant=oso_upper_movie_edge(tick,live))) return;
     for (HIE_tdstSuperObject *so=root->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
         MS_tdxHandleToStandardGame s=oso_std(so);
         tdstEngineObject *obj;
@@ -550,6 +904,8 @@ static void oso_upper_movie_start(unsigned long tick,const uint32_t *cells)
             !oso_world_actor(so,(HIE_tdstSuperObject *)oso_actor2())) return;
         obj=HIE_fn_hGetSuperObjectObject(so);
         if (!oso_cage_check(so,root,obj,s,841,&action,&learn) || !action || !learn.idle ||
+            (live && !oso_cage_same(oso_cage_view.upper,oso_cage_identity(
+                so,obj,learn.hit,learn.settle,oso_cage_view.stamp.tick))) ||
             !oso_cage_start(so,obj->h_3dData,action)) return;
         /* Commit only this bit. Leave the normal visitor's timestamp and
          * all other edges alone. Grant preceded movie start by two wires. */
@@ -568,6 +924,8 @@ static int oso_cage_retire(HIE_tdstSuperObject *so,HIE_tdstSuperObject *root,
     tdxHandleToState action=NULL;
     unsigned word=(key-1)/32-26,mask=1u<<((key-1)%32);
     if (!oso_cage_cleanup(so,root,obj,s,key,&action)) return 0;
+    if (!s->ucHitPointsMax && !s->ucHitPointsMaxMax && s->ucHitPoints && s->ucHitPoints<=2)
+        fn_vStandardGameSetHitPoints(s,0);
     if (!action) return 1;
     if (d->h_CurrentState==action)
         return !(oso_cage_view.playing[word]&mask) ||
@@ -634,6 +992,352 @@ static unsigned long oso_probe_tick, oso_probe_ids[3];
 #undef OSO_CAGE_LUM_NATIVE
 #include "oso_pool_trace.h"
 
+#if defined(OSO_SCENE_AUDIO_GUEST) && defined(_DLL_COMPILATION_MODE)
+#include "SND/sndres.h"
+#include "SND/sndevent.h"
+#include "SND/sndldbin.h"
+extern void *__stdcall SND_fn_vGetHModuleWav(void);
+extern const uint32_t *oso_lum_pair(unsigned long,unsigned long,unsigned *,unsigned *,int *);
+
+/* P486: PC I2 SendSoundRequest, basic operand 19 / Alw operand 44.
+ * Use the engine's non-positional Anim path: the source can already be
+ * retired, or a generated object whose pool slot has since been reused. */
+static void oso_lum_play(unsigned count)
+{
+    SND_tduRefEvt evt;
+    tdstBlockResourceMem *res;
+    if (!count || !SND_fn_vGetHModuleWav()) return;
+    evt.pstPtr=SND_fn_pGetBinEvent(0x320000ul);
+    if (!evt.pstPtr || evt.pstPtr->Id!=0x0a0018ul || evt.pstPtr->eType!=EVT_SON_PLAY ||
+        !(res=evt.pstPtr->uParams.stPlay.uResource.pstPtr) ||
+        res!=SND_fn_pGetBinRes(0x320000ul) || res->Id!=0x0a0014ul ||
+        res->eType!=TYPE_SAMPLE || res->uRes.stSample.bStream ||
+        res->uRes.stSample.eZip!=SAMPLE_PCM || res->uRes.stSample.bLoop ||
+        !res->bIsLoaded || !res->uRes.stSample.uData.stMem.pvPtrFirst ||
+        !res->uRes.stSample.uData.stMem.ulNbEch) return;
+    for (unsigned i=0;i<count;++i)
+        SND_fn_lSendRequestSound((SND_tdxHandle)SND_C_OBJET_FANTOME,
+                                 GAM_g_lSoundObjectTypeAnim,evt,0,NULL);
+}
+
+static unsigned oso_lum_span(const char *level,unsigned key,const uint32_t *before)
+{
+    const OsoCageLumProfile *drop=oso_cage_lum_source(level,key);
+    if (drop) return oso_owned_key(before,drop->rescue,1) ? (drop->count>=5 ? 5u : 1u) : 0;
+    for (unsigned i=0;i<OSO_BASIC_MAP_COUNT;++i) {
+        const OsoBasicMap *m=oso_basic_maps+i;
+        if (!oso_basic_level(m->level,level)) continue;
+        for (unsigned j=0;j<m->count;++j) {
+            int k=oso_basic_actors[m->start+j].key;
+            if ((unsigned)(k<0 ? -k : k)==key) return k<0 ? 5u : 1u;
+        }
+        break;
+    }
+    for (unsigned i=0;i<OSO_FIXED_ALW_COUNT;++i) {
+        const OsoFixedAlw *a=oso_fixed_alw_sources+i;
+        if (key==a->key && oso_basic_level(a->level,level)) return a->weight;
+    }
+    return 0;
+}
+
+/* Count only complete new spans in the 1000 yellow designer keys. The
+ * ordinal is an unsigned byte. CREDIT.lums can also include health items. */
+static unsigned oso_lum_edges(const char *level,const uint32_t *before,
+                              const uint32_t *now,const uint32_t *seen,
+                              unsigned contacts,unsigned delta)
+{
+    unsigned count=0,total=0;
+    for (unsigned key=1;key<=1400;) {
+        unsigned weight;
+        if (key==801) key=1201;
+        if (oso_owned_key(before,key,1)) {
+            if (!oso_owned_key(now,key,1)) return 0;
+            ++key;
+            continue;
+        }
+        if (!oso_owned_key(now,key,1)) { ++key; continue; }
+        weight=oso_lum_span(level,key,before);
+        if (!weight || !oso_owned_key(now,key,weight)) return 0;
+        for (unsigned j=0;j<weight;++j)
+            if (oso_owned_key(seen,key+j,1) || oso_owned_key(before,key+j,1)) return 0;
+        ++count;
+        total+=weight;
+        key+=weight;
+    }
+    return total==delta && count<=contacts ? count : 0;
+}
+
+static struct {
+    OsoGuestSwitch stamp;
+    uint32_t seen[45];
+    unsigned long visit;
+    char level[sizeof g_stEngineStructure.szLevelName];
+} oso_lum_audio;
+
+/* A later valid display cannot certify a coalesced award's own WORLD. */
+static int oso_lum_reward_complete(unsigned long at)
+{
+    extern const char *oso_lum_reward_line(unsigned long);
+    static OsoEntity rows[OSO_ENTITY_CAP];
+    long hp[2],n,partial;
+    unsigned long stamp;
+    return oso_decode_world(oso_lum_reward_line(at),rows,hp,&stamp,&n,&partial) &&
+           !partial && stamp==at;
+}
+
+/* Guest presentation only. The PC I2 yellow path is the same on singles
+ * and fives. Resolve the relocated local material, never a packet pointer.
+ * The native interpreter and the award remain exclusively on the host. */
+#include "AI/AI_Struc.h"
+#include "AI/EnumType.h"
+#include "GMT/GmtFunct.h"
+#include "AGO/AGO_pub.h"
+
+static void *oso_lum_fx_material(tdstEngineObject *obj,unsigned basic)
+{
+    AI_tdstMind *mind;
+    AI_tdstScriptAI *script;
+    AI_tdstComport *table;
+    AI_tdstNodeInterpret *n;
+    unsigned at=basic ? 20u : 45u;
+    unsigned depth=basic ? 3u : 4u;
+    if (!obj->h_Brain || !(mind=obj->h_Brain->p_stMind) || !mind->p_stAIModel ||
+        !(script=mind->p_stAIModel->p_stScriptAIIntell) ||
+        script->ulNbComport!=(basic ? 2u : 6u) || !(table=script->p_stComport) ||
+        table[1].ucNbRules!=1 || table[1].p_stSchedule || !table[1].p_stRules ||
+        !(n=table[1].p_stRules->p_stNodeInterpret)) return NULL;
+    for (unsigned i=0;i<=at+10;++i)
+        if (!n[i].ucDepth || n[i].eType==E_ti_EndTree) return NULL;
+    n+=at;
+    if (n[-10].eType!=E_ti_DsgVarRef || n[-10].uParam.ulValue!=0 ||
+        n[-9].eType!=E_ti_Constant || n[-9].uParam.ulValue!=1 ||
+        n[-4].eType!=E_ti_DsgVarRef || n[-4].uParam.ulValue!=9 ||
+        n[-2].eType!=E_ti_Procedure || n[-2].uId.eProcedureId!=eProc_SendSoundRequest ||
+        n[-1].eType!=E_ti_SoundEventRef ||
+        n->ucDepth!=depth || n->eType!=E_ti_Procedure || n->uId.eProcedureId!=eProc_LaunchAGO ||
+        n[1].eType!=E_ti_Constant || n[1].uParam.ulValue!=9 ||
+        n[2].eType!=E_ti_Field || n[2].uId.eFieldId!=eField_Position ||
+        n[3].eType!=E_ti_Vector ||
+        n[4].eType!=E_ti_Real || n[4].uParam.xValue!=0.2f ||
+        n[5].eType!=E_ti_Real || n[5].uParam.xValue!=5.f ||
+        n[6].eType!=E_ti_Real || n[6].uParam.xValue!=0.f ||
+        n[7].eType!=E_ti_GameMaterialRef || !n[7].uParam.hGameMaterial ||
+        n[7].uParam.hGameMaterial==GMT_C_ulInvalidHandle ||
+        n[8].eType!=E_ti_Real || n[8].uParam.xValue!=1.f ||
+        n[9].eType!=E_ti_KeyWord || n[9].uParam.ulValue!=0 ||
+        n[10].eType!=E_ti_DsgVarRef || n[10].uParam.ulValue!=4) return NULL;
+    return GMT_fn_hGetVisualMaterial(n[7].uParam.hGameMaterial);
+}
+
+/* P557: presentation lookup only, on the guest engine thread after a
+ * confirmed current-visit drop. The result is borrowed for this call.
+ * The native allocator selects this template by model, before cloning. */
+static void *oso_cage_lum_fx_material(unsigned cage_id,unsigned key,unsigned weight)
+{
+    const char *level=g_stEngineStructure.szLevelName;
+    const OsoCageLumProfile *p=oso_cage_lum_source(level,key);
+    ALW_tdxHandleToModelList node,prev=NULL,found=NULL;
+    tdstEngineObject *obj;
+    MS_tdxHandleToStandardGame st;
+    long count;
+    char family[16],model[16];
+    int seat=oso_seat();
+    if (seat<1 || seat>4 || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+        !p || p->id!=cage_id || weight!=(p->count>=5 ? 5u : 1u) ||
+        !oso_cage_lum_level(level,oso_level())) return NULL;
+
+    /* PC GPT: five Fix models plus 2..14 local models on these maps.
+     * Reject even a second matching entry with a missing object. */
+    count=g_stAlways.ALW_h_LstAlwaysModel.lNumberOfElementsDyn;
+    if (count<7 || count>19) return NULL;
+    node=g_stAlways.ALW_h_LstAlwaysModel.hFirstElementDyn;
+    for (long i=0;i<count;++i) {
+        if (!node || node->hFatherDyn!=&g_stAlways.ALW_h_LstAlwaysModel ||
+            node->hPrevBrotherDyn!=prev) return NULL;
+        if ((unsigned)node->otObjectModelType==p->child_model) {
+            if (found) return NULL;
+            found=node;
+        }
+        prev=node;
+        node=node->hNextBrotherDyn;
+    }
+    if (node || prev!=g_stAlways.ALW_h_LstAlwaysModel.hLastElementDyn ||
+        !found || !(obj=found->p_stAlwaysObject) || !(st=obj->h_StandardGame) ||
+        st->h_SuperObject || st->otObjectFamilyType!=9 ||
+        (unsigned)st->otObjectModelType!=p->child_model ||
+        (unsigned)st->otObjectPersonalType!=p->child_model ||
+        st->eInitFlagWhenDeadOrTaken!=0 ||
+        (st->ucMiscFlags&(GAM_C_Always|GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Always)
+        return NULL;
+    oso_type_label(family,st->otObjectFamilyType,0);
+    oso_type_label(model,st->otObjectModelType,1);
+    if (strcmp(family,"Lums") || strcmp(model,"Alw_Lums_Model")) return NULL;
+    return oso_lum_fx_material(obj,0); /* P549: Alw I2 rule 1, nodes 45/52 */
+}
+
+/* WORLD may already have retired the guest copy before CELLS confirms
+ * the award. Read both fixed roots. A generated child has no WORLD row;
+ * neither its parent nor another occupant of its slot supplies a position. */
+static void oso_lum_fx_present(const char *line,unsigned long tick,uint32_t *fresh,const uint32_t *cells)
+{
+    static OsoEntity rows[OSO_ENTITY_CAP];
+    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld};
+    long hp[2],count,partial;
+    unsigned long stamp;
+    if (!oso_decode_world(line,rows,hp,&stamp,&count,&partial) ||
+        partial || stamp!=tick) return;
+    for (int root=0;root<2;++root) {
+        if (!roots[root]) continue;
+        for (HIE_tdstSuperObject *so=roots[root]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+            MS_tdxHandleToStandardGame st=oso_std(so);
+            OsoLumEvidence lum;
+            tdstEngineObject *obj;
+            unsigned weight;
+            if (!st || st->otObjectFamilyType!=9 || st->h_SuperObject!=so ||
+                so->hFatherDyn!=roots[root] || so->hFirstElementDyn ||
+                (st->ucMiscFlags&GAM_C_Always) || oso_has_script_action(st) ||
+                !(weight=oso_lum_weight_for(so,&lum)) ||
+                !oso_owned_key(fresh,lum.key,weight) || !oso_owned_key(cells,lum.key,weight) ||
+                !(obj=HIE_fn_hGetSuperObjectObject(so)) || obj->h_StandardGame!=st ||
+                !obj->h_3dData) continue;
+            for (long i=0;i<count;++i) {
+                const OsoEntity *e=rows+i;
+                MTH3D_tdstVector pos,dir;
+                void *material;
+                if (e->id!=(long)lum.id || e->interaction || e->cast_pose ||
+                    (e->flags&(GAM_C_Always|GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_DesactivateAtAll ||
+                    strcmp(e->family,"Lums") ||
+                    strcmp(e->model,lum.basic ? "CHR_lums_basic" : "Alw_Lums_Model")) continue;
+                /* One bit consumed here suppresses the entire bundle. */
+                fresh[(lum.key-1u)/32u]&=~oso_lum_mask(lum.key,1);
+                material=oso_lum_fx_material(obj,lum.basic);
+                if (!material) break;
+                pos=e->pos;
+                MTH3D_M_vSetVectorElements(&dir,0.2f,5.f,0.f);
+                AGO_vAddParticle(9,&pos,&dir,material,1.f);
+                break;
+            }
+        }
+    }
+}
+
+extern const char *oso_lum_reward_line(unsigned long);
+
+#ifdef OSO_CONTACT_GUEST
+static void oso_drop_present(const char *level,unsigned long at,unsigned long through,
+                             uint32_t *fresh,const uint32_t *cells)
+{
+    extern unsigned oso_drop_take(unsigned long,unsigned long,uint32_t [10][5]);
+    uint32_t item[10][5];
+    const OsoCageLumProfile *source[10];
+    unsigned count=oso_drop_take(at,through,item);
+    /* Reject the whole optional batch before requesting any particles.
+     * The relay may omit a child, but cannot add unrelated positions. */
+    for (unsigned i=0;i<count;++i) {
+        unsigned key=item[i][0],weight=item[i][1];
+        const OsoCageLumProfile *p=oso_cage_lum_source(level,key);
+        if (!p || weight!=(p->count>=5 ? 5u : 1u) ||
+            !oso_owned_key(fresh,key,weight) || !oso_owned_key(cells,key,weight)) return;
+        source[i]=p;
+        /* Check the previous rescue and its continuity up to display.
+         * P551 already cancels any intervening Yellow rollback. */
+        for (unsigned long t=at-1ul;;++t) {
+            unsigned contacts,ordinal;
+            int yellow;
+            const uint32_t *bits=oso_lum_pair(t,through,&contacts,&ordinal,&yellow);
+            if (!bits || !oso_owned_key(bits,p->rescue,1)) return;
+            if (t==through) break;
+        }
+    }
+    for (unsigned i=0;i<count;++i) {
+        unsigned key=item[i][0],weight=item[i][1];
+        MTH3D_tdstVector pos,dir;
+        void *material;
+        fresh[(key-1u)/32u]&=~oso_lum_mask(key,1);
+        material=oso_cage_lum_fx_material(source[i]->id,key,weight);
+        if (!material) continue;
+        memcpy(&pos.xX,&item[i][2],sizeof(float));
+        memcpy(&pos.xY,&item[i][3],sizeof(float));
+        memcpy(&pos.xZ,&item[i][4],sizeof(float));
+        MTH3D_M_vSetVectorElements(&dir,0.2f,5.f,0.f);
+        AGO_vAddParticle(9,&pos,&dir,material,1.f);
+    }
+}
+#endif
+
+static void oso_lum_consume(const char *level,unsigned long tick,const uint32_t *cells,
+                            unsigned long epoch,int seat,int enabled)
+{
+    /* At most eight intervals fit the nine-row P486 ring. */
+    struct { unsigned long tick; uint32_t fresh[45]; } pending[8];
+    unsigned batches=0;
+    OsoGuestSwitch prev=oso_lum_audio.stamp;
+    unsigned long visit=oso_scene_visit();
+    unsigned contacts,ordinal,next_contacts,next_ordinal,count=0;
+    int yellow,next_yellow;
+    const uint32_t *before,*now;
+    int same=prev.epoch==epoch && prev.seat==seat && visit==oso_lum_audio.visit &&
+        level && !_stricmp(oso_lum_audio.level,level);
+    if (!same) {
+        memset(&oso_lum_audio,0,sizeof oso_lum_audio);
+        memcpy(oso_lum_audio.level,g_stEngineStructure.szLevelName,sizeof oso_lum_audio.level);
+        oso_lum_audio.visit=visit;
+    }
+    /* A rejected application invalidates the displayed baseline. Never
+     * defer a cue until a bank loads, a menu closes or an actor reappears. */
+    if (!enabled || oso_lum_world.tick!=tick || oso_lum_world.epoch!=epoch ||
+        oso_lum_world.seat!=seat || !(now=oso_lum_pair(tick,tick,&contacts,&ordinal,&yellow)) ||
+        memcmp(now,cells,sizeof oso_lum_audio.seen) || contacts!=oso_credit.lums ||
+        yellow!=oso_credit.yellow) {
+        oso_lum_audio.stamp=(OsoGuestSwitch){0,epoch,seat};
+        return;
+    }
+    if (same && prev.tick && tick<=prev.tick) return;
+    oso_lum_audio.stamp=(OsoGuestSwitch){tick,epoch,seat};
+    if (same && prev.tick && (before=oso_lum_pair(prev.tick,tick,&contacts,&ordinal,&yellow))) {
+        for (unsigned long at=prev.tick;at<tick;++at) {
+            now=oso_lum_pair(at+1ul,tick,&next_contacts,&next_ordinal,&next_yellow);
+            if (!now) { count=0; break; }
+            /* Pending cues must still be owned on the accepted display. */
+            if (count) {
+                if (next_yellow<yellow || next_contacts<contacts) count=0;
+                for (unsigned j=0;j<45 && count;++j) {
+                    /* Only compare Yellow keys 1..800 and 1201..1400. */
+                    uint32_t mask=j<25 || (j>=38 && j<=42) ? UINT32_MAX :
+                        j==37 ? 0xffff0000u : j==43 ? 0x00ffffffu : 0u;
+                    if (before[j] & ~now[j] & mask) count=0;
+                }
+            }
+            if (next_yellow>(yellow<0 ? 0 : yellow) && next_yellow<=127 &&
+                next_contacts>contacts) {
+                unsigned delta=(unsigned)(next_yellow-(yellow<0 ? 0 : yellow));
+                if (((ordinal+delta)&255u)==next_ordinal &&
+                    (at+1ul==tick || oso_lum_reward_complete(at+1ul))) {
+                    unsigned accepted=oso_lum_edges(level,before,now,oso_lum_audio.seen,
+                                                    next_contacts-contacts,delta);
+                    if (!count) batches=0; /* Includes cancelled coalesced awards. */
+                    if (accepted && batches<8) {
+                        pending[batches].tick=at+1ul;
+                        for (unsigned j=0;j<45;++j) pending[batches].fresh[j]=now[j]&~before[j];
+                        ++batches;
+                    }
+                    count+=accepted;
+                }
+            }
+            for (unsigned i=0;i<45;++i) oso_lum_audio.seen[i]|=now[i];
+            before=now; contacts=next_contacts; ordinal=next_ordinal; yellow=next_yellow;
+        }
+    }
+    for (unsigned i=0;i<45;++i) oso_lum_audio.seen[i]|=cells[i];
+    if (count) for (unsigned j=0;j<batches;++j) {
+#ifdef OSO_CONTACT_GUEST
+        oso_drop_present(level,pending[j].tick,tick,pending[j].fresh,cells);
+#endif
+        oso_lum_fx_present(oso_lum_reward_line(pending[j].tick),pending[j].tick,pending[j].fresh,cells);
+    }
+    oso_lum_play(count); /* consume first, including muted/failed requests */
+}
+#endif
 void oso_world_teardown(void)
 {
 #ifdef OSO_PLUM_RECOVERY_ENABLED
@@ -644,6 +1348,10 @@ void oso_world_teardown(void)
     oso_cask_forget(NULL);
     oso_plum_mirror_reset();
     oso_bast10_forget(NULL);
+#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
+    { extern void oso_frh_reset(void); oso_frh_reset(); }
+#endif
+    oso_old_reset();
     oso_island_reset();
 #endif
     oso_pool_teardown();
@@ -667,6 +1375,11 @@ void oso_world_teardown(void)
     oso_teensie_stamp=(OsoGuestSwitch){0};
     oso_learn_cages=(OsoLearnCageSample){0};
     memset(&oso_cage_view,0,sizeof oso_cage_view);
+    memset(&oso_cage_health,0,sizeof oso_cage_health);
+#if defined(OSO_SCENE_AUDIO_GUEST) && defined(_DLL_COMPILATION_MODE)
+    memset(&oso_lum_audio,0,sizeof oso_lum_audio);
+    oso_lum_world=(OsoGuestSwitch){0};
+#endif
 #ifdef RAYMAN2_REGRESS
     oso_cs_reset();
 #endif
@@ -1332,6 +2045,12 @@ int oso_guest_switch_stale(void *caller,void *target,unsigned long mask)
     char record[256];
     static int checked;
     static FILE *audit;
+#if defined(OSO_CONTACT_GUEST) && defined(OSO_BAST_PLAYBACK) && OSO_BAST_PLAYBACK == 1
+    if (mask==GAM_C_CustBitAIUser1) {
+        extern int oso_bast_stale(void *,void *);
+        if (oso_bast_stale(caller,target)) return 1;
+    }
+#endif
     if (mask!=GAM_C_CustBitAIUser1 || !(seat=oso_seat()) ||
         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
         strcmp(g_stEngineStructure.szLevelName,"Morb_20") ||
@@ -1425,6 +2144,9 @@ static void oso_apply_button(void *actor,unsigned char *button,unsigned index,un
     unsigned before=*button;
     *button=(unsigned char)value;
     if (signal>=0) oso_sync_aiuser1(actor,signal);
+#ifdef OSO_OLD_PLATES
+    if (signal>=0 && index==6) oso_old_linked(actor,(int)value);
+#endif
     if (!checked) {
         const char *path=getenv("OSO_SWITCH_APPLY_LOG");
         if (path && *path) audit=fopen(path,"ab");
@@ -1868,6 +2590,42 @@ int oso_cage_visible(void *caller,void *target,unsigned long mask)
            oso_reaction_kind==2 && mask==GAM_C_CustBitOutOfVisibility;
 }
 
+/* Match DistanceToPersoCenter in AI/Function.c. A hanging or rotated
+ * hero's center need not be directly above its matrix origin. */
+static void oso_lum_center(HIE_tdstSuperObject *so,MTH3D_tdstVector *out)
+{
+    GEO_tdxHandleToBoundingSphere sphere=(GEO_tdxHandleToBoundingSphere)so->hBoundingVolume;
+    MTH3D_tdstVector offset;
+    if (!sphere) {
+        *out=*POS_fn_vGetTranslationVectorReadOnly(so->hGlobalMatrix);
+        return;
+    }
+    MTH3D_M_vMulMatrixVector(&offset,
+        &HIE_fn_hGetSuperObjectGlobalMatrix(so)->stRotationMatrix,&sphere->stCenterPoint);
+    MTH3D_M_vAddVector(out,&offset,POS_fn_vGetTranslationVectorReadOnly(so->hGlobalMatrix));
+}
+
+static double oso_lum_distance2(HIE_tdstSuperObject *lum,HIE_tdstSuperObject *hero)
+{
+    MTH3D_tdstVector a,b,delta;
+    oso_lum_center(lum,&a);
+    oso_lum_center(hero,&b);
+    MTH3D_M_vSubVector(&delta,&a,&b);
+    return MTH3D_M_xSqrVector(&delta);
+}
+
+/* Keep the selected owner live even between a death notification and
+ * life_tick. Never apply these fixed-item checks to other interactions. */
+static int oso_mega_live(int,HIE_tdstSuperObject *);
+extern unsigned oso_hero_terminal(void *);
+extern int oso_pickup_roster_known(void);
+
+static int oso_fixed_picker(int seat,HIE_tdstSuperObject *hero)
+{
+    return seat>=1 && seat<=4 && hero && hero==oso_player_actor(seat) &&
+           oso_mega_live(seat,hero) && !oso_hero_terminal(hero);
+}
+
 static int oso_pickup_select(HIE_tdstSuperObject *so, int *kind, int *cage_rule,
                              int *sight, int *shooter)
 {
@@ -1885,10 +2643,16 @@ static int oso_pickup_select(HIE_tdstSuperObject *so, int *kind, int *cage_rule,
         if (oso_shell_staged(heroes[i]) || oso_ski_staged(heroes[i]) || oso_mine_staged(heroes[i]) ||
             oso_razor_recovery_staged(heroes[i])) heroes[i]=NULL;
     }
-    if ((!heroes[0] && !heroes[1] && !heroes[2] && !heroes[3]) ||
-        so == g_stEngineStructure.g_hMainActor ||
+    if (!heroes[0] && !heroes[1] && !heroes[2] && !heroes[3]) {
+        /* No literal-main fallback for a reserved seat or staged riders. */
+        if (oso_pickup_roster_known() && oso_pickup_kind(so)==1 && oso_lum_weight(so))
+            *kind=1;
+        return 0;
+    }
+    if (so == g_stEngineStructure.g_hMainActor ||
         !(*kind = oso_pickup_kind(so))) return 0;
     s = oso_std(so);
+    int fixed_yellow=*kind==1 && oso_lum_weight(so);
     if (*kind==2 && so->hFatherDyn==gp_stDynamicWorld && oso_native_cage(so)) {
         char record[256];
         tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
@@ -1899,17 +2663,19 @@ static int oso_pickup_select(HIE_tdstSuperObject *so, int *kind, int *cage_rule,
     live = 15u & ~(unsigned)oso_dead_mask();
 #ifdef RAYMAN2_REGRESS
     if (oso_cs_hazard(so)) live=oso_cs_live(heroes,live);
+    if (fixed_yellow) live &= oso_active_roster();
 #endif
     for (i = 0; i < 4; ++i) {
         MS_tdxHandleToStandardGame h;
         if (!(live & (1u << i)) || !heroes[i]) continue;
+        if (fixed_yellow && !oso_fixed_picker(i+1,heroes[i])) continue;
         h = oso_std(heroes[i]);
         if (!h || !h->ucHitPoints || (h->ucMiscFlags & GAM_C_DesactivateAtAll) ||
             !heroes[i]->hGlobalMatrix) continue;
         MTH3D_M_vSubVector(&delta[i],
             POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),
             POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(heroes[i])));
-        d[i] = MTH3D_M_xSqrVector(&delta[i]);
+        d[i] = fixed_yellow ? oso_lum_distance2(so,heroes[i]) : MTH3D_M_xSqrVector(&delta[i]);
         if (i && *cage_rule && oso_actor_generation(i+1) &&
             MTH_M_bLess(MTH3D_M_xNorm1Vector(&delta[i]),
                         MTH_M_xLongToReal(fn_ucStandardGameGetTooFarLimit(s))))
@@ -1946,6 +2712,9 @@ static int oso_pickup_select(HIE_tdstSuperObject *so, int *kind, int *cage_rule,
         *sight=oso_cage_interest(*cage_rule,near_remote,*shooter);
         if (*shooter) return *shooter;
     }
+#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
+    if (*kind==1 && !fixed_yellow) live=oso_marker1148_live(so,heroes,live);
+#endif
     return oso_pickup_choice4(holder ? holder : (riders ? riders : live), d);
 }
 
@@ -2047,14 +2816,31 @@ static void oso_guest_owned(const char *level,unsigned long tick,const uint32_t 
     HIE_tdstSuperObject *so,*next,*second;
     int seat=oso_seat();
     unsigned long epoch=oso_snapshot_epoch();
+#if defined(OSO_SCENE_AUDIO_GUEST) && defined(_DLL_COMPILATION_MODE)
+    oso_lum_consume(level,tick,cells,epoch,seat,
+        cells && level && oso_level() && !_stricmp(level,oso_level()) &&
+        !_stricmp(level,g_stEngineStructure.szLevelName) && gp_stDynamicWorld &&
+        g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
+        oso_ownership_frame(seat,tick,oso_snapshot_tick(),epoch,
+            GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused()));
+#endif
     if (!cells || !level || !oso_level() || _stricmp(level,oso_level()) ||
         _stricmp(level,g_stEngineStructure.szLevelName) || !gp_stDynamicWorld ||
         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
         !oso_ownership_frame(seat,tick,oso_snapshot_tick(),epoch,
-            GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused()))
+            GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused())) {
+#ifdef OSO_CONTACT_GUEST
+        /* A unanimous pause alone suspends the same simulation tick. */
+        if (!oso_party_paused() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_scene_active())
+            oso_cage_view.interrupted|=(oso_cage_view.stamp.tick==oso_snapshot_tick() ? 2 : 1);
+#endif
         return;
+    }
     if (oso_scene_active()) {
         if (!_stricmp(level,"Learn_10")) oso_upper_movie_start(tick,cells);
+#ifdef OSO_CONTACT_GUEST
+        oso_cage_view.interrupted=1;
+#endif
         return;
     }
 #ifdef RAYMAN2_REGRESS
@@ -2092,7 +2878,9 @@ static void oso_guest_owned(const char *level,unsigned long tick,const uint32_t 
             if (key) {
                 /* The same fixed script exists with two distinct native
                  * reset policies. Match this exact actor on host and guest. */
-                if (root && (key==840 || key==841) && !oso_owned_key(cells,key,1))
+                if (!oso_owned_key(cells,key,1))
+                    oso_cage_apply_health(so,roots[root],s,key,tick,epoch,seat);
+                if (root && !oso_owned_key(cells,key,1))
                     oso_learn_cage_display(so,s,key);
                 if (!oso_owned_key(cells,key,1)) continue;
             } else if (oso_special_site(s)) {
@@ -2132,6 +2920,57 @@ static int oso_creditable_removal(MS_tdxHandleToStandardGame st,int kind)
     return oso_collectible_contact(kind,family,model);
 }
 
+/* Only for a fixed Yellow Lum, after the complete DSG/profile check and
+ * the registered empty W42 span. One native turn, including I1 on frame
+ * zero. The interpreter still owns If4, strict Less and every transition. */
+#include "oso_stage_totals.h"
+
+static float oso_fixed_radius(const OsoLumEvidence *sample,int rule,float d1)
+{
+    if (rule!=1 && rule!=2 && rule!=3) return 0.f;
+    if (sample->basic)
+        return rule!=3 && d1>=1.5f && d1<=5.f ? d1 : 0.f;
+    /* Learn_10 #80 must also be in I2. Its released #81 keeps the
+     * existing five-unit polling range even after d1 becomes two. */
+    if (sample->id==81 && sample->key==1399) return 5.f;
+    if (rule==2) return 2.f;
+    /* Fixed Alw I1 enters I3, whose approach test uses live d1. */
+    return d1==3.f || d1==4.f || d1==5.f || d1==10.f || d1==15.f ? d1 : 0.f;
+}
+
+static int oso_fixed_lum_ready(HIE_tdstSuperObject *so,const OsoLumEvidence *sample,
+                               int slot,unsigned remaining,unsigned total)
+{
+    MS_tdxHandleToStandardGame st=oso_std(so);
+    tdstEngineObject *obj;
+    AI_tdstMind *mind;
+    AI_tdstDsgMem *mem;
+    const OsoStageTotals *stage;
+    unsigned weight=sample->bundle ? 5u : 1u;
+    float d1,radius;
+    double d2;
+    if (!gp_stDynamicWorld || !st || st->h_SuperObject!=so ||
+        so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix ||
+        st->ulLastTrame!=GAM_g_ulEngineTrameNumber || oso_control_sequence() ||
+        !oso_fixed_picker(slot,oso_pickup_owner) ||
+        !(obj=HIE_fn_hGetSuperObjectObject(so)) || obj->h_StandardGame!=st ||
+        !obj->h_3dData || !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) ||
+        !(mem=mind->p_stDsgMem) || !mem->p_cDsgMemBuffer ||
+        sample->granted || sample->bundle>1 || remaining<weight ||
+        (total && remaining>total)) return 0;
+    stage=oso_stage_totals(g_stEngineStructure.szLevelName);
+    if (!stage || remaining>stage->yellow_total || sample->key<stage->yellow_first ||
+        sample->key-stage->yellow_first>stage->yellow_total-weight) return 0;
+    memcpy(&d1,mem->p_cDsgMemBuffer+(sample->basic ? 4 : 0),sizeof d1);
+    radius=oso_fixed_radius(sample,oso_learn_rule(so),d1);
+    if (!(radius>0.f)) return 0;
+    d2=oso_lum_distance2(so,oso_pickup_owner);
+    /* Keep boundary polls and the native rounded-down lookup for a
+     * fractional basic threshold. Bound the argument before the lookup. */
+    return d2>=0. && d2<=256. &&
+           (d2<=(double)(radius*radius) || MTH_fn_fSquareRootOpt((float)d2)<radius);
+}
+
 /* Generator 80 switches to behavior 2 after the guide. Do not start
  * polling for this off-camera Lum while its cage or dialogue is pending. */
 static int oso_gate_waiting(void)
@@ -2139,20 +2978,19 @@ static int oso_gate_waiting(void)
     HIE_tdstSuperObject *so;
     MS_tdxHandleToStandardGame lum=oso_std(oso_gate_candidate);
     if (!gp_stDynamicWorld) return 0;
-    /* The four fixed basic Lums have no gate generator. Their own
-     * behavior 1 initializes ownership and behavior 2 tests distance. */
+    /* Morb's special Lum has a separate owner and script. */
     if (oso_special_site(lum)) {
         int rule=oso_learn_rule(oso_gate_candidate);
         return oso_special_watch && oso_special_watch->lum==oso_gate_candidate &&
                oso_special_watch->seat>1 && oso_special_scope(oso_special_watch) &&
                (rule==1 || rule==2);
     }
-    if (lum && lum->otObjectModelType==19) {
-        tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(oso_gate_candidate);
-        int rule;
-        if (!obj || !obj->h_Brain || !obj->h_Brain->p_stMind) return 0;
-        rule=oso_barrel_rule(obj->h_Brain->p_stMind->p_stIntelligence);
-        return rule==1 || rule==2;
+    if (!lum) return 0;
+    if (lum->otObjectPersonalType!=80 || _stricmp(g_stEngineStructure.szLevelName,"Learn_10")) {
+        int rule=oso_learn_rule(oso_gate_candidate);
+        return rule==1 || rule==2 || (rule==3 &&
+            oso_fixed_alw_source(g_stEngineStructure.szLevelName,
+                                 (unsigned)lum->otObjectPersonalType+1u));
     }
     for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
         MS_tdxHandleToStandardGame st=oso_std(so);
@@ -2274,7 +3112,7 @@ static void oso_react_pickup(HIE_tdstSuperObject *so)
     if (oso_barrel_return_abandoned(so)) return;
     if (oso_seat() && oso_snapshot_tick() && g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
         oso_level() && !_stricmp(oso_level(),g_stEngineStructure.szLevelName) &&
-        (oso_local_puzzle(so) || oso_learn_pair_id(oso_std(so))))
+        (oso_local_puzzle(so) || oso_learn_pair_id(oso_std(so)) || oso_scenery_bound(so)))
         return; /* Host owns the pickup, throw, hit and removal on these exact actors. */
     slot = oso_pickup_select(so, &kind, &cage_rule, &sight, &shooter);
     if (!slot && oso_shaft_seat && oso_wall_shaft(so) &&
@@ -2343,21 +3181,9 @@ static void oso_react_pickup(HIE_tdstSuperObject *so)
     oso_running_pickup = so;
     oso_pickup_owner = (HIE_tdstSuperObject *)oso_player_actor(slot);
     oso_gate_candidate=NULL;
-    if (kind==1 && slot>1 && world_id && remaining && remaining<=255 &&
-        !initial.bundle && (initial.id==81 ? !initial.basic : initial.basic) &&
-        oso_pickup_owner && oso_pickup_owner->hGlobalMatrix && oso_actor_generation(slot) &&
-        !_stricmp(g_stEngineStructure.szLevelName,"Learn_10") &&
-        oso_std(so)->otObjectFamilyType==9 &&
-        oso_std(so)->otObjectModelType==(initial.basic ? 19 : 13) &&
-        oso_std(so)->eInitFlagWhenDeadOrTaken==OI_WhenMapJustLoaded) {
-        MTH3D_tdstVector delta;
-        MTH3D_M_vSubVector(&delta,
-            POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),
-            POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(oso_pickup_owner)));
-        if (oso_gate_lum_near(slot,oso_active_roster() & ~(unsigned)oso_dead_mask(),
-            initial.id,initial.key,prior.word & oso_lum_mask(initial.key,1),
-            MTH3D_M_xSqrVector(&delta))) oso_gate_candidate=so;
-    }
+    if (kind==1 && world_id==3 && !special &&
+        oso_fixed_lum_state(initial.key,initial.bundle ? 5u : 1u,prior)==OSO_FIXED_LUM_EMPTY &&
+        oso_fixed_lum_ready(so,&initial,slot,remaining,total)) oso_gate_candidate=so;
     oso_pickup_reads = 0;
     if (kind != 3 && getenv("OSO_CREDIT_LOG")) oso_credit_trace(so,NULL);
     if (kind==3 && oso_last_guide(so)) {

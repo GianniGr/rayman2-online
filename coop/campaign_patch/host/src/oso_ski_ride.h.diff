@@ -1,0 +1,347 @@
+--- a/src/oso_ski_ride.h
++++ b/src/oso_ski_ride.h
+@@ -18,6 +18,130 @@
+ #ifndef OSO_SKI_RIDE_H
+ #define OSO_SKI_RIDE_H
+ #include "oso_actor_io.h"
++#ifndef OSO_INPUT_GAP_H
++#define OSO_INPUT_GAP_H
++/* A driver whose reading fails to come for a moment. See shared/play/helm.py. After oso_actor_io.h; host only. */
++typedef struct {
++    uint64_t lease;
++    unsigned long owner,connection;
++    void *craft;
++    unsigned seat;
++} OsoGapWho;
++typedef struct {
++    OsoGapWho who;
++    uint64_t tick,good; /* good: clock of the last usable reading */
++    unsigned long seq,pause;
++    unsigned count,keys,latch,carry;
++    unsigned hold; /* the vehicle's own script holds it, and this driver steered up to then */
++} OsoInputGap;
++
++static inline OsoGapWho oso_gap_who(unsigned seat,unsigned long owner,uint64_t lease,
++                                    unsigned long connection,void *craft)
++{
++    OsoGapWho w={0};
++    w.seat=seat;
++    w.owner=owner;
++    w.lease=lease;
++    w.connection=connection;
++    w.craft=craft;
++    return w;
++}
++static inline int oso_gap_same(const OsoGapWho *a,const OsoGapWho *b)
++{
++    return b->seat && b->owner && b->lease && b->connection && b->craft && a->seat==b->seat &&
++           a->owner==b->owner && a->lease==b->lease && a->connection==b->connection && a->craft==b->craft;
++}
++/* Same driver, connection and craft, no step and no pause in between. */
++static inline int oso_gap_chain(const OsoInputGap *g,const OsoGapWho *w,uint64_t tick)
++{
++    extern unsigned long oso_pause_count(void);
++    return oso_gap_same(&g->who,w) && tick==g->tick+1 && g->pause==oso_pause_count();
++}
++
++/* This step has no usable reading. 1: the guard may keep the driver, who
++ * steers nothing in this step. Only for a reading that is absent; one that
++ * contradicts the last or names another connection is no gap. */
++static inline int oso_gap_missing(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a,int armed)
++{
++    /* out of order, or the packet of before with other keys */
++    int wrong=a && a->valid && a->generation && (a->seq<g->seq || (a->seq==g->seq && a->raw!=g->keys));
++    if (a && !wrong && !g->hold && armed && oso_gap_chain(g,&w,tick) &&
++        !(a->valid && a->sampled) && (!a->generation || a->generation==w.connection) &&
++        a->seen && a->seq && a->age<15 && g->count+1<15) {
++        ++g->count;
++        g->tick=tick;
++        return 1;
++    }
++    *g=(OsoInputGap){0};
++    return 0;
++}
++
++/* A usable reading, and the driver steered before. 1: steer. -1: a gap is on
++ * and this is no fresh packet yet: nothing is steered. 0: too late, or
++ * somebody else: the guard starts anew. */
++static inline int oso_gap_back(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a)
++{
++    if (!g->count) return 1;
++    if (oso_gap_chain(g,&w,tick) && oso_mailbox_ns()-g->good<350000000ull) {
++        if (!a->age && a->seq>g->seq) return 1;
++        if (g->count+1<15) {
++            ++g->count;
++            g->tick=tick;
++            return -1;
++        }
++    }
++    *g=(OsoInputGap){0};
++    return 0;
++}
++
++/* A step in which the vehicle's own script holds it. The caller has made
++ * sure of that. armed: this driver steered in the step before. */
++static inline void oso_gap_hold(OsoInputGap *g,OsoGapWho w,uint64_t tick,int armed)
++{
++    if ((g->hold || (armed && g->good && !g->count)) && oso_gap_chain(g,&w,tick)) {
++        g->hold=1;
++        g->tick=tick;
++    } else *g=(OsoInputGap){0};
++}
++/* The first step after the hold, with a current reading: it needn't be the
++ * first of its packet. The caller still wants nothing pressed in it. */
++static inline int oso_gap_free(const OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a)
++{
++    return g->hold && oso_gap_chain(g,&w,tick) && a->seen && a->valid && a->sampled && a->age<15 &&
++           a->generation==w.connection;
++}
++
++/* The driver steers in this step. buttons: those that need a release of
++ * their own when they were down on both sides of a gap. carry: what was
++ * down on both sides isn't newly pressed. */
++static inline void oso_gap_good(OsoInputGap *g,OsoGapWho w,uint64_t tick,const OsoInputAge *a,unsigned buttons)
++{
++    extern unsigned long oso_pause_count(void);
++    if (!oso_gap_same(&g->who,&w)) *g=(OsoInputGap){0};
++    g->carry=g->count ? g->keys&a->raw : 0;
++    if (g->count) {
++#ifdef RAYMAN2_REGRESS
++        extern void oso_ai_observe(void *,unsigned,const char *,int);
++        oso_ai_observe(w.craft,0,"INPUT_GAP",(int)g->count);
++#endif
++        g->latch|=g->carry&buttons;
++    }
++    g->latch&=a->raw;
++    g->who=w;
++    g->tick=tick;
++    g->seq=a->seq;
++    g->pause=oso_pause_count();
++    g->keys=a->raw;
++    g->count=g->hold=0;
++    g->good=oso_mailbox_ns();
++}
++
++/* Buttons that this vehicle must not see yet; from bit 16 on: keys that are
++ * down in this step without being newly pressed. */
++unsigned oso_mine_latched(void *actor);
++unsigned oso_ski_latched(void *actor);
++unsigned oso_razor_latched(void *actor);
++#endif
+ 
+ void oso_ski_reset(void);
+ void oso_ski_swap(void *caller);
+@@ -50,6 +174,9 @@
+     unsigned profile,phase,pilot,authorized,vacant,keys[4],armed;
+     OsoStand floor;
+     unsigned stable,return_rule;
++    unsigned zero; /* player 1 is out: 1 riding, 2 the crash is reported */
++    OsoInputGap gap;
++    OsoNewDriver hand;
+ } OsoSkiRide;
+ static OsoSkiRide oso_ski;
+ 
+@@ -334,6 +461,45 @@
+     s->authorized=s->pilot=0;
+ }
+ 
++/* Player 1 is out: their body only holds the place. shared/play/skiout.py. */
++static int oso_ski_seated(void)
++{
++    return oso_ski.zero || oso_ski_rule(oso_ski.hero,46)==11;
++}
++
++/* The skier's order to stand up isn't for a body that is out. */
++int oso_ski_still(void *actor,void *target)
++{
++    return oso_ski.zero && actor && actor==oso_ski.skier && target==oso_ski.hero && oso_ski_active();
++}
++
++/* Ski_10 finds its loss in the fall of a living player 1, Ski_60 ten
++ * seconds later. Neither can happen here: everybody aboard is lost. */
++enum { OSO_SKI_WIPE=60 };
++static void oso_life_ride_loss(void);
++static void oso_ski_board_log(const char *what,unsigned seat);
++static void oso_ski_zero_loss(void)
++{
++    OsoSkiRide *s=&oso_ski;
++    if (s->zero!=1 || s->phase!=OSO_SKI_LANDING || s->return_rule!=11 ||
++        g_stEngineStructure.stEngineTimer.ulTrameNumber-s->swap<OSO_SKI_WIPE ||
++        oso_life_wiped() || oso_scene_active() || oso_control_sequence() || oso_party_paused() ||
++        GAM_g_bEngineFrozen || GAM_g_bInGameMenu) return;
++    s->zero=2;
++    oso_ski_board_log("WIPE",s->pilot);
++    oso_life_ride_loss();
++}
++
++/* Player 1's body dies while a crash is being landed: the ride's loss,
++ * whoever steered. shared/play/crewloss.py */
++int oso_ski_crash_fall(void *actor)
++{
++    OsoSkiRide *s=&oso_ski;
++    return actor && actor==s->hero && !s->zero && s->phase==OSO_SKI_LANDING && s->return_rule==11 &&
++        oso_ski_bound() && !oso_life_wiped() && !oso_scene_active() && !oso_control_sequence() &&
++        !oso_party_paused() && !GAM_g_bEngineFrozen && !GAM_g_bInGameMenu;
++}
++
+ void *oso_ski_main(OsoSeats *native,void *main)
+ {
+     OsoSkiRide *s=&oso_ski;
+@@ -368,7 +534,7 @@
+     }
+     if (main!=s->skier || g_stEngineStructure.g_hNextMainActor ||
+         (s->phase!=OSO_SKI_RIDING && !(s->phase==OSO_SKI_PENDING &&
+-         now-s->swap==1 && oso_ski_link()==2 && oso_ski_rule(s->hero,46)==11))) {
++         now-s->swap==1 && oso_ski_link()==2 && oso_ski_seated()))) {
+         s->phase=OSO_SKI_BLOCKED;
+         s->pilot=0;
+     } else s->phase=OSO_SKI_RIDING;
+@@ -380,7 +546,7 @@
+     OsoSkiRide *s=&oso_ski;
+     return s->phase==OSO_SKI_RIDING && oso_ski_bound() &&
+         g_stEngineStructure.g_hMainActor==s->skier && !g_stEngineStructure.g_hNextMainActor &&
+-        oso_ski_link() && oso_ski_rule(s->hero,46)==11 ? s->skier : NULL;
++        oso_ski_link() && oso_ski_seated() ? s->skier : NULL;
+ }
+ 
+ unsigned oso_ski_pilot(void)
+@@ -408,10 +574,14 @@
+     return oso_ski_vehicle() ? s->pilot : 0;
+ }
+ 
++#ifdef OSO_DIRECTOR_H
++static int oso_ski_movie_waits(void); /* shared/play/skifilm.py */
++#endif
+ int oso_ski_prepare(OsoSeats *native,OsoSeatFrame *frame)
+ {
+     OsoSkiRide *s=&oso_ski;
+     unsigned eligible=0,live;
++    int film=0;
+     if (!native || native!=s->native) return 0;
+ #if defined(RAYMAN2_REGRESS) && defined(OSO_DIRECTOR_H)
+     oso_ski_journal_begin(s->phase);
+@@ -423,6 +593,17 @@
+     }
+     if (!oso_ski_bound() || !frame || frame->session!=s->session ||
+         frame->revision!=s->revision || frame->tick!=native->tick+1) return 1;
++    oso_ski_zero_loss();
++#ifdef OSO_DIRECTOR_H
++    /* The film this ride ends in opens only while the end isn't given back. */
++    film=s->phase==OSO_SKI_LANDING && s->return_rule==14 && oso_ski_movie_waits();
++#endif
++    if (!film && s->phase==OSO_SKI_LANDING && (s->return_rule==9 || s->return_rule==14) &&
++        oso_landing_lost(s->hero)) {
++        if (!oso_off_lost(native,frame,s->hero,&s->floor)) return 1;
++        oso_ski_reset();
++        return 0;
++    }
+     if (s->phase==OSO_SKI_LANDING) {
+         /* Reuse the shell's grounded I2/R4, stable sector and whole-batch
+          * HP/lease validation. No shared shell session or vehicle state. */
+@@ -431,7 +612,13 @@
+         landing.stable=s->stable;
+         landing.floor=s->floor;
+         int supported=oso_shell_floor(&landing);
+-        int released=supported && oso_shell_release(native,frame);
++        int together=0;
++#ifdef OSO_DIRECTOR_H
++        if (film) oso_off_wait(native,frame,s->hero);
++        else if (s->return_rule==9 || s->return_rule==14) together=oso_off_leave(native,frame,s->hero);
++#endif
++        int released=!film && (together || (supported && oso_shell_release(native,frame)));
++        supported|=together;
+ #if defined(RAYMAN2_REGRESS) && defined(OSO_DIRECTOR_H)
+         if (oso_sj.pending) {
+             oso_sj.stable=landing.stable;
+@@ -452,6 +639,9 @@
+     s->vacant|=~oso_active_roster()&15u;
+     if (s->phase==OSO_SKI_RIDING) {
+         s->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++#ifdef OSO_DIRECTOR_H
++        oso_off_ride(native);
++#endif
+         s->ticket=frame->tick;
+         live=oso_campaign_live(0)&frame->ready&~frame->dead;
+         for (unsigned i=0;i<4;i++) if (frame->lease[i]==s->lease[i] &&
+@@ -459,8 +649,16 @@
+         if (!(eligible&oso_seat_bit(s->pilot))) {
+             s->pilot=s->armed=0;
+             for (unsigned i=0;i<4;i++) if (eligible&(1u<<i)) { s->pilot=i+1; break; }
+-        }
+-    }
++        } else if (oso_ski_pilot()==s->pilot) {
++            extern unsigned oso_takeover(unsigned,unsigned);
++            unsigned next=oso_takeover(s->pilot,eligible);
++            if (next) {
++                s->pilot=next;
++                s->armed=0;
++            }
++        }
++    }
++    oso_driver_change(&s->hand,s->pilot,s->frame);
+     frame->ready&=1u|oso_seat_bit(s->pilot);
+     return 1;
+ }
+@@ -488,8 +686,9 @@
+ {
+     OsoSkiRide *s=&oso_ski;
+     unsigned pilot=oso_ski_pilot(),i=pilot-1;
+-    const OsoInputAge *a;
+-    unsigned long gen;
++    OsoGapWho who={0};
++    const OsoInputAge *a=NULL;
++    unsigned long gen=0;
+     s->authorized=0;
+     if (!generation || !s->ticket || s->ticket!=s->native->tick ||
+         s->frame!=g_stEngineStructure.stEngineTimer.ulTrameNumber) goto neutral;
+@@ -507,6 +706,7 @@
+     }
+     if (!pilot || !(gen=generation[i]) || gen!=s->connection[i] ||
+         (s->vacant&(1u<<i))) goto neutral;
++    who=oso_gap_who(pilot,s->owner[i],s->lease[i],gen,s->skier);
+     a=i ? (applied ? applied+i : NULL) : primary;
+     /* Only the original P1 keyboard can supply the two-field legacy
+      * mailbox. Never use an unsigned sample to rearm a rotated socket. */
+@@ -515,6 +715,21 @@
+         a->seq<s->seq[i] || a->raw>OSO_BUTTONS ||
+         (a->seq==s->seq[i] && s->keys[i]!=a->raw) ||
+         (i && a->raw!=s->native->slot[i].current)) goto neutral;
++    if (s->hand.wait) {
++        int let=oso_driver_released(&s->hand,a,gen,OSO_BUTTONS);
++        s->seq[i]=a->seq;
++        s->keys[i]=a->raw;
++        if (i && let==2) {
++            s->armed=1;
++            oso_gap_good(&s->gap,who,s->ticket,a,16u|64u);
++        }
++        return;
++    }
++    if (i && s->armed) {
++        int back=oso_gap_back(&s->gap,who,s->ticket,a);
++        if (back<0) return;
++        if (!back) s->armed=0;
++    }
+     if (i && !s->armed && (a->age || a->seq==s->seq[i])) return;
+     s->seq[i]=a->seq;
+     s->keys[i]=a->raw;
+@@ -523,12 +738,20 @@
+         /* A fresh release arms the next press. Don't pass the inherited
+          * JustReleased to the skier or require a second neutral step. */
+         s->armed=1;
++        oso_gap_good(&s->gap,who,s->ticket,a,16u|64u);
+         if (s->native->slot[i].previous&(16u|64u)) return;
+     }
++    if (i) oso_gap_good(&s->gap,who,s->ticket,a,16u|64u);
+     s->authorized=pilot;
+     return;
+ neutral:
++    if (oso_gap_missing(&s->gap,who,s->ticket,a,i ? s->armed : 0)) return;
+     s->armed=0;
++}
++
++unsigned oso_ski_latched(void *actor)
++{
++    return actor && actor==oso_ski.skier ? oso_ski.gap.latch|oso_ski.gap.carry<<16 : 0;
+ }
+ 
+ int oso_ski_route(void *actor,int route)

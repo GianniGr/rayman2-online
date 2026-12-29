@@ -1,0 +1,119 @@
+--- a/src/oso_mine_view.h
++++ b/src/oso_mine_view.h
+@@ -127,8 +127,8 @@
+             if (!st || st->otObjectPersonalType!=18 || (st->ucMiscFlags&GAM_C_Always)) continue;
+             if (ship || so->hFatherDyn!=roots[r] || !oso_mine_view_guard(so) ||
+                 (st->ucMiscFlags&GAM_C_DesactivateAtAll) ||
+-                (r ? (st->ucMiscFlags&(GAM_C_Active|GAM_C_Activable))!=GAM_C_Activable :
+-                     !(st->ucMiscFlags&GAM_C_Active))) return NULL;
++                /* Switched off here is no reason, the host has it: shared/play/rideup.py. */
++                (r && (st->ucMiscFlags&GAM_C_Active))) return NULL; /* off among the waking: rideon.py */
+             for (int i=0;i<4;i++) if (so==s->adult[i]) return NULL;
+             ship=so;
+         }
+@@ -157,7 +157,8 @@
+     to.xX=f->xyz[0]; to.xY=f->xyz[1]; to.xZ=f->xyz[2];
+     s->sector=SECT_fn_hResearchInWhatSectorIAm(s->root,&to);
+     if (!s->sector) return 0;
+-    if (so->hFatherDyn==gp_stInactiveDynamicWorld) fn_vForceActiveAnObject(obj);
++    if (so->hFatherDyn==gp_stInactiveDynamicWorld ||
++        !(oso_std(so)->ucMiscFlags&GAM_C_Active)) fn_vForceActiveAnObject(obj);
+     if (so->hFatherDyn!=s->world || !oso_mine_view_guard(so) ||
+         !(oso_std(so)->ucMiscFlags&GAM_C_Active)) return 0;
+     if (fn_h_SectInfoGetCurrentSector(obj->h_SectInfo)!=s->sector)
+@@ -175,6 +176,87 @@
+         DNM_M_vDynamicsSetComputeInvertMatrix(dyn,1);
+     }
+     return 1;
++}
++
++/* The ship's own health in the windows of those aboard. See shared/play/hull.py. */
++static struct { HIE_tdstSuperObject *so; unsigned long epoch; AI_tdstNodeInterpret *lines; int on; } oso_hull;
++/* X.13=1 and X.10=1 behind each other: the ship's head, and show it now. */
++static AI_tdstNodeInterpret *oso_hull_find(AI_tdstNodeInterpret *t)
++{
++    static const signed char shape[10][3]={{0,2,11},{1,2,12},{2,23,-1},{2,11,13},{1,12,1},{0,2,11},{1,2,12},{2,23,-1},{2,11,10},{1,12,1}};
++    int i;
++    for (;t && t->ucDepth;++t) {
++        for (i=0;i<10 && t[i].ucDepth;++i)
++            if (t[i].ucDepth!=t[0].ucDepth+shape[i][0] || (int)t[i].eType!=shape[i][1] ||
++                t[i].uParam.lValue!=(i==2 || i==7 ? t[2].uParam.lValue : shape[i][2])) break;
++        if (i==10) return t;
++    }
++    return NULL;
++}
++static void oso_hull_see(HIE_tdstSuperObject *ship)
++{
++    AI_tdstMind *m;
++    AI_tdstComport *steps;
++    tdstEngineObject *sign;
++    unsigned i,k,n;
++    if (!ship || (oso_hull.so==ship && oso_hull.epoch==oso_snapshot_epoch())) return;
++    oso_hull.so=ship;
++    oso_hull.epoch=oso_snapshot_epoch();
++    oso_hull.lines=NULL;
++    if (!(m=oso_act_mind(ship))) return;
++    steps=oso_act_steps(m->p_stIntelligence,&n);
++    for (k=0;steps && k<n && !oso_hull.lines;++k)
++        for (i=0;steps[k].p_stRules && i<steps[k].ucNbRules && !oso_hull.lines;++i)
++            oso_hull.lines=oso_hull_find(steps[k].p_stRules[i].p_stNodeInterpret);
++    if (!oso_hull.lines) return;
++    sign=oso_bar_owner(oso_hull.lines);
++    if (sign) oso_bar_sign=sign;
++    else oso_hull.lines=NULL;
++}
++/* Short gaps between two rows don't count as leaving. */
++static int oso_hull_aboard(unsigned seat)
++{
++    const OsoMineView *v=&oso_mine_view;
++    return oso_seat() && seat>=1 && seat<=4 && v->ship && v->ship==oso_hull.so && oso_hull.lines && v->frame.phase && v->frame.maxhp &&
++           (v->members & (1u<<(seat-1))) && v->epoch==oso_snapshot_epoch() && v->world==gp_stDynamicWorld &&
++           oso_snapshot_tick()>=v->frame.tick && oso_snapshot_tick()-v->frame.tick<=60ul;
++}
++/* The sign script's own turn, first thing. value: "Rayman is in his death". */
++int oso_hull_turn(void *asker,int value)
++{
++    AI_tdstMind *m=oso_act_mind((HIE_tdstSuperObject *)asker);
++    MS_tdxHandleToStandardGame s=oso_std(g_stEngineStructure.g_hMainActor);
++    unsigned char *head,result=g_ucNewActionReturn,standard=g_ucUseDefaultActionReturn;
++    float *now=(float *)oso_act_var(m,0,eDsgVarType_Float,sizeof *now);
++    float *full=(float *)oso_act_var(m,1,eDsgVarType_Float,sizeof *full);
++    int i;
++    if (oso_hull_aboard(oso_bar_subject())) {
++        if (oso_scene_active() || oso_team_wipe()) return value;
++        if (!oso_hull.on) {
++            for (i=0;i<10;i+=5) {
++                AI_tdstGetSetParam set={0};
++                (void)fn_p_stEvalTree(oso_hull.so,oso_hull.lines+i,&set);
++            }
++            g_ucNewActionReturn=result;
++            g_ucUseDefaultActionReturn=standard;
++            if (now) *now=(float)oso_mine_view.frame.hp;
++            oso_hull.on=1;
++        }
++        return (unsigned)oso_dead() & (1u<<(oso_seat()-1)) ? 0 : value;
++    }
++    if (oso_hull.on) {
++        oso_hull.on=0;
++        if ((head=(unsigned char *)oso_act_var(m,13,eDsgVarType_Boolean,1))!=NULL) *head=0;
++        if (s && now) *now=(float)s->ucHitPoints;
++        if (s && full) *full=(float)s->ucHitPointsMax;
++    }
++    return value;
++}
++/* Instead of the health of who the game is about, asked by the sign script. */
++long oso_hull_value(int maximum)
++{
++    if (!oso_hull.on || !oso_hull_aboard(oso_bar_subject())) return -1;
++    return (long)(maximum ? oso_mine_view.frame.maxhp : oso_mine_view.frame.hp);
+ }
+ 
+ static int oso_mine_view_apply(void)
+@@ -218,6 +300,7 @@
+         if (!repeat && f->animation) oso_view_pose(s.ship,0,f->animation);
+     }
+     oso_mine_view=s;
++    oso_hull_see(s.ship);
+     return 1;
+ }
+ 

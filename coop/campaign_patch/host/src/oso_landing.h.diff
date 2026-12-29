@@ -1,0 +1,420 @@
+--- a/src/oso_landing.h
++++ b/src/oso_landing.h
+@@ -48,10 +48,295 @@
+ 
+ extern int oso_has_interaction(void *actor);
+ 
++/* The game's own opening walk (a controller in I2 with Ray in R2, so
++ * oso_scripted_entry) moves player 1 only. Wherever it ends well away from
++ * the start, the others who were left there follow once. Learn_10 and
++ * Rhop_10 fall instead of walking and keep their own rules. */
++enum { OSO_WALK_OFF, OSO_WALK_ARMED, OSO_WALK_ON, OSO_WALK_OVER };
++static struct {
++    int stage;
++    MTH3D_tdstVector spawn;
++    OsoSceneParty party;
++    OsoStand trail[90];
++    unsigned long until;
++    unsigned behind;
++} oso_walk;
++
++/* Where the opening carried player 1, one point every quarter, and the
++ * actors they stand on now that it is over. */
++#define OSO_WALK_WAY 64
++static unsigned oso_regroup_place(HIE_tdstSuperObject **,MTH3D_tdstVector *,unsigned,unsigned,OsoStand *);
++static struct {
++    unsigned count;
++    MTH3D_tdstVector at[OSO_WALK_WAY];
++} oso_walk_way;
++static struct {
++    HIE_tdstSuperObject *so;
++    MTH3D_tdstVector base;
++    unsigned long tick;
++    unsigned ticks,hp;
++} oso_walk_deck;
++
++static void oso_walk_mark(HIE_tdstSuperObject *hero)
++{
++    MTH3D_tdstVector p=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++    if (oso_cp_valid(p) && (!oso_walk_way.count ||
++        oso_cp_distance(p,oso_walk_way.at[(oso_walk_way.count-1)%OSO_WALK_WAY])>=.0625))
++        oso_walk_way.at[oso_walk_way.count++%OSO_WALK_WAY]=p;
++}
++
++/* The actor player 1 stands on by themselves. Unlike rejoin.py's test it
++ * takes planks that break: this is the way on, and it is used at once. */
++static HIE_tdstSuperObject *oso_walk_aboard(HIE_tdstSuperObject *hero,MS_tdxHandleToStandardGame st)
++{
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)oso_live_support(1);
++    MS_tdxHandleToStandardGame on=so ? oso_std(so) : NULL;
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(hero);
++    DNM_tdstDynamics *dyn=oso_life_dyn(hero);
++    AI_tdstMind *m=oso_rejoin_mind(hero);
++    if (!on || !so->hGlobalMatrix || (on->ucMiscFlags&7u)!=6u || !st->ucHitPoints || !dyn || !m || !obj ||
++        !MEC_fn_bIsBaseMechanic(dyn) || !DNM_M_bDynamicsIsOnGround(dyn) ||
++        DNM_M_bDynamicsIsSlidingGround(dyn) || DNM_M_bDynamicsIsHanging(dyn) || DNM_M_bDynamicsIsSwim(dyn) ||
++        DNM_M_bDynamicsIsCrash(dyn) || DNM_M_bDynamicsIsPlatformCrash(dyn) || DNM_M_bDynamicsIsLockPlatform(dyn) ||
++        oso_barrel_rule(m->p_stIntelligence)!=2 || !oso_reflex(hero,4) || oso_has_interaction(hero) ||
++        (obj->h_CollSet && fn_ucCollSetGetColliderPriority(obj->h_CollSet)) || oso_rejoin_touched(dyn,0)) return NULL;
++    return so;
++}
++
++static void oso_walk_deck_watch(HIE_tdstSuperObject *hero,MS_tdxHandleToStandardGame st)
++{
++    HIE_tdstSuperObject *so=oso_walk_aboard(hero,st);
++    MTH3D_tdstVector base;
++    if (!so) { oso_walk_deck.ticks=0; return; }
++    base=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    if (oso_walk_deck.tick+1!=oso_sim || oso_walk_deck.hp!=st->ucHitPoints ||
++        (oso_walk_deck.so==so && oso_cp_distance(base,oso_walk_deck.base)>.0625)) oso_walk_deck.ticks=0;
++    oso_walk_deck.so=so;
++    oso_walk_deck.base=base;
++    oso_walk_deck.hp=st->ucHitPoints;
++    oso_walk_deck.tick=oso_sim;
++    ++oso_walk_deck.ticks;
++}
++
++static int oso_walk_on_deck(void)
++{
++    return oso_walk_deck.ticks>=12 && oso_walk_deck.tick==oso_sim;
++}
++
++/* Does this line meet the sector, or an actor of the kind they stand on? */
++static int oso_walk_meets(HIE_tdstSuperObject *sector,MTH3D_tdstVector from,MTH3D_tdstVector way)
++{
++    HIE_tdstSuperObject *so;
++    MS_tdxHandleToStandardGame deck,st;
++    if (HIE_bDetectIntersectSegmentWithSuperObject(&from,&way,sector)) return 1;
++    if (!oso_walk_on_deck() || !(deck=oso_std(oso_walk_deck.so))) return 0;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn)
++        if (so->ulTypeOfLinkedObject==HIE_C_ulActor && so->hGlobalMatrix && (st=oso_std(so)) &&
++            st->otObjectFamilyType==deck->otObjectFamilyType && st->otObjectModelType==deck->otObjectModelType &&
++            (st->ucMiscFlags&7u)==6u && HIE_bDetectIntersectSegmentWithSuperObject(&from,&way,so)) return 1;
++    return 0;
++}
++
++/* The floor within .8 above or below, to a twentieth. */
++static int oso_walk_floor(HIE_tdstSuperObject *sector,MTH3D_tdstVector *at)
++{
++    MTH3D_tdstVector from=*at,way={0,0,-1.6f};
++    int i;
++    from.xZ+=.8f;
++    if (!oso_walk_meets(sector,from,way)) return 0;
++    for (i=0;i<5;++i) {
++        way.xZ*=.5f;
++        if (!oso_walk_meets(sector,from,way)) from.xZ+=way.xZ;
++    }
++    at->xZ=from.xZ;
++    return 1;
++}
++
++extern void oso_doorway_walk(const MTH3D_tdstVector *,const MTH3D_tdstVector *,int); /* shared/play/doorway.py */
++extern int oso_doorway_crossed(void);
++extern int oso_doorway_behind(const MTH3D_tdstVector *,double);
++extern int oso_doorway_wants(unsigned,const MTH3D_tdstVector *);
++extern unsigned oso_doorway_left(void);
++static int oso_walk_free(const OsoStand *stand,MTH3D_tdstVector *pos,unsigned guest,double x,double y,OsoStand *spot)
++{
++    MTH3D_tdstVector now=pos[0],half=now,at=now,chest=now,way={0,0,0};
++    unsigned j,here=oso_active_roster()&15u;
++    half.xX+=(float)(x*.5);
++    half.xY+=(float)(y*.5);
++    if (!oso_walk_floor(stand->sector,&half)) return 0;
++    at.xX+=(float)x;
++    at.xY+=(float)y;
++    at.xZ=half.xZ;
++    if (!oso_walk_floor(stand->sector,&at) || at.xZ-now.xZ>.8f || at.xZ-now.xZ<-.8f) return 0;
++    if (oso_doorway_behind(&at,1.2)) return 0;
++    for (j=0;j<4;++j) if (j!=guest && (here&(1u<<j)) && oso_cp_distance(pos[j],at)<1.96) return 0;
++    chest.xZ+=1.f;
++    way.xX=at.xX-now.xX;
++    way.xY=at.xY-now.xY;
++    way.xZ=at.xZ-now.xZ;
++    if (oso_walk_meets(stand->sector,chest,way)) return 0;
++    *spot=*stand;
++    spot->pos=at;
++    spot->sector=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&spot->pos);
++    return spot->sector && !SECT_fn_bIsThisSectorVirtual(spot->sector) && oso_guardian_landing_clear(spot);
++}
++
++static int oso_walk_place(HIE_tdstSuperObject **heroes,MTH3D_tdstVector *pos,unsigned guest,const OsoStand *stand,OsoStand *spot)
++{
++    static const signed char turn[8][2]={{10,0},{7,7},{7,-7},{0,10},{0,-10},{-7,7},{-7,-7},{-10,0}};
++    unsigned n,k,ring;
++    double back[2]={1.,0.};
++    /* First the way they were carried, up to 4.8 back; then all round. */
++    for (ring=1;ring<4;++ring) for (n=1;n<=OSO_WALK_WAY && n<=oso_walk_way.count;++n) {
++        MTH3D_tdstVector p=oso_walk_way.at[(oso_walk_way.count-n)%OSO_WALK_WAY];
++        double x=p.xX-pos[0].xX,y=p.xY-pos[0].xY,d=sqrt(x*x+y*y),reach=1.6*ring;
++        if (d<reach) continue;
++        if (ring==1) {
++            back[0]=x/d;
++            back[1]=y/d;
++        }
++        if (d<=reach+.6 && oso_walk_free(stand,pos,guest,x,y,spot) &&
++            oso_regroup_place(heroes,pos,0,1u<<guest,spot)) return 1;
++        break;
++    }
++    for (ring=1;ring<4;++ring) for (k=0;k<8;++k) {
++        double reach=.16*ring;
++        if (oso_walk_free(stand,pos,guest,(back[0]*turn[k][0]-back[1]*turn[k][1])*reach,
++                          (back[1]*turn[k][0]+back[0]*turn[k][1])*reach,spot) &&
++            oso_regroup_place(heroes,pos,0,1u<<guest,spot)) return 1;
++    }
++    return 0;
++}
++
++static unsigned oso_walk_tries;
++/* The level's own World actor set player 1 at another entrance on its first
++ * turn. See shared/play/sidedoor.py. */
++enum { OSO_SIDEDOOR_FIRST=10 };
++static int oso_cp_mobile(HIE_tdstSuperObject *);
++static struct { int put,only; } oso_sidedoor;
++void oso_sidedoor_put(void *by,void *who)
++{
++    HIE_tdstSuperObject *actor=(HIE_tdstSuperObject *)by;
++    MS_tdxHandleToStandardGame st;
++    char family[16],model[16];
++    oso_rally_put(by,who); /* shared/play/rally.py */
++    if (!oso_walk.stage || !by || !who || by==who || who!=(void *)g_stEngineStructure.g_hMainActor ||
++        who!=(void *)oso_player_actor(1) || oso_sim>OSO_SIDEDOOR_FIRST || !(st=oso_std(actor))) return;
++    oso_type_label(family,st->otObjectFamilyType,0);
++    oso_type_label(model,st->otObjectModelType,1);
++    if (!_stricmp(family,"World") || !strcmp(model,"SUN_Reactivator")) oso_sidedoor.put=1;
++}
++/* After that turn: the others go there too, before anybody has moved. */
++static void oso_sidedoor_open(HIE_tdstSuperObject *hero)
++{
++    HIE_tdstSuperObject *guest;
++    OsoStand stand;
++    MTH3D_tdstVector p,x,y,z;
++    double gone;
++    unsigned i;
++    memset(&stand,0,sizeof stand);
++    stand.pos=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++    gone=oso_cp_distance(stand.pos,oso_walk.spawn);
++    oso_sidedoor.put=0;
++    oso_walk.behind=0;
++    oso_walk.stage=OSO_WALK_OFF;
++    if (gone<144.) return;
++    stand.hp=1;
++    stand.tick=oso_sim;
++    stand.sector=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&stand.pos);
++    for (i=1;i<4;i++) {
++        guest=oso_player_actor(i+1);
++        if (!oso_regroup_same(&oso_walk.party,i,guest) || !guest->hGlobalMatrix) continue;
++        p=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(guest));
++        if (oso_cp_distance(p,stand.pos)<=64. || oso_cp_distance(p,oso_walk.spawn)>=gone) continue;
++        oso_walk.behind|=1u<<i;
++        if (!stand.sector || !oso_cp_mobile(guest) || !oso_return_to_support(guest,&stand)) continue;
++        POS_fn_vGetRotationMatrix(hero->hGlobalMatrix,&x,&y,&z);
++        POS_fn_vSetRotationMatrix(guest->hGlobalMatrix,&x,&y,&z);
++        HIE_fn_vComputeNewRelativeMatrix(guest);
++        memset(oso_stands[i],0,sizeof oso_stands[i]);
++        oso_walk.behind&=~(1u<<i);
++        if (oso_life_log) fprintf(oso_life_log,"DOOR %lu %u %.2f %.2f %.2f\n",oso_sim,i+1,
++                                  (double)stand.pos.xX,(double)stand.pos.xY,(double)stand.pos.xZ);
++    }
++    if (!oso_walk.behind) return;
++    if (oso_life_log) fprintf(oso_life_log,"DOOR_LATE %lu %u\n",oso_sim,oso_walk.behind);
++    oso_walk.until=oso_sim+600;
++    oso_walk.stage=OSO_WALK_OVER;
++}
++
++static void oso_walk_start(void)
++{
++    HIE_tdstSuperObject *hero=oso_player_actor(1);
++    if (!oso_cp_host() || oso_sim || !hero || hero!=g_stEngineStructure.g_hMainActor ||
++        !hero->hGlobalMatrix || hero->hFatherDyn!=gp_stDynamicWorld) return;
++    oso_walk.spawn=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++    if (!oso_cp_valid(oso_walk.spawn)) return;
++    oso_regroup_begin(&oso_walk.party);
++    oso_walk_way.count=oso_walk_deck.ticks=oso_walk_tries=0;
++    oso_walk.stage=OSO_WALK_ARMED;
++}
++
++/* Every tick, before any early return of the checkpoint pass. */
++static void oso_walk_watch(void)
++{
++    HIE_tdstSuperObject *hero,*guest;
++    MS_tdxHandleToStandardGame st;
++    MTH3D_tdstVector at,p;
++    double gone;
++    unsigned i;
++    { unsigned left=oso_doorway_left();
++      if (!oso_walk.stage && left) {
++          oso_regroup_begin(&oso_walk.party);
++          oso_walk.behind=left;
++          oso_walk.until=oso_sim+600;
++          oso_walk_tries=oso_walk_way.count=0;
++          oso_walk.stage=OSO_WALK_OVER;
++      } }
++    if (!oso_walk.stage) return;
++    hero=oso_player_actor(1);
++    if (!oso_regroup_same(&oso_walk.party,0,hero) || !hero->hGlobalMatrix || !(st=oso_std(hero)) ||
++        oso_life_wiped() || oso_shell_active() || oso_ski_active() || oso_mine_active() ||
++        oso_razor_recovery_active()) {
++        oso_walk.stage=OSO_WALK_OFF;
++        return;
++    }
++    if (oso_sidedoor.put) { if (oso_sim) oso_sidedoor_open(hero); }
++    else if (oso_sidedoor.only && oso_walk.stage==OSO_WALK_ARMED) {
++        if (oso_sim>OSO_SIDEDOOR_FIRST) oso_walk.stage=OSO_WALK_OFF;
++        return;
++    }
++    (void)oso_support_at(hero,&oso_walk.trail[oso_sim%90],st->ucHitPoints,1);
++    oso_walk_deck_watch(hero,st);
++    if (oso_scripted_entry() || oso_walk.stage==OSO_WALK_ON)
++        oso_doorway_walk(&oso_walk.spawn,POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero)),!oso_scripted_entry());
++    if (oso_scripted_entry()) { oso_walk.stage=OSO_WALK_ON; oso_walk_mark(hero); return; }
++    if (oso_walk.stage==OSO_WALK_ARMED && oso_sim>120) oso_walk.stage=OSO_WALK_OFF;
++    /* Nobody is placed during a scene, so its time doesn't count. */
++    if (oso_walk.stage==OSO_WALK_OVER && oso_scene_active()) oso_walk.until=oso_sim+600;
++    if (oso_walk.stage!=OSO_WALK_ON) return;
++    /* The walk ended on this tick. Decide here who was left behind. */
++    at=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++    gone=oso_cp_distance(at,oso_walk.spawn);
++    oso_walk.behind=0;
++    for (i=1;i<4;i++) {
++        guest=oso_player_actor(i+1);
++        if (!oso_regroup_same(&oso_walk.party,i,guest) || !guest->hGlobalMatrix) continue;
++        p=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(guest));
++        if (!oso_doorway_crossed() && gone>=144. && oso_cp_distance(p,at)>64. && oso_cp_distance(p,oso_walk.spawn)<gone)
++            oso_walk.behind|=1u<<i;
++    }
++    oso_walk.until=oso_sim+600;
++    oso_walk.stage=oso_walk.behind ? OSO_WALK_OVER : OSO_WALK_OFF;
++}
++
+ static void oso_cp_entry_start(void)
+ {
+     HIE_tdstSuperObject *hero;
+     int learn=!_stricmp(g_stEngineStructure.szLevelName,"Learn_10");
++    oso_sidedoor.put=0;
++    oso_sidedoor.only=learn || !_stricmp(g_stEngineStructure.szLevelName,"Rhop_10");
++    oso_walk_start(); /* there only for a side door */
+     if ((!learn && _stricmp(g_stEngineStructure.szLevelName,"Rhop_10")) || !oso_cp_host() ||
+         oso_sim) return;
+     hero=oso_player_actor(1);
+@@ -196,7 +481,7 @@
+     return oso_cp_distance(spawn,pos[0])>4.0 ? oso_std(main) : NULL;
+ }
+ 
+-static int oso_cp_mobile(HIE_tdstSuperObject *hero)
++static int oso_cp_footed(HIE_tdstSuperObject *hero)
+ {
+     DNM_tdstDynamics *dyn;
+     MS_tdxHandleToStandardGame st;
+@@ -205,8 +490,11 @@
+            st->ucHitPoints && st->ucHitPointsMax && (dyn=oso_life_dyn(hero)) &&
+            !DNM_M_bDynamicsIsLockPlatform(dyn) &&
+            !(DNM_M_bDynamicsIsComplexSize(dyn) && DNM_M_hDynamicsGetPlatformSO(dyn)) &&
+-           !DNM_M_bDynamicsIsHanging(dyn) && !DNM_M_bDynamicsIsSwim(dyn) &&
+-           !oso_has_interaction(hero);
++           !DNM_M_bDynamicsIsHanging(dyn) && !DNM_M_bDynamicsIsSwim(dyn);
++}
++static int oso_cp_mobile(HIE_tdstSuperObject *hero)
++{
++    return oso_cp_footed(hero) && !oso_has_interaction(hero);
+ }
+ 
+ /* Bast_22: the entrance floor is 0.000162 below its sector box. The
+@@ -316,6 +604,13 @@
+     return hold;
+ }
+ 
++/* Player 1 is still on the way to the landing, and the others are brought
++ * there from the very spot they stand on. See shared/play/aside.py. */
++static int oso_opening_waits(void)
++{
++    return oso_landing.phase>=OSO_LEARN_ENTER && !_stricmp(g_stEngineStructure.szLevelName,"Learn_10") &&
++           oso_sim<=(oso_landing.until ? oso_landing.until : 1800ul);
++}
+ /* Once a guest takes control, leaves the origin, mounts an object or
+  * changes identity, a later idle frame cannot recall that player. */
+ static unsigned oso_regroup_idle(OsoSceneParty *party,HIE_tdstSuperObject **heroes,
+@@ -341,7 +636,8 @@
+     if (source>=4 || !(active&(1u<<source)) || !stand || stand->tick!=oso_sim || !stand->sector ||
+         oso_scene_active() || oso_scripted_entry() || oso_encounter_kind() ||
+         oso_dead_mask() || oso_life_wiped() || heroes[source]!=oso_player_actor(source+1) ||
+-        !oso_cp_mobile(heroes[source]) ||
++        !(oso_cp_footed(heroes[source]) || (!source && oso_walk_on_deck())) ||
++        (oso_has_interaction(heroes[source]) && !oso_carrying(heroes[source])) ||
+         SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&stand->pos)!=stand->sector) return 0;
+     for (i=0;i<4;i++) if (active&(1u<<i))
+         for (j=0;j<i;j++) if ((active&(1u<<j)) && heroes[j]==heroes[i]) return 0;
+@@ -349,7 +645,7 @@
+         if (heroes[i]!=oso_player_actor(i+1) || !oso_cp_mobile(heroes[i]) ||
+             !oso_return_to_support(heroes[i],stand)) continue;
+         memset(oso_stands[i],0,sizeof oso_stands[i]);
+-        pos[i]=stand->pos;
++        pos[i]=oso_aside_at(heroes[i]);
+         placed|=1u<<i;
+     }
+     return placed;
+@@ -440,12 +736,56 @@
+            !oso_last_support(0,stand);
+ }
+ 
++static void oso_walk_gather(HIE_tdstSuperObject **heroes,MTH3D_tdstVector *pos)
++{
++    OsoStand *to,stand;
++    unsigned i,placed;
++    if (oso_walk.stage!=OSO_WALK_OVER) return;
++    for (i=1;i<4;i++) if ((oso_walk.behind&(1u<<i)) &&
++        (!oso_regroup_same(&oso_walk.party,i,heroes[i]) || (oso_cp_distance(pos[i],pos[0])<=64. && !oso_doorway_wants(i,&pos[i]))))
++        oso_walk.behind&=~(1u<<i);
++    if (!oso_walk.behind || oso_sim>oso_walk.until) {
++        if (oso_walk.behind && oso_life_log) fprintf(oso_life_log,"LEFT %lu %u\n",oso_sim,oso_walk.behind);
++        oso_walk.stage=OSO_WALK_OFF;
++        return;
++    }
++    if (!oso_reflex(heroes[0],4) && !oso_carrying(heroes[0])) return;
++    to=oso_ring_support(oso_walk.trail,&oso_walk.trail[oso_sim%90]);
++    if (to) {
++        /* Walked within the last 90 ticks and continuous up to this one. */
++        stand=*to;
++        stand.tick=oso_sim;
++    } else {
++        if (!oso_walk_on_deck()) return;
++        stand=(OsoStand){0};
++        stand.pos=pos[0];
++        stand.hp=oso_walk_deck.hp;
++        stand.tick=oso_sim;
++        stand.sector=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&stand.pos);
++        if (!stand.sector) return;
++    }
++    ++oso_walk_tries;
++    placed=0;
++    for (i=1;i<4;i++) if (oso_walk.behind&(1u<<i)) {
++        OsoStand spot;
++        if (!oso_walk_place(heroes,pos,i,&stand,&spot) &&
++            !(to && oso_walk_tries>60 && oso_regroup_place(heroes,pos,0,1u<<i,&stand))) continue;
++        placed|=1u<<i;
++        if (oso_life_log) fprintf(oso_life_log,"ABOARD %lu %u %d %.2f %.2f %.2f\n",oso_sim,i+1,!to,
++                                  (double)pos[i].xX,(double)pos[i].xY,(double)pos[i].xZ);
++    }
++    if (!placed) return;
++    oso_cp_note_landing("OPENING",placed|1u,&stand);
++    oso_walk.behind&=~placed;
++}
++
+ /* Non-checkpoint opening. Only bring along players left at the old
+  * spawn. Keep existing health, input leases and independent movement. */
+ static void oso_cp_gather_opening(HIE_tdstSuperObject **heroes,MTH3D_tdstVector *pos)
+ {
+     OsoStand stand;
+     unsigned i,eligible=0,placed;
++    oso_walk_gather(heroes,pos);
+     if (oso_landing.phase==OSO_LAND_OFF || oso_landing.preview) return;
+     if (oso_landing.until && oso_sim>oso_landing.until) oso_landing.phase=OSO_LAND_OFF;
+     if (oso_landing.phase>=OSO_LEARN_START) {
+@@ -463,7 +803,7 @@
+                 !oso_cp_at_spawn(pos[i]) || !oso_cp_mobile(heroes[i]) ||
+                 !oso_life_floor(heroes[i],&old) || !oso_return_to_support(heroes[i],&stand)) continue;
+             memset(oso_stands[i],0,sizeof oso_stands[i]);
+-            pos[i]=stand.pos;
++            pos[i]=oso_aside_at(heroes[i]);
+             placed|=1u<<i;
+         }
+         if (placed) oso_cp_note_landing("OPENING",placed|(oso_active_roster()&1u),&stand);

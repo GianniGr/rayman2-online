@@ -1,0 +1,429 @@
+--- a/src/oso_sector_union.h
++++ b/src/oso_sector_union.h
+@@ -1,5 +1,10 @@
+ #ifndef OSO_SECTOR_UNION_H
+ #define OSO_SECTOR_UNION_H
++#ifdef _MSC_VER
++extern __declspec(noreturn) void oso_stop_here(const char *,unsigned); /* shared/play/filmexit.py */
++#else
++extern void oso_stop_here(const char *,unsigned) __attribute__((noreturn));
++#endif
+ 
+ #include "oso_sector_set.h"
+ 
+@@ -25,7 +30,7 @@
+     path=getenv("OSO_PASSENGER_LOG");
+     if (!path || !*path) return NULL;
+     out=fopen(path,"ab");
+-    if (!out) exit(EXIT_FAILURE);
++    if (!out) oso_stop_here(__func__,__LINE__);
+     if (!guest) host=out;
+     return out;
+ }
+@@ -34,7 +39,7 @@
+ {
+     /* Win32 regression exit can bypass CRT cleanup. Make the whole scan
+      * visible now, including the last tick, or fail the capture. */
+-    if (ferror(out) || (guest ? fclose(out) : fflush(out))) exit(EXIT_FAILURE);
++    if (ferror(out) || (guest ? fclose(out) : fflush(out))) oso_stop_here(__func__,__LINE__);
+ }
+ 
+ #ifdef OSO_ENTITIES_H
+@@ -54,11 +59,71 @@
+ static unsigned oso_sector_live(int guest)
+ {
+     unsigned live=oso_active_roster() & 15u;
+-    if (!guest) return live & ~oso_campaign_deaths();
++    if (!guest) return live & ~oso_campaign_dead();
+     if (!oso_snapshot_tick() || !oso_level() ||
+         _stricmp(g_stEngineStructure.szLevelName,oso_level()) || oso_view_slot!=guest) return 0;
+     return live & oso_roster() & ~(unsigned)oso_dead();
+ }
++
++#if defined(OSO_DIRECTOR_H) && !defined(OSO_CONTACT_GUEST)
++/* The shared vehicle that is the main actor now. Empty as soon as the
++ * change back is queued. See shared/play/ridearea.py. */
++static HIE_tdstSuperObject *oso_ride_area_vehicle(void)
++{
++    HIE_tdstSuperObject *main=g_stEngineStructure.g_hMainActor;
++    if (!main || oso_seat() || g_stEngineStructure.g_hNextMainActor) return NULL;
++    return main==oso_mine_vehicle() || main==oso_shell_vehicle() || main==oso_ski_vehicle() ? main : NULL;
++}
++/* Seat 1 to 4 of a body that was left where its player got on, else 0. */
++static int oso_ride_area_body(const void *actor)
++{
++    HIE_tdstSuperObject *main;
++    if (!actor || !(main=oso_ride_area_vehicle()) || actor==(void *)main) return 0;
++    for (int i=0;i<4;i++)
++        if (((oso_active_roster() & ~oso_campaign_dead())&(1u<<i)) && oso_player_actor(i+1)==(void *)actor) return i+1;
++    return 0;
++}
++/* The vehicle of the last step. Compared only, never followed. */
++static const void *oso_ride_area_last;
++/* The vehicle hands over in this step. Its successor may have had their turn
++ * before the vehicle put them here. See shared/play/rideback.py. */
++void oso_ride_area_back(void)
++{
++    HIE_tdstSuperObject *main=g_stEngineStructure.g_hMainActor,*next=g_stEngineStructure.g_hNextMainActor;
++    tdstEngineObject *obj;
++    void *before,*after;
++    if (!main || !next || next==main || (const void *)main!=oso_ride_area_last || oso_seat()) return;
++    oso_ride_area_last=NULL;
++    if (!next->hGlobalMatrix || next->hFatherDyn!=gp_stDynamicWorld || !g_hSOCurrentMainSector ||
++        !(obj=HIE_fn_hGetSuperObjectObject(next)) || !obj->h_SectInfo ||
++        !(before=fn_h_SectInfoGetCurrentSector(obj->h_SectInfo))) return;
++    GAM_fn_vSectInfoTestChangeSectorForCharacter(next);
++    after=fn_h_SectInfoGetCurrentSector(obj->h_SectInfo);
++    if (oso_life_log) {
++        fprintf(oso_life_log,"RIDE_BACK %lu %ld %d\n",(unsigned long)GAM_g_ulEngineTrameNumber,
++                (long)oso_std(main)->otObjectPersonalType+1,after!=before);
++        fflush(oso_life_log);
++    }
++}
++static void oso_ride_area_note(unsigned seats,int areas)
++{
++    static long was;
++    HIE_tdstSuperObject *main=oso_ride_area_vehicle();
++    oso_ride_area_last=main;
++    long id=main ? (long)oso_std(main)->otObjectPersonalType+1 : 0,now=(id<<8)|(long)(seats<<4)|areas;
++    if (!id) now=0;
++    if (now==was) return;
++    was=now;
++    if (oso_life_log) {
++        fprintf(oso_life_log,"RIDE_AREA %lu %ld %u %d\n",(unsigned long)GAM_g_ulEngineTrameNumber,id,seats,areas);
++        fflush(oso_life_log);
++    }
++}
++#else
++static int oso_ride_area_body(const void *actor) { (void)actor; return 0; }
++static void oso_ride_area_note(unsigned seats,int areas) { (void)seats; (void)areas; }
++void oso_ride_area_back(void) {}
++#endif
+ 
+ static HIE_tdstSuperObject *oso_sector_hero(int i,int guest,unsigned live)
+ {
+@@ -87,6 +152,48 @@
+ }
+ #endif
+ 
++#ifdef RAYMAN2_REGRESS
++/* Murfy between his first step and his last. See shared/play/murfyawake.py. */
++static int oso_murfy_talks(HIE_tdstSuperObject *so)
++{
++    static struct { HIE_tdstSuperObject *so; void *world; int step; } said;
++    MS_tdxHandleToStandardGame st=oso_std(so);
++    AI_tdstMind *m;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *vars;
++    int step;
++    if (oso_seat() || !st || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
++        (st->ucMiscFlags&(GAM_C_Active|GAM_C_Activable|GAM_C_DesactivateAtAll|GAM_C_Always))
++            !=(GAM_C_Active|GAM_C_Activable) || (st->ulCustomBits&GAM_C_CustBitNoAI) ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.g_hNextMainActor ||
++        !oso_impact_online() || oso_team_wipe() || (oso_campaign_dead()&1u) || !oso_player_actor(1) ||
++        !(m=oso_key_mind(so)) || !(ai=m->p_stIntelligence) || !ai->p_p_stScriptAI || !(table=*ai->p_p_stScriptAI) ||
++        !(mem=m->p_stDsgMem) || !mem->p_p_stDsgVar || !(vars=*mem->p_p_stDsgVar) ||
++        vars->ucNbDsgVar!=42 || vars->ulSize!=675) return 0;
++    if (table->ulNbComport!=11) {
++        static void *told;
++        if (oso_life_log && told!=(void *)gp_stDynamicWorld) {
++            fprintf(oso_life_log,"MURFY_AWAKE %lu UNKNOWN SCRIPT %ld STEPS %lu\n",oso_sim,(long)st->otObjectPersonalType+1,(unsigned long)table->ulNbComport);
++            fflush(oso_life_log);
++        }
++        told=gp_stDynamicWorld;
++        return 0;
++    }
++    step=oso_barrel_rule(ai);
++    if (step!=3 && step!=4 && step!=5 && step!=11) return 0;
++    if (oso_life_log && (said.so!=so || said.world!=gp_stDynamicWorld || said.step!=step)) {
++        fprintf(oso_life_log,"MURFY_AWAKE %lu %ld %d\n",oso_sim,(long)st->otObjectPersonalType+1,step);
++        fflush(oso_life_log);
++    }
++    said.so=so;
++    said.world=gp_stDynamicWorld;
++    said.step=step;
++    return 1;
++}
++#endif
++
+ /* Bast_20 #115 locks Ray, places itself at the camera and flies back.
+  * A checkpoint can put the camera in a different activity list at that
+  * instant. Retain the already active guide during that native flight only.
+@@ -97,6 +204,7 @@
+     HIE_tdstSuperObject *so=actor, *ray=g_stEngineStructure.g_hMainActor;
+     MS_tdxHandleToStandardGame st=oso_std(so);
+     AI_tdstMind *m;
++    if (oso_murfy_talks(so)) return 1;
+     if (!st || st->otObjectPersonalType!=114 || st->otObjectFamilyType!=39 ||
+         st->otObjectModelType!=58 || _stricmp(g_stEngineStructure.szLevelName,"Bast_20") ||
+ #ifdef OSO_B115_GUEST
+@@ -129,6 +237,7 @@
+     HIE_tdstSuperObject *so=actor;
+     int guest;
+     unsigned live;
++    if (so && so->hFatherDyn==gp_stDynamicWorld && oso_ride_area_body(so)) return 1;
+     if (!so || !so->hFirstElementDyn || !g_hSOCurrentMainSector ||
+         so->hFatherDyn!=gp_stDynamicWorld || !oso_impact_online()) return 0;
+     guest=oso_seat();
+@@ -139,7 +248,7 @@
+             FILE *log=oso_sector_log(guest);
+             if (log) {
+                 if (fprintf(log,"KEEP %lu %d %ld %d\n",(unsigned long)GAM_g_ulEngineTrameNumber,guest,
+-                            (long)oso_std(so)->otObjectPersonalType+1,i+1)<0) exit(EXIT_FAILURE);
++                            (long)oso_std(so)->otObjectPersonalType+1,i+1)<0) oso_stop_here(__func__,__LINE__);
+                 oso_sector_logged(log,guest);
+             }
+             oso_sector_add(&oso_occupied,so);
+@@ -180,6 +289,7 @@
+     OsoSectorSet next = {0}, occupied = {0};
+     int changed;
+     oso_sector_add(&next, main_sector);
++    { extern void *oso_relief_area(void); if (main_sector && g_hSOCurrentMainSector) oso_sector_add(&next,oso_relief_area()); }
+ #ifdef RAYMAN2_REGRESS
+     {
+         int guest = oso_seat();
+@@ -189,6 +299,7 @@
+             *g_stEngineStructure.szLevelName && _stricmp(g_stEngineStructure.szLevelName, "Menu")) {
+             unsigned live = oso_sector_live(guest);
+             FILE *log=NULL;
++            unsigned aboard=0;
+             int i;
+             for (i = 0; i < 4; ++i) {
+                 HIE_tdstSuperObject *hero = oso_sector_hero(i,guest,live);
+@@ -201,14 +312,16 @@
+                         if (fprintf(log,"SUPPORT %lu %d %ld %d %lu %u\n",
+                                     (unsigned long)GAM_g_ulEngineTrameNumber,guest,
+                                     (long)oso_std(floor)->otObjectPersonalType+1,i+1,oso_snapshot_tick(),
+-                                    oso_support_contact(hero,floor))<0) exit(EXIT_FAILURE);
++                                    oso_support_contact(hero,floor))<0) oso_stop_here(__func__,__LINE__);
+                     }
+                     oso_sector_add(&occupied,floor);
+                 }
++                if (oso_ride_area_body(hero)) { aboard|=1u<<i; continue; } /* where the vehicle is */
+                 obj = HIE_fn_hGetSuperObjectObject(hero);
+                 if (obj && obj->h_SectInfo)
+                     oso_sector_add(&next, fn_h_SectInfoGetCurrentSector(obj->h_SectInfo));
+             }
++            oso_ride_area_note(aboard,next.count);
+             if (log) oso_sector_logged(log,guest);
+ #ifdef OSO_GRAPPLE_PROGRESS_H
+             if (!guest && live && !oso_team_wipe() && !oso_scene_active() &&
+@@ -531,6 +644,194 @@
+ }
+ #endif
+ 
++/* Enemies freeze outside the host's own draw, which is player 1's camera.
++ * Let the other living players' cameras count too. No native bit changes. */
++#define OSO_ENEMY_REACH 60.0f
++#define OSO_ENEMY_BEHIND 8.0f  /* camera to hero */
++#define OSO_ENEMY_COS 0.55f    /* about 57 degrees to either side */
++extern unsigned oso_player_camera(unsigned seat);
++static int oso_enemy_in_view(unsigned seat,const MTH3D_tdstVector *at,const MTH3D_tdstVector *hero)
++{
++    float x=at->xX-hero->xX,y=at->xY-hero->xY,z=at->xZ-hero->xZ,bx,by,ahead,flat;
++    if (!(x*x+y*y+z*z<=OSO_ENEMY_REACH*OSO_ENEMY_REACH)) return 0;
++    if (!oso_decode_camera_axis(oso_player_camera(seat),&bx,&by))
++        return x*x+y*y+z*z<=400.0f; /* no camera sample yet: near only */
++    x+=-bx*OSO_ENEMY_BEHIND; y+=-by*OSO_ENEMY_BEHIND;
++    ahead=-(x*bx+y*by); flat=x*x+y*y;
++    return ahead>0.0f && ahead*ahead>=OSO_ENEMY_COS*OSO_ENEMY_COS*flat;
++}
++
++/* Where a guest looks from: aboard, the vehicle. See shared/play/rideseen.py. */
++static HIE_tdstSuperObject *oso_seen_from(HIE_tdstSuperObject *hero,unsigned bit)
++{
++#if defined(OSO_DIRECTOR_H) && !defined(OSO_CONTACT_GUEST)
++    HIE_tdstSuperObject *ride=oso_ride_area_body(hero) ? oso_ride_area_vehicle() : NULL;
++    if (!ride && oso_departure.phase>=OSO_DEP_RIDE && oso_departure.world==gp_stDynamicWorld && (oso_departure.mask&bit)) ride=oso_departure.chair;
++    if (!ride && oso_chair.chair && oso_chair.world==gp_stDynamicWorld && oso_chair.next && oso_chair_path[oso_chair.next-1].frame<184) ride=oso_chair.chair;
++    if (ride && ride->hGlobalMatrix) return ride;
++#endif
++    return hero;
++}
++/* The one rule for "some other living player can see it". */
++static int oso_seen_by_others(HIE_tdstSuperObject *so)
++{
++    MTH3D_tdstVector *at,*p;
++    unsigned live;
++    int i;
++    at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    live=oso_active_roster() & ~(unsigned)oso_campaign_deaths() & 14u; /* player 1 has the native rule */
++    if (!oso_stand_valid(at)) return 0;
++    for (i=2;i<=4;++i) {
++        HIE_tdstSuperObject *hero;
++        if (!(live&(1u<<(i-1))) || !(hero=(HIE_tdstSuperObject *)oso_player_actor(i)) ||
++            hero==so || !hero->hGlobalMatrix) continue;
++        p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(oso_seen_from(hero,1u<<(i-1))));
++        if (oso_stand_valid(p) && oso_enemy_in_view((unsigned)i,at,p)) return 1;
++    }
++    return 0;
++}
++
++int oso_enemy_due(void *actor)
++{
++    HIE_tdstSuperObject *so=actor;
++    MS_tdxHandleToStandardGame st;
++    if (!so || oso_seat() || !(st=oso_std(so)) ||
++        (st->ulCustomBits&(GAM_C_CustBitOutOfVisibility|GAM_C_CustBitFightable))!=
++            (GAM_C_CustBitOutOfVisibility|GAM_C_CustBitFightable) ||
++        !(st->ulCustomBits&(GAM_C_CustBitUnseenFrozen|GAM_C_CustBitUnseenFrozenAnimPlayer)) ||
++        (st->ulCustomBits&(GAM_C_CustBitNoAI|GAM_C_CustBitProtection|GAM_C_CustBitProjectile|
++            GAM_C_CustBitCollectable|GAM_C_CustBitRayman)) ||
++        (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active) return 0;
++    if (!oso_impact_online() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() ||
++        oso_scene_active() || oso_encounter_kind()!=OSO_FREE_PLAY || oso_team_wipe() ||
++        oso_reconnecting() || so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix ||
++        HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so)) return 0;
++    return oso_seen_by_others(so);
++}
++
++/* Something drawn that can't be fought. See shared/play/moves.py, WAKE. */
++int oso_sleeper_due(void *actor)
++{
++    HIE_tdstSuperObject *so=actor;
++    MS_tdxHandleToStandardGame st;
++    MS_tdxHandleTo3dData d;
++    if (!so || oso_seat() || !(st=oso_std(so)) ||
++        !(st->ulCustomBits&GAM_C_CustBitOutOfVisibility) ||
++        !(st->ulCustomBits&GAM_C_CustBitUnseenFrozenAnimPlayer) ||
++        (st->ulCustomBits&(GAM_C_CustBitUnseenFrozen|GAM_C_CustBitFightable|GAM_C_CustBitMovable|GAM_C_CustBitNoAI|GAM_C_CustBitProtection|
++            GAM_C_CustBitProjectile|GAM_C_CustBitCollectable|GAM_C_CustBitRayman)) ||
++        (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll|GAM_C_Always|GAM_C_TooFar))!=GAM_C_Active) return 0;
++    if (!(d=M_GetMSHandle(so,3dData)) || !d->h_CurrentObjectsTable ||
++        !d->h_CurrentObjectsTable->wNumberOfElement) return 0;
++    if (!oso_impact_online() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() ||
++        oso_scene_active() || oso_encounter_kind()!=OSO_FREE_PLAY || oso_team_wipe() ||
++        oso_reconnecting() || so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix ||
++        HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so)) return 0;
++    return oso_seen_by_others(so);
++}
++
++/* See shared/play/prizes.py. What can be taken or broken: by family, or by model. */
++static int oso_prize(HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st)
++{
++    static const char *const models[]={"ARG_SerieLums","OLP_Interrupteu","SUN_Interrupteu",
++        "OLD_mur_a_eclat","MIC_Colonne","VCT_GenPrune",0};
++    char family[16];
++    if (st->otObjectFamilyType<0) return 0;
++    oso_type_label(family,st->otObjectFamilyType,0);
++    return !strcmp(family,"Lums") || !strcmp(family,"Cage") || oso_near_model(so,models);
++}
++/* Asked last, when every other rule leaves it frozen. Writes nothing. */
++int oso_prize_due(void *actor)
++{
++    HIE_tdstSuperObject *so=actor;
++    MS_tdxHandleToStandardGame st;
++    const unsigned long frozen=GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility;
++    if (!so || oso_seat() || !(st=oso_std(so)) || (st->ulCustomBits&frozen)!=frozen ||
++        (st->ulCustomBits&(GAM_C_CustBitNoAI|GAM_C_CustBitProtection|GAM_C_CustBitProjectile|GAM_C_CustBitRayman)) ||
++        (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active) return 0;
++    if (!oso_impact_online() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() ||
++        oso_scene_active() || oso_team_wipe() || oso_reconnecting() ||
++        so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix ||
++        HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so)) return 0;
++    if (so==oso_running_pickup && oso_reaction_kind==2 && oso_cage_sight) return 1; /* seen or hit, see oso_pickup_select */
++    return oso_prize(so,st) && oso_seen_by_others(so);
++}
++
++#ifdef RAYMAN2_REGRESS
++/* The spiral out of a level, asleep outside player 1's picture. See shared/play/spiralsight.py. */
++static int oso_spiral_seen(HIE_tdstSuperObject *so)
++{
++    MTH3D_tdstVector *at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),*p;
++    unsigned live=oso_campaign_live(1) & 14u; /* player 1 has the native rule */
++    int i;
++    if (!oso_stand_valid(at)) return 0;
++    for (i=2;i<=4;i++) {
++        HIE_tdstSuperObject *hero=(live&(1u<<(i-1))) ? (HIE_tdstSuperObject *)oso_player_actor(i) : NULL;
++        if (!hero || !hero->hGlobalMatrix) continue;
++        p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(oso_seen_from(hero,1u<<(i-1))));
++        if (oso_stand_valid(p) && oso_enemy_in_view((unsigned)i,at,p)) return 1;
++    }
++    return 0;
++}
++
++/* The end of a level is only ours to wake where a creature opens it: elsewhere
++ * a film ends the level and the spiral never has a turn. */
++static int oso_spiral_opened(const MS_tdxHandleToStandardGame st)
++{
++    unsigned i;
++    for (i=0;i<sizeof oso_teensie_profiles/sizeof *oso_teensie_profiles;i++)
++        if (oso_teensie_profiles[i].portal.uid==st->otObjectPersonalType+1 &&
++            oso_director_map_equal(g_stEngineStructure.szLevelName,oso_teensie_profiles[i].level)) return 1;
++    return 0;
++}
++
++static int oso_spiral_due(HIE_tdstSuperObject *so)
++{
++    static struct { HIE_tdstSuperObject *so; void *world; int step; } said;
++    const unsigned long unseen=GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility;
++    MS_tdxHandleToStandardGame st;
++    AI_tdstMind *m;
++    AI_tdstIntelligence *ai;
++    AI_tdstScriptAI *table;
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *vars;
++    char label[16];
++    int step,ends;
++    if (!so || oso_seat() || !(st=oso_std(so)) || (st->ulCustomBits&unseen)!=unseen ||
++        (st->ulCustomBits&(GAM_C_CustBitNoAI|GAM_C_CustBitProtection)) ||
++        (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll|GAM_C_Always))!=GAM_C_Active ||
++        !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld || !so->hGlobalMatrix ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.g_hNextMainActor ||
++        !oso_impact_online() || GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() ||
++        oso_scene_active() || oso_team_wipe() || oso_reconnecting() ||
++        !(oso_active_roster() & 14u)) return 0;
++    oso_type_label(label,st->otObjectModelType,1);
++    if (strcmp(label,"YAM_PastilleVer") ||
++        !(m=oso_key_mind(so)) || !(ai=m->p_stIntelligence) || !ai->p_p_stScriptAI || !(table=*ai->p_p_stScriptAI) ||
++        table->ulNbComport!=7 || !(mem=m->p_stDsgMem) || !mem->p_cDsgMemBuffer ||
++        !mem->p_p_stDsgVar || !(vars=*mem->p_p_stDsgVar) ||
++        vars->ucNbDsgVar!=12 || vars->ulSize!=58) return 0;
++    memcpy(&ends,mem->p_cDsgMemBuffer+16,4); /* d5: the score comes next, not the map */
++    if (ends && !oso_spiral_opened(st)) return 0;
++    step=oso_barrel_rule(ai);
++    if (step==1) {
++        /* d0 without d11: the level begins here, this turn moves Rayman. */
++        if (mem->p_cDsgMemBuffer[57] && !mem->p_cDsgMemBuffer[56]) return 0;
++        if (!oso_spiral_seen(so)) return 0;
++    } else if (step==2 || step==7) {
++        if (HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so) || !oso_spiral_seen(so)) return 0;
++    } else if (step!=3 && step!=6) return 0;
++    if (oso_life_log && (said.so!=so || said.world!=(void *)gp_stDynamicWorld || said.step!=step)) {
++        fprintf(oso_life_log,"SPIRAL_AWAKE %lu %ld %d\n",oso_sim,(long)st->otObjectPersonalType+1,step);
++        fflush(oso_life_log);
++    }
++    said.so=so;
++    said.world=gp_stDynamicWorld;
++    said.step=step;
++    return 1;
++}
++#endif
++
+ /* A host camera can leave the out-of-visibility bit set on a stationary
+  * controller in another player's sector. Only admit its ordinary AI pass.
+  * The native visibility bits, mechanics and animation remain untouched. */
+@@ -548,11 +849,12 @@
+     const unsigned long blocked = GAM_C_CustBitNoAI | GAM_C_CustBitProtection |
+         GAM_C_CustBitProjectile | GAM_C_CustBitMovable | GAM_C_CustBitFightable |
+         GAM_C_CustBitCollectable | GAM_C_CustBitRayman;
++    if (oso_spiral_due(so)) return 1;
+     if (!so || !oso_impact_online() ||
+         GAM_g_bEngineFrozen || GAM_g_bInGameMenu || oso_party_paused() ||
+         oso_scene_active() || oso_encounter_kind() != OSO_FREE_PLAY ||
+         oso_team_wipe() || oso_reconnecting()) return 0;
+-    live = oso_active_roster() & ~(oso_seat() ? (unsigned)oso_dead() : oso_campaign_deaths()) & 15u;
++    live = oso_active_roster() & ~(oso_seat() ? (unsigned)oso_dead() : oso_campaign_dead()) & 15u;
+     if (oso_seat()) live &= oso_roster();
+     if (!live || so->hFatherDyn != gp_stDynamicWorld || !so->hGlobalMatrix ||
+         HIE_fn_SO_bIsHidden(so) || HIE_fn_SO_bIsSuperimposed(so)) return 0;
+@@ -565,6 +867,7 @@
+         (st->ulCustomBits&(GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility))==
+             (GAM_C_CustBitUnseenFrozen|GAM_C_CustBitOutOfVisibility) &&
+         oso_cask_flame_due(so,st,live)) return 1;
++    if (oso_torch_due(so)) return 1;
+ #endif
+ #ifdef OSO_MEGASHOOT_H
+     if (st && oso_mega_due(so) &&

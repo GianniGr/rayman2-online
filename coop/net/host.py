@@ -1,6 +1,7 @@
 """Run a paced campaign session using the patched Windows host and a private sandbox."""
 import argparse
 import asyncio
+import ctypes
 import hashlib
 import ipaddress
 import json
@@ -10,7 +11,7 @@ import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from pathlib import Path
+from pathlib import Path as Once  # one try: these are read again on the next poll
 import signal
 import shutil
 import subprocess
@@ -20,17 +21,19 @@ from typing import NamedTuple, Optional
 
 if __package__:
     from . import wipe as recovery
-    from .server import PORT, serve, drain_world, drivers_ready, SessionStatus, local_server_tag, LauncherLobby
+    from .server import cut_world, hold_party, release_party
+    from .server import PORT, serve, drain_world, drivers_ready, opening_event, SessionStatus, local_server_tag, LauncherLobby
     from .campaign import Campaign, campaign_writer, installed_levels, validated_entry
     from .campaign import _digest, _optional, _unique_keys
-    from .checkpoints import Checkpoints, bounded as read_bounded, replace_bytes, valid_entry
+    from .checkpoints import Checkpoints, Path, bounded as read_bounded, replace_bytes, valid_entry
     from .progress import Progress
 else:
     import wipe as recovery
-    from server import PORT, serve, drain_world, drivers_ready, SessionStatus, local_server_tag, LauncherLobby
+    from server import cut_world, hold_party, release_party
+    from server import PORT, serve, drain_world, drivers_ready, opening_event, SessionStatus, local_server_tag, LauncherLobby
     from campaign import Campaign, campaign_writer, installed_levels, validated_entry
     from campaign import _digest, _optional, _unique_keys
-    from checkpoints import Checkpoints, bounded as read_bounded, replace_bytes, valid_entry
+    from checkpoints import Checkpoints, Path, bounded as read_bounded, replace_bytes, valid_entry
     from progress import Progress
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,10 +64,40 @@ def frame_budget(args, base=0):
 def active(folder, capacity=2):
     """Only count seats with recent validated controls, including idle heartbeats."""
     try:
-        return sum(int((folder / f"input{i}.txt").read_bytes().split()[0]) > 0
+        return sum(int((Once(folder) / f"input{i}.txt").read_bytes().split()[0]) > 0
                    for i in range(1, capacity + 1))
     except (FileNotFoundError, PermissionError):
         return 0
+
+
+def start_engine(command, creationflags=0, **options):
+    """subprocess.Popen inside a Windows job of its own, before its first instruction."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    resume = ctypes.WinDLL("ntdll").NtResumeProcess
+    pointer = ctypes.c_void_p
+    kernel.CreateJobObjectW.argtypes, kernel.CreateJobObjectW.restype = [pointer, pointer], pointer
+    kernel.AssignProcessToJobObject.argtypes = [pointer, pointer]
+    kernel.IsProcessInJob.argtypes = [pointer, pointer, pointer]
+    resume.argtypes, resume.restype = [pointer], ctypes.c_long
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    job = subprocess.Handle(job)  # closes with the process object
+    proc = subprocess.Popen(command, creationflags=creationflags | 4, **options)  # CREATE_SUSPENDED
+    try:
+        handle, inside = int(proc._handle), ctypes.c_int()
+        if not (kernel.AssignProcessToJobObject(int(job), handle)
+                and kernel.IsProcessInJob(handle, int(job), ctypes.byref(inside)) and inside.value):
+            raise OSError(f"The game launcher has no job of its own ({ctypes.get_last_error()})")
+        proc.job = job
+        status = resume(handle)
+        if status:
+            raise OSError(f"The game launcher cannot run (0x{status & 0xffffffff:08x})")
+    except BaseException:
+        proc.kill()  # by the handle from its birth; it has not run and has no children
+        proc.wait(timeout=5)
+        raise
+    return proc
 
 
 async def stop_engine(proc, stop):
@@ -72,15 +105,19 @@ async def stop_engine(proc, stop):
     if proc.poll() is not None:
         return
     stop.touch()
-    for _ in range(160):
+    # By the clock: on a busy computer a pause takes longer than it says.
+    until = time.monotonic() + 30
+    while time.monotonic() < until:
         if proc.poll() is not None:
             return
         await asyncio.sleep(.05)
     if proc.poll() is None:
-        # Only the process created here and its children, never by executable name.
-        print("No game exit after 8 s. Stopping this host process tree.", file=sys.stderr)
-        subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
-                       timeout=10, check=False)
+        # Only what start_engine put into this launch's job, and what that started.
+        print("No game exit after 30 s. Stopping this launch's own processes.", file=sys.stderr)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        if not kernel.TerminateJobObject(int(proc.job), 1):
+            raise ctypes.WinError(ctypes.get_last_error())
         proc.wait(timeout=5)
 
 
@@ -418,6 +455,7 @@ class Route:
 
     def stage(self, first, level, entry):
         self.first = first
+        self.wipe_tick = 0
         self.level = self.progress.resolve(level)
         self.entry = entry
         self.prepare_entry = None
@@ -570,6 +608,21 @@ def finish_credits(folder, route, permission, campaign_path=None):
         if not campaign_path or permission != STORY_CREDITS or not route.completion:
             raise
     return True
+
+
+def fallen_party(folder, route):
+    """Owners in the last frame of a wipe, by that frame's own rows. None: keep the party of now."""
+    try:
+        raw = read_bounded(folder / recovery.PROOF, recovery.SIZE)
+    except (OSError, ValueError):
+        return None  # The recovery checks report it.
+    if len(raw) != recovery.SIZE or not route.last_owners:
+        return None
+    active, (tick, owners) = raw[88], route.last_owners
+    if (tick != route.last_world or route.last_life != (tick, active)
+            or sum(1 << i for i, owner in enumerate(owners) if owner) != active):
+        return None
+    return owners
 
 
 def next_map(folder, route, permission=None):
@@ -755,6 +808,7 @@ async def periodic_save(pool, slot, folder, level):
 
 
 async def session(folder, args, closed):
+    folder = Path(folder)
     rules, trace_dir = campaign_options(args)
     continuous, remaining = frame_budget(args)
     bounded = continuous and not getattr(args, "record_world",False)
@@ -798,12 +852,15 @@ async def session(folder, args, closed):
                               campaign_id=route.progress.campaign_id if route else None)
     slot = None
     slot_revision = None
+    cold = None
     initial_tick = 0
     transfer = None
     if campaign_path:
         slot_revision = progress.revision
         slot = Progress.for_campaign(campaign_path, slot_revision)
         checkpoint_tick = checkpoints.request_resume(slot) or 0
+        if checkpoint_tick and checkpoints.requested:
+            cold = (checkpoint_tick, checkpoints.pending)
         transfer = slot.entry_data(level)
         initial_tick = route.resume_ending(campaign_path, permission, checkpoint_tick)
         if initial_tick:
@@ -822,16 +879,17 @@ async def session(folder, args, closed):
             return False
         if final or strict:
             requested = checkpoints.requested
-            accepted = checkpoints.finish()
+            accepted = supervisor.finish() if supervisor else checkpoints.finish()
             if strict and requested and not accepted:
                 raise ValueError("Wipe: checkpoint restore failed")
         elif checkpoints.requested and checkpoints.result.exists():
             # Ordinary restores keep their previous-generation/rejection semantics.
             try:
                 if checkpoints.result.read_bytes() in (b"OK\n", b"FAIL\n", b"PREVIOUS\n"):
-                    checkpoints.finish()
+                    supervisor.finish() if supervisor else checkpoints.finish()
             except PermissionError:
                 pass
+        release_party(relay)  # No ticket is open: show the game who is really here.
         return True
 
     save_pool = None
@@ -935,6 +993,7 @@ async def session(folder, args, closed):
             slot.cold_epoch = int(env["OSO_HEALTH_EPOCH"])
         env.update(world_config)
         env = recovery.clean(env)
+        env = {k: v for k, v in env.items() if k.upper() != "OSO_TEAM_WIPE"}
         env.pop("OSO_BOUNDED_WORLD",None)
         env.pop("OSO_LONG_SESSION",None)
         if continuous:
@@ -951,7 +1010,9 @@ async def session(folder, args, closed):
         transition = folder / "transition.txt"
         finale = folder / "campaign-complete.txt"
         child = None
+        restarted = None  # the visit that has used up its one restart
         while remaining > 0:
+            reason = "Team wipe"
             if route:
                 env["OSO_CAMPAIGN"]="1"
                 env["OSO_HEALTH_TRANSFER"] = "1"
@@ -964,8 +1025,14 @@ async def session(folder, args, closed):
                 # First process of this visit, including cold restore.txt resumes.
                 supervisor = (recovery.Supervisor(checkpoints, route, env)
                               if route and recovery.supported(level, env) else None)
-                child = supervisor.start(env) if supervisor else env.copy()
+                child = supervisor.start(env, cold=cold) if supervisor else env.copy()
+                cold = None  # never carry a resume across a map change
             # Prepare process-only inputs *after* selecting this launch's pair.
+            # Only a matched relay asks its campaign engine for P1 metadata.
+            child["OSO_ACTOR_POSES"] = "1" if route and child.get("OSO_ACTOR_POSES", "1") == "1" else "0"
+            child["OSO_PENDING_LUMS"] = "1" if route and child.get("OSO_PENDING_LUMS", "1") == "1" else "0"
+            child["OSO_GUIDE_WIRE"] = ("1" if route and route.level.lower() == "learn_10"
+                                       and child.get("OSO_GUIDE_WIRE", "1") == "1" else "0")
             prepare_credits(folder, child, route)
             if route:
                 checkpoints.prepare_health_entry(child, transfer)
@@ -978,7 +1045,11 @@ async def session(folder, args, closed):
             ticketed = "OSO_WIPE_DELTA" in child
             active_timeout = 60 + remaining // 20
             pause_budget = getattr(args, "pause_budget", 3600)
-            proc = subprocess.Popen(
+            child.pop("OSO_OPENING_EVENT", None)
+            hint = opening_event(relay, base=int(child.get("OSO_TICK_BASE", "0")))
+            if hint:
+                child["OSO_OPENING_EVENT"] = hint
+            proc = start_engine(
                 [sys.executable, "-B", str(launcher), str(checkout), str(exe), str(folder / "game.log"),
                  "--dx6", "--level", level, "--frames", str(remaining), "--input", str(empty),
                  "--timeout", str(active_timeout + pause_budget)],
@@ -988,7 +1059,7 @@ async def session(folder, args, closed):
             last_seen, last_progress = None, 0.0
             previous = asyncio.get_running_loop().time()
             running = 0.0
-            pause_file = folder / "paused.txt"
+            pause_file = Once(folder) / "paused.txt"
             while proc.poll() is None and not closed.is_set():
                 check_campaign_rules(invalid_rules)
                 if relay.done():
@@ -1022,6 +1093,7 @@ async def session(folder, args, closed):
                 # A stop request can race an engine failure. Only clean exits
                 # may flush the child's final checkpoint, including ordinary play.
                 if code:
+                    host_ended(folder, level, route.last_world if route else None, code)
                     raise RuntimeError(f"Game launcher exited with code {code}")
                 if (campaign_path or ticketed) and not invalid_rules.exists():
                     checkpoint_ready(final=True)
@@ -1037,7 +1109,31 @@ async def session(folder, args, closed):
                 return
             check_campaign_rules(invalid_rules)
             if proc.returncode:
-                raise RuntimeError(f"Game launcher exited with code {proc.returncode}")
+                tick = None
+                if (route and route.confirmed and not route.credits and not route.ending
+                        and restarted != route.first and checkpoint_ready()
+                        and not checkpoints.requested):
+                    tick = await cut_world(folder, relay)
+                if closed.is_set():
+                    return
+                if not tick or tick <= max(route.first - 1, int(env.get("OSO_TICK_BASE", "0"))):
+                    host_ended(folder, level, tick or (route.last_world if route else None), proc.returncode)
+                    raise RuntimeError(f"Game launcher exited with code {proc.returncode}")
+                host_ended(folder, level, tick, proc.returncode, ", started again")
+                # Go on as after a wipe without a ticket, from the last save on
+                # disk. Trust nothing else the stopped game left behind.
+                restarted, reason = route.first, "Restart after a stop"
+                print(f"Game launcher exited with code {proc.returncode} on {level} at {tick}."
+                      " Starting it once more.", flush=True)
+                if campaign_path:
+                    checkpoints._clear(level)
+                # The wipe path itself drops an exit or an ending under way.
+                for path in (folder / recovery.PROOF, folder / recovery.ACK):
+                    path.unlink(missing_ok=True)
+                if tick != route.last_world:
+                    route.razor = None
+                route.last_state = route.last_world = tick
+                wipe.write_bytes(b"%d\n" % tick)
             if not (folder / "world.txt").is_file() or not (folder / "world.txt").stat().st_size:
                 raise RuntimeError("The engine did not emit snapshots. Check the patched build.")
             # Finish the outgoing map's last pair before next_map changes the
@@ -1110,14 +1206,30 @@ async def session(folder, args, closed):
                 if armed:
                     # The verified source owns cleanup and selection. Never retry
                     # a failed ticket as an ordinary checkpoint or map start.
+                    # The next process accepts only the party that died. Show it
+                    # that one until it confirms, whoever leaves or joins by then.
+                    if hold_party(relay, fallen_party(folder, route)):
+                        deadline = asyncio.get_running_loop().time() + 5
+                        while not drivers_ready(relay):
+                            if relay.done():
+                                return relay.result()
+                            if closed.is_set():
+                                return
+                            if asyncio.get_running_loop().time() >= deadline:
+                                raise RuntimeError("Timed out publishing seats for the restart")
+                            await asyncio.sleep(.01)
                     child = supervisor.restart(env, route, fallback)
                 else:
                     checkpoints.prepare(tick, fallback=fallback)
                     child = supervisor.rollback(env) if supervisor else env.copy()
+                if reason == "Team wipe":
+                    child["OSO_TEAM_WIPE"] = "1"
+                if route:
+                    route.wipe_tick = tick
                 if checkpoints.requested:
-                    print("Team wipe. Requesting checkpoint restore on", level, flush=True)
+                    print(f"{reason}. Requesting checkpoint restore on", level, flush=True)
                 else:
-                    print("Team wipe. Restarting", level, "from the level start.", flush=True)
+                    print(f"{reason}. Restarting", level, "from the level start.", flush=True)
 
         # Let all peers receive the final paced snapshots before disconnecting.
         # A completed campaign displays a 5.5 second banner on the native
@@ -1149,6 +1261,7 @@ def engine_environment(args, folder, stop, capacity):
     if getattr(args, "story", False):
         env = {k:v for k,v in env.items() if not k.startswith(("OSO_", "R2_REGRESS_"))}
     env.update(OSO_DIR=str(folder), OSO_PACE="1", OSO_STOP=str(stop), OSO_PLAYERS=str(capacity))
+    env["OSO_RESCUE_PLACEMENT"] = "1"
     # One environment per listener, reused across engine changes and wipes.
     env["OSO_HEALTH_EPOCH"] = str(1 + secrets.randbelow((1 << 64) - 1))
     env.pop("OSO_HEALTH_ENTRY", None)
@@ -1158,6 +1271,27 @@ def engine_environment(args, folder, stop, capacity):
     else:
         env.pop("OSO_LOCAL_FIRST", None)
     return env
+
+
+def host_ended(folder, level, tick, code, more=""):
+    """The game's own last word, before its folder is deleted. See shared/play/hostword.py."""
+    why = "no reason written"
+    try:
+        lines = (Once(folder) / "checkpoint.log").read_bytes()[-8192:].decode("ascii", "replace").splitlines()
+        said = re.match(r"REJECT .*?([A-Z_]{3,24})$", lines[-1].strip()) if lines else None
+        if said:
+            why = "REJECT " + said[1]
+    except OSError:
+        pass
+    try:
+        text = (Once(folder) / "game.log").read_bytes()[-16384:].decode("ascii", "replace")
+        said = re.findall(r"CRASH: exception [0-9A-Fa-fx]{1,18} at [0-9A-Fa-fx]{1,18}(?:, (?:reading|writing|executing) [0-9A-Fa-fx]{1,18})?"
+                          r"(?:, (?:in|called from) [\w.-]{1,40}\+[0-9A-Fa-fx]{1,18})?", text)
+        if said and code & 0x80000000:
+            why = said[-1]
+    except OSError:
+        pass
+    print("HOST ENDED", time.strftime("%Y-%m-%d %H:%M:%S"), re.sub(r"\W", "", str(level))[:16], int(tick or 0), f"0x{code & 0xffffffff:08x}", why + more, flush=True)
 
 
 async def watch_stop(path, closed):
@@ -1171,8 +1305,15 @@ async def watch_stop(path, closed):
 async def sessions(args, closed):
     """Reopen only after a clean completion. Campaign saves live outside scratch."""
     while not closed.is_set():
-        with tempfile.TemporaryDirectory(prefix="oso-") as folder:
+        folder = tempfile.mkdtemp(prefix="oso-")
+        try:
             result = await session(Path(folder), args, closed)
+        finally:
+            for _ in range(20):
+                shutil.rmtree(folder, ignore_errors=True)
+                if not os.path.exists(folder):
+                    break
+                await asyncio.sleep(.1)  # Held for a moment. Never end the host over scratch files.
         if result == "complete" and (getattr(args, "story", False) or getattr(args, "campaign", None)):
             print("Campaign complete. Shared progress saved.", flush=True)
             return
@@ -1191,6 +1332,11 @@ async def run(args):
     if getattr(args, "recovery_check", False):
         print(json.dumps(recovery_report(args.campaign), indent=2))
         return
+    if (ROOT/"checksums.json").exists() or not (ROOT/"private_kit/launch.py").is_file():
+        if not getattr(args, "compatibility", None) or not (ROOT/"launch.py").is_file():
+            raise ValueError("Missing local mod version. Start from the launcher.")
+        import launch
+        launch.require_compatibility(ROOT, args.compatibility)
     closed = asyncio.Event()
     loop = asyncio.get_running_loop()
     monitor = asyncio.create_task(watch_stop(args.stop_file, closed)) if getattr(args, "stop_file", None) else None

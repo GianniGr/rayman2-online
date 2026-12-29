@@ -1,0 +1,36 @@
+--- a/src/oso_teensie_escort.h
++++ b/src/oso_teensie_escort.h
+@@ -37,7 +37,12 @@
+     {"Earth_30",{77,22,29,"ZOR_CagePtizetre"},{78,27,40,"ZOR_Ptizetre_Earth30"},
+         {41,20,26,"SpiraleMapMonde"},20,10,2,1,2097152,10,40,50},
+     {"Morb_20",{37,25,27,"XAP_ARG_CageLums_I1"},{36,24,26,"XAP_ARG_Ptizetre_I2"},
+-        {30,21,23,"DS1_YAM_PastilleVersLaMapMonde_I1"},40,10,2,2,0,10,30,40}
++        {30,21,23,"DS1_YAM_PastilleVersLaMapMonde_I1"},40,10,2,2,0,10,30,40},
++    /* After the race: no cage, it names itself. See shared/play/escortly.py. */
++    {"Ly_10",{48,19,25,"GRP_ARG_Ptizetre_I1"},{48,19,25,"GRP_ARG_Ptizetre_I1"},
++        {47,18,24,"GRP_YAM_PastilleVersLaMapMonde_I2"},25,25,2,0,134217728,10,20,30},
++    {"Ly_20",{62,21,28,"GRP_ARG_Ptizetre_I1"},{62,21,28,"GRP_ARG_Ptizetre_I1"},
++        {61,20,27,"GRP_YAM_PastilleVersLaMapMonde_I2"},25,30,2,0,136380416,10,20,30}
+ };
+ 
+ /* Length including EndTree and FNV over depth, type, normalized operand.
+@@ -405,6 +410,9 @@
+         oso_teensie_loss(s);
+ }
+ 
++#ifdef RAYMAN2_REGRESS
++static int oso_seatback_confirmed(OsoTeensie *); /* oso_seat_return.h, shared/play/lock/seatreturn.py */
++#endif
+ /* A dead NPC need not remain on the active list after native activation. */
+ int oso_teensie_handoff(void *portal,unsigned long *owner,uint64_t *lease,unsigned long *connection)
+ {
+@@ -417,6 +425,9 @@
+         s->submap!=g_stEngineStructure.lSubMapNumber ||
+         !oso_director_host() || !oso_director_map_equal(g_stEngineStructure.szLevelName,s->p->level) ||
+         portal!=oso_teensie_find(&s->p->portal)) return 0;
++#ifdef RAYMAN2_REGRESS
++    if (!s->activated && oso_seatback_confirmed(s)) return 0;
++#endif
+     if (!s->activated) return -1;
+     if (s->activated!=12 || !c->seat) return 0;
+     if (!oso_teensie_live(s) || oso_reconnecting() || !c->connection ||

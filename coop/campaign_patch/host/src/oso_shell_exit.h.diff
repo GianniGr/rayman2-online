@@ -1,0 +1,11 @@
+--- a/src/oso_shell_exit.h
++++ b/src/oso_shell_exit.h
+@@ -16,7 +16,7 @@
+     *vehicle=oso_shell_vehicle();
+     /* A retained pilot with a stale input ticket routes to neutral (1). */
+     if (!seat || seat>4 || !*vehicle ||
+-        oso_shell_route(*vehicle,0,oso_applied)!=(seat==1 ? 0 : (int)seat))
++        (oso_shell_route(*vehicle,0,oso_applied)!=(seat==1 ? 0 : (int)seat) && !oso_shell_waiting(seat)))
+         return 0;
+     return seat;
+ }

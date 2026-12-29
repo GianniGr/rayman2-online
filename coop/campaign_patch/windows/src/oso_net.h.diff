@@ -1,0 +1,27 @@
+--- a/src/oso_net.h
++++ b/src/oso_net.h
+@@ -35,6 +35,7 @@
+ int oso_pending(void);
+ int oso_reconnecting(void);
+ const char *oso_recovery_notice(void);
++const char *oso_part_notice(void); /* NULL: nothing to say. lessonjoin.py */
+ int oso_controls_delayed(void);
+ int oso_link_stalled(void);
+ int oso_completed(void);
+@@ -56,6 +57,8 @@
+ /* Presentation only: copy up to 16 entries from the current complete pair. */
+ typedef struct { unsigned long serial; unsigned source,kind; float xyz[3]; } OsoFire;
+ unsigned oso_fire_snapshot(OsoFire out[16]);
++unsigned oso_effect_snapshot(OsoFire out[16]);
++unsigned oso_bomb_snapshot(OsoFire out[16]);
+ #ifdef OSO_CONTACT_GUEST
+ /* Presentation only. Copy the current complete set on the engine thread. */
+ typedef struct { unsigned key,weight; float xyz[3]; } OsoPendingLum;
+@@ -88,6 +91,7 @@
+ int oso_world_slot_ready(unsigned long segment);
+ void oso_sync_credit(void);
+ int oso_health(int slot, int *maximum);
++unsigned oso_watch_out(void); /* who is out, for the watching. watchsoon.py */
+ int oso_air_hud(char text[24]);
+ void oso_scene_disconnect(void);
+ int oso_scene_active(void);

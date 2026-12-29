@@ -1,0 +1,39 @@
+--- a/src/oso_glob20_movie.h
++++ b/src/oso_glob20_movie.h
+@@ -218,9 +218,11 @@
+     return 1;
+ }
+ 
++extern void oso_deadfilm_take(void *); /* shared/play/deadfilm.py */
+ int oso_g20_ground(void *actor,void *origin,void *next,long *out)
+ {
+     OsoGlob20 *s=&oso_g20;
++    if (oso_vulca_ground(actor,origin,next,out)) return 1;
+     if (!actor || actor!=s->actor || !s->gate || next!=s->gate+12) return 0;
+     *out=0;
+     if (s->phase!=G20_NEAR) return 1;
+@@ -230,6 +232,7 @@
+         if (!oso_g20_paired(0)) return 1;
+         oso_g20_view.used_epoch=oso_g20_view.epoch;
+         oso_g20_view.used_scene=oso_g20_view.scene;
++        oso_deadfilm_take(actor);
+     } else {
+         float d;
+         if (!oso_g20_free() || !oso_g20_connections(NULL) ||
+@@ -238,6 +241,7 @@
+         d=fn_xDistanceBetweenPersoAndWP(s->visitor,s->wp);
+         if (!(d>=0 && d<5.f)) return 1;
+         s->phase=G20_FLOOR;
++        oso_deadfilm_take(actor);
+     }
+     *out=1;
+     return 1;
+@@ -285,7 +289,7 @@
+     if (!entry || !IPT_g_hInputStructure.d_stEntryElementArray ||
+         IPT_g_hInputStructure.ulNumberOfEntryElement<=20 ||
+         entry!=IPT_g_hInputStructure.d_stEntryElementArray+20 || !oso_g20_site(actor)) return native;
+-    if (oso_seat()) return 0;
++    if (oso_seat()) { extern int oso_arrive_skip(void *); return oso_arrive_skip(actor); }
+     if (!oso_director_host()) return native;
+     if (actor!=s->actor || !oso_g20_prompt() || s->phase!=G20_PLAY || s->track!=4 ||
+         !oso_clark_ready() || !oso_campaign_survivors() || !oso_g20_cast(s) || !oso_g20_locked(s) ||

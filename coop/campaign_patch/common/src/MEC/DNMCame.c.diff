@@ -1,0 +1,146 @@
+--- a/src/MEC/DNMCame.c
++++ b/src/MEC/DNMCame.c
+@@ -1,4 +1,7 @@
+ #include <stddef.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
+ 
+ #include "MEC/MEC.h"
+ #include "MEC/MECTools.h"
+@@ -1055,6 +1058,92 @@
+ 	return _p_stObstacle;
+ }
+ 
++/* A camera whose place or axes are no numbers keeps its last whole view.
++ * See shared/play/filmcam.py. */
++static int oso_sight_sound(const MTH3D_tdstVector *v)
++{
++    unsigned bits[3];
++    memcpy(bits,v,sizeof bits); /* by its bits: a comparison may be compiled as if there were no nan */
++    return (bits[0]&0x7ffffffful)<0x49742400ul && (bits[1]&0x7ffffffful)<0x49742400ul && (bits[2]&0x7ffffffful)<0x49742400ul;
++}
++static int oso_sight_axes(const MTH3D_tdstVector *x,const MTH3D_tdstVector *y,const MTH3D_tdstVector *z)
++{
++    const MTH3D_tdstVector *a[3];
++    int i;
++    a[0]=x; a[1]=y; a[2]=z;
++    for (i=0;i<3;++i) {
++        float n;
++        if (!oso_sight_sound(a[i])) return 0;
++        n=a[i]->xX*a[i]->xX+a[i]->xY*a[i]->xY+a[i]->xZ*a[i]->xZ;
++        if (n<.25f || n>4.f) return 0;
++    }
++    return 1;
++}
++/* The view it has now, made whole if even that is none: place, and a target
++ * straight ahead of it. */
++static void oso_sight_kept(HIE_tdstSuperObject *so,const MTH3D_tdstVector *want,
++                           MTH3D_tdstVector *place,MTH3D_tdstVector *target)
++{
++    POS_tdxHandleToPosition m=HIE_fn_hGetSuperObjectGlobalMatrix(so);
++    MTH3D_tdstVector x,y,z;
++    int whole=1;
++    POS_fn_vGetRotationMatrix(m,&x,&y,&z);
++    POS_fn_vGetTranslationVector(m,place);
++    if (!oso_sight_axes(&x,&y,&z)) {
++        MTH3D_M_vSetVectorElements(&x,MTH_C_ONE,MTH_C_ZERO,MTH_C_ZERO);
++        MTH3D_M_vSetVectorElements(&y,MTH_C_ZERO,MTH_C_ONE,MTH_C_ZERO);
++        MTH3D_M_vSetVectorElements(&z,MTH_C_ZERO,MTH_C_ZERO,MTH_C_ONE);
++        whole=0;
++    }
++    if (!oso_sight_sound(place)) {
++        if (oso_sight_sound(want)) *place=*want;
++        else MTH3D_M_vNullVector(place);
++        whole=0;
++    }
++    if (!whole) {
++        POS_fn_vSetRotationMatrix(m,&x,&y,&z);
++        POS_fn_vSetTranslationVector(m,place);
++        POS_fn_vCopyMatrix(HIE_fn_hGetSuperObjectMatrix(so),m);
++    }
++    MTH3D_M_vSubVector(target,place,&y);
++}
++static void oso_sight_mend(DNM_tdstDynamics *dynamics,DNM_tdstParsingDatas *data,HIE_tdstSuperObject *so)
++{
++    DNM_tdstReport *report=DNM_M_p_stDynamicsGetReport(dynamics);
++    MTH3D_tdstVector place,target,x,y,z;
++    POS_tdxHandleToPosition m=HIE_fn_hGetSuperObjectGlobalMatrix(so);
++    POS_fn_vGetRotationMatrix(m,&x,&y,&z);
++    POS_fn_vGetTranslationVector(m,&place);
++    if (!oso_sight_axes(&x,&y,&z) || !oso_sight_sound(&place) || !oso_sight_sound(DNM_M_p_stCPDGetPosition(data)) ||
++        !oso_sight_sound(DNM_M_p_stCPDGetTarget(data))) {
++        oso_sight_kept(so,DNM_M_p_stCPDGetPosition(data),&place,&target);
++        if (!oso_sight_sound(DNM_M_p_stCPDGetPosition(data))) *DNM_M_p_stCPDGetPosition(data)=place;
++        if (!oso_sight_sound(DNM_M_p_stCPDGetTarget(data))) *DNM_M_p_stCPDGetTarget(data)=target;
++    }
++    MTH3D_M_vNullVector(&x);
++    if (!oso_sight_sound(DNM_M_p_stReportGetLastMove(report))) { DNM_M_vReportSetLastMove(report,&x); }
++    if (!oso_sight_sound(DNM_M_p_stReportGetLastTgtMove(report))) { DNM_M_vReportSetLastTgtMove(report,&x); }
++    x.xX=DNM_M_xCPDGetLastAngleMoveCam(data);
++    if (!oso_sight_sound(&x)) DNM_M_xCPDGetLastAngleMoveCam(data)=MTH_C_ZERO;
++}
++static void oso_sight_note(int held)
++{
++#ifdef RAYMAN2_REGRESS
++    static int before;
++    if (held && !before) {
++        const char *path=getenv("OSO_SHOWN_LOG");
++        FILE *f=path && *path ? fopen(path,"ab") : NULL;
++        if (f) {
++            fprintf(f,"CAMERA_HELD %lu\n",(unsigned long)GAM_g_ulEngineTrameNumber);
++            fclose(f);
++        }
++    }
++    before=held;
++#else
++    (void)held;
++#endif
++}
++
+ DNM_tdstDynamics * __cdecl DNM_p_stDynamicsCameraUpdate (
+ 	DNM_tdstDynamics *_p_stDynamics,
+ 	DNM_tdstParsingDatas *_p_stExternData,
+@@ -1079,8 +1168,21 @@
+ 
+ 		CAM_fn_vComputeCameraSystemAxis(_p_stDynamics, _h_SupObj, _p_stNewPosition, _p_stNewTarget, &stXVector, &stYVector, &stZVector);
+ 
++		if (!oso_sight_axes(&stXVector,&stYVector,&stZVector) || !oso_sight_sound(_p_stNewPosition)) {
++			oso_sight_kept(_h_SupObj,_p_stNewPosition,_p_stNewPosition,_p_stNewTarget);
++			*DNM_M_p_stCPDGetPosition(_p_stExternData)=*_p_stNewPosition;
++			oso_sight_note(1);
++			return _p_stDynamics;
++		}
+ 		POS_fn_vSetRotationMatrix(hMatrix, &stXVector, &stYVector, &stZVector);
+ 	}
++	else if (!oso_sight_sound(_p_stNewPosition)) {
++		oso_sight_kept(_h_SupObj,_p_stNewPosition,_p_stNewPosition,_p_stNewTarget);
++		*DNM_M_p_stCPDGetPosition(_p_stExternData)=*_p_stNewPosition;
++		oso_sight_note(1);
++		return _p_stDynamics;
++	}
++	oso_sight_note(0);
+ 
+ 	POS_fn_vSetTranslationVector(hMatrix, _p_stNewPosition);
+ 
+@@ -1098,6 +1200,8 @@
+ {
+ 	DNM_tdstMecObstacle		stObstacle;
+ 	MTH3D_tdstVector		stPosition, stTarget, stPosition1;
++
++	oso_sight_mend(_p_stDynamics,_p_stParsingDatas,_hSupObj);
+ 
+ 	DNM_p_stDynamicsCameraParsing(
+ 		_p_stDynamics,
+@@ -1106,6 +1210,11 @@
+ 		_h_MecIdCard,
+ 		_xDT
+ 	);
++	if (!oso_sight_sound(DNM_M_p_stCPDGetPosition(_p_stParsingDatas)) || !oso_sight_sound(DNM_M_p_stCPDGetTarget(_p_stParsingDatas))) {
++		oso_sight_mend(_p_stDynamics,_p_stParsingDatas,_hSupObj);
++		oso_sight_note(1);
++		return _p_stDynamics;
++	}
+ 
+ 	MTH3D_M_vCopyVector(&stPosition1, DNM_M_p_stCPDGetPosition(_p_stParsingDatas));
+ 	if (DNM_p_stObstacleCameraObstacle(

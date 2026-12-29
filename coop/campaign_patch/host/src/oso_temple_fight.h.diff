@@ -1,0 +1,16 @@
+--- a/src/oso_temple_fight.h
++++ b/src/oso_temple_fight.h
+@@ -227,11 +227,11 @@
+     OsoTempleFight *s=&oso_temple_fight;
+     unsigned live=oso_campaign_live(1),i,j;
+     if (bind) {
+-        if (live!=(oso_active_roster()&~oso_campaign_deaths()&15u)) return 0;
++        if (live!=(oso_active_roster()&~oso_campaign_dead()&15u)) return 0;
+         s->fighters=s->survivors=live;
+     }
+     if (!(s->fighters&1u) || (live&~s->fighters) || (live&oso_fresh_clones())) return 0;
+-    s->survivors&=~oso_campaign_deaths();
++    s->survivors&=~oso_campaign_dead();
+     if (!s->survivors || (live&s->survivors)!=s->survivors ||
+         (!s->start && !(s->survivors&1u))) return 0;
+     for (i=0;i<4;++i) if (s->fighters&(1u<<i)) {

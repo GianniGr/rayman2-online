@@ -116,19 +116,22 @@ class MenuHost:
         self.ready = False
 
     def _stop(self):
-        self.ready = False
+        served, self.ready = self.ready, False
         if self.process is None:
             return
         try:
             if self.process.poll() is None:
                 self.stop_file.touch()
                 try:
-                    self.process.wait(timeout=15)
+                    # Longer than stop_engine in host.py takes at most.
+                    self.process.wait(timeout=45)
                 except subprocess.TimeoutExpired:
                     pass
         finally:
             self.job.close()
             self.process.wait(timeout=5)
+            if served:
+                keep_ends(self.log, getattr(self, "note", None), self.process.returncode)
             self.process = self.job = None
 
     def tick(self):
@@ -175,10 +178,35 @@ class MenuHost:
         self._stop()
 
 
+SERVER_SAYS = ("The engine rejected the campaign rules", "Snapshot relay stopped", "No world progress", "Engine exceeded the active session timeout",
+               "The engine did not emit snapshots", "Timed out publishing seats", "Invalid engine boundary", "Checkpoint", "Wipe", "Cannot lock")
+
+
+def keep_ends(log, note, code):
+    """Why the hosted game ended by itself, in the player's folder. See shared/play/hostword.py."""
+    if note is None:
+        return
+    try:
+        lines = log.read_bytes()[-65536:].decode("ascii", "replace").splitlines()
+        said = [x for x in lines if re.fullmatch(r"HOST ENDED [\w :.,+-]{1,200}", x)][-4:]
+        if not said and code:
+            last = lines[-1] if lines else ""
+            said = [f"SERVER ENDED {code} " + next((x for x in SERVER_SAYS if last.startswith(x)), "other")]
+        if said:
+            now = int(ctypes.windll.kernel32.GetTickCount()) & 0xffffffff if os.name == "nt" else 0
+            full = note.is_file() and note.stat().st_size > 32768
+            with note.open("w" if full else "a", encoding="ascii") as f:
+                f.writelines(f"{now} {x}\n" for x in said)
+    except OSError:
+        pass
+
+
 def run_client(root, box, client, env, compat):
     from .server import local_server_tag
     host = MenuHost(root,box/"host-control",compat,host_addresses(root))
     env["OSO_MENU_HOST"] = str(host.folder)
+    if env.get("OSO_PROFILE"):
+        host.note = Path(re.sub(r"(?i)\.txt$", "", env["OSO_PROFILE"]) + "-link.txt")
     env["OSO_LOCAL_SERVER"] = local_server_tag(root,compat)
     game = subprocess.Popen([client],cwd=box,env=env)
     try:

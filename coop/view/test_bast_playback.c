@@ -57,7 +57,7 @@ static unsigned long oso_scene_id(void) { return token; }
 static int oso_reconnecting(void) { return retry; }
 static int oso_link_stalled(void) { return stalled; }
 static int oso_party_paused(void) { return paused; }
-int oso_movie_snapshot(unsigned long actor,unsigned long *out)
+int oso_movie_opening(unsigned long actor,unsigned long *out)
 {
     assert(actor==102 && out);
     if (!authenticated || paired!=tick || controller!=actor) return 0;
@@ -123,7 +123,8 @@ static void load(AI_tdstNodeInterpret *nodes,unsigned count)
         nodes[i].uParam.lValue=(long)value;
     }
 }
-static int admit(void) { return oso_bast_playback_start(&trigger,test+5,test+8,12.7f,7.5f); }
+static long admit(void) { return oso_bast_playback_compare(&trigger,test+5,test+8,12.7f,7.5f,0); }
+static long near_switch(void) { return oso_bast_playback_compare(&trigger,test+5,test+8,2.f,7.5f,1); }
 
 int main(void)
 {
@@ -185,24 +186,40 @@ int main(void)
     DENY(test[18].eType,8,0);
     DENY(test[23].ucDepth,1,0);
 #undef DENY
-    assert(!oso_bast_playback_start(&foreign,test+5,test+8,12,7.5f));
-    assert(!oso_bast_playback_start(&trigger,test+4,test+8,12,7.5f));
-    assert(!oso_bast_playback_start(&trigger,test+5,test+9,12,7.5f));
-    assert(!oso_bast_playback_start(&trigger,test+5,test+8,7.2f,7.5f));
-    assert(!oso_bast_playback_start(&trigger,test+5,test+8,MTH_C_InfinitPlus,7.5f));
-    assert(!oso_bast_playback_start(&trigger,test+5,test+8,12,8));
-    assert(admit() && !admit());
+    assert(!oso_bast_playback_compare(&foreign,test+5,test+8,12,7.5f,0));
+    assert(!oso_bast_playback_compare(&trigger,test+4,test+8,12,7.5f,0));
+    assert(!oso_bast_playback_compare(&trigger,test+5,test+9,12,7.5f,0));
+    assert(!oso_bast_playback_compare(&trigger,test+5,test+8,MTH_C_InfinitPlus,7.5f,0));
+    assert(!oso_bast_playback_compare(&trigger,test+5,test+8,12,8,0));
+    /* A real proximity success used to bypass every network check. */
+    authenticated=0;
+    assert(!near_switch());
+    seat=0; assert(near_switch()); seat=4; /* host/offline */
+    assert(oso_bast_playback_compare(&foreign,test+5,test+8,2,7.5f,1));
+    assert(oso_bast_playback_compare(&trigger,test+4,test+8,2,7.5f,1));
+    authenticated=1;
+    ambiguous=102; assert(!near_switch()); ambiguous=0;
+    start=tick-20; assert(!near_switch()); start=tick;
+    assert(admit() && !admit() && !near_switch());
     paired=++tick;
-    assert(!admit());
+    start=tick; /* a rewritten start cannot mint another occurrence */
+    assert(!admit() && !near_switch());
     token=0;
     authenticated=0;
-    assert(!admit());
+    assert(!admit() && !near_switch());
     token=5000;
     start=5200;
     paired=tick=start+19;
-    assert(!admit()); /* new visit without matching MOVIE */
+    assert(!admit() && !near_switch()); /* new visit without matching MOVIE */
     authenticated=1;
-    assert(admit() && !admit());
+    assert(near_switch() && !near_switch() && !admit());
+    /* Miss all local comparisons while watching. After the host release,
+     * a respawn in radius is still a native success but cannot start #102. */
+    ++epoch;
+    paired=tick=5600;
+    token=0;
+    authenticated=0;
+    assert(!near_switch());
     assert(!trigger.ulCustomBits && key==1094 && radius==7.5f &&
            ti.p_stCurrentComport==tc+1 && wi.p_stCurrentComport==wc+5);
     puts("PASS Bast playback admission, timing, script guards and release");

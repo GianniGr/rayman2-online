@@ -1,0 +1,164 @@
+--- a/src/oso_scaling.h
++++ b/src/oso_scaling.h
+@@ -23,6 +23,7 @@
+     MS_tdxHandleToStandardGame actor;
+     OsoScaleState stats;
+     unsigned char native_ceiling, previous_ceiling, party;
++    unsigned char pause;    /* 0 not asked yet, 1 no, 2 ignores hits for a while after one */
+     unsigned long replica_epoch;
+ #ifdef OSO_PIRATE_WORLD
+     OsoProxyReceipt proxy;
+@@ -655,6 +656,144 @@
+         e->stats.previous_max==e->actor->ucHitPointsMax && !e->actor->ucHitPoints;
+ }
+ 
++/* One rule: was I hit, lose health, set my clock X to now, and has a second
++ * or more passed on X? Such an enemy takes one hit per pause, however many
++ * players shoot. See shared/play/pausehp.py. */
++static int oso_pause_rule(const AI_tdstNodeInterpret *t)
++{
++    const AI_tdstNodeInterpret *a,*b;
++    int hit=0,loss=0;
++    for (a=t;a && a->ucDepth;++a) {
++        if (a->eType==E_ti_Condition && a->uId.eCondId==eCond_HitByCollider) hit=1;
++        if (((a->eType==E_ti_Procedure && a->uId.eProcedureId==eProc_SubHitPoints) ||
++             (a->eType==E_ti_Function && a->uId.eFuncId==eFunc_SubAndGetHitPoints)) &&
++            a[1].ucDepth==a->ucDepth+1 && a[1].eType==E_ti_KeyWord &&
++            a[1].uId.eKeyWordId==eKeyWord_Me) loss=1;
++    }
++    if (!hit || !loss) return 0;
++    for (a=t;a->ucDepth;++a) {
++        if (a->eType!=E_ti_Condition || a->uId.eCondId!=eCond_IsTimeElapsed ||
++            a[1].ucDepth!=a->ucDepth+1 || a[1].eType!=E_ti_DsgVarRef ||
++            a[2].ucDepth!=a->ucDepth+1 || a[2].eType!=E_ti_Constant || a[2].uParam.lValue<1000) continue;
++        for (b=t;b->ucDepth;++b)
++            if (b->eType==E_ti_Operator && b->uId.eOperatorId==eOperator_Affect &&
++                b[1].ucDepth==b->ucDepth+1 && b[1].eType==E_ti_DsgVarRef &&
++                b[1].uParam.lValue==a[1].uParam.lValue &&
++                b[2].ucDepth==b->ucDepth+1 && b[2].eType==E_ti_Function &&
++                b[2].uId.eFuncId==eFunc_GetTime) return 1;
++    }
++    return 0;
++}
++
++/* The same without a clock: a hit sends it to steps in which nothing hurts
++ * it, and one of them stands still for a second or more. One tree, macros
++ * opened: 1 it loses health to a hit, 2 it stands still. to[n-1] is the step
++ * it goes to last. */
++typedef struct { AI_tdstComport *to[24]; int n,lost; } OsoAwayTree;
++static int oso_away_tree(const AI_tdstNodeInterpret *t,int deep,OsoAwayTree *w)
++{
++    int is=0;
++    for (;t && t->ucDepth;++t) {
++        if (t->eType==E_ti_MacroRef) {
++            AI_tdstMacro *m=t->uParam.p_stMacro;
++            if (deep>3 || !m || !m->p_stInitTree) w->lost=1;
++            else is|=oso_away_tree(m->p_stInitTree->p_stNodeInterpret,deep+1,w);
++        } else if (t->eType==E_ti_Condition && t->uId.eCondId==eCond_HitByCollider) is|=4;
++        else if (((t->eType==E_ti_Procedure && t->uId.eProcedureId==eProc_SubHitPoints) ||
++                  (t->eType==E_ti_Function && t->uId.eFuncId==eFunc_SubAndGetHitPoints)) &&
++                 t[1].eType==E_ti_KeyWord && t[1].uId.eKeyWordId==eKeyWord_Me) is|=8;
++        else if (t->eType==E_ti_MetaAction && t->uId.eMetaActionId==eMetaAction_FrozenWait &&
++                 t[1].eType==E_ti_Constant && t[1].uParam.lValue>=1000) is|=2;
++        else if (t->eType==E_ti_Procedure && t->uId.eProcedureId==eProc_ChangeMyComport) {
++            if (t[1].eType!=E_ti_ComportRef || w->n==24) w->lost=1;
++            else w->to[w->n++]=t[1].uParam.pComport;
++        }
++        else if (t->eType==E_ti_Procedure && t->uId.eProcedureId==eProc_ChangeMyComportAndMyReflex) w->lost=1;
++    }
++    return deep || (is&12)!=12 ? is : is|1;
++}
++/* All rules of one step together. */
++static int oso_away_step(const AI_tdstComport *c,OsoAwayTree *w)
++{
++    unsigned r;
++    int is=0;
++    memset(w,0,sizeof *w);
++    for (r=0;c->p_stRules && r<c->ucNbRules;++r)
++        is|=oso_away_tree(c->p_stRules[r].p_stNodeInterpret,0,w)&3;
++    return is;
++}
++static int oso_pause_away(AI_tdstMind *m)
++{
++    AI_tdstIntelligence *ai=m->p_stReflex;
++    AI_tdstScriptAI *script=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++    AI_tdstComport *step=script ? (AI_tdstComport *)script->p_stComport : NULL;
++    OsoAwayTree w;
++    unsigned long i,k,q,n=step ? script->ulNbComport : 0;
++    unsigned r;
++    int hits=0,j;
++    for (i=0;i<n;++i) if (oso_away_step(step+i,&w)&1) return 0;
++    ai=m->p_stIntelligence;
++    script=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++    step=script ? (AI_tdstComport *)script->p_stComport : NULL;
++    n=step ? script->ulNbComport : 0;
++    if (n>64) return 0;
++    for (i=0;i<n;++i) for (r=0;step[i].p_stRules && r<step[i].ucNbRules;++r) {
++        unsigned char seen[64]={0},todo[64];
++        int stands=0;
++        memset(&w,0,sizeof w);
++        if (!(oso_away_tree(step[i].p_stRules[r].p_stNodeInterpret,0,&w)&1)) continue;
++        ++hits;
++        if (w.lost || !w.n || w.to[w.n-1]<step || w.to[w.n-1]>=step+n) return 0;
++        todo[0]=(unsigned char)(w.to[w.n-1]-step);
++        seen[todo[0]]=1;
++        for (k=0,q=1;k<q;++k) {
++            int is=oso_away_step(step+todo[k],&w);
++            if (is&1) return 0;                  /* can be hit again before it stood still */
++            if (is&2) { stands=1; continue; }
++            if (w.lost) return 0;
++            for (j=0;j<w.n;++j) {
++                if (w.to[j]<step || w.to[j]>=step+n) return 0;
++                if (!seen[w.to[j]-step]) {
++                    seen[w.to[j]-step]=1;
++                    todo[q++]=(unsigned char)(w.to[j]-step);
++                }
++            }
++        }
++        if (!stands) return 0;
++    }
++    return hits>0;
++}
++
++/* Asked once, before this enemy's health is ever changed; then it stays. */
++static int oso_pause_enemy(OsoScaleEntry *e,HIE_tdstSuperObject *so)
++{
++    tdstEngineObject *obj;
++    AI_tdstMind *m;
++    int k;
++    if (e->pause) return e->pause==2;
++    e->pause=1;
++    obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so);
++    m=obj && obj->h_Brain ? obj->h_Brain->p_stMind : NULL;
++    for (k=0;m && k<2;++k) {
++        AI_tdstIntelligence *ai=k ? m->p_stReflex : m->p_stIntelligence;
++        AI_tdstScriptAI *script=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++        AI_tdstComport *step=script ? (AI_tdstComport *)script->p_stComport : NULL;
++        unsigned long i;
++        unsigned r;
++        for (i=0;step && i<script->ulNbComport;++i)
++            for (r=0;step[i].p_stRules && r<step[i].ucNbRules;++r)
++                if (oso_pause_rule(step[i].p_stRules[r].p_stNodeInterpret)) {
++                    e->pause=2;
++                    return 1;
++                }
++    }
++    if (m && oso_pause_away(m)) {
++        e->pause=2;
++        return 1;
++    }
++    return 0;
++}
++
+ static void oso_scale_enemies(void)
+ {
+ #ifdef RAYMAN2_REGRESS
+@@ -686,7 +825,7 @@
+         s=e->actor;
+         hp=s->ucHitPoints;
+         maximum=s->ucHitPointsMax;
+-        changed=oso_scale_step(&e->stats,n,hp,maximum,e->native_ceiling);
++        changed=oso_scale_step(&e->stats,oso_pause_enemy(e,so) ? 1 : n,hp,maximum,e->native_ceiling);
+         if (changed) {
+ #ifdef OSO_COMBAT_H
+             oso_combat_sample(so,family,OSO_CAUSE_UNKNOWN,0);

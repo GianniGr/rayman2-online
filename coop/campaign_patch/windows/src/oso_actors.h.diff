@@ -1,0 +1,55 @@
+--- a/src/oso_actors.h
++++ b/src/oso_actors.h
+@@ -1141,6 +1141,9 @@
+     return !!PLA_fn_vInitNewState(actor,state);
+ }
+ 
++/* GAM/ZdxStuff.c: each clone's own movement zones. */
++extern int oso_zones_ready(void *,unsigned,const void *);
++extern int oso_zones_own(void *,void *,unsigned);
+ static void *oso_spawn_clone(void *context, unsigned seat, uint64_t lease)
+ {
+     HIE_tdstSuperObject *hero = context, *actor;
+@@ -1153,6 +1156,8 @@
+         !HIE_fn_hGetSuperObjectGlobalMatrix(hero) ||
+         IPT_g_hInputStructure.ulNumberOfEntryElement > 1024) return NULL;
+     obj = HIE_fn_hGetSuperObjectObject(hero);
++    int zones=oso_zones_ready(hero,seat,&c->brain);
++    if (!zones) return NULL; /* nothing of the seat's is written before this */
+     if (!obj || !obj->h_3dData || !obj->h_StandardGame || !obj->h_SectInfo ||
+         !obj->h_Dynam || !GAM_fn_hGetCurrentSector(hero) ||
+         !oso_copy_brain(c, obj->h_Brain)) return NULL;
+@@ -1176,9 +1181,33 @@
+     actor = fn_p_stAllocateAlways(model.otObjectModelType, gp_stDynamicWorld, hero, 0, &transform);
+     oso_source = NULL;
+     oso_allocating = NULL;
++    if (actor && zones==1 && !oso_zones_own(hero,actor,seat)) { oso_drop_clone(context,seat,actor); actor=NULL; }
+     if (actor) oso_clone_created(seat);
+     oso_seed_swimmer(actor,hero,0);
+     if (actor && !oso_seat()) oso_allocated |= oso_seat_bit(seat);
++    return actor;
++}
++
++/* A test, OSO_OWN_KEG (oso_cask.h): one more of an actor of the level, with a
++ * mind of its own. NULL: no free place in the pool, or none to copy. */
++static OsoClone oso_own_minds[4];
++void *oso_own_brain(unsigned i) { return &oso_own_minds[i].brain; }
++void *oso_own_copy(unsigned i,void *of,void *place)
++{
++    struct tdstEngineObject_ *obj=HIE_fn_hGetSuperObjectObject((HIE_tdstSuperObject *)of);
++    struct tdstAlwaysModelList_ model;
++    OsoClone *c=oso_own_minds+i;
++    HIE_tdstSuperObject *actor;
++    if (oso_source || !g_stAlways.ALW_h_LstAlwaysModel.hFirstElementDyn || !obj || !obj->h_3dData ||
++        !obj->h_StandardGame || !obj->h_SectInfo || !obj->h_Dynam || !GAM_fn_hGetCurrentSector((HIE_tdstSuperObject *)of) ||
++        !oso_copy_brain(c,obj->h_Brain) || c->mind.p_stDsgMem!=&c->dsg) return NULL;
++    model=*g_stAlways.ALW_h_LstAlwaysModel.hFirstElementDyn;
++    model.p_stAlwaysObject=obj;
++    oso_allocating=c;
++    oso_source=&model;
++    actor=fn_p_stAllocateAlways(model.otObjectModelType,gp_stDynamicWorld,(HIE_tdstSuperObject *)of,0,(POS_tdstCompletePosition *)place);
++    oso_source=NULL;
++    oso_allocating=NULL;
+     return actor;
+ }
+ 

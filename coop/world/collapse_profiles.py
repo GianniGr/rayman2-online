@@ -25,6 +25,8 @@ DIGESTS = {
     "Nave_15": "361f3153bd11d6ac26184a72bf028e8f147abcb5df759c60417d9c5dca4cfa57",
     "Nave_20": "e0236a5064fcda5f2f6628027c5c30da28d8cc885955f24100beed9dc2222d30",
     "Cask_30": "a5a1956bfc85cb46810c8ac7cd4872afc5620637cfefc5e3737febb84af12eb9",
+    "Cask_10": "586aa5d94c932b95a34c616809670114fcf44dbd06742a38b6686034889730b0",
+    "Ski_60": "09428e6ac19d28bded987b6f823501d62cbc2372e8cad36ca1e32f727d099a7f",
 }
 KINDS = {"MIC_PasserelleMarais": "BRIDGE", "STN_varappe": "WALL",
          "STN_planches": "PLANK", "STN_filetGI": "NET"}
@@ -39,6 +41,9 @@ TABLES = {
     ("Nave_10", "NET"): (0xba9bf, 0xbab17, 0xbac03),
     ("Nave_15", "NET"): (0xc26a3, 0xc27fb, 0xc28e7),
     ("Nave_20", "NET"): (0xf823f, 0xf8397, 0xf8483),
+    ("Cask_10", "PLANK"): (0xc502f, 0xc524b, 0xc5d37, 0xc565b),
+    ("Cask_30", "PLANK"): (0xfa4d7, 0xfa6f3, 0xfb1df, 0xfab03),
+    ("Ski_60", "PLANK"): (0xb2a4b, 0xb2c67, 0xb3753, 0xb3077),
 }
 RULES = {
     "BRIDGE": (6, [(6, 1), (3, 1)]),
@@ -168,9 +173,19 @@ def verify():
     base = levels()
     hero = fixed(read_level(base, "Fix.sna"))
     header = Path(__file__).with_name("oso_collapse.h").read_text()
+    timed, impact = header.split("static const OsoCollapsePlatform oso_impact_platforms[]={")
+    ids_by_map = {}
+    for lev, fam, mod, ids in re.findall(
+            r'\{"(\w+)",(\d+),(\d+),OC_PLANK,\{([0-9,]+)\}\}', impact.split("};",1)[0]):
+        group = list(map(int, ids.split(",")))
+        require(0 < len(group) <= 32, "Impact table overrun")
+        for uid in group:
+            require((lev,uid) not in ids_by_map, "Duplicate impact placement")
+            ids_by_map[lev,uid] = int(fam), int(mod)
+    actual_impacts = {}
     declared = {(lev, kind): (int(fam), int(mod), list(map(int, ids.split(","))))
                 for lev, fam, mod, kind, ids in re.findall(
-                    r'\{"(\w+)",(\d+),(\d+),OC_(\w+),\{([0-9,]+)\}\}', header)}
+                    r'\{"(\w+)",(\d+),(\d+),OC_(\w+),\{([0-9,]+)\}\}', timed)}
     require(declared.keys() == TABLES.keys(), "Platform scope drift")
     rules, variants = {}, {}
     for k, i, r, count, size, wait, sig, sites, loaded_size, loaded_sig in re.findall(
@@ -193,6 +208,24 @@ def verify():
         for a in roster:
             kind = KINDS.get(labels[a.model])
             key = level, kind
+            if kind == "PLANK" and level in ("Chase_10","Nave_10","Nave_15","Nave_20"):
+                plank = Script(data, (a.std, a.uid, a.family, a.model, a.name))
+                mem = ptr(plank.mind+12)
+                layout = ptr(ptr(mem))
+                if data[ptr(mem+8)+28] == 0:
+                    require(layout == ptr(plank.brain+8) and w(layout+8) == 30 and
+                            data[layout+12] == 9 and struct.unpack_from("<III", data, ptr(layout+4)+48)
+                            == (28,0,0), "Impact layout mismatch")
+                    table, _, i7, i5 = (0xeda13, 0xedc2f, 0xee71b, 0xee03f) if level=="Chase_10" else TABLES[key]
+                    plank.table(0, 9, table)
+                    require(ptr(ptr(plank.mind+4)+8)==table, "Unexpected impact entry")
+                    for i,r,root in ((7,1,i7),(5,4,i5)):
+                        plank.rule(table,i,root,r)
+                        spec = kind,i,r
+                        result,h,refs,waits = shape(data,root,table,9,hero)
+                        require((data[table+12*(i-1)+8],len(result),h,refs,waits)==rules[spec] and
+                                fixture.setdefault(spec,result)==result, "Impact recipient rule drift")
+                    actual_impacts[level,a.uid] = a.family,a.model
             if key not in TABLES:
                 continue
             s = Script(data, (a.std, a.uid, a.family, a.model, a.name))
@@ -212,7 +245,10 @@ def verify():
             buffers.add(buf)
             delay = w(buf+8 if kind in ("PLANK", "BRIDGE") else buf)
             require(delay in {"BRIDGE": (2000,), "WALL": (3000 if level == "Cask_30" else 5000,),
-                              "NET": (5000,), "PLANK": (3000, 3500, 5000)}[kind],
+                              "NET": (5000,), "PLANK": (
+                                  (950,) if level == "Cask_10" else
+                                  (2000,) if level in ("Cask_30", "Ski_60") else
+                                  (3000, 3500, 5000))}[kind],
                     f"Unknown delay {level} #{a.uid}: {delay}")
             table, *roots = TABLES[key]
             n, entries = RULES[kind]
@@ -231,6 +267,8 @@ def verify():
     for key, (_, _, ids) in declared.items():
         require(actual[key] == ids, f"UID drift: {key}")
         print(*key, len(ids), "verified:", *ids)
+    require(actual_impacts==ids_by_map and len(actual_impacts)==116, "Impact placement drift")
+    print("116 impact/chain planks checked separately for I7r1 and I5r4 only")
     require(len(variants) == 4, "Expected four PC loader variants")
     loaded = fixture.copy()
     for spec, tree, h in rumble(fixture):
@@ -240,7 +278,7 @@ def verify():
         loaded[spec] = tree
     require(not variants, "Missing loader variants")
     print(sum(map(len, actual.values())),
-          "fixed supports; 9 retail rules + 4 PC rumble variants; 6 PC images verified", flush=True)
+          "fixed supports; 9 retail rules + 4 PC rumble variants; 8 PC images verified", flush=True)
     return fixture, loaded
 
 

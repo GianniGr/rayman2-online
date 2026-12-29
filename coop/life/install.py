@@ -24,7 +24,7 @@ def install(root):
                f'{" " * indent}oso_near_player({actor}, fn_ucStandardGameGetTooFarLimit(hStdGame)))')
               for indent,actor in ((40,"hSuperObj"),(44,"hChild"))],
             ('    int borrowed = oso_actor_enter(hCharacter);',
-             '    int borrowed;\n    if (oso_life_stopped(hCharacter)) return;\n    borrowed = oso_actor_enter(hCharacter);'),
+             '    extern int oso_guest_return_wait(void *);\n    int borrowed;\n    if (oso_life_stopped(hCharacter)) return;\n    if (oso_guest_return_wait(hCharacter)) return;\n    borrowed = oso_actor_enter(hCharacter);'),
             ('        oso_actor_tick(hMainChar);',
              '        oso_actor_tick(hMainChar);\n        oso_life_sync_roster();'),
             ('            if (!GAM_g_bEngineFrozen\n                || (fn_ulStandardGameGetCustomBits(hStdGame)',

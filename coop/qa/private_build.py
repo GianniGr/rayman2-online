@@ -47,7 +47,7 @@ def subset(source, start, end):
 
 def privacy_input(name, raw):
     # Only the reviewed standalone crash prompts contain this public repository slug.
-    if name == "play.py" and hashlib.sha256(raw).hexdigest() == "10e29b3043c1d3aea5da86131b1856d952272efbfcfacde46a35a910b622e96c":
+    if name == "play.py" and hashlib.sha256(raw).hexdigest() == "8937c9cb37396926ab41be973043adf0f1584a8549e953810a582fbfc1f3a104":
         return raw.replace(b"GianniGr/rayman2-online", b"")
     return raw
 

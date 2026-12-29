@@ -29,16 +29,35 @@ unique, initially absent `STOP` file to request shutdown and wait for exit
 before updating. Keep all other output visible in the console. Nonzero exit
 means failure; do not silently retry with an empty slot or a different IP.
 
-The dedicated lobby is available through both the original bridge and v1.
-READY means listening, not playing. The host opens Multiplayer > My Server
-to preview seats, then Join to connect on loopback. Guests use Join Game.
-Ready is a per-connection vote, independent of input heartbeats. Start Game
-requires the loopback owner, at least two active players, and unanimous
-readiness among occupied seats. A new connection starts unready. Late joins
-after Start enter the current session. Closing the game does not stop it.
-Server.cmd and game-owned hosts keep their automatic start rules.
+## Lobby and solo starts
+
+`READY` means the server is listening. Open **Multiplayer → My Server** to
+preview seats, then **Join** to connect on loopback. Guests use **Join Game**.
+**Ready** belongs to a connection. The owner chooses **Start Game** once all
+occupied seats are active and ready. Closing the game leaves the dedicated
+server running. Empty seats can join after the game starts.
+
+**Players** sets capacity (2–4, including the host). RayTogether v0.1.6 uses
+its embedded bridge to request a one-player start only when
+`LauncherLobby.solo_confirmation is True` in the installed game. For older
+packages it requests two players. The `--launcher-v1 server` command above
+and standalone `Server.cmd` still require two players to start.
+
+The in-game **Host Game** option opens a lobby first. Here and on a compatible
+RayTogether server, choosing **Start Game** with only the owner present asks
+“Are you sure you want to play alone?” **No** is preselected and keeps the
+lobby open. **Yes** sends `LOBBY ALONE`. The relay accepts it only while the
+owner is alone. A regular `LOBBY START` requires company, even if a guest
+leaves while the request is in transit. Leaving a game hosted through
+**Host Game** also stops its server.
+
+## Updating the kit
 
 The mod owns display and audio preferences outside the replaced kit at
-`%LOCALAPPDATA%\RayTogether\Rayman2\<profile>.ini`. Continue to migrate
-`coop-saves`, `profile-*.txt`, `controllers.txt` and `server-ip.txt` when
-replacing the kit.
+`%LOCALAPPDATA%\RayTogether\Rayman2\<profile>.ini`. Stop the game and server
+before updating. Keep `coop-saves` and its backups together, omitting
+`*.host.lock`. Preserve `profile-<id>.txt` (letters and digits in the ID),
+`controllers.txt` and its numbered or unnumbered `.bak` backups, and
+`server-ip.txt`. Leave `*-link.txt` in the old installation. These local
+diagnostics can include server message fragments, addresses and exit details.
+Exclude them from transfers and issue reports.

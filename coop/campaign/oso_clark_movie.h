@@ -652,8 +652,14 @@ static int oso_clark_guest(void)
 
 /* A vacant template cannot supply a lead when the only guest is a fresh
  * clone. Defer just a fresh, hero-dependent rule, never an action resume. */
+#if defined(OSO_DIRECTOR_H) && defined(RAYMAN2_REGRESS)
+static int oso_poloc_cleanup(void *,void *);
+#endif
 int oso_clark_defer(void *actor,void *root)
 {
+#if defined(OSO_DIRECTOR_H) && defined(RAYMAN2_REGRESS)
+    if (oso_poloc_cleanup(actor,root)) return 1;
+#endif
     HIE_tdstSuperObject *so=actor;
     MS_tdxHandleToStandardGame st;
     AI_tdstMind *m;

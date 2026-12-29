@@ -156,7 +156,9 @@ def build(root,work,before):
     (work/"authority.inc").write_text(harness+source+"\n#undef main\n")
     pad=(root/"actors/oso_driver_pad.h").read_text()
     start=pad.index("static void oso_driver_connections(")
-    (work/"driver.inc").write_text(pad[start:pad.index("\n}",start)+2]+"\n")
+    split=pad.index("static unsigned long oso_lesson_split;")
+    end=pad.index("int oso_lesson_split_fire(",split)
+    (work/"driver.inc").write_text(pad[pad.index("static unsigned long oso_marker786_generation[4];"):][:len("static unsigned long oso_marker786_generation[4];")]+"\n"+pad[split:end]+pad[start:pad.index("\n}",start)+2]+"\n")
     world=(root/"world/oso_entities.h").read_text()
     start=world.index("static int oso_retire_dormant_enemy(")
     end=world.index("\n}",world.index("static int oso_sync_dormant_enemy(",start))+2

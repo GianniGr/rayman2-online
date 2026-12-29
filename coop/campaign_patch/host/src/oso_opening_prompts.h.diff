@@ -1,0 +1,11 @@
+--- a/src/oso_opening_prompts.h
++++ b/src/oso_opening_prompts.h
+@@ -298,6 +298,8 @@
+     if (!s->token && !oso_director_host()) return native;
+     if (s->site!=p || !s->token || s->skip || s->end || !oso_op_cast()) return 0;
+     if (just) {
++        extern int oso_asks_waiting(void);
++        if (oso_asks_waiting()) return 0; /* that press is the page's */
+         if (actor!=s->controller || !oso_op_enter(entry,next)) return 0;
+     } else if (actor!=s->speaker || !s->held || !s->showing || s->reply ||
+                s->waiting!=s->page+1 || !oso_op_page(s->page) ||

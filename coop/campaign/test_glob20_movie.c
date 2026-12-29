@@ -23,7 +23,7 @@ static unsigned long oso_tm_now(void) { return FRAME; }
 static unsigned long oso_snapshot_tick(void) { return wire; }
 static unsigned long oso_snapshot_epoch(void) { return epoch; }
 static const char *oso_level(void) { return "GLob_20"; }
-static int oso_movie_snapshot(unsigned long id,unsigned long *at)
+static int oso_movie_opening(unsigned long id,unsigned long *at)
 {
     assert(id==63); *at=start; return paired;
 }

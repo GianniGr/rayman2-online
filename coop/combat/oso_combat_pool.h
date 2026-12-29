@@ -79,6 +79,13 @@ static void oso_bind_generator(unsigned long index, HIE_tdstSuperObject *actor,
     /* A vacant native P1 may remain in the hierarchy as a clone template.
      * A projectile it generates cannot become an unowned environment hit. */
     if (generator==g_stEngineStructure.g_hMainActor && !oso_generator_eligible(1)) {
+#if defined(RAYMAN2_REGRESS) && defined(OSO_MINE_RIDE_H) && !defined(OSO_CONTACT_GUEST)
+        /* The native ship fires its own beam even when P1 has left.
+         * Preserve the empty binding used while P1 was present. */
+        if (oso_stepping>=2 && oso_stepping<=4 &&
+            oso_mine_native_beam(generator,actor,oso_stepping,
+                &oso_applied[oso_stepping-1],oso_socket_generation[oso_stepping-1])) return;
+#endif
         entry->actor=actor;
         entry->creator=entry->generator=generator;
         entry->seat=1;

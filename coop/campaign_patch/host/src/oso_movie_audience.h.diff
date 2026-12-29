@@ -1,0 +1,11 @@
+--- a/src/oso_movie_audience.h
++++ b/src/oso_movie_audience.h
+@@ -17,7 +17,7 @@
+     if (!mask || (mask&~15u) || ((mask^*previous)&(token ? 1u : 15u)) ||
+         !(f=oso_open_driver_snapshot())) return 0;
+     for (unsigned i=0;i<4;i++) owners[i]=oso_owner_id(i);
+-    ok=oso_driver_binding(f,mask,owners,connection);
++    ok=oso_driver_everyone(f,mask,owners,connection); /* shared/play/inbetween.py */
+     if (fclose(f) || !ok) return 0;
+     for (unsigned i=0;i<4;i++) if (mask&(1u<<i)) {
+         void *actor=oso_player_actor(i+1);

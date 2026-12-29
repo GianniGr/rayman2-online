@@ -1,0 +1,98 @@
+--- a/src/oso_net.c
++++ b/src/oso_net.c
+@@ -220,6 +220,9 @@
+ static unsigned long active_tick;
+ static int active_supported, party_paused, timed_input;
+ int oso_party_paused(void) { return seat && paired && party_paused; }
++/* How often the host has stood still for a pause of the whole party. */
++static unsigned long pauses;
++unsigned long oso_pause_count(void) { return pauses; }
+ static unsigned long seq, tick, world_tick;
+ static float pos[2][3], next_pos[2][3];
+ static unsigned long incoming;
+@@ -571,7 +574,7 @@
+     if (!((f.actor==102 && !_stricmp(level,"Bast_20")) ||
+           (f.actor==55 && !f.count && !_stricmp(level,"Ski_10")) ||
+           (f.actor==63 && !_stricmp(level,"GLob_20")) ||
+-          (f.actor==65 && !_stricmp(level,"Vulca_20")) ||
++          ((f.actor==65 || (f.actor==61 && !f.count)) && !_stricmp(level,"Vulca_20")) ||
+           ((f.actor==51 || f.actor==57 || f.actor==67) && !_stricmp(level,"Learn_10")) ||
+           (f.actor==17 && !_stricmp(level,"Staff_10")))) return 1;
+     if (pending_movie.tick==f.tick) return 0;
+@@ -867,6 +870,64 @@
+ }
+ #endif
+ 
++/* #61's introduction on a guest. The opening is the host's fresh one; the
++ * release is a complete pair of the same connection, visit, seat and
++ * lease, either without a scene or with a newer one. A missing row, a
++ * held or missing gate and a wipe are no release. */
++static struct {
++    unsigned long epoch,visit,token,start;
++    uint32_t lease;
++    int player;
++} oso_intro_cast;
++
++int oso_guest_return_pair(unsigned long);
++static int oso_intro_seat(void)
++{
++#ifdef OSO_CONTACT_GUEST
++    if (progress_held) return 0;
++#endif
++    return seat>=1 && seat<=4 && guest_leases[seat-1] && !waiting_token &&
++           !_stricmp(level,"Vulca_20") && !next_gate && !current_vehicle.phase;
++}
++
++int oso_intro_ready(unsigned long *token,unsigned long *start)
++{
++    if (!oso_intro_seat() || gate_tick<world_tick || !oso_movie_opening(61,start)) return 0;
++    *token=current_movie.token;
++    return 1;
++}
++
++int oso_intro_begin(unsigned long token,unsigned long start)
++{
++    unsigned long now,first;
++    if (!oso_intro_ready(&now,&first) || now!=token || first!=start) return 0;
++    oso_intro_cast.epoch=motion_epoch;
++    oso_intro_cast.visit=level_start;
++    oso_intro_cast.token=token;
++    oso_intro_cast.start=start;
++    oso_intro_cast.lease=guest_leases[seat-1];
++    oso_intro_cast.player=seat;
++    return 1;
++}
++
++int oso_intro_bound(unsigned long token,unsigned long start)
++{
++    return token && token==oso_intro_cast.token && start==oso_intro_cast.start &&
++           seat>=1 && seat<=4 && seat==oso_intro_cast.player &&
++           motion_epoch==oso_intro_cast.epoch && guest_leases[seat-1]==oso_intro_cast.lease &&
++           level_start && level_start==oso_intro_cast.visit && level_start==oso_scene_visit();
++}
++
++int oso_intro_released(unsigned long token,unsigned long start)
++{
++    unsigned long n=world_tick;
++    if (!oso_intro_bound(token,start) || !oso_intro_seat() || !movie_source() ||
++        !n || n<level_start || incoming!=n || active_tick!=n || life_tick!=n ||
++        gate_tick!=n || gate_held || scene_tick!=n || !oso_scene_current(n) ||
++        next_scene!=oso_scene_id() || oso_completed()) return 0;
++    return next_scene ? next_scene>token : oso_guest_return_pair(n);
++}
++
+ /* A complete supervised guest frame, including an explicit release
+  * of any movie/gate and no current vehicle. No protocol change. */
+ int oso_guest_return_pair(unsigned long n)
+@@ -1333,7 +1394,10 @@
+         if (!since) since=GetTickCount64();
+         Sleep(16);
+     }
+-    if (since) *start+=GetTickCount64()-since;
++    if (since) {
++        ++pauses;
++        *start+=GetTickCount64()-since;
++    }
+ }
+ /* The relay removes only fully consumed segments. A stalled reader must
+  * never cause a live file to be reused. Shutdown interrupts backpressure. */

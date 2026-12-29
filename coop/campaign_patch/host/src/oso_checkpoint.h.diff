@@ -1,0 +1,1381 @@
+--- a/src/oso_checkpoint.h
++++ b/src/oso_checkpoint.h
+@@ -2,6 +2,11 @@
+  * level-local recovery data. Never retain process-owned handles in a file. */
+ #ifndef OSO_CHECKPOINT_H
+ #define OSO_CHECKPOINT_H
++#ifdef _MSC_VER
++extern __declspec(noreturn) void oso_stop_here(const char *,unsigned); /* shared/play/filmexit.py */
++#else
++extern void oso_stop_here(const char *,unsigned) __attribute__((noreturn));
++#endif
+ #include "SAI/SAI.h"
+ #include "GAM/Actions/3dData.h"
+ #include <stdio.h>
+@@ -133,10 +138,9 @@
+ extern int oso_rhop_second_arena(void);
+ extern int oso_world_cell_value(unsigned index,unsigned *value);
+ #ifdef OSO_HAS_CHECKPOINT_HEALTH
+-static int oso_replay_capture(const OsoSaved *,unsigned);
+-
+-/* Archived P2 contact, all other stored seats on the same outside
+- * support. CP1 only serializes the first pair. Never manufacture poses. */
++static int oso_cp_check_contact(OsoSaved *,const OsoCpContact *);
++
++/* Before rescue, keep ordinary checkpoints clear of both replay markers. */
+ static int oso_escort_ordinary(const MTH3D_tdstVector *p,int cp2)
+ {
+     MTH3D_tdstVector plant,bridge;
+@@ -149,38 +153,40 @@
+     return 1;
+ }
+ 
+-static int oso_replay_shape(unsigned uid,const MTH3D_tdstVector *p,int cp2)
++/* Store the actual contact in its seat. Every other serialized slot
++ * uses the same traversed support, outside the marker on this approach.
++ * CP1 has two points; its duplicated upper pair is not an extra witness. */
++static int oso_replay_geometry(unsigned uid,const MTH3D_tdstVector *p,int cp2,unsigned index)
+ {
+     MTH3D_tdstVector a;
+     double prior;
++    unsigned i,n=cp2 ? 4u : 2u,other=index^1u;
++    if (!p || index>=n) return 0;
+     if (uid==56) {
+         a.xX=16730.6211f; a.xY=-3356.79907f; a.xZ=-18582.457f;
+     } else if (uid==76) {
+         a.xX=16807.25f; a.xY=-3390.75195f; a.xZ=-18568.5234f;
+     } else return 0;
+-    if (cp2 && (oso_cp_distance(p[0],p[2])!=0 || oso_cp_distance(p[0],p[3])!=0)) return 0;
+-    prior=oso_cp_distance(a,p[0]);
+-    return prior>2.25 && prior<=3.5*3.5 && oso_cp_distance(a,p[1])<=2.25 &&
+-           oso_cp_distance(p[0],p[1])<=4.0;
+-}
+-
+-static int oso_replay_contact(HIE_tdstSuperObject *so,MTH3D_tdstVector a,
+-                              unsigned active,int owner,MTH3D_tdstVector *p)
+-{
+-    MS_tdxHandleToStandardGame st=oso_std(so);
+-    if (!st || st->h_SuperObject!=so || so->hFatherDyn!=gp_stDynamicWorld ||
+-        st->otObjectFamilyType!=29 || st->otObjectModelType!=41 || owner!=1 ||
+-        !oso_health_requested() || active!=oso_active_roster() || (active&3)!=3) return 0;
+-    if (st->otObjectPersonalType==55 && a.xX==16730.6211f &&
+-        a.xY==-3356.79907f && a.xZ==-18582.457f && oso_replay_shape(56,p,active&12)) return 56;
+-    if (st->otObjectPersonalType==75 && a.xX==16807.25f &&
+-        a.xY==-3390.75195f && a.xZ==-18568.5234f && oso_replay_shape(76,p,active&12)) return 76;
+-    return 0;
+-}
+-#endif
+-
+-static int oso_cp_publish_marker(MTH3D_tdstVector *pos, const char *source, unsigned marker)
+-{
++    for (i=0;i<n;++i) {
++        if (!oso_cp_valid(p[i]) || (i!=index && oso_cp_distance(p[other],p[i])!=0)) return 0;
++    }
++    prior=oso_cp_distance(a,p[other]);
++    return prior>2.25 && prior<=3.5*3.5 && oso_cp_distance(a,p[index])<=2.25 &&
++           oso_cp_distance(p[other],p[index])<=4.0;
++}
++
++static int oso_replay_shape(unsigned uid,const MTH3D_tdstVector *p,int cp2)
++{
++    return oso_replay_geometry(uid,p,cp2,1);
++}
++#endif
++
++static void oso_cp_published(void);
++static int oso_cp_award_same(const char *,const OsoCpContact *);
++
++static int oso_cp_publish_marker(MTH3D_tdstVector *pos, const char *source, const OsoCpContact *contact)
++{
++    unsigned marker=contact ? contact->rescue : 0;
+     char tmp[4096], final[4096], row[512];
+     unsigned long key = oso_cp_publish_key();
+     int ok;
+@@ -224,7 +230,7 @@
+             pos[1].xX,pos[1].xY,pos[1].xZ);
+     }
+     if (ok <= 0 || (size_t)ok >= sizeof row) return 0;
+-    if (!_stricmp(g_stEngineStructure.szLevelName,"GLob_10")) {
++    if (oso_health_requested() || !_stricmp(g_stEngineStructure.szLevelName,"GLob_10")) {
+         strcpy(oso_glob_row,row);
+     } else {
+         out = fopen(tmp,"wb");
+@@ -238,8 +244,10 @@
+         if (fclose(out) || !ok) return 0;
+     }
+ #ifdef OSO_HAS_CHECKPOINT_HEALTH
+-    if (marker) {
+-        if (!oso_checkpoint_capture_checked(key,marker,oso_replay_capture)) return 0;
++    if (contact) {
++        if (marker!=contact->rescue ||
++            (contact->award ? (marker || !oso_cp_award_same(source,contact)) : strcmp(source,"OVERLAP")) ||
++            !oso_checkpoint_capture_checked(key,contact,oso_cp_check_contact)) return 0;
+     } else
+ #endif
+     if (!OSO_CP_SAVE(key)) return 0;
+@@ -247,12 +255,16 @@
+     oso_wipe_charge_reset();
+     oso_wipe_trace.valid=0;
+ #endif
+-    if (_stricmp(g_stEngineStructure.szLevelName,"GLob_10") &&
++    if (!oso_health_requested() && _stricmp(g_stEngineStructure.szLevelName,"GLob_10") &&
+         !MoveFileExA(tmp,final,MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 0;
+ #ifdef OSO_WIPE_RUNTIME_H
+     oso_wipe_commit();
+ #endif
+     oso_cp_log("CAPTURE",row,source);
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_ENCOUNTER_FIXTURE)
++    oso_rejoin_point(pos,0);
++    oso_cp_published();
++#endif
+ #ifdef OSO_CP_CAGE_GRANT
+     {
+         unsigned index;
+@@ -351,6 +363,168 @@
+ };
+ static int oso_escort_plan(const OsoSaved *,OsoEscortPlan *);
+ #endif
++/* Store only actual foot placements. The primary sample can be a
++ * player's last firm ground before a jump. Nearby samples have to come
++ * from the same patch of floor; never extrapolate a row over an edge. */
++typedef struct {
++    OsoStand point[4];
++    unsigned n;
++} OsoCpGround;
++
++static int oso_cp_floor_ok(const OsoStand *s)
++{
++    HIE_tdstSuperObject *sector;
++    return s && s->tick && s->hp && s->sector && oso_cp_valid(s->pos) &&
++        (sector=oso_cp_floor_sector(s->pos,NULL))==s->sector &&
++        !SECT_fn_bIsThisSectorVirtual(sector) && oso_guardian_landing_clear(s);
++}
++
++static int oso_cp_grounded(const OsoStand *s)
++{
++    return s && s->tick==oso_sim && oso_cp_floor_ok(s);
++}
++
++static int oso_cp_close(MTH3D_tdstVector a,MTH3D_tdstVector b)
++{
++    double z=a.xZ-b.xZ;
++    return z>-.15 && z<.15 && oso_cp_distance(a,b)<=4.;
++}
++
++static void oso_cp_beside(OsoCpGround *g,const OsoStand *s)
++{
++    unsigned j;
++    if (!g->n || g->n>=4 || !s || s->sector!=g->point[0].sector) return;
++    for (j=0;j<g->n;j++) if (!oso_cp_close(g->point[j].pos,s->pos) ||
++        oso_cp_distance(g->point[j].pos,s->pos)<.36) return;
++    if (oso_cp_floor_ok(s)) g->point[g->n++]=*s;
++}
++
++static int oso_cp_ground(OsoCpGround *g,OsoStand *now,OsoStand *ring)
++{
++    OsoStand *prior,*later;
++    unsigned k;
++    *g=(OsoCpGround){0};
++    if (!oso_cp_grounded(now) || !(prior=oso_ring_support(ring,now)) ||
++        !oso_cp_floor_ok(prior)) return 0;
++    g->point[g->n++]=*now;
++    oso_cp_beside(g,prior);
++    later=now;
++    for (k=1;k<90 && k<oso_sim && g->n<4;k++) {
++        OsoStand *s=ring+(oso_sim-k)%90;
++        if (s->tick!=oso_sim-k || s->sector!=now->sector || s->hp!=now->hp ||
++            !oso_cp_valid(s->pos) || oso_cp_distance(s->pos,later->pos)>1. ||
++            !oso_cp_close(s->pos,now->pos)) break;
++        oso_cp_beside(g,s);
++        later=s;
++    }
++    return 1;
++}
++
++static int oso_cp_share(MTH3D_tdstVector *out,unsigned active,unsigned owner,const OsoCpGround *g)
++{
++    unsigned i,k=1;
++    if (!g || !g->n || g->n>4 || !active || active>15 || owner>=4 ||
++        !oso_cp_floor_ok(g->point)) return 0;
++    /* A delayed grant can finish after the original player has left.
++     * The historical ground still belongs to the event, never to the
++     * replacement. Put a current player at its exact primary point. */
++    if (!(active&(1u<<owner))) for (owner=0;!(active&(1u<<owner));++owner) {}
++    for (i=0;i<4;i++) {
++        out[i]=g->point[0].pos;
++        if (i==owner || !(active&(1u<<i))) continue;
++        while (k<g->n) {
++            const OsoStand *s=g->point+k++;
++            if (s->sector==g->point[0].sector && oso_cp_close(s->pos,g->point[0].pos) &&
++                oso_cp_floor_ok(s)) { out[i]=s->pos; break; }
++        }
++    }
++    return 1;
++}
++
++static int oso_cp_together(MTH3D_tdstVector *out,unsigned active,int owner,
++                           OsoStand *floor,const int *eligible,OsoStand *history)
++{
++    OsoCpGround g;
++    unsigned j;
++    if (owner<0 || owner>=4 || !eligible[owner] ||
++        !oso_cp_ground(&g,floor+owner,history)) return 0;
++    for (j=0;j<4 && g.n<4;j++) if ((int)j!=owner && eligible[j] &&
++        (active&(1u<<j)) && oso_cp_grounded(floor+j) && oso_last_support((int)j,floor+j))
++        oso_cp_beside(&g,floor+j);
++    return oso_cp_share(out,active,(unsigned)owner,&g);
++}
++
++#ifdef OSO_HAS_CHECKPOINT_HEALTH
++/* Legacy pairs have no source field. A unique position within an
++ * actual fixed checkpoint's supported radius is useful; a tie or no
++ * matching checkpoint is not evidence that a specific player earned it. */
++static int oso_cp_old_contact(const MTH3D_tdstVector *p)
++{
++    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld},*so;
++    unsigned pass,i;
++    int found=-1;
++    for (pass=0;pass<2;pass++) {
++        if (!roots[pass]) continue;
++        for (so=roots[pass]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
++            MS_tdxHandleToStandardGame st=oso_std(so);
++            MTH3D_tdstVector a;
++            char model[16],family[16];
++            if (!st || st->h_SuperObject!=so || so->hFatherDyn!=roots[pass] ||
++                !so->hGlobalMatrix || (st->ucMiscFlags&GAM_C_Always) ||
++                st->otObjectPersonalType<0 || st->otObjectPersonalType>=C_AlwaysObjectType ||
++                st->otObjectFamilyType<0 || st->otObjectModelType<0) continue;
++            a=*POS_fn_p_stGetTranslationVector(so->hGlobalMatrix);
++            if (!oso_cp_valid(a)) continue;
++            for (i=0;i<4;i++) if (oso_cp_distance(a,p[i])<=2.25) break;
++            if (i==4) continue;
++            oso_type_label(model,st->otObjectModelType,1);
++            oso_type_label(family,st->otObjectFamilyType,0);
++            if (strcmp(model,"CHR_CheckP") || strcmp(family,"GenCheckpoint")) continue;
++            for (;i<4;i++) if (oso_cp_distance(a,p[i])<=2.25) {
++                if (found>=0 && oso_cp_distance(p[found],p[i])!=0) return -1;
++                found=(int)i;
++            }
++        }
++    }
++    return found;
++}
++
++static int oso_cp_wipe_requested(void)
++{
++    const char *wipe=getenv("OSO_TEAM_WIPE");
++    return wipe && !strcmp(wipe,"1") && oso_health_requested();
++}
++
++static int oso_cp_wipe_target(const OsoSaved *data,OsoEscortPlan *plan)
++{
++    MTH3D_tdstVector *p=plan->pos;
++    HIE_tdstSuperObject *sector[4];
++    int i,j,at,first=-1,grouped=1;
++    /* Validate the original unmodified pair before choosing a placement.
++     * The protected rescue always uses the witnessed entrance, even on a
++     * cold load. A clock, recovery file or WR1 alone cannot mean a wipe. */
++    if (!oso_escort_plan(data,plan)) return 0;
++    if (plan->replay || !oso_cp_wipe_requested()) return 1;
++    if (!oso_saved_osc8(data)) {
++        for (i=0;i<4;i++) if (plan->heroes[i] && !oso_cp_target(p[i])) return 0;
++        return 1;
++    }
++    for (i=0;i<4;i++) {
++        sector[i]=oso_cp_floor_sector(p[i],NULL);
++        if (!sector[i] || SECT_fn_bIsThisSectorVirtual(sector[i])) { grouped=0; continue; }
++        if (first<0) first=i;
++        for (j=0;j<i;j++) if (sector[j]!=sector[i] || !oso_cp_close(p[i],p[j])) grouped=0;
++    }
++    if (grouped) return 1;
++    if (first<0) return 0;
++    at=oso_cp_old_contact(p);
++    if (at<0 || !sector[at] || SECT_fn_bIsThisSectorVirtual(sector[at])) at=first;
++    for (i=0;i<4;i++) p[i]=p[at];
++    return 1;
++}
++#endif
++
++static unsigned oso_host_lens_put; /* player 1 was put down by a save: shared/play/hostlens.py */
+ static int oso_cp_restore(HIE_tdstSuperObject **heroes, const char *row, int previous, int preview,
+                           const OsoStand *landing)
+ {
+@@ -369,7 +543,16 @@
+             return oso_cp_check_failure(preview,i+1,"HERO");
+         if (so->hFatherDyn != gp_stDynamicWorld)
+             return oso_cp_check_failure(preview,i+1,"ATTACHED");
+-        if (!GAM_fn_hGetCurrentSector(so) || !oso_cp_target(p[i]))
++        /* A split legacy pair can include a discarded position in a
++         * different sector. On a real wipe choose and validate the whole
++         * plan in the pre-commit callback. Never defer the current-sector,
++         * preview, protected-level or cold-load checks. */
++        if (!GAM_fn_hGetCurrentSector(so) || (!oso_cp_target(p[i])
++#ifdef OSO_HAS_CHECKPOINT_HEALTH
++            && (preview || !oso_cp_wipe_requested() ||
++                !_stricmp(g_stEngineStructure.szLevelName,"GLob_10"))
++#endif
++            ))
+             return oso_cp_check_failure(preview,i+1,"SECTOR");
+     }
+     if (preview) {
+@@ -415,7 +598,7 @@
+         plan.pos=p;
+         plan.cp2=!strncmp(row,"CP2 ",4);
+         if (!oso_checkpoint_restore_pair(key,previous ? "previous" : "bin",NULL,&placed_health,
+-                                         oso_escort_plan,&plan)) return 0;
++                                         oso_cp_wipe_target,&plan)) return 0;
+         if (plan.replay) {
+             for (i=0;i<4;i++) p[i]=plan.origin;
+             oso_cp_log("REPLAY","GLob_10","ESCORT_FROM_HAND_BACK");
+@@ -449,8 +632,30 @@
+         fn_vSectInfoInitForSingleCharacter(heroes[i], &query);
+         if (!placed_health) fn_vStandardGameSetHitPoints(st[i],st[i]->ucHitPointsMax);
+     }
++#ifdef OSO_HAS_CHECKPOINT_HEALTH
++    /* Commit has already changed the world. Never fall back or publish a
++     * partially applied guest placement, even on an unprotected restart. */
++    if (oso_cp_opening.guests) {
++        if (!oso_cp_open_same()) oso_stop_here(__func__,__LINE__);
++        for (i=1;i<4;i++) if (heroes[i]) {
++            HIE_tdstSuperObject *so=heroes[i];
++            if (so!=oso_player_actor(i+1) || !so->hGlobalMatrix || !so->hLocalMatrix ||
++                oso_cp_distance(*POS_fn_p_stGetTranslationVector(so->hGlobalMatrix),p[i])!=0 ||
++                oso_cp_distance(*POS_fn_p_stGetTranslationVector(so->hLocalMatrix),p[i])!=0 ||
++                !GAM_fn_hGetCurrentSector(so) ||
++                GAM_fn_hGetCurrentSector(so)!=SECT_fn_hResearchInWhatSectorIAm(SECT_hFatherSector,&p[i]))
++                oso_stop_here(__func__,__LINE__);
++        }
++    }
++#endif
++    if (heroes[0]) oso_host_lens_put=1;
+     oso_cp_remember_origin(p);
+     memset(oso_stands,0,sizeof oso_stands);
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_ENCOUNTER_FIXTURE)
++    oso_aside_again=oso_aside_restored(heroes,p);
++    /* The checkpoint has already assigned every safe position, including ties. */
++    oso_aside_again=2;
++#endif
+ #ifdef OSO_WIPE_RUNTIME_H
+     oso_wipe_commit();
+ #ifdef OSO_DEATH_HEALTH_H
+@@ -532,6 +737,125 @@
+  * The ordinary checkpoint restore still validates and commits the complete
+  * pair after this pass. A clean revisit may supply the same World tuple
+  * before scripts, but never preview a fallback or apply actor ledgers here. */
++/* The opening film this save has already seen. See shared/play/seenopening.py. */
++static const struct { const char *level; long id,mark; const char *model; long cast; const char *cast_model; uint32_t world_family,world_model;
++    unsigned link; const char *family,*double_model,*name; } oso_seen_films[]={
++    {"Rodeo_10",32,1100,"OLD_THX",33,"MOM_murfyCine",2,2,4,"Ray_rodeo10","MOM_RayDum_enco","MOM_RayDum_encoreR10"}
++};
++/* Where the mark is read. 0: the stored file itself. 1: the accepted World
++ * preview, which a save with cages, Lums or enemies in it doesn't get. */
++enum { OSO_SEEN_FROM=0 };
++
++static HIE_tdstSuperObject *oso_seen_actor(long id,const char *model)
++{
++    HIE_tdstSuperObject *so,*found=NULL;
++    for (so=gp_stDynamicWorld ? gp_stDynamicWorld->hFirstElementDyn : NULL;so;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame st;
++        char label[16];
++        if (so->ulTypeOfLinkedObject!=HIE_C_ulActor || !(st=oso_std(so)) ||
++            st->otObjectPersonalType!=id-1 || (st->ucMiscFlags&GAM_C_Always)) continue;
++        oso_type_label(label,st->otObjectModelType,1);
++        if (found || strcmp(label,model) || (st->ucMiscFlags&GAM_C_DesactivateAtAll)) return NULL;
++        found=so;
++    }
++    return found;
++}
++
++static int oso_seen_value(AI_tdstDsgMem *mem,unsigned i,unsigned width,void *out)
++{
++    AI_tdstDsgVar *desc;
++    if (!mem || !mem->p_cDsgMemBuffer || !mem->p_p_stDsgVar || !(desc=*mem->p_p_stDsgVar) ||
++        !desc->p_stDsgVarInfo || i>=desc->ucNbDsgVar ||
++        desc->p_stDsgVarInfo[i].ulOffsetInDsgMem+width>desc->ulSize) return 0;
++    memcpy(out,mem->p_cDsgMemBuffer+desc->p_stDsgVarInfo[i].ulOffsetInDsgMem,width);
++    return 1;
++}
++
++/* The film's Rayman double: the actor the controller itself names in its field
++ * `link`, and only if family, model and full name are the reviewed ones. */
++static HIE_tdstSuperObject *oso_seen_double(HIE_tdstSuperObject *film,unsigned link,const char *family,const char *model,const char *name)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(film);
++    HIE_tdstSuperObject *so;
++    MS_tdxHandleToStandardGame st;
++    tdhHandleToObjectTypeElement type;
++    void *want=NULL;
++    char label[16];
++    long n;
++    if (!oso_seen_value(obj->h_Brain->p_stMind->p_stDsgMem,link,sizeof want,&want) || !want) return NULL;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so && (void *)so!=want;so=so->hNextBrotherDyn);
++    if (!so || so==film || so->ulTypeOfLinkedObject!=HIE_C_ulActor || !(st=oso_std(so)) ||
++        (st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) || !HIE_fn_hGetSuperObjectObject(so)) return NULL;
++    oso_type_label(label,st->otObjectFamilyType,0);
++    if (strcmp(label,family)) return NULL;
++    oso_type_label(label,st->otObjectModelType,1);
++    if (strcmp(label,model)) return NULL;
++    type=LST2_M_DynamicGetFirstElement(&g_stObjectTypes.hPersonalType);
++    for (n=st->otObjectPersonalType;type && n>0;--n) type=LST2_M_DynamicGetNextElement(type);
++    return type && !n && type->szName && !strcmp(type->szName,name) ? so : NULL;
++}
++
++/* It begins by itself, hasn't begun yet, and writes this very mark at its end. */
++static int oso_seen_waits(HIE_tdstSuperObject *so,long mark)
++{
++    tdstEngineObject *obj=HIE_fn_hGetSuperObjectObject(so);
++    AI_tdstMind *mind=obj && obj->h_Brain ? obj->h_Brain->p_stMind : NULL;
++    AI_tdstIntelligence *ai=mind ? mind->p_stIntelligence : NULL;
++    AI_tdstScriptAI *table=ai && ai->p_p_stScriptAI ? *ai->p_p_stScriptAI : NULL;
++    void *way=NULL,*self=NULL;
++    long own=0;
++    return table && table->ulNbComport==9 && table->p_stComport && ai->p_stCurrentComport==table->p_stComport &&
++           (oso_std(so)->ulCustomBits&(1ul<<27)) &&
++           oso_seen_value(mind->p_stDsgMem,1,sizeof way,&way) && !way &&
++           oso_seen_value(mind->p_stDsgMem,2,sizeof self,&self) && self==(void *)so &&
++           oso_seen_value(mind->p_stDsgMem,49,4,&own) && own==mark;
++}
++
++static void oso_seen_opening(const char *level,int when)
++{
++    extern void oso_world_script_action(void *,int);
++    HIE_tdstSuperObject *film,*cast,*twin;
++    MTH3D_tdstVector p[4];
++    unsigned long key=0;
++    char row[512]={0};
++    unsigned i,word=0;
++    int ok;
++    FILE *in;
++    if (when!=OSO_SEEN_FROM || oso_cp_opening.stage || oso_sim) return;
++    for (i=0;i<sizeof oso_seen_films/sizeof *oso_seen_films;++i)
++        if (!_stricmp(level,oso_seen_films[i].level)) break;
++    if (i==sizeof oso_seen_films/sizeof *oso_seen_films) return;
++    if (!(film=oso_seen_actor(oso_seen_films[i].id,oso_seen_films[i].model)) ||
++        !oso_seen_waits(film,oso_seen_films[i].mark) ||
++        !(twin=oso_seen_double(film,oso_seen_films[i].link,oso_seen_films[i].family,
++                               oso_seen_films[i].double_model,oso_seen_films[i].name))) return;
++    if (when) {
++        if (!oso_world_preview.active || !oso_world_cell_value((oso_seen_films[i].mark-1)/32,&word)) return;
++    } else {
++        if (!(in=oso_cp_file("restore.txt","rb"))) return;
++        ok=fgets(row,sizeof row,in) && fgetc(in)==EOF && !ferror(in);
++        fclose(in);
++        row[strcspn(row,"\r\n")]=0;
++        if (!ok || !oso_cp_decode(row,p,&key)) return;
++        memset(&oso_seen_save,0,sizeof oso_seen_save);
++        oso_seen_save.family=oso_seen_films[i].world_family;
++        oso_seen_save.model=oso_seen_films[i].world_model;
++        oso_seen_save.want=1;
++        (void)oso_checkpoint_restore_mode(key,"bin",NULL);
++        oso_seen_save.want=0;
++        if (!oso_seen_save.ok) return;
++        word=oso_seen_save.cell[(oso_seen_films[i].mark-1)/32];
++    }
++    if (!(word>>((oso_seen_films[i].mark-1)%32)&1u)) return;
++    cast=oso_seen_actor(oso_seen_films[i].cast,oso_seen_films[i].cast_model);
++    fn_vKillEngineObjectNotAlways(HIE_fn_hGetSuperObjectObject(film));
++    if (cast) fn_vKillEngineObjectNotAlways(HIE_fn_hGetSuperObjectObject(cast));
++    /* What the controller's own first turn does with it: DesactivateObject. */
++    fn_vDesactiveAnObject(HIE_fn_hGetSuperObjectObject(twin));
++    oso_world_script_action(HIE_fn_hGetSuperObjectObject(twin),0);
++    oso_cp_log("OPENING",level,cast ? "SEEN" : "SEEN_ALONE");
++}
++
+ static void oso_cp_first_update(void)
+ {
+ #if defined(OSO_HAS_ENTRY) && defined(OSO_CREDIT_H)
+@@ -557,6 +881,28 @@
+         (!oso_cp_absent("restore.txt") || !oso_cp_absent("checkpoint-state.entry") ||
+          !oso_cp_absent("collectibles.entry"));
+ #endif
++#ifdef OSO_HAS_CHECKPOINT_HEALTH
++    /* A vacant host slot is legal. An unidentified party is not. The
++     * first AI pass moves #1 and can release #36; neither can be proved
++     * by arming a restore after that pass. Don't publish the default map
++     * on a failed allocation, even for an ordinary pre-rescue #64. */
++    int glob_full=campaign && !strcmp(campaign,"1") && restart && !strcmp(restart,"1") &&
++        expected && !_stricmp(level,expected) && !_stricmp(level,"GLob_10") &&
++        getenv("OSO_DIR") && *getenv("OSO_DIR") && getenv("R2_REGRESS_OUT") &&
++        oso_health_requested() && !oso_cp_absent("restore.txt");
++    if (glob_full) {
++        unsigned i,active=oso_active_roster();
++        int ready=active && active<=15 && oso_cp_host() && !oso_sim &&
++            SECT_hFatherSector && oso_cp_absent("wipe.txt");
++        for (i=0;i<4;i++) if ((active&(1u<<i)) &&
++            (!oso_owner_id(i) || !oso_player_actor(i+1) || !oso_actor_generation(i+1) ||
++             (i && !oso_clone_allocation(i+1)))) ready=0;
++        if (!ready) {
++            oso_cp_log("REJECT",level,"OPENING_PARTY");
++            oso_stop_here(__func__,__LINE__);
++        }
++    }
++#endif
+     if (!campaign || strcmp(campaign,"1") ||
+         !restart || strcmp(restart,"1") || !expected || _stricmp(level,expected) ||
+         !oso_cp_host() || oso_sim || !SECT_hFatherSector || !oso_cp_absent("wipe.txt")) return;
+@@ -573,6 +919,15 @@
+         oso_cp_open_arm("Learn_30",oso_cp_flight_status,300);
+         oso_cp_open_arm("Learn_10",oso_cp_learn_release,1800);
+         oso_cp_open_arm("GLob_10",oso_cp_glob_status,360);
++#ifdef OSO_HAS_CHECKPOINT_HEALTH
++        if (glob_full && (oso_cp_opening.stage!=OSO_CP_OPEN_ARMED ||
++            oso_cp_opening.status!=oso_cp_glob_status ||
++            oso_cp_opening.guests!=!(active&1u) || !oso_cp_open_same())) {
++            oso_cp_log("REJECT",level,"OPENING_IDENTITY");
++            oso_stop_here(__func__,__LINE__);
++        }
++#endif
++        oso_seen_opening(level,0); /* shared/play/seenopening.py */
+         if (oso_cp_opening.stage || !oso_cp_absent("collectibles.entry")) return;
+         if (!active || (!(active & 1u) && _stricmp(level,"Rhop_10"))) return;
+         for (i=0;i<4;++i) if (active & (1u<<i)) {
+@@ -581,6 +936,7 @@
+         }
+         entry=oso_cp_file("restore.txt","rb");
+         if (entry) oso_cp_try_restore(entry,heroes,0,1,NULL);
++        oso_seen_opening(level,1);
+         return;
+     }
+     if (!oso_cp_absent("restore-previous.txt")) return;
+@@ -624,7 +980,7 @@
+         !*level || !_stricmp(level,"Menu") || !oso_health_requested()) return;
+     if ((!oso_cp_applied_player && getenv("OSO_HEALTH_ENTRY")) || !oso_health_pending()) {
+         oso_cp_log("REJECT",level,"HEALTH");
+-        exit(EXIT_FAILURE);
++        oso_stop_here(__func__,__LINE__);
+     }
+ }
+ #endif
+@@ -634,7 +990,7 @@
+ #ifdef OSO_HAS_ENTRY
+     FILE *in = oso_cp_applied_player ? NULL : oso_cp_file("checkpoint-state.entry","rb");
+ #ifdef OSO_WIPE_RUNTIME_H
+-    if (!oso_cp_applied_player && getenv("OSO_WIPE_DELTA")) exit(EXIT_FAILURE);
++    if (!oso_cp_applied_player && getenv("OSO_WIPE_DELTA")) oso_stop_here(__func__,__LINE__);
+ #endif
+     oso_save_survey("ENTRY");
+     if (in) {
+@@ -642,7 +998,7 @@
+         fclose(in);
+         oso_cp_log(ok ? "ENTRY" : "REJECT",g_stEngineStructure.szLevelName,"PLAYER");
+ #ifdef OSO_HEALTH_RUNTIME
+-        if (!ok && oso_health_requested()) exit(EXIT_FAILURE);
++        if (!ok && oso_health_requested()) oso_stop_here(__func__,__LINE__);
+ #endif
+     }
+     in = oso_cp_file("collectibles.entry","rb");
+@@ -651,7 +1007,7 @@
+         fclose(in);
+         oso_cp_log(ok ? "REVISIT" : "REJECT",g_stEngineStructure.szLevelName,"COLLECTIBLES");
+ #ifdef OSO_HEALTH_RUNTIME
+-        if (!ok && oso_health_requested()) exit(EXIT_FAILURE);
++        if (!ok && oso_health_requested()) oso_stop_here(__func__,__LINE__);
+ #endif
+     }
+ #ifdef OSO_WIPE_RUNTIME_H
+@@ -698,7 +1054,7 @@
+     const char *required=getenv("OSO_ESCORT_REQUIRED");
+     if (required && !strcmp(required,"1")) {
+         oso_cp_log("REJECT",g_stEngineStructure.szLevelName,"ESCORT_AWARDS");
+-        exit(EXIT_FAILURE);
++        oso_stop_here(__func__,__LINE__);
+     }
+ }
+ 
+@@ -732,7 +1088,7 @@
+                     restart && !strcmp(restart,"1")) {
+ #ifdef OSO_WIPE_RUNTIME_H
+                     if (getenv("OSO_WIPE_DELTA") && !oso_wipe_applied &&
+-                        (oso_sim>60 || oso_life_wiped())) exit(EXIT_FAILURE);
++                        (oso_sim>60 || oso_life_wiped())) oso_stop_here(__func__,__LINE__);
+ #endif
+                     return 1;
+                 }
+@@ -741,7 +1097,7 @@
+         }
+ #ifdef OSO_WIPE_RUNTIME_H
+         if (getenv("OSO_WIPE_DELTA") && !oso_wipe_applied) {
+-            if (oso_sim>60 || oso_life_wiped()) exit(EXIT_FAILURE);
++            if (oso_sim>60 || oso_life_wiped()) oso_stop_here(__func__,__LINE__);
+             return 1;
+         }
+ #endif
+@@ -753,7 +1109,7 @@
+     oso_cp_log("REJECT",oso_cp_opening.level,"OPENING");
+     oso_cp_require_escort();
+ #ifdef OSO_WIPE_RUNTIME_H
+-    if (getenv("OSO_WIPE_DELTA")) exit(EXIT_FAILURE);
++    if (getenv("OSO_WIPE_DELTA")) oso_stop_here(__func__,__LINE__);
+ #endif
+     if (!_stricmp(g_stEngineStructure.szLevelName,oso_cp_opening.level) && !oso_life_wiped())
+         oso_cp_entry();
+@@ -762,13 +1118,604 @@
+     return 0;
+ }
+ 
++/* Keep a casualty or a newly allocated clone out of the support scan.
++ * The host may still be playing a lethal fall with positive health. */
++static int oso_cp_living(unsigned i,HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame st;
++    if (i>=4 || !so || so!=oso_player_actor(i+1) || !(oso_active_roster()&(1u<<i)) ||
++        ((oso_dead_mask()|oso_new_deaths|oso_fresh_clones()|OSO_CP_FALLS)&(1u<<i)) ||
++        !(st=oso_std(so)) || st->h_SuperObject!=so || !st->ucHitPoints ||
++        (st->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
++        !oso_owner_id(i) || !oso_actor_generation(i+1) || oso_hero_terminal(so)) return 0;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_ENCOUNTER_FIXTURE)
++    if (!(oso_campaign_live(1)&(1u<<i)) || oso_life.lost[i] || oso_life_losing(so)) return 0;
++#endif
++    return i ? so!=g_stEngineStructure.g_hMainActor && oso_clone_allocation(i+1)!=0 :
++               so==g_stEngineStructure.g_hMainActor;
++}
++
++static int oso_cp_verified(unsigned);
++
++static int oso_cp_contact_same(const OsoCpContact *c)
++{
++    return c && c->active && c->active<=15 && c->active==oso_active_roster() &&
++        !oso_life_wiped() && oso_cp_living(c->index,c->actor) && oso_cp_verified(c->index) &&
++        c->owner==oso_owner_id(c->index) && c->lease==oso_actor_generation(c->index+1) &&
++        (!c->index || c->allocation==oso_clone_allocation(c->index+1));
++}
++
++static int oso_cp_contact(OsoCpContact *c,HIE_tdstSuperObject *so,MTH3D_tdstVector a,
++                          unsigned active,int owner,MTH3D_tdstVector *p,const OsoStand *prior)
++{
++    MS_tdxHandleToStandardGame st=oso_std(so);
++    unsigned i;
++    if (!c || owner<0 || owner>=4 || !st || st->h_SuperObject!=so ||
++        so->hFatherDyn!=gp_stDynamicWorld || !prior || !oso_cp_target(prior->pos) ||
++        !oso_cp_valid(a) || !oso_cp_target(p[owner]) || oso_cp_distance(a,p[owner])>2.25) return 0;
++    *c=(OsoCpContact){0};
++    c->active=active;
++    c->index=(unsigned)owner;
++    c->actor=oso_player_actor(owner+1);
++    c->owner=oso_owner_id(owner);
++    c->lease=oso_actor_generation(owner+1);
++    if (owner) c->allocation=oso_clone_allocation(owner+1);
++    if (!oso_cp_contact_same(c)) return 0;
++    if (_stricmp(g_stEngineStructure.szLevelName,"GLob_10") ||
++        (st->otObjectPersonalType!=55 && st->otObjectPersonalType!=75)) return 1;
++    if (st->otObjectFamilyType!=29 || st->otObjectModelType!=41 || !oso_health_requested()) return 0;
++    if (st->otObjectPersonalType==55 && a.xX==16730.6211f &&
++        a.xY==-3356.79907f && a.xZ==-18582.457f) c->rescue=56;
++    else if (st->otObjectPersonalType==75 && a.xX==16807.25f &&
++             a.xY==-3390.75195f && a.xZ==-18568.5234f) c->rescue=76;
++    else return 0;
++    for (i=0;i<4;i++) if (i!=c->index) p[i]=prior->pos;
++    return oso_replay_geometry(c->rescue,p,active&12,c->index);
++}
++
++static void oso_cp_intent_clear(void);
++static void oso_cp_marker_reset(void);
++
++/* Host only. Hold the ground under a triggering player independently of
++ * the next save, which can be several thousand updates after the event. */
++typedef struct {
++    HIE_tdstSuperObject *actor;
++    uint64_t session,revision,tick,lease,allocation;
++    unsigned long owner,connection;
++    unsigned seat;
++} OsoCpBinding;
++
++typedef struct {
++    uint64_t mark;
++    unsigned long frame,grant;
++    OsoCpBinding who;
++    OsoCpGround ground;
++} OsoCpEvent;
++
++enum { OSO_CP_EVENTS=128 };
++static struct {
++    HIE_tdstSuperObject *world;
++    char level[sizeof g_stEngineStructure.szLevelName];
++    OsoCpBinding current[4];
++    OsoStand trail[4][90];
++    OsoCpGround firm[4],shared;
++    OsoCpEvent candidate[OSO_CP_EVENTS],cage[OSO_CAGE_COUNT],gate,panel;
++    OsoCpEvent handing; /* synchronous cage grant only */
++    uint64_t connection_change[4];
++    unsigned long published;
++} oso_cp_events;
++static uint64_t oso_cp_next_event;
++static unsigned long oso_cp_visit_number=1;
++
++extern int oso_cp_driver(unsigned,unsigned long *,uint64_t *,uint64_t *,uint64_t *);
++
++static int oso_cp_same_player(const OsoCpBinding *p,const OsoCpBinding *q)
++{
++    return p->seat && p->seat==q->seat && p->actor==q->actor && p->owner==q->owner &&
++           p->lease==q->lease && p->allocation==q->allocation && p->session==q->session &&
++           p->revision==q->revision && p->connection==q->connection;
++}
++
++static int oso_cp_bound(unsigned i,OsoCpBinding *b)
++{
++    if (i>=4 || !(oso_active_roster()&(1u<<i)) || !(b->owner=oso_owner_id(i)) ||
++        !(b->actor=oso_player_actor(i+1)) || !(b->lease=oso_actor_generation(i+1)) ||
++        (i && !(b->allocation=oso_clone_allocation(i+1))) ||
++        !oso_cp_driver(i+1,&b->connection,&b->session,&b->revision,&b->tick)) return 0;
++    b->seat=i+1;
++    return 1;
++}
++
++static int oso_cp_verified(unsigned i)
++{
++    OsoCpBinding b={0};
++    return oso_cp_events.world==gp_stDynamicWorld && oso_cp_bound(i,&b) &&
++        oso_cp_same_player(&b,oso_cp_events.current+i) &&
++        b.tick==oso_cp_events.current[i].tick;
++}
++
++static void oso_cp_world_clear(void)
++{
++    memset(&oso_cp_events,0,sizeof oso_cp_events);
++    if (!++oso_cp_visit_number) ++oso_cp_visit_number;
++    memset(oso_cp_saved_cage,0,sizeof oso_cp_saved_cage);
++    oso_cp_gate_started=oso_cp_gate_finished=oso_cp_gate_saved=0;
++    oso_cp_native=0;
++    oso_cp_origin.active=0;
++    oso_cp_pending=0;
++    oso_cp_marker_reset();
++}
++
++/* Read the same applied driver sample as the marker, before any AI.
++ * The owner or the native lease alone can survive a reconnection. */
++static void oso_cp_before_ai(void)
++{
++    unsigned i;
++    const char *level=g_stEngineStructure.szLevelName;
++    if (oso_seat()) return;
++    if (oso_cp_events.world!=gp_stDynamicWorld ||
++        strncmp(oso_cp_events.level,level,sizeof oso_cp_events.level)) {
++        oso_cp_world_clear();
++        oso_cp_events.world=gp_stDynamicWorld;
++        memcpy(oso_cp_events.level,level,sizeof oso_cp_events.level);
++    }
++    if (!gp_stDynamicWorld) return;
++    for (i=0;i<4;i++) {
++        OsoCpBinding b={0},*old=oso_cp_events.current+i;
++        if (!oso_cp_bound(i,&b)) b=(OsoCpBinding){0};
++        if ((old->seat || b.seat) && (!oso_cp_same_player(old,&b) || b.tick!=old->tick+1)) {
++            oso_cp_shot_rotate(i+1);
++            oso_cp_blast_rotate(i+1);
++            ++oso_cp_events.connection_change[i];
++            memset(oso_cp_events.trail[i],0,sizeof oso_cp_events.trail[i]);
++            oso_cp_events.firm[i]=(OsoCpGround){0};
++        }
++        *old=b;
++    }
++}
++
++/* Sample at the completed life step. A barrel in hand is allowed on
++ * independent dry ground; a moving, sinking or harmful floor never is. */
++static void oso_cp_track_ground(HIE_tdstSuperObject **heroes)
++{
++    unsigned i;
++    for (i=0;i<4;i++) {
++        OsoStand *ring=oso_cp_events.trail[i],*now=ring+oso_sim%90;
++        OsoCpBinding *b=oso_cp_events.current+i;
++        OsoCpGround g;
++        *now=(OsoStand){0};
++        if (!b->seat || b->actor!=heroes[i] || !oso_cp_living(i,heroes[i])) {
++            if ((oso_dead_mask()|oso_new_deaths)&(1u<<i))
++                oso_cp_events.firm[i]=(OsoCpGround){0};
++            continue;
++        }
++        if (oso_cp_footed(heroes[i]) &&
++            oso_support_at(heroes[i],now,oso_std(heroes[i])->ucHitPoints,1) &&
++            oso_cp_ground(&g,now,ring)) oso_cp_events.firm[i]=g;
++    }
++}
++
++/* The life ring may survive a same-owner socket replacement. Use it for
++ * the original safety test, but require that the bound player also
++ * traversed this approach. A disconnected sample splits the latter ring. */
++static int oso_cp_approach(unsigned i,OsoStand *now)
++{
++    OsoStand *a,*b;
++    if (!oso_cp_verified(i) || !(a=oso_last_support((int)i,now)) ||
++        !(b=oso_ring_support(oso_cp_events.trail[i],now))) return 0;
++    return a->tick==b->tick && a->sector==b->sector && a->hp==b->hp &&
++        oso_cp_distance(a->pos,b->pos)==0;
++}
++
++/* Handles are never recycled. A speculative release can age out of
++ * this small table; after the grant we copy the event by value instead. */
++static uint64_t oso_cp_event_mark(unsigned seat)
++{
++    unsigned i=seat-1;
++    OsoCpBinding b={0};
++    OsoCpEvent *e;
++    uint64_t id;
++    if (i>=4 || oso_cp_next_event==UINT64_MAX || !oso_director_host() ||
++        oso_cp_events.world!=gp_stDynamicWorld || !oso_cp_bound(i,&b) ||
++        !oso_cp_same_player(&b,oso_cp_events.current+i) ||
++        b.tick!=oso_cp_events.current[i].tick || !oso_cp_living(i,b.actor) ||
++        oso_life_wiped()) return 0;
++    id=++oso_cp_next_event;
++    e=oso_cp_events.candidate+id%OSO_CP_EVENTS;
++    *e=(OsoCpEvent){0};
++    e->mark=id;
++    e->who=b;
++    e->frame=GAM_g_ulEngineTrameNumber;
++    /* A later landing proves nothing about where the break happened.
++     * Keep the last complete pre-action sample, even across a long award
++     * animation. An empty sample cannot inherit a later occupant's ground. */
++    e->ground=oso_cp_events.firm[i];
++    return id;
++}
++
++/* Move a verified break out of speculative storage. No award yet. */
++static OsoCpEvent oso_cp_hold_break(uint64_t mark)
++{
++    OsoCpEvent *e=oso_cp_events.candidate+mark%OSO_CP_EVENTS, held={0};
++    if (mark && e->mark==mark && oso_cp_events.world==gp_stDynamicWorld) {
++        held=*e;
++        e->mark=0;
++    }
++    return held;
++}
++
++static void oso_cp_freeze(OsoCpEvent *to,uint64_t mark,unsigned long grant)
++{
++    OsoCpEvent *e=oso_cp_events.candidate+mark%OSO_CP_EVENTS;
++    *to=(OsoCpEvent){0};
++    if (mark && e->mark==mark && grant && oso_cp_events.world==gp_stDynamicWorld) {
++        *to=*e;
++        e->mark=0;
++    }
++    to->grant=grant;
++}
++
++static void oso_cp_cage_proof(unsigned index,uint64_t mark,unsigned long grant)
++{
++    uint64_t blast;
++    OsoCpEvent *held=&oso_cp_events.handing;
++    if (index>=OSO_CAGE_COUNT || !grant || grant!=oso_cage_granted_at[index]) {
++        *held=(OsoCpEvent){0};
++        return;
++    }
++    blast=oso_cp_blast_cage(index);
++    /* A direct and a blast proof for the same grant would be ambiguous. */
++    mark=mark ? (blast ? 0 : mark) : blast;
++    if (mark && held->mark==mark && oso_cp_events.world==gp_stDynamicWorld) {
++        held->grant=grant;
++        oso_cp_events.cage[index]=*held;
++    } else oso_cp_freeze(oso_cp_events.cage+index,mark,grant);
++    *held=(OsoCpEvent){0};
++}
++
++static void oso_cp_gate_proof(uint64_t mark,unsigned seat,void *actor,unsigned long grant)
++{
++    OsoCpEvent *e=oso_cp_events.candidate+mark%OSO_CP_EVENTS;
++    OsoCpBinding b={0};
++    if (!mark || e->mark!=mark || seat!=e->who.seat || actor!=e->who.actor ||
++        !oso_cp_bound(seat-1,&b) || !oso_cp_same_player(&b,&e->who) ||
++        b.tick!=e->who.tick || !oso_cp_living(seat-1,b.actor)) mark=0;
++    oso_cp_freeze(&oso_cp_events.gate,mark,grant);
++}
++
++static void oso_cp_panel_proof(long id)
++{
++    if (oso_grapple_progress.invalid || oso_grapple_progress.panels!=7 ||
++        oso_grapple_progress.final_panel!=id) return;
++    oso_cp_freeze(&oso_cp_events.panel,oso_cp_blast_panel(id),(unsigned long)id);
++}
++
++static void oso_cp_latest(const OsoCpEvent **winner,const OsoCpEvent *e,unsigned long grant)
++{
++    if (grant && e->grant==grant && e->mark && (!*winner || e->mark>(*winner)->mark))
++        *winner=e;
++}
++
++/* A native save can acknowledge more than one award. Preserve every
++ * original due predicate. Among coalesced awards use the latest action
++ * that can be attributed, regardless of profile array order. */
++static const OsoCpEvent *oso_cp_due_event(const char **source)
++{
++    const OsoCpEvent *winner=NULL;
++    unsigned i;
++    unsigned long grant;
++    *source=NULL;
++    if (oso_grapple_checkpoint_due() && oso_world_required()) {
++        *source="GRAPPLE";
++        oso_cp_latest(&winner,&oso_cp_events.panel,(unsigned long)oso_grapple_progress.final_panel);
++    }
++    for (i=0;i<OSO_CAGE_COUNT;i++) if ((grant=oso_cp_cage_due(i))!=0) {
++        if (!*source) *source="CAGE";
++        oso_cp_latest(&winner,oso_cp_events.cage+i,grant);
++    }
++    if ((grant=oso_cp_gate_due())!=0) {
++        if (!*source) *source="GATE";
++        oso_cp_latest(&winner,&oso_cp_events.gate,grant);
++    }
++    return winner;
++}
++
++static int oso_cp_award_same(const char *source,const OsoCpContact *contact)
++{
++    const char *due;
++    const OsoCpEvent *e=oso_cp_due_event(&due);
++    return e && due && !strcmp(source,due) && e->mark==contact->award &&
++        contact->index<4 && e->who.seat==contact->index+1 &&
++        oso_cp_same_player(&e->who,oso_cp_events.current+contact->index) &&
++        oso_cp_contact_same(contact);
++}
++
++static void oso_cp_published(void)
++{
++    ++oso_cp_events.published;
++    oso_cp_intent_clear();
++}
++
++/* Try an attributed origin first. For an unattributed grant a real post
++ * crossing takes precedence over a fallback. Once a writer has started,
++ * even a failed file replacement consumes this step's one write attempt. */
++static int oso_cp_awards(HIE_tdstSuperObject **heroes,OsoStand *floor,
++                         const int *supported,unsigned active,int attributed)
++{
++    MTH3D_tdstVector saved[4];
++    const char *source;
++    const OsoCpEvent *e=oso_cp_due_event(&source);
++    const OsoCpGround *g;
++    OsoCpGround fallback;
++    OsoCpContact c={0};
++    unsigned i,owner,dead=oso_dead_mask();
++    if (!source || OSO_CP_FALLS || oso_new_deaths || (active&oso_fresh_clones())) return 0;
++    if (e && (!e->ground.n || !oso_cp_floor_ok(e->ground.point))) {
++        /* The original point was never proved or has since disappeared.
++         * Preserve the grant at the last verified shared save if possible.
++         * Do not give the shot a later landing or another player's feet. */
++        if (!oso_cp_events.shared.n) return 0;
++        e=NULL;
++    }
++    if (!!e!=attributed) return 0;
++    /* Retain the original quest guards, including independent footing for
++     * every survivor. Only a proven living trigger can use casualty rows. */
++    if (!dead) {
++        if (!oso_cp_party_ready(heroes,floor,supported,active)) return 0;
++    } else if (!e || !oso_health_requested() || dead&~active ||
++        !oso_cp_same_player(&e->who,&oso_cp_events.current[e->who.seat-1]) ||
++        !oso_cp_living(e->who.seat-1,e->who.actor)) return 0;
++    for (i=0;i<4;i++) if ((active&~dead)&(1u<<i)) {
++        if (!oso_cp_living(i,heroes[i]) || !oso_cp_verified(i) ||
++            !supported[i] || !oso_cp_mobile(heroes[i]) ||
++            !oso_cp_grounded(floor+i) || !oso_last_support((int)i,floor+i)) return 0;
++    }
++    owner=e ? e->who.seat-1 : 0;
++    g=e ? &e->ground : &oso_cp_events.shared;
++    if (!g->n) {
++        /* No attributed shot or prior group yet: keep the earned grant.
++         * The fallback is a checked occupied point; log no claimed owner. */
++        for (i=0;i<4;i++) if (((active&~dead)&(1u<<i)) &&
++            oso_cp_approach(i,floor+i) &&
++            oso_cp_ground(&fallback,floor+i,oso_cp_events.trail[i])) break;
++        if (i==4) return 0;
++        g=&fallback;
++        owner=i;
++    }
++    if (!oso_cp_share(saved,active,owner,g)) return 0;
++    if (dead) {
++        c.active=active;
++        c.index=e->who.seat-1;
++        c.actor=e->who.actor;
++        c.owner=e->who.owner;
++        c.lease=e->who.lease;
++        c.allocation=e->who.allocation;
++        c.award=e->mark;
++        if (!oso_cp_publish_marker(saved,source,&c)) return -1;
++    } else if (!oso_cp_publish(saved,source)) return -1;
++    if (oso_life_log)
++        fprintf(oso_life_log,"CHECKPOINT_GRANT %lu %s %u %lu %lu %llu %lu %.9g %.9g %.9g\n",
++                oso_cp_publish_key(),source,e ? e->who.seat : 0,e ? e->who.owner : 0,
++                e ? e->frame : 0,(unsigned long long)(e ? e->mark : 0),g->point[0].tick,
++                g->point[0].pos.xX,g->point[0].pos.xY,g->point[0].pos.xZ);
++    oso_cp_events.shared=*g;
++    return 1;
++}
++
++
++/* A death notification can follow zero HP by hundreds of simulation
++ * steps. Remember the crossing, never a partial save or a guessed HP.
++ * The eventual publication is one fresh snapshot at its actual tick. */
++typedef struct {
++    OsoCpContact contact;
++    HIE_tdstSuperObject *marker,*world;
++    void *object;
++    MTH3D_tdstVector anchor,pos[4];
++    OsoStand floor,prior;
++    OsoCpBinding party[4];
++    OsoHealth health[4];
++    uint64_t epoch,changes[4];
++    unsigned long owner[4],start,last,published,visit,previous;
++    unsigned unsettled,dead,charge,lums,cages;
++    int yellow;
++    long id;
++} OsoCpCrossing;
++
++static OsoCpCrossing oso_cp_waiting;
++static long oso_cp_last_marker=-1;
++static unsigned long oso_cp_saved_marker[C_AlwaysObjectType];
++
++static void oso_cp_intent_clear(void)
++{
++    oso_cp_waiting.start=0;
++}
++
++static void oso_cp_marker_reset(void)
++{
++    oso_cp_intent_clear();
++    oso_cp_last_marker=-1;
++    memset(oso_cp_saved_marker,0,sizeof oso_cp_saved_marker);
++}
++
++static unsigned oso_cp_unsettled(unsigned active)
++{
++    unsigned i,mask=OSO_CP_FALLS|oso_new_deaths;
++    for (i=0;i<4;i++) if (active&(1u<<i)) {
++        HIE_tdstSuperObject *so=oso_player_actor(i+1);
++        MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
++        if (oso_life.dead&(1u<<i)) {
++            OsoHealthRow copy;
++            /* A valid fall can have no restart row. Keep the original
++             * crossing until this same actor has a row or returns alive. */
++            if (!oso_cp_casualty(i,&copy)) mask|=1u<<i;
++            continue;
++        }
++        if (!st || !st->ucHitPoints || oso_life.lost[i] || oso_life_losing(so))
++            mask|=1u<<i;
++    }
++    return mask;
++}
++
++static int oso_cp_stamp(OsoCpCrossing *s,int first)
++{
++    unsigned i,charge;
++    uint64_t epoch=oso_health_context(0);
++    if (!epoch || !oso_cp_contact_same(&s->contact) || oso_life.recovery.id ||
++        oso_life.pending!=OSO_CONTINUE || oso_life.token || oso_life_waiting(&oso_life) ||
++        (s->contact.active&oso_fresh_clones()) || !oso_world_cell_value(30,&charge)) return 0;
++    if (first) {
++        s->epoch=epoch;
++        s->charge=charge&6u;
++        s->lums=oso_lum_contacts();
++        s->cages=oso_cage_contacts();
++        s->yellow=oso_yellow_count();
++    } else if (epoch!=s->epoch || s->charge!=(charge&6u) ||
++        s->lums!=oso_lum_contacts() || s->cages!=oso_cage_contacts() ||
++        s->yellow!=oso_yellow_count()) return 0;
++    for (i=0;i<4;i++) {
++        const OsoCpBinding *p=oso_cp_events.current+i;
++        unsigned bit=1u<<i;
++        if (first) {
++            s->owner[i]=oso_owner_id(i);
++            s->changes[i]=oso_cp_events.connection_change[i];
++            s->party[i]=*p;
++        } else if (s->owner[i]!=oso_owner_id(i) ||
++            s->changes[i]!=oso_cp_events.connection_change[i]) return 0;
++        if (!(s->contact.active&bit)) continue;
++        if (!p->seat || !oso_cp_same_player(s->party+i,p) ||
++            p->tick-s->party[i].tick!=oso_sim-s->start) return 0;
++        if (!((s->unsettled|s->dead)&bit)) {
++            MS_tdxHandleToStandardGame st=oso_std(p->actor);
++            OsoHealth h;
++            if (!st || !oso_cp_living(i,p->actor)) return 0;
++            h=oso_health_read(st);
++            if (first) s->health[i]=h;
++            else if (memcmp(&h,s->health+i,sizeof h)) return 0;
++        }
++    }
++    return 1;
++}
++
++static int oso_cp_wait_marker(OsoCpCrossing *s)
++{
++    HIE_tdstSuperObject *so;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame st;
++        char model[16],family[16];
++        if (so!=s->marker) continue;
++        st=oso_std(so);
++        if (!st || st->h_SuperObject!=so || !so->hGlobalMatrix ||
++            so->hFatherDyn!=gp_stDynamicWorld || st->otObjectPersonalType!=s->id ||
++            st->otObjectFamilyType<0 || st->otObjectModelType<0 ||
++            HIE_fn_hGetSuperObjectObject(so)!=s->object ||
++            (st->ucMiscFlags&(GAM_C_Always|GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active ||
++            oso_cp_distance(s->anchor,*POS_fn_p_stGetTranslationVector(so->hGlobalMatrix))!=0) return 0;
++        oso_type_label(model,st->otObjectModelType,1);
++        oso_type_label(family,st->otObjectFamilyType,0);
++        return !strcmp(model,"CHR_CheckP") && !strcmp(family,"GenCheckpoint");
++    }
++    return 0;
++}
++
++static int oso_cp_complete_contact(const OsoCpCrossing *s)
++{
++    MTH3D_tdstVector pos[4];
++    unsigned i;
++    const OsoCpContact *c=&s->contact;
++    if (!oso_cp_floor_ok(&s->floor) || !oso_cp_floor_ok(&s->prior) ||
++        s->floor.sector!=s->prior.sector || s->floor.hp!=s->prior.hp ||
++        oso_cp_distance(s->floor.pos,s->pos[c->index])!=0 ||
++        oso_cp_distance(s->anchor,s->pos[c->index])>2.25) return 0;
++    if (c->rescue && !oso_replay_geometry(c->rescue,s->pos,c->active&12,c->index)) return 0;
++    for (i=0;i<4;i++) {
++        if (oso_cp_floor_sector(s->pos[i],NULL)!=s->floor.sector) return 0;
++        pos[i]=s->pos[i];
++    }
++    if (!oso_cp_publish_marker(pos,"OVERLAP",c)) return -1;
++    oso_cp_last_marker=s->id;
++    oso_cp_saved_marker[s->id]=oso_sim;
++    if (!c->rescue) {
++        oso_cp_events.shared.n=1;
++        oso_cp_events.shared.point[0]=s->floor;
++    }
++    if (oso_life_log) {
++        fprintf(oso_life_log,"MARKER_SAVE %s %lu %ld %d %u %d %.9g %.9g %.9g %.9g %.9g %.9g\n",
++                g_stEngineStructure.szLevelName,oso_cp_publish_key(),s->id+1,(int)c->index+1,c->active,
++                oso_cp_origin.active,s->anchor.xX,s->anchor.xY,s->anchor.xZ,
++                s->prior.pos.xX,s->prior.pos.xY,s->prior.pos.xZ);
++        if (s->start!=oso_sim)
++            fprintf(oso_life_log,"MARKER_DELAY %lu %ld %u %lu %lu %u\n",oso_cp_publish_key(),
++                    s->id+1,c->index+1,s->start,oso_sim,s->unsettled);
++    }
++    return 1;
++}
++
++static void oso_cp_crossing(HIE_tdstSuperObject *so,long id,MTH3D_tdstVector anchor,
++                            const OsoCpContact *c,const MTH3D_tdstVector *pos,
++                            const OsoStand *floor,const OsoStand *prior)
++{
++    OsoCpCrossing s={0};
++    s.contact=*c;
++    s.world=gp_stDynamicWorld;
++    s.visit=oso_cp_visit_number;
++    s.marker=so;
++    s.id=id;
++    s.object=HIE_fn_hGetSuperObjectObject(so);
++    s.anchor=anchor;
++    s.floor=*floor;
++    s.prior=*prior;
++    s.published=oso_cp_events.published;
++    s.previous=oso_cp_saved_marker[id];
++    s.start=s.last=oso_sim;
++    s.dead=oso_life.dead;
++    s.unsettled=oso_cp_unsettled(c->active);
++    memcpy(s.pos,pos,sizeof s.pos);
++    if (!s.unsettled) {
++        int result=oso_cp_complete_contact(&s);
++        /* Retry ordinary publication failures with the same full stamp.
++         * A changed rescue handback must never authorize an earlier touch. */
++        if (result>=0 || !_stricmp(g_stEngineStructure.szLevelName,"GLob_10")) return;
++    }
++    if (oso_cp_waiting.start && oso_cp_waiting.id==id) return;
++    if ((s.unsettled&~c->active) || (s.unsettled&(1u<<c->index)) ||
++        !oso_health_requested() || !s.object || !oso_cp_stamp(&s,1)) return;
++    oso_cp_waiting=s;
++}
++
++/* Service only consecutive free-play steps. A new successful publication,
++ * roster change, charge change, conflicting grant or interrupted approach
++ * cancels the outstanding request. No timer is treated as death proof. */
++static int oso_cp_retry_contact(void)
++{
++    OsoCpCrossing *s=&oso_cp_waiting;
++    unsigned wait;
++    if (!s->start) return 0;
++    wait=oso_cp_unsettled(s->contact.active);
++    if (s->world!=gp_stDynamicWorld || s->visit!=oso_cp_visit_number ||
++        s->last+1!=oso_sim || oso_sim-s->start>600ul ||
++        s->published!=oso_cp_events.published || s->previous!=oso_cp_saved_marker[s->id] ||
++        s->id==oso_cp_last_marker || (wait&~s->unsettled) ||
++        ((s->dead^oso_life.dead)&~s->unsettled) ||
++        !oso_cp_wait_marker(s) || !oso_cp_stamp(s,0)) {
++        oso_cp_intent_clear();
++        return 0;
++    }
++    s->last=oso_sim;
++    if (wait) return 0;
++    {
++        OsoCpCrossing ready=*s;
++        int result=oso_cp_complete_contact(&ready);
++        if (result>=0 || !_stricmp(g_stEngineStructure.szLevelName,"GLob_10"))
++            oso_cp_intent_clear();
++        return result!=0;
++    }
++}
++
++
+ static void oso_cp_tick(void)
+ {
+     static int forced_done;
+-    static long last_id = -1;
+-    /* Fixed actors share one ID space for this map process. Record only
+-     * committed overlaps, in the same simulation clock as OsoStand. */
+-    static unsigned long marker_ticks[C_AlwaysObjectType];
++    /* Fixed marker history is reset on world teardown, including a same-map reload. */
+     HIE_tdstSuperObject *heroes[4] = {NULL}, *so;
+     MTH3D_tdstVector p[4], anchor;
+     OsoStand floor[4];
+@@ -778,6 +1725,9 @@
+     OsoStand landing={0};
+     /* A delayed marker cannot outlive this roster or a pending resume. */
+     oso_cp_pending=0;
++#ifdef OSO_LANDING_H
++    oso_walk_watch();
++#endif
+     if (oso_shell_active() || oso_ski_active()) {
+ #ifdef OSO_HAS_ENTRY
+         /* These rides start in the first AI pass. An applied player entry
+@@ -829,6 +1779,8 @@
+         if (oso_cp_opening.stage) {
+             if (oso_scene_active() || oso_scripted_entry() || oso_encounter_kind() ||
+                 oso_dead_mask() || oso_life_wiped()) return;
++            if (oso_cp_opening.guests)
++                oso_cp_opening.released=oso_cp_opening.stage==OSO_CP_OPEN_READY;
+             oso_cp_opening.stage=OSO_CP_OPEN_OFF;
+             oso_cp_log("OPENING",oso_cp_opening.level,"RELEASE");
+         }
+@@ -840,11 +1792,12 @@
+             int previous = 0;
+ #ifdef OSO_LANDING_H
+             oso_landing.phase=OSO_LAND_OFF;
++            oso_walk.stage=OSO_WALK_OFF;
+ #endif
+             /* Resolve every candidate before the first post-recovery frame.
+              * Never apply map-entry scalars on top of a full checkpoint. */
+ #ifdef OSO_WIPE_RUNTIME_H
+-            if (!ok && getenv("OSO_WIPE_DELTA")) exit(EXIT_FAILURE);
++            if (!ok && getenv("OSO_WIPE_DELTA")) oso_stop_here(__func__,__LINE__);
+ #endif
+             if (!ok && (in = oso_cp_file("restore-previous.txt","rb")) != NULL)
+                 previous = oso_cp_try_restore(in,heroes,1,0,NULL);
+@@ -855,12 +1808,12 @@
+             in = oso_cp_file("restore-result.txt","wb");
+             if (in) {
+                 int written=fputs(ok ? "OK\n" : previous ? "PREVIOUS\n" : "FAIL\n",in)>=0;
+-                if (fclose(in) || !written) exit(EXIT_FAILURE);
++                if (fclose(in) || !written) oso_stop_here(__func__,__LINE__);
+             } else {
+                 oso_cp_require_escort();
+             }
+ #ifdef OSO_WIPE_RUNTIME_H
+-            if (!in && getenv("OSO_WIPE_DELTA")) exit(EXIT_FAILURE);
++            if (!in && getenv("OSO_WIPE_DELTA")) oso_stop_here(__func__,__LINE__);
+             if (ok) oso_wipe_confirm();
+ #endif
+             return;
+@@ -876,7 +1829,12 @@
+     if (oso_life_wiped() || oso_scene_active() || oso_encounter_kind() || oso_scripted_entry()) {
+         return;
+     }
+-    if (pending || native_owner>=0) {
++    oso_cp_track_ground(heroes);
++    /* P92 requests individual resurrection. A submap transfer can write
++     * P1's initial matrix on behalf of a guest, even in midair. Neither
++     * identifies the player who earned a campaign checkpoint. Keep the
++     * old behavior only for hosts without campaign health transfer. */
++    if (!oso_health_requested() && (pending || native_owner>=0)) {
+         int owner=oso_cp_source(pending,active);
+         int placement=owner>=0 && oso_cp_owner==oso_owner_id(owner) &&
+                       oso_cp_generation==oso_actor_generation(owner+1);
+@@ -886,19 +1844,10 @@
+         if (oso_cp_publish(p,placement ? "PLACEMENT" : "SAI")) oso_cp_native=1;
+         return;
+     }
+-    if (oso_dead_mask()) return;
+-#if defined(OSO_GRAPPLE_PROGRESS_H) && defined(OSO_LANDING_H)
+-    if (oso_grapple_checkpoint_due() && oso_world_required() &&
+-        oso_cp_party_ready(heroes,floor,supported,active) && oso_cp_publish(p,"GRAPPLE")) return;
+-#endif
+-#if defined(OSO_CP_CAGE_GRANT) && defined(OSO_LANDING_H)
+-    if (oso_cp_cage_pending() && oso_cp_party_ready(heroes,floor,supported,active) &&
+-        oso_cp_publish(p,"CAGE")) return;
+-    if (oso_cp_gate_due() && oso_cp_party_ready(heroes,floor,supported,active) &&
+-        oso_cp_publish(p,"GATE")) return;
+-#endif
++    if (oso_cp_awards(heroes,floor,supported,active,1)) return;
++    if (!oso_health_requested() && oso_cp_awards(heroes,floor,supported,active,0)) return;
+     test = getenv("OSO_TEST_CHECKPOINT");
+-    if (test && !forced_done && !getenv("OSO_TICK_BASE")) {
++    if (test && !oso_dead_mask() && !oso_cp_unsettled(active) && !forced_done && !getenv("OSO_TICK_BASE")) {
+         unsigned long at = strtoul(test,NULL,10);
+         if (at == 1) at = 90;
+         if (at && oso_sim >= at) {
+@@ -906,13 +1855,14 @@
+             return;
+         }
+     }
+-    if (oso_cp_native || forced_done || !gp_stDynamicWorld) return;
++    if ((oso_cp_native && !oso_health_requested()) || forced_done || !gp_stDynamicWorld) return;
++    if (oso_cp_retry_contact()) return;
+     for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+         MS_tdxHandleToStandardGame st = oso_std(so);
+         char model[16], family[16];
+         if (!st || !so->hGlobalMatrix || !(st->ucMiscFlags & GAM_C_Active) ||
+             (st->ucMiscFlags & (GAM_C_Always|GAM_C_DesactivateAtAll)) ||
+-            st->otObjectPersonalType == last_id || st->otObjectPersonalType < 0 ||
++            st->otObjectPersonalType == oso_cp_last_marker || st->otObjectPersonalType < 0 ||
+             st->otObjectPersonalType >= C_AlwaysObjectType ||
+             st->otObjectModelType < 0 || st->otObjectFamilyType < 0) continue;
+         anchor = *POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
+@@ -924,33 +1874,35 @@
+         if (!strcmp(model,"CHR_CheckP") && !strcmp(family,"GenCheckpoint")) {
+             long id=st->otObjectPersonalType;
+             int eligible[4],owner,j;
++            OsoCpContact contact;
++            OsoStand *support;
++            MTH3D_tdstVector saved[4];
++            int escort=!_stricmp(g_stEngineStructure.szLevelName,"GLob_10") && (id==55 || id==75);
++            memcpy(saved,p,sizeof saved);
+             for (j=0;j<4;j++) {
+-                eligible[j]=supported[j];
++                eligible[j]=supported[j] && oso_cp_living(j,heroes[j]) && oso_cp_approach(j,floor+j);
+ #ifdef OSO_LANDING_H
+-                if (eligible[j] && !oso_cp_mobile(heroes[j])) eligible[j]=0;
+-#endif
+-            }
+-            owner=oso_cp_overlap_positions(p,active,anchor,floor,eligible,marker_ticks[id]);
+-            if (owner<0) continue;
+-#ifdef OSO_HAS_CHECKPOINT_HEALTH
+-            if (oso_cp_publish_marker(p,"OVERLAP",!_stricmp(g_stEngineStructure.szLevelName,"GLob_10") ?
+-                    oso_replay_contact(so,anchor,active,owner,p) : 0)) {
+-#else
+-            if (oso_cp_publish(p,"OVERLAP")) {
+-#endif
+-                last_id=id;
+-                marker_ticks[id]=oso_sim;
+-                if (oso_life_log) {
+-                    OsoStand *prior=oso_last_support(owner,&floor[owner]);
+-                    if (prior)
+-                        fprintf(oso_life_log,"MARKER_SAVE %s %lu %ld %d %u %d %.9g %.9g %.9g %.9g %.9g %.9g\n",
+-                                g_stEngineStructure.szLevelName,oso_cp_publish_key(),last_id+1,owner+1,active,
+-                                oso_cp_origin.active,anchor.xX,anchor.xY,anchor.xZ,
+-                                prior->pos.xX,prior->pos.xY,prior->pos.xZ);
++                if (eligible[j] && (!oso_cp_mobile(heroes[j]) ||
++                    !oso_cp_grounded(&floor[j]) || oso_cp_distance(floor[j].pos,p[j])!=0)) eligible[j]=0;
++#endif
++                /* An idle player already at a protected marker must not
++                 * take priority over a teammate's valid outside approach. */
++                if (eligible[j] && escort) {
++                    OsoStand *s=oso_last_support(j,&floor[j]);
++                    if (!s || oso_cp_distance(anchor,s->pos)<=2.25 ||
++                        oso_cp_distance(anchor,s->pos)>3.5*3.5 ||
++                        oso_cp_distance(p[j],s->pos)>4.0) eligible[j]=0;
+                 }
+             }
++            owner=oso_cp_overlap_positions(saved,active,anchor,floor,eligible,oso_cp_saved_marker[id]);
++            if (owner<0) continue;
++            support=oso_last_support(owner,&floor[owner]);
++            if (!oso_cp_contact(&contact,so,anchor,active,owner,saved,support)) continue;
++            if (!contact.rescue && !oso_cp_together(saved,active,owner,floor,eligible,oso_cp_events.trail[owner])) continue;
++            oso_cp_crossing(so,id,anchor,&contact,saved,&floor[owner],support);
+             return;
+         }
+     }
+-}
+-#endif
++    if (oso_health_requested()) (void)oso_cp_awards(heroes,floor,supported,active,0);
++}
++#endif

@@ -1,0 +1,140 @@
+--- a/src/GAM/ia_dnm.c
++++ b/src/GAM/ia_dnm.c
+@@ -1,6 +1,7 @@
+ extern int oso_morb_deck_near(void *);
+ extern int oso_water_pending(void *,void *);
+ extern int oso_cinematic_hold(void *);
++extern int oso_nobody_holds(void *); /* shared/play/nobody.py */
+ extern int oso_departure_staged(void *);
+ #include "GAM/GAM_types.h"
+ #include "GAM/Actions/StdGame.h"
+@@ -343,12 +344,14 @@
+ #endif
+ extern int oso_grapple_due(void *);
+ extern int oso_sector_controller_due(void *);
++extern int oso_enemy_due(void *);
+ extern int oso_glob_due(void *);
+ extern int oso_mushroom_due(void *);
+ extern int oso_whale_due(void *);
+ extern int oso_chase_due(void *);
+ extern int oso_clark_movie_due(void *);
+ extern int oso_jano_choice_due(void *);
++extern int oso_prize_due(void *);
+ 
+ #ifdef RAYMAN2_REGRESS
+ extern void *oso_sink_check(void *,void *,void **,void **,int);
+@@ -365,11 +368,21 @@
+     s->seen=(!s->seen && caller==target && s->dyn==dyn && s->root==node) ? 1 : -1;
+ }
+ #endif
++#ifdef RAYMAN2_REGRESS
++extern int oso_course_holds(void *);
++extern int oso_race_holds(void *);
++#else
++#define oso_course_holds(so) 0
++#define oso_race_holds(so) 0
++#endif
+ void __cdecl fn_vMakeCharacterReact(HIE_tdstSuperObject *p_stSuperObj)
+ {
+     unsigned long              ulCurrentBits;
+     MS_tdxHandleToStandardGame hStdGame = M_GetMSHandle(p_stSuperObj, StandardGame);
+ 
++#ifdef RAYMAN2_REGRESS
++    { extern void oso_flame_awake(void *); oso_flame_awake(p_stSuperObj); } /* shared/play/flames.py */
++#endif
+     ulCurrentBits = fn_ulStandardGameGetCustomBits(hStdGame);
+     oso_guide_watch_stage(p_stSuperObj,"react");
+ #ifdef RAYMAN2_REGRESS
+@@ -378,12 +391,58 @@
+ 
+     int oso_visible = (ulCurrentBits & (GAM_C_CustBitUnseenFrozen | GAM_C_CustBitOutOfVisibility))
+         != (GAM_C_CustBitUnseenFrozen | GAM_C_CustBitOutOfVisibility)
+-        || oso_morb_deck_near(p_stSuperObj);
++        || oso_morb_deck_near(p_stSuperObj) || oso_enemy_due(p_stSuperObj);
+     int island_due=0;
+ #ifdef RAYMAN2_REGRESS
+     extern int oso_island_due(void *);
++    extern int oso_letgo_due(void *);
++    extern int oso_magnet_due(void *);
++    extern int oso_bridge_due(void *);
++    extern int oso_stand_due(void *);
++    extern int oso_hazard_due(void *);
+     if (!oso_visible || (ulCurrentBits&GAM_C_CustBitNoAIWhenTooFar))
+-        island_due=oso_island_due(p_stSuperObj);
++        island_due=oso_island_due(p_stSuperObj) || oso_letgo_due(p_stSuperObj) || oso_magnet_due(p_stSuperObj) || oso_bridge_due(p_stSuperObj) || oso_stand_due(p_stSuperObj) ||
++                   (oso_hazard_due(p_stSuperObj) && (oso_visible=1)); /* it moves, too: shared/play/hazardmove.py */
++#endif
++#ifdef RAYMAN2_REGRESS
++    { extern void oso_draft_turn(void *); oso_draft_turn(p_stSuperObj); } /* shared/play/draft.py */
++#endif
++#ifdef RAYMAN2_REGRESS
++    { extern int oso_doorway_turn(void *); /* shared/play/doorway.py */
++      int doorway=oso_doorway_turn(p_stSuperObj);
++      if (doorway&1) ulCurrentBits|=GAM_C_CustBitNoAI; /* this turn only: a copy */
++      if (doorway&2) island_due=oso_visible=1; }
++#endif
++#ifdef RAYMAN2_REGRESS
++    { extern int oso_shaft_turn(void *); /* shared/play/shaft.py */
++      if (oso_shaft_turn(p_stSuperObj)) island_due=1; }
++#endif
++#ifdef RAYMAN2_REGRESS
++    { extern int oso_thicket_due(void *); /* shared/play/thicket.py */
++      if (oso_thicket_due(p_stSuperObj)) island_due=oso_visible=1; }
++#endif
++#ifdef RAYMAN2_REGRESS
++    { extern int oso_course_lum_due(void *); /* shared/play/courselum.py */
++      extern int oso_race_due(void *); /* shared/play/onerace.py */
++      if (oso_course_lum_due(p_stSuperObj) || oso_race_due(p_stSuperObj)) island_due=1; }
++#endif
++#ifdef RAYMAN2_REGRESS
++    { extern int oso_noreturn_turn(void *); /* shared/play/noreturn.py */
++      if (oso_noreturn_turn(p_stSuperObj)) island_due=oso_visible=1; }
++#endif
++#ifdef RAYMAN2_REGRESS
++    { extern int oso_filmwaker_due(void *); /* shared/play/filmwaker.py */
++      if (!oso_visible && !island_due && oso_filmwaker_due(p_stSuperObj)) island_due=1; }
++#endif
++#ifdef RAYMAN2_REGRESS
++    { extern int oso_solid_turn(void *); /* shared/play/solidwake.py */
++      int solid=oso_visible ? 0 : oso_solid_turn(p_stSuperObj);
++      if (solid) island_due=1;
++      if (solid==2) oso_visible=1; }
++#endif
++#ifdef RAYMAN2_REGRESS
++    { extern int oso_filmsignal_due(void *); /* shared/play/filmsignal.py */
++      if (!oso_visible && !island_due && oso_filmsignal_due(p_stSuperObj)) island_due=1; }
+ #endif
+     if (island_due || oso_visible || oso_grapple_due(p_stSuperObj) ||
+         oso_glob_due(p_stSuperObj) || oso_sector_controller_due(p_stSuperObj) ||
+@@ -392,10 +451,10 @@
+         oso_chase_due(p_stSuperObj) ||
+ #endif
+         oso_mushroom_due(p_stSuperObj) || oso_clark_movie_due(p_stSuperObj) ||
+-        oso_jano_choice_due(p_stSuperObj))
++        oso_jano_choice_due(p_stSuperObj) || (oso_visible=oso_prize_due(p_stSuperObj)))
+     {
+ 
+-        if (!((ulCurrentBits & GAM_C_CustBitNoAI)
++        if (!(oso_nobody_holds(p_stSuperObj) || oso_course_holds(p_stSuperObj) || oso_race_holds(p_stSuperObj) || (ulCurrentBits & GAM_C_CustBitNoAI)
+ #ifdef RAYMAN2_NO_PROTECTION
+               /* Copy protection removed: the protection actors (their scripts check the
+                  relocation-table keys and the code image) do not think. */
+@@ -427,6 +486,9 @@
+             oso_sink_current=oso_outer;
+ #endif
+             oso_guide_watch_stage(p_stSuperObj,"thought");
++            { extern void oso_relief_turn(void *); oso_relief_turn(p_stSuperObj); }
++            { extern void oso_oneplay_turn(void *); oso_oneplay_turn(p_stSuperObj); } /* shared/play/oneplay.py */
++            { extern void oso_first_turn(void *); oso_first_turn(p_stSuperObj); }
+ #ifdef RAYMAN2_REGRESS
+             if (oso_metrics_enabled)
+                 ++oso_ai[p_stSuperObj == g_stEngineStructure.g_hMainActor];
+@@ -450,7 +512,7 @@
+ #endif
+         }
+ 
+-        if (oso_visible && hStdGame && !oso_water_pending(p_stSuperObj,NULL) && !oso_cinematic_hold(p_stSuperObj) && !oso_departure_staged(p_stSuperObj)
++        if (oso_visible && hStdGame && !oso_water_pending(p_stSuperObj,NULL) && !oso_cinematic_hold(p_stSuperObj) && !oso_nobody_holds(p_stSuperObj) && !oso_departure_staged(p_stSuperObj)
+             && !((ulCurrentBits & GAM_C_CustBitNoMechanic)
+                  || ((ulCurrentBits & GAM_C_CustBitNoMecaWhenTooFar)
+                      && fn_bStandardGameIsTooFar(hStdGame))))

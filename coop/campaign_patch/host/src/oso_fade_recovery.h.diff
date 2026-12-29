@@ -1,0 +1,87 @@
+--- a/src/oso_fade_recovery.h
++++ b/src/oso_fade_recovery.h
+@@ -8,7 +8,8 @@
+ 
+ enum OsoFadeLoss {
+     FR_TRACKING, FR_UNCERTAIN, FR_ABSENT, FR_REPLACED, FR_SOCKET, FR_LEASE,
+-    FR_DEAD, FR_TERMINAL
++    FR_DEAD, FR_TERMINAL,
++    FR_ZERO /* leaving.py: health 0, and nothing has reported a death yet */
+ };
+ typedef struct {
+     /* Only controller fields of gate are populated. Never retain the lost
+@@ -61,6 +62,8 @@
+     extern FILE *oso_open_driver_snapshot(void);
+     FILE *f=oso_open_driver_snapshot();
+     int ok;
++    /* leaving.py: a file that is just being replaced; once, and all of it is checked below. */
++    if (!f) f=oso_open_driver_snapshot();
+     if (!f) return 0;
+     for (j=0;j<4;j++) owners[j]=oso_owner_id(j);
+     ok=oso_driver_binding(f,oso_active_roster(),owners,generations);
+@@ -201,6 +204,17 @@
+     return FR_TRACKING;
+ }
+ 
++/* leaving.py. The one on the ticket, after the sync: in the last steps, without
++ * health but not reported dead, up again (FR_TRACKING), or not to be read. */
++static enum OsoFadeLoss oso_fr_down(const OsoFadeRecovery *r)
++{
++    HIE_tdstSuperObject *so=oso_player_actor((int)r->seat);
++    MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
++    if (!st || st->h_SuperObject!=so || oso_actor_generation((int)r->seat)!=r->lease) return FR_UNCERTAIN;
++    if (oso_hero_terminal(so)) return FR_TERMINAL;
++    return st->ucHitPoints ? FR_TRACKING : FR_ZERO;
++}
++
+ /* Polling precedes presence sync. A skew there suspends judgment until
+  * sync; an actual command never gets that exception. No failed read is a
+  * loss receipt. Pointer mismatch or ineligibility alone is not one either. */
+@@ -222,6 +236,10 @@
+     loss=valid ? oso_fr_loss(r,generations[s->seat-1]) : FR_UNCERTAIN;
+     if (!loss && oso_fade_body(s,s->seat,1u<<(s->seat-1),0) &&
+         oso_hero_terminal(s->hero)) loss=FR_TERMINAL;
++    /* The game needs a few frames from health 0 to the report. The ticket waits
++     * for it: forgotten here, the exit would stay in I3 for everybody. */
++    if (!loss && oso_fade_body(s,s->seat,1u<<(s->seat-1),0) &&
++        !oso_std(s->hero)->ucHitPoints) loss=FR_ZERO;
+     if (loss) {
+         r->loss=loss;
+         r->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
+@@ -271,6 +289,9 @@
+         AI_tdstIntelligence *ai;
+         unsigned long generations[4];
+         unsigned seat,live;
++#ifdef RAYMAN2_REGRESS
++        if (oso_fadeback_door_keeps(s)) continue;
++#endif
+         if (s->seat && (!oso_fade_controller(s,0) || !oso_fr_watch(s,0))) oso_fade_cancel(s);
+         if (!r->loss) continue;
+         if (s->seat || !oso_fr_controller(r,i) || !oso_fr_permitted()) {
+@@ -278,10 +299,22 @@
+             continue;
+         }
+         if (!oso_fr_snapshot(generations)) continue;
+-        if (r->loss==FR_UNCERTAIN) {
+-            r->loss=oso_fr_loss(r,generations[r->seat-1]);
+-            if (!r->loss) { oso_fr_forget(i); continue; }
+-            r->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++        if (r->loss==FR_UNCERTAIN || r->loss==FR_ZERO) {
++            enum OsoFadeLoss loss=oso_fr_loss(r,generations[r->seat-1]);
++            if (!loss) loss=oso_fr_down(r);
++            if (loss==FR_ZERO || (loss==FR_UNCERTAIN && r->loss==FR_ZERO)) {
++                r->loss=FR_ZERO;
++                r->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++                continue;
++            }
++            if (!loss || loss==FR_UNCERTAIN) {
++                /* A failed read is still no loss. Up again after health 0 is
++                 * settled: the exit starts over, for whoever is there. */
++                if (r->loss==FR_UNCERTAIN) { oso_fr_forget(i); continue; }
++            } else {
++                r->loss=loss;
++                r->frame=g_stEngineStructure.stEngineTimer.ulTrameNumber;
++            }
+         }
+         if (oso_fade_paused() || r->frame==g_stEngineStructure.stEngineTimer.ulTrameNumber ||
+             ((r->standard->ulCustomBits&GAM_C_CustBitNoAIWhenTooFar) &&

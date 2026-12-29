@@ -1,0 +1,20 @@
+--- a/src/oso_guardian_fight.h
++++ b/src/oso_guardian_fight.h
+@@ -30,6 +30,7 @@
+ 
+ #if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
+ static void oso_guardian_resume(void);
++static int oso_guardian_dropped(void);
+ #endif
+ 
+ static void oso_guardian_fight_reset(void)
+@@ -223,7 +224,8 @@
+     MS_tdxHandleToStandardGame st;
+     int key;
+ #if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
+-    if (g->retry && g->retry==frame) oso_guardian_resume();
++    /* The last one alive: nobody to aim at, so his script had no turn. */
++    if ((g->retry && g->retry==frame) || oso_guardian_dropped()) oso_guardian_resume();
+     g->retry=0;
+ #endif
+     if (g->hits!=3 || !oso_guardian_fight_bound() || !oso_visit_started || !oso_director_host() ||

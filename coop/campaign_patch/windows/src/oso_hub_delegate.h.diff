@@ -1,0 +1,135 @@
+--- a/src/oso_hub_delegate.h
++++ b/src/oso_hub_delegate.h
+@@ -144,6 +144,19 @@
+     return s->seat;
+ }
+ 
++/* A teammate's cursor in this window. All cursors would write the same three
++ * texts and the same box; only this window's own may. See shared/play/hubbox.py. */
++int oso_hub_spare(void *actor)
++{
++    HIE_tdstSuperObject *so=actor;
++    int seat,own=oso_seat();
++    if (!own || !so || so==g_stEngineStructure.g_hMainActor) return 0;
++    for (seat=1;seat<=4;++seat) if (seat!=own && so==oso_player_actor(seat)) break;
++    if (seat>4 || !oso_hub_identity(so,oso_std(so),9,14,"Lums","YAM_Lums")) return 0;
++    so->ulFlags|=HIE_C_Flag_ulHidden;
++    return 1;
++}
++
+ /* AI/Cond.c: eCond_JustPressedBut only. The fixed Murfy has 3/3 HP,
+  * unlike the 0/0 controller. Neither the clones nor any other reader of
+  * Space or A should see a substituted action. */
+@@ -153,6 +166,10 @@
+     MS_tdxHandleToStandardGame st;
+     unsigned key;
+     char name[16];
++    /* Only player 1 goes in. A window knows no more than that: hubwalk.py. */
++    if (pressed && actor && entry && oso_seat()>1 && (oso_roster()&1u) && oso_bound_key(entry)==16 &&
++        oso_director_map_equal(g_stEngineStructure.szLevelName,"Mapmonde") && oso_std(actor) &&
++        oso_hub_identity(actor,oso_std(actor),12,13,"RayMMonde","JAC_RayMonde")) return 0;
+     if (!actor || !entry || !oso_hub_standalone()) return pressed;
+     st=oso_std(actor);
+     if (!st || !(st->ucMiscFlags&GAM_C_Active) ||
+@@ -241,4 +258,101 @@
+     }
+     return 0;
+ }
++/* A window's own cursor script, led by the host's cursor. See shared/play/hubwalk.py. */
++static HIE_tdstSuperObject *oso_hub_door(HIE_tdstSuperObject *so)
++{
++    return so && oso_std(so) && oso_hub_identity(so,oso_std(so),11,12,"pastille","YAM_Pastille") ? so : NULL;
++}
++static float oso_hub_off(HIE_tdstSuperObject *so,const float c[3])
++{
++    const MTH3D_tdstVector *p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    return (float)sqrt((p->xX-c[0])*(p->xX-c[0])+(p->xY-c[1])*(p->xY-c[1]));
++}
++/* How far beside the straight way from a to b, -1: not 1 along it yet, or past its end. */
++static float oso_hub_beside(HIE_tdstSuperObject *a,HIE_tdstSuperObject *b,const float c[3],float *way)
++{
++    const MTH3D_tdstVector *p=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(a)),
++                           *q=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(b));
++    float x=q->xX-p->xX,y=q->xY-p->xY,n=(float)sqrt(x*x+y*y),along;
++    if (n<1.f) return -1.f;
++    x/=n;
++    y/=n;
++    along=(c[0]-p->xX)*x+(c[1]-p->xY)*y;
++    *way=along;
++    return along>=1.f && along<=n+.5f ? (float)fabs((c[1]-p->xY)*x-(c[0]-p->xX)*y) : -1.f;
++}
++static void oso_hub_told(int what,HIE_tdstSuperObject *a,HIE_tdstSuperObject *b,const float c[3])
++{
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    if (!f) return;
++    fprintf(f,"HUBWALK %lu %d %ld %ld %.2f %.2f\n",oso_snapshot_tick(),what,(long)oso_std(a)->otObjectPersonalType+1,
++            (long)oso_std(b)->otObjectPersonalType+1,c[0],c[1]);
++    fclose(f);
++}
++void oso_hub_follow(void)
++{
++    static HIE_tdstSuperObject *was;
++    static float most;
++    HIE_tdstSuperObject *so=g_stEngineStructure.g_hMainActor,*from,*to,*best=NULL,*d,**at,**go,**next;
++    AI_tdstMind *m;
++    AI_tdstNodeInterpret *n;
++    AI_tdstGetSetParam mine={0};
++    float two[2][3],*c=two[0],*stick,low=1.f,off,way=0;
++    unsigned step,i,count;
++    int what=1;
++    if (!oso_seat() || !oso_director_map_equal(g_stEngineStructure.szLevelName,"Mapmonde") || !gp_stDynamicWorld ||
++        !oso_hub_cursor(so,0) || !oso_client_snapshot(two) || !(m=oso_key_mind(so)) ||
++        !oso_act_steps(m->p_stIntelligence,&count) || count!=3 ||
++        !(stick=(float *)oso_poloc_field_at(m,2,eDsgVarType_Float,sizeof *stick)) ||
++        !(at=(HIE_tdstSuperObject **)oso_poloc_field_at(m,5,eDsgVarType_Perso,sizeof *at)) ||
++        !(go=(HIE_tdstSuperObject **)oso_poloc_field_at(m,6,eDsgVarType_Perso,sizeof *go))) return;
++    step=oso_act_step(m->p_stIntelligence);
++    if (step!=2 && step!=3) return;
++    *stick=1e9f;
++    from=oso_hub_door(*at);
++    to=step==3 ? oso_hub_door(*go) : NULL;
++    if (step!=3 || was!=to) most=0;
++    was=to;
++    if (to) {
++        if (oso_hub_off(to,c)<=.5f) return;
++        if (from && from!=to) {
++            off=oso_hub_beside(from,to,c,&way);
++            if ((off>=0 && off<1.f) || oso_hub_off(from,c)<1.5f) {
++                if (way>most) most=way;
++                if (way>most-.6f) return;
++                /* Back again: the two doors change places. */
++                *at=to;
++                *go=was=from;
++                most=0;
++                oso_hub_told(2,to,from,c);
++                return;
++            }
++        }
++    } else if (from && oso_hub_off(from,c)<=.5f) return;
++    if (from) for (i=9;i<=11;++i) {
++        next=(HIE_tdstSuperObject **)oso_poloc_field_at(oso_key_mind(from),i,eDsgVarType_Perso,sizeof *next);
++        if (!next || !(d=oso_hub_door(*next)) || (off=oso_hub_beside(from,d,c,&way))<0 || off>=low) continue;
++        best=d;
++        low=off;
++    }
++    if (!best) {
++        what=3;
++        for (d=gp_stDynamicWorld->hFirstElementDyn;d;d=d->hNextBrotherDyn)
++            if (oso_hub_door(d) && oso_hub_off(d,c)<=.5f) best=d;
++    }
++    if (!best) return;
++    oso_hub_told(what,from ? from : best,best,c);
++    if (what==3) *at=best;
++    *go=was=best;
++    most=0;
++    if (step==3) return;
++    n=oso_effect_node(HIE_fn_hGetSuperObjectObject(so),2,2,332);
++    if (n && M_GetTypeInterpret(n)==E_ti_Condition) {
++        (void)fn_p_stEvalTree(so,n,&mine);
++        if (M_GetSetParam_lValue(&mine))
++            (void)oso_effect_run(so,oso_effect_node(HIE_fn_hGetSuperObjectObject(so),2,2,335),eProc_KillPerso);
++    }
++    (void)oso_act_go(m->p_stIntelligence,3);
++}
+ #endif

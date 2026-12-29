@@ -1,6 +1,6 @@
 /* PC Jail_20. Include in the director after the Mine and Clark readers.
- * The tube belongs to fixed Ray. Neither the grille nor a clone in range
- * starts a scene; only the native waypoint rule can enter playback. */
+ * The first living slider can satisfy #18's waypoint test. Fixed Ray
+ * still owns every cinematic write; only the native edge starts playback. */
 #ifndef OSO_JAIL_MOVIE_H
 #define OSO_JAIL_MOVIE_H
 
@@ -11,6 +11,11 @@ typedef struct {
     unsigned long owner,token;
     uint64_t lease;
     unsigned from;
+    HIE_tdstSuperObject *visitor;
+    AI_tdstNodeInterpret *gate;
+    unsigned long frame,visitor_owner;
+    uint64_t visitor_lease;
+    unsigned seat,pressed;
     OsoRule start; /* oso_dispatch borrows destination until map teardown */
 } OsoJailMovie;
 static OsoJailMovie oso_jail;
@@ -36,15 +41,16 @@ static int oso_jail_bound(void)
            oso_director_map_equal(g_stEngineStructure.szLevelName,"Jail_20");
 }
 
-static int oso_jail_cast(void)
+static int oso_jail_cast(int locked)
 {
     OsoJailMovie *s=&oso_jail;
     AI_tdstMind *m=s->movie;
     const tdstArray *partners;
     HIE_tdstSuperObject *cast[3];
     if (!oso_jail_bound() || !s->actor || s->actor!=oso_ly_find(18,13,14,"SUN_THX_Tuyo_Fin") ||
-        !m || m!=oso_ly_mind(s->actor,9,120,4147,s->from,4) ||
-        !s->ray || s->ray!=oso_clark_ray() || (oso_std(s->ray)->ulCustomBits&0x12000ul)!=0x12000ul ||
+        !m || m!=oso_ly_mind(s->actor,9,120,4147,locked ? s->from : 1,locked ? 4 : s->from) ||
+        !s->ray || s->ray!=oso_clark_ray() ||
+        (locked && (oso_std(s->ray)->ulCustomBits&0x12000ul)!=0x12000ul) ||
         !s->proxy || s->proxy!=oso_ly_find(22,16,19,"SUN_RayDummy_Intro_Tuyo") ||
         !s->receiver || s->receiver!=oso_ly_find(13,2,12,"World") ||
         !s->level || s->level!=oso_ly_mind(s->receiver,3,1,1,3,2) ||
@@ -65,6 +71,94 @@ static int oso_jail_cast(void)
         memcmp(partners->d_ArrayElement,cast,sizeof cast)) return 0;
     for (int i=0;i<7;i++) if (!oso_ly_text(m,15,120,i,20032+i)) return 0;
     return 1;
+}
+
+static HIE_tdstSuperObject *oso_jail_slider(unsigned seat,unsigned live)
+{
+    OsoJailMovie *s=&oso_jail;
+    HIE_tdstSuperObject *h=oso_morb_hero(seat,live);
+    if (!h || h->hFatherDyn!=s->root || !oso_reflex(h,15) ||
+        !oso_mine_movie_mind(h,46,0,39,115,523)) return NULL;
+    if (seat==1 && (h!=s->ray || s->owner!=oso_owner_id(0) ||
+                    s->lease!=oso_actor_generation(1))) return NULL;
+    return h;
+}
+
+static int oso_jail_same_slider(OsoJailMovie *s)
+{
+    return s->seat && s->visitor && s->visitor_owner==oso_owner_id(s->seat-1) &&
+           s->visitor_lease==oso_actor_generation(s->seat) &&
+           s->visitor==oso_jail_slider(s->seat,oso_campaign_live(1)&~oso_fresh_clones());
+}
+
+/* Restrict F17 to the evaluated d3.DistanceToWP(d1)<d6. On a revisit,
+ * the same rider must also supply the native Space edge, never a skip. */
+float oso_jail_range(void *actor,void *origin,void *wp,void *next,float native)
+{
+    OsoJailMovie *s=&oso_jail;
+    AI_tdstNodeInterpret *n,*cmp;
+    unsigned live;
+    float best=MTH_C_InfinitPlus;
+    if (!actor || actor!=s->actor || s->token || !oso_jail_bound() || !oso_director_host() ||
+        s->movie!=oso_ly_mind(actor,9,120,4147,1,s->from) ||
+        !(n=oso_clark_nodes(s->movie,1,1)) || next!=n+(s->from==3 ? 6 : 7)) return native;
+    s->seat=s->pressed=0;
+    s->visitor=NULL;
+    cmp=(AI_tdstNodeInterpret *)next-5;
+    if (!oso_clark_free() || oso_scene_destination || origin!=s->ray || !wp || wp!=s->waypoint ||
+        oso_clark_bit(1090)!=(s->from==9) ||
+        !oso_tm_arg(cmp,1,6) || !oso_tm_arg(cmp+1,2,24) || !oso_tm_arg(cmp+2,11,3) ||
+        !oso_tm_arg(cmp+3,3,17) || !oso_tm_arg(cmp+4,11,1) || !oso_tm_arg(cmp+5,11,6) ||
+        !oso_mine_movie_mind(s->ray,46,0,0,115,523)) return best;
+    if (s->from==3) {
+        if (!oso_tm_arg(n,0,3)) return best;
+    } else if (!oso_tm_arg(n,0,0) || !oso_tm_arg(n+1,1,0) || !oso_tm_arg(n+8,1,45) ||
+               n[9].eType!=E_ti_Button || !IPT_g_hInputStructure.d_stEntryElementArray ||
+               IPT_g_hInputStructure.ulNumberOfEntryElement<=21 ||
+               n[9].uId.hInputAction!=IPT_g_hInputStructure.d_stEntryElementArray+21) return best;
+    live=oso_campaign_live(1)&~oso_fresh_clones();
+    for (unsigned seat=1;seat<=4;seat++) {
+        HIE_tdstSuperObject *h=oso_jail_slider(seat,live);
+        float d;
+        if (!h || (oso_std(h)->ulCustomBits&0x12000ul)) continue;
+        d=seat==1 ? native : fn_xDistanceBetweenPersoAndWP(h,wp);
+        if (!(d>=0 && d<6.f)) continue;
+        if (s->from==9 && seat>1 && oso_actor_key_state(seat,32u)!=1) continue;
+        s->seat=seat;
+        s->visitor=h;
+        best=d;
+        if (s->from==3 || seat>1) break;
+    }
+    if (!s->seat) return best;
+    s->proxy=oso_ly_find(22,16,19,"SUN_RayDummy_Intro_Tuyo");
+    s->receiver=oso_ly_find(13,2,12,"World");
+    if (!s->receiver || !(s->level=oso_ly_mind(s->receiver,3,1,1,3,2)) || !oso_jail_cast(0)) {
+        s->seat=0;
+        return MTH_C_InfinitPlus;
+    }
+    s->visitor_owner=oso_owner_id(s->seat-1);
+    s->visitor_lease=oso_actor_generation(s->seat);
+    s->frame=oso_tm_now();
+    s->gate=n;
+    return best;
+}
+
+/* Only the two read-only OLD_THX state/HP operands. The d16 handshake,
+ * d3 locks, d4 placement and all writes continue to use the fixed cast. */
+void *oso_jail_ref(void *actor,void *node,void *original)
+{
+    OsoJailMovie *s=&oso_jail;
+    AI_tdstNodeInterpret *n;
+    if (!actor || actor!=s->actor || s->seat<=1 || s->token || !s->gate ||
+        s->frame!=oso_tm_now() || !oso_jail_bound()) return original;
+    n=s->gate+(s->from==9 ? 3 : 0);
+    if ((node!=n+10 && node!=n+30) || !oso_clark_free() || !oso_jail_cast(0) ||
+        oso_clark_nodes(s->movie,1,1)!=s->gate || !oso_jail_same_slider(s) ||
+        original!=HIE_fn_hGetSuperObjectObject(s->ray) || !oso_tm_ref(node,s->ray)) return original;
+    if (node==n+10 ? (oso_tm_arg(n+9,2,24) && oso_tm_arg(n+11,1,78) && oso_tm_arg(n+12,37,1)) :
+        (oso_tm_arg(n+28,1,6) && oso_tm_arg(n+29,3,43) && oso_tm_arg(n+31,13,0x3f800000)))
+        return HIE_fn_hGetSuperObjectObject(s->visitor);
+    return original;
 }
 
 static int oso_jail_edge(void *actor,const OsoRule *r,unsigned long count)
@@ -92,23 +186,21 @@ static int oso_jail_edge(void *actor,const OsoRule *r,unsigned long count)
         s->owner=oso_owner_id(0);
         s->lease=oso_actor_generation(1);
         /* I1 runs only once and can fall inside P1's reconnect hold.
-         * I3/I9 still require this exact lease back in live play. */
+         * P1 may only supply distance after that exact lease returns. */
         if (!s->lease) s->lease=oso_reserved_main_generation(s->ray);
         memcpy(&s->waypoint,field,sizeof s->waypoint);
         return 1;
     }
     if (actor!=s->actor || m!=s->movie || r->from!=s->from || r->to!=4 ||
         !oso_ly_rule(m,1) || !oso_jail_bound() || oso_clark_bit(1090)!=(s->from==9) ||
-        !s->owner || s->owner!=oso_owner_id(0) || !s->lease || s->lease!=oso_actor_generation(1) ||
-        s->ray!=oso_player_actor(1) || !(oso_campaign_live(1)&1u) ||
-        !oso_reflex(s->ray,15) || !oso_mine_movie_mind(s->ray,46,0,39,115,523)) return 1;
-    s->proxy=oso_ly_find(22,16,19,"SUN_RayDummy_Intro_Tuyo");
-    s->receiver=oso_ly_find(13,2,12,"World");
-    if (!s->receiver || !(s->level=oso_ly_mind(s->receiver,3,1,1,3,2)) || !oso_jail_cast()) return 1;
-    /* I3r1 uses If4; I9r1 also requires Ray's own JustPressed(21).
-     * The interpreter has already tested distance, HP and taken the lock.
-     * Only the proxy has moved at this point. */
-    if (!(fn_xDistanceBetweenPersoAndWP(s->ray,s->waypoint)<6.0f)) return 1;
+        !s->gate || oso_tm_now()-s->frame>1 || (s->from==9 && !s->pressed) ||
+        !oso_jail_same_slider(s) || !oso_jail_cast(1) ||
+        s->proxy->hFatherDyn!=s->root || !(oso_std(s->proxy)->ucMiscFlags&GAM_C_Active)) return 1;
+    /* FrozenWait(1) separates the genuine comparison from the lock. Do
+     * not require a moving visitor to remain inside the sphere twice. */
+    if (s->seat>1 && oso_trace)
+        fprintf(oso_trace,"JAIL_SLIDE %lu %lu %u %lu %llu\n",oso_tm_now(),s->frame,
+                s->seat,s->visitor_owner,(unsigned long long)s->visitor_lease);
     s->start=*r;
     strcpy(s->start.event,"SCENE");
     strcpy(s->start.destination,"learn_10");
@@ -127,6 +219,14 @@ long oso_jail_button(void *actor,void *entry,void *next,long native)
     AI_tdstNodeInterpret *n;
     const tdstArray *plan;
     unsigned i;
+    if (actor && actor==s->actor && s->from==9 && s->seat && !s->token &&
+        next==s->gate+10 && entry==s->gate[9].uId.hInputAction) {
+        if (s->frame!=oso_tm_now() || !oso_clark_free() || !oso_jail_cast(0) ||
+            oso_clark_nodes(s->movie,1,1)!=s->gate || !oso_jail_same_slider(s)) return 0;
+        if (s->seat>1) native=oso_bound_key(entry)==32u && oso_actor_key_state(s->seat,32u)==1;
+        s->pressed=!!native;
+        return native;
+    }
     if (!entry || !oso_director_map_equal(g_stEngineStructure.szLevelName,"Jail_20") ||
         !IPT_g_hInputStructure.d_stEntryElementArray || IPT_g_hInputStructure.ulNumberOfEntryElement<=20 ||
         entry!=IPT_g_hInputStructure.d_stEntryElementArray+20 ||
@@ -134,7 +234,7 @@ long oso_jail_button(void *actor,void *entry,void *next,long native)
     if (oso_seat()) return 0;
     if (!s->token && !oso_director_host()) return native;
     if (actor!=s->actor || !oso_jail_prompt() || !oso_clark_ready() || !oso_campaign_survivors() ||
-        !oso_jail_cast() || !(n=oso_clark_nodes(s->movie,2,6))) return 0;
+        !oso_jail_cast(1) || !(n=oso_clark_nodes(s->movie,2,6))) return 0;
     i=next==n+10 ? 8 : 106;
     if (next!=n+i+2 || n[i].eType!=E_ti_Condition || n[i].uId.eCondId!=eCond_JustPressedBut ||
         n[i+1].eType!=E_ti_Button || n[i+1].uId.hInputAction!=entry ||

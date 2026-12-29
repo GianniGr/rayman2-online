@@ -1,0 +1,12 @@
+--- a/src/oso_targeting.h
++++ b/src/oso_targeting.h
+@@ -76,6 +76,9 @@
+  * computing a spawn's direction. Never rewrite a waypoint or a setter. */
+ void *oso_jano_position(void *actor,void *query)
+ {
++    { extern void *oso_jano_facing(void *,void *,int); /* shared/play/facing.py */
++      void *seen=oso_jano_facing(actor,query,1);
++      if (seen!=query) return seen; }
+ #if defined(OSO_COMBAT_TARGETING) && defined(RAYMAN2_REGRESS)
+     if (actor && actor==oso_enemy.actor && oso_enemy.spatial_only && oso_enemy.target &&
+         query && query==g_stEngineStructure.g_hMainActor &&

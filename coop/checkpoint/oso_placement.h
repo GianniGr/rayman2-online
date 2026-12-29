@@ -265,14 +265,81 @@ static int oso_cp_flight_status(void)
     return oso_cp_flight==OSO_FLIGHT_READY && oso_reflex(g_stEngineStructure.g_hMainActor,4);
 }
 
+/* GLob_10 starts with a signed -1 in World[43]. The entrance (#37)
+ * moves Ray before the level controller (#22) finishes initialization.
+ * Withhold the first publication through both scripts. The ordinary
+ * checkpoint reader must still resolve every actor, counter and owner. */
+static struct {
+    void *entrance;
+    unsigned step;
+} oso_glob_open;
+
+static int oso_cp_glob_status(void)
+{
+    /* Restore runs before the publication hold. Once all attempts have
+     * elapsed, let the hold reject even a newly completed sequence. */
+    if (oso_cp_opening.frames>=oso_cp_opening.limit) return 0;
+    if (!oso_glob_open.step) return -1;
+    return oso_glob_open.step==9 && oso_reflex(g_stEngineStructure.g_hMainActor,4);
+}
+
+static void oso_cp_glob_edge(void *actor,long id,long family,long model,
+                             int reflex,unsigned long from,unsigned long to)
+{
+    static const struct {
+        unsigned char id,family,model,from,to;
+    } sequence[]={
+        {1,0,0,1,14}, {37,18,35,1,4}, {1,0,0,14,3},
+        {1,0,0,3,2}, {37,18,35,4,2}, {1,0,0,2,14},
+        {1,0,0,14,4}, {37,18,35,2,3}, {22,2,21,1,2}
+    };
+    unsigned i=oso_glob_open.step;
+    if (id==1) {
+        if (!reflex || actor!=g_stEngineStructure.g_hMainActor) return;
+    } else if (reflex || (id!=37 && id!=22)) return;
+    if (!actor || i>=sizeof sequence/sizeof *sequence ||
+        id!=sequence[i].id || family!=sequence[i].family || model!=sequence[i].model ||
+        from!=sequence[i].from || to!=sequence[i].to ||
+        (id==37 && i!=1 && actor!=oso_glob_open.entrance) ||
+        (id!=1 && actor==g_stEngineStructure.g_hMainActor) ||
+        (id==22 && actor==oso_glob_open.entrance)) {
+        oso_cp_opening.stage=OSO_CP_OPEN_INVALID;
+        return;
+    }
+    if (id==37 && i==1) oso_glob_open.entrance=actor;
+    ++oso_glob_open.step;
+}
+
+
+/* Reset with the director. Only authored cage initialization opens
+ * capture; accepted release switch, later edges or key 958 close it. */
+enum { OSO_GLOB_UNKNOWN, OSO_GLOB_IDLE, OSO_GLOB_CLOSED };
+static int oso_glob_capture;
+static int oso_glob_next(int prior,long id,long family,long model,
+                         unsigned long from,unsigned long to)
+{
+    if (id==35) return OSO_GLOB_CLOSED;
+    if (id!=36) return prior;
+    if (prior==OSO_GLOB_UNKNOWN && family==25 && model==34 && from==1 && to==2)
+        return OSO_GLOB_IDLE;
+    return OSO_GLOB_CLOSED;
+}
+
 static void oso_cp_open_edge(void *actor,long id,long family,long model,
                              int reflex,unsigned long from,unsigned long to)
 {
     int learn30;
+    if (!reflex && (id==35 || id==36) &&
+        !_stricmp(g_stEngineStructure.szLevelName,"GLob_10"))
+        oso_glob_capture=oso_glob_next(oso_glob_capture,id,family,model,from,to);
 #ifdef OSO_CP_CAGE_GRANT
     if (!reflex && actor && id==77 && family==27 && model==40 &&
         !_stricmp(g_stEngineStructure.szLevelName,"Learn_10")) oso_cp_gate_edge(from,to);
 #endif
+    if (oso_cp_opening.stage && oso_cp_opening.status==oso_cp_glob_status) {
+        oso_cp_glob_edge(actor,id,family,model,reflex,from,to);
+        return;
+    }
     if (!oso_cp_opening.stage || oso_cp_opening.status!=oso_cp_flight_status) return;
     learn30=!_stricmp(oso_cp_opening.level,"Learn_30");
     if (learn30 && !reflex && actor && id==75 && family==28 && model==39) {

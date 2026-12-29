@@ -1,16 +1,18 @@
-# Rayman 2 Online · v0.4.0
+# Rayman 2 Online · v0.5.0
 
-This directory contains the Windows co-op playtest source. The game port comes from [Torisutan/rayman2-pc-sdl](https://github.com/Torisutan/rayman2-pc-sdl). The co-op installers target its exact base revision `0379c83877bb864177912c00306d3f8db1423332`.
+This directory contains the co-op playtest source for **Windows 10 or newer**. The game port comes from [Torisutan/rayman2-pc-sdl](https://github.com/Torisutan/rayman2-pc-sdl). The co-op installers target its exact base revision `0379c83877bb864177912c00306d3f8db1423332`.
 
 Clone the fork with history so setup can archive the engine base. See [launcher integration](net/LAUNCHER.md) for the dedicated host and save interface. For prebuilt downloads and checksums, see [Releases](https://github.com/GianniGr/rayman2-online/releases).
 
 ## Crash reports
 
-[RayTogether v0.1.4](https://github.com/GianniGr/RayTogether-Launcher/releases/tag/v0.1.4) keeps up to ten local game crash reports. Choose **Download ZIP** to save a copy of the latest report or **Report game crash** to review a GitHub draft. The ZIP contains a short text report with the exit code, versions, timestamps and dedicated server status. Saves and player profiles stay on your PC. No ZIP is uploaded automatically.
+[RayTogether](https://github.com/GianniGr/RayTogether-Launcher/releases/latest) keeps up to ten local game crash reports. Choose **Download ZIP** to save a copy of the latest report or **Report game crash** to review a GitHub draft. The ZIP contains a short text report with the exit code, versions, timestamps and dedicated server status. Saves and player profiles stay on your PC. No ZIP is uploaded automatically.
 
 If the game crashes during a standalone **Play.cmd** session, you can open a draft in [Rayman 2 Online Issues](https://github.com/GianniGr/rayman2-online/issues). Opening the draft sends the public build ID and game exit code to GitHub through your browser. You decide whether to post. Please include the level, player count and what happened. Leave out personal details, network addresses and save files.
 
 If the RayTogether launcher itself crashes, use [RayTogether Issues](https://github.com/GianniGr/RayTogether-Launcher/issues).
+
+The game can also leave `profile-<id>-link.txt` beside your profile after a connection problem or a server shutdown. It may contain part of a server message, an address or details about a process exit. Leave `*-link.txt` files out of reports and manual transfers. RayTogether keeps them in the previous installation when updating.
 
 ## Build on Windows
 
@@ -30,23 +32,25 @@ To rebuild an already configured pair:
 
 ```powershell
 python -B refresh.py patched client
-python -B wgl/install.py client
 ./build.ps1 -Source patched
 ./build.ps1 -Source client
 python -B qa/peer_check.py local
 ```
 
-Reinstall WGL after every refresh because refresh replaces the client CMake configuration. If you prepared without compiling, pass `-Game` on each first build.
+Refresh restores the OpenGL renderer, HUD and controller support automatically. If you prepared without compiling, pass `-Game` on each first build. Keep the original line endings in `coop/`: installation checks the hashes of both the inputs and the resulting files.
 
 ## Checks and packaging
 
-`python -B qa/check_local.py --build` runs the offline, loopback, installed-data and native checks and rebuilds the pair. Install Node.js for the presentation checks. Logs and build results go in `buildlogs/`. The full release suite requires private gameplay recordings under `T106_EVIDENCE` and `RAZOR_EVIDENCE`. A clean checkout lacks these recordings, so some replay tests will fail. To check the crash prompts and launcher handoff independently, run `python -B -m unittest qa.test_crash_reports qa.test_split_launcher`. Full campaign and multi-PC playthroughs remain outstanding.
+`python -B qa/check_local.py --build` runs Python, presentation, native, controller, installed-data and local network checks and rebuilds the pair. Install Node.js for the presentation checks. Logs and results go in `buildlogs/`. A full run requires private gameplay recordings under `T106_EVIDENCE` and `RAZOR_EVIDENCE`. A clean checkout lacks these recordings. Some standalone test programs also need additional fixture code or expect the original headers before the host and client patches are applied. The full suite will not pass on a clean checkout.
+
+To check the crash prompts and launcher handoff separately, run `python -B -m unittest qa.test_crash_reports qa.test_split_launcher`. `qa/peer_check.py local` compares the installed game data, relay and both builds against the expected host and client sources. It does not test network connectivity or gameplay.
 
 After a passing build, `python -B qa/private_build.py` writes `buildlogs/OpenSpace-Coop.zip`. Use the first 12 hex digits of the SHA-256 of its `OpenSpace-Coop/checksums.json` as the build ID in `OpenSpace-Coop-4P-<id>.zip`. Each player needs the same build and game data. Local builds can have different IDs.
 
 ## Source map
 
 - `install.py`, `work/` and the component installers apply hooks to both copies.
+- `campaign_patch.py` applies the changes in `campaign_patch/` to the host and client. Its manifest records each expected input, patch and result. Comments that cite `shared/play/` refer to historical development scripts. The checked-in patches contain the changes needed to build.
 - `net/` runs the relay, campaign host, reconnect and save recovery.
 - `actors/`, `campaign/`, `world/`, `combat/`, `life/` and `checkpoint*/` implement shared gameplay and persistence.
 - `view/`, `menu/`, `labels/` and `wgl/` implement client presentation and input.

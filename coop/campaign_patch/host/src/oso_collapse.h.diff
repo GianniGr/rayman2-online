@@ -1,0 +1,331 @@
+--- a/src/oso_collapse.h
++++ b/src/oso_collapse.h
+@@ -4,7 +4,7 @@
+ /* PC timed platforms. A scope lasts for ONE invocation of the native rule,
+  * never for the life of a timer. See python -B -m world.collapse_profiles. */
+ #ifdef RAYMAN2_REGRESS
+-enum { OC_BRIDGE, OC_WALL, OC_PLANK, OC_NET };
++enum { OC_BRIDGE, OC_WALL, OC_PLANK, OC_NET, OC_COLUMN };
+ typedef struct {
+     const char *level;
+     unsigned char family,model,kind,ids[33];
+@@ -59,9 +59,48 @@
+         {75,78},{86,89},{97,100},{108,111},{120,121},{123,125},{128,130},{133,135},
+         {138,140},{143,145},{148,150},{153,155},{158,159},{161,162}}},
+     {OC_NET,2,1,1,19,0,0xab091382,{{1,2}},24,0x13ebb2cf},
++    {OC_COLUMN,2,1,1,19,0,0x49cfd265,{{1,2}}},
+     {OC_NET,4,1,2,89,23,0x456dcf88,{{33,34},{38,39},{41,43},{48,50},{53,55},{58,60},{63,64},{66,67}},90,0xfe090feb},
+ };
+ 
++static const char *const oso_collapse_labels[]={"MIC_PasserelleM","STN_varappe","STN_planches","STN_filetGI","OLD_mv_colonne"};
++/* The same models where the lists don't name them (pieces.py). */
++static const OsoCollapsePlatform *oso_collapse_model(MS_tdxHandleToStandardGame st)
++{
++    static OsoCollapsePlatform any;
++    char label[16];
++    int k;
++    oso_type_label(label,st->otObjectModelType,1);
++    for (k=OC_BRIDGE;k<=OC_COLUMN;++k) if (!strcmp(label,oso_collapse_labels[k])) {
++        any.family=(unsigned char)st->otObjectFamilyType;
++        any.model=(unsigned char)st->otObjectModelType;
++        any.kind=(unsigned char)k;
++        return &any;
++    }
++    return NULL;
++}
++
++/* Any platform of these kinds, whatever it is doing now (oso_life.h). */
++static int oso_collapse_known(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
++    const OsoCollapsePlatform *a;
++    unsigned i,n=sizeof oso_collapse_platforms/sizeof *oso_collapse_platforms;
++    if (!st) return 0;
++    for (i=0;i<n+sizeof oso_impact_platforms/sizeof *oso_impact_platforms;++i) {
++        a=i<n ? oso_collapse_platforms+i : oso_impact_platforms+i-n;
++        if (a->family==st->otObjectFamilyType && a->model==st->otObjectModelType &&
++            !_stricmp(a->level,g_stEngineStructure.szLevelName)) return 1;
++    }
++    {
++        char label[16];
++        oso_type_label(label,st->otObjectModelType,1);
++        if (!strcmp(label,"STN_pont")) return 1; /* the drawbridge */
++    }
++    return oso_collapse_model(st)!=NULL;
++}
++
++static unsigned oso_pieces_hold(void);
+ typedef struct OsoCollapseRun {
+     const OsoCollapseRule *rule;
+     AI_tdstNodeInterpret *root;
+@@ -130,10 +169,24 @@
+     return 0;
+ }
+ 
++/* Once a level for each kind and rule: is this the script the table knows? (pieces.py) */
++static int oso_collapse_said(OsoCollapseRun *p,int known)
++{
++    static void *world;
++    static unsigned told[2];
++    unsigned bit=1u<<(p->rule-oso_collapse_rules);
++    if (world!=(void *)p->world) { world=(void *)p->world; told[0]=told[1]=0; }
++    if (!oso_life_log || (told[!known]&bit)) return known;
++    told[!known]|=bit;
++    fprintf(oso_life_log,"PIECERULE %lu %d %s %s I%u rule %u\n",oso_sim,(int)oso_std(p->actor)->otObjectPersonalType+1,
++            known ? "READY" : "UNKNOWN SCRIPT",oso_collapse_labels[p->rule->kind],(unsigned)p->rule->intel,(unsigned)p->rule->rule);
++    return known;
++}
++
+ static int oso_collapse_match(OsoCollapseRun *p,AI_tdstNodeInterpret *cursor,int resume)
+ {
+-    static const char *const labels[]={"MIC_PasserelleM","STN_varappe","STN_planches","STN_filetGI"};
+-    static const unsigned counts[]={6,6,9,4};
++    static const unsigned counts[]={6,6,9,4,3};
++    int other=0;
+     MS_tdxHandleToStandardGame st;
+     AI_tdstMind *m;
+     AI_tdstDsgMem *mem;
+@@ -167,6 +220,7 @@
+                 if (a->ids[j]-1==st->otObjectPersonalType) { platform=a; impact=1; break; }
+         }
+     }
++    if (!platform && (platform=oso_collapse_model(st))) other=1;
+     if (!platform || !(dir=getenv("OSO_DIR")) || !*dir ||
+         !(p->main=g_stEngineStructure.g_hMainActor) || !(m=oso_mushroom_mind(
+             HIE_fn_hGetSuperObjectObject(p->actor))) || m->p_stIntelligence!=p->ai ||
+@@ -190,11 +244,11 @@
+         !(vars=*mem->p_p_stDsgVar) || vars->ucNbDsgVar!=9 || vars->ulSize!=30 ||
+         !vars->p_stDsgVarInfo || vars->p_stDsgVarInfo[3].ulOffsetInDsgMem!=28 ||
+         vars->p_stDsgVarInfo[3].eDsgVarTypeId!=0 ||
+-        !mem->p_cDsgMemBuffer || mem->p_cDsgMemBuffer[28]!=(impact ? 0 : 1))) return 0;
++        !mem->p_cDsgMemBuffer || (!other && mem->p_cDsgMemBuffer[28]!=(impact ? 0 : 1)))) return 0;
+     oso_type_label(label,platform->model,1);
+     p->world=gp_stDynamicWorld;
+     p->frame=GAM_g_ulEngineTrameNumber;
+-    return !strcmp(label,labels[k]) && oso_collapse_shape(p,table,counts[k]);
++    return !strcmp(label,oso_collapse_labels[k]) && oso_collapse_said(p,oso_collapse_shape(p,table,counts[k]));
+ }
+ 
+ /* Support must be real through HierFreeFather. After that command, only
+@@ -247,6 +301,7 @@
+         g_stEngineStructure.g_hMainActor==p->main && p->frame==GAM_g_ulEngineTrameNumber &&
+         p->ai->p_stCurrentComport==p->comport && g_stEngineStructure.eEngineMode==E_EM_ModePlaying) {
+         live=oso_campaign_live(1)&~oso_fresh_clones();
++        if (first && !p->rule->sites[1].subject && p->rule->intel!=7) live&=~oso_pieces_hold();
+         if (p->seat) {
+             if (oso_collapse_rider(p,p->seat,live,0)) return 1;
+         } else if (first) {
+@@ -318,5 +373,213 @@
+     oso_collapse_running=outer;
+     return next;
+ }
++
++/* Used-up pieces come back. See shared/play/pieces.py. */
++enum { OSO_PIECES=128, OSO_PIECES_WAIT=600, OSO_PIECES_FALL=120, OSO_PIECES_EVERY=6, OSO_PIECES_FRESH=30, OSO_PIECES_HOLD=120 };
++typedef struct { HIE_tdstSuperObject *so; unsigned long since; int id,kind,due,told,now; char model[16]; MTH3D_tdstVector home; } OsoPiece;
++static struct { void *world; long submap; unsigned long trame; unsigned out,came; unsigned long held[5]; int back,n; unsigned char bore[256]; OsoPiece list[OSO_PIECES]; } oso_pieces;
++
++static void oso_piece_note(const OsoPiece *p,const char *what,int why,unsigned long age)
++{
++    if (oso_life_log) fprintf(oso_life_log,"PIECE %lu %d %s %s %d %lu\n",oso_sim,p->id,p->model,what,why,age);
++}
++
++/* A plank past the wait for a rider, a shot or a neighbour, but not yet
++ * fallen: it still knocks down the two its own variables 0 and 1 name. */
++static int oso_piece_tips(HIE_tdstSuperObject *so,HIE_tdstSuperObject *next)
++{
++    AI_tdstMind *m=oso_mushroom_mind(HIE_fn_hGetSuperObjectObject(so));
++    AI_tdstComport *table=m ? oso_mushroom_table(m->p_stIntelligence,9) : NULL;
++    AI_tdstDsgMem *mem=table ? m->p_stDsgMem : NULL;
++    AI_tdstDsgVar *vars=mem && mem->p_p_stDsgVar ? *mem->p_p_stDsgVar : NULL;
++    long step=table ? (long)((AI_tdstComport *)m->p_stIntelligence->p_stCurrentComport-table)+1 : 1;
++    int i;
++    if (step<3 || step>8 || !vars || vars->ucNbDsgVar!=9 || !vars->p_stDsgVarInfo || !mem->p_cDsgMemBuffer) return 0;
++    for (i=0;i<2;++i) {
++        void *named=*(void **)(mem->p_cDsgMemBuffer+vars->p_stDsgVarInfo[i].ulOffsetInDsgMem);
++        if (named && (named==(void *)next || named==(void *)HIE_fn_hGetSuperObjectObject(next))) return 1;
++    }
++    return 0;
++}
++
++/* Who came back less than so many ticks ago. */
++static unsigned oso_pieces_came(unsigned long ticks)
++{
++    unsigned seat,mask=0;
++    if (oso_pieces.world!=gp_stDynamicWorld) return 0;
++    for (seat=1;seat<=4;++seat)
++        if (oso_pieces.held[seat] && oso_sim-oso_pieces.held[seat]<ticks) mask|=1u<<(seat-1);
++    return mask;
++}
++
++/* They tip nothing yet (oso_collapse_owned). */
++static unsigned oso_pieces_hold(void)
++{
++    return oso_pieces_came(OSO_PIECES_HOLD);
++}
++
++/* Somebody has just come back right here. */
++static int oso_bridge_wanted(HIE_tdstSuperObject *);
++static int oso_bridge_tips(HIE_tdstSuperObject *);
++static void oso_bridge_back(void);
++static int oso_piece_here(const MTH3D_tdstVector *home,int kind)
++{
++    HIE_tdstSuperObject *hero;
++    unsigned mask=oso_pieces_came(OSO_PIECES_FRESH)&oso_campaign_live(1),seat;
++    for (seat=1;seat<=4;++seat)
++        if ((mask&(1u<<(seat-1))) && (hero=(HIE_tdstSuperObject *)oso_player_actor(seat)) &&
++            HIE_fn_hGetSuperObjectGlobalMatrix(hero) &&
++            oso_piece_far(POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero)),home)<=(kind==OSO_PIECE_DRAW ? 20. : 12.)) return 1;
++    return 0;
++}
++
++/* 0: it may come back. */
++static int oso_piece_wait(const OsoPiece *p)
++{
++    HIE_tdstSuperObject *hero,*q;
++    DNM_tdstDynamics *dyn;
++    MS_tdxHandleToStandardGame s;
++    MTH3D_tdstVector *at,home;
++    unsigned live=oso_campaign_live(1),fresh=oso_pieces_came(OSO_PIECES_FRESH),seat;
++    char model[16];
++    double d;
++    if (p->kind==OSO_PIECE_DRAW && !p->now && !oso_bridge_wanted(p->so)) return 4;
++    for (seat=1;seat<=4;++seat) {
++        if (!(live&(1u<<(seat-1))) || !(hero=(HIE_tdstSuperObject *)oso_player_actor(seat)) ||
++            !HIE_fn_hGetSuperObjectGlobalMatrix(hero)) continue;
++        at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
++        /* Just come back above its place: the piece belongs under them. */
++        if ((p->now || (fresh&(1u<<(seat-1)))) && at->xZ>=p->home.xZ-.3f) continue;
++        d=oso_piece_far(at,&p->home);
++        if (p->now) { if (d<3.) return 1; continue; }
++        dyn=oso_life_dyn(hero);
++        if (d<3. || (d<6. && !oso_live_support(seat) && !(dyn && DNM_M_bDynamicsIsOnGround(dyn)))) return 1;
++    }
++    if (p->now) return 0;
++    for (q=gp_stDynamicWorld->hFirstElementDyn;q;q=q->hNextBrotherDyn) {
++        if (q==p->so || !(s=oso_std(q)) || !(s->ucMiscFlags&GAM_C_Active) || (s->ucMiscFlags&(GAM_C_DesactivateAtAll|GAM_C_Always))) continue;
++        oso_type_label(model,s->otObjectModelType,1);
++        if (strcmp(model,p->model) || !oso_piece_home(q,&home) || oso_piece_far(&home,&p->home)>12.) continue;
++        at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(q));
++        if (oso_piece_far(at,&home)>=OSO_PIECE_AWAY) { if (oso_scenery_occupied(q)) return 3; }
++        else if (p->kind==OSO_PIECE_PLANK && !(s->ucMiscFlags&GAM_C_TooFar) && oso_piece_tips(q,p->so)) return 3; /* far away its script sleeps */
++    }
++    return 0;
++}
++
++static void oso_pieces_scan(void)
++{
++    HIE_tdstSuperObject *roots[]={gp_stDynamicWorld,gp_stInactiveDynamicWorld},*so;
++    OsoPiece *p,found;
++    MS_tdxHandleToStandardGame s;
++    int r,i,kept=0;
++    /* Only what is still in one of the two lists may be touched. */
++    for (i=0;i<oso_pieces.n;++i) oso_pieces.list[i].id=-oso_pieces.list[i].id;
++    for (r=0;r<2;++r) for (so=roots[r] ? roots[r]->hFirstElementDyn : NULL;so;so=so->hNextBrotherDyn) {
++        memset(&found,0,sizeof found);
++        if (!oso_world_actor(so,(HIE_tdstSuperObject *)oso_actor2()) || !(s=oso_std(so)) || (s->ucMiscFlags&GAM_C_Always) ||
++            (s->eInitFlagWhenDeadOrTaken!=OI_WhenPlayerIsDead && s->eInitFlagWhenDeadOrTaken!=OI_WhenPlayerGoOutOfActionZone)) continue;
++        oso_type_label(found.model,s->otObjectModelType,1);
++        if (!(found.kind=oso_piece_kind(found.model))) continue;
++        i=(int)s->otObjectPersonalType+1;
++        if (!oso_piece_used(so,&found.home)) {
++            if (i>0 && i<256 && fn_ucStandardGameGetPlatFormType(s)) oso_pieces.bore[i]=1;
++            /* On its way down, and somebody comes back on it. */
++            if (found.kind==OSO_PIECE_PILLAR || !oso_piece_home(so,&found.home) ||
++                (found.kind==OSO_PIECE_DRAW ? !oso_bridge_tips(so) :
++                oso_piece_far(POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),&found.home)<.3) ||
++                !oso_piece_here(&found.home,found.kind)) continue;
++        }
++        /* Lying elsewhere since the map began: not ours. */
++        if (i<1 || i>255 || !oso_pieces.bore[i]) continue;
++        for (i=0,p=NULL;i<oso_pieces.n;++i) if (oso_pieces.list[i].so==so) { p=oso_pieces.list+i; break; }
++        if (!p) {
++            if (oso_pieces.n>=OSO_PIECES) continue;
++            p=oso_pieces.list+oso_pieces.n++;
++            *p=found;
++            p->so=so;
++            p->since=oso_sim;
++            p->id=(int)s->otObjectPersonalType+1;
++            oso_piece_note(p,"GONE",0,0);
++        }
++        p->id=(int)s->otObjectPersonalType+1;
++    }
++    for (i=0;i<oso_pieces.n;++i) if (oso_pieces.list[i].id>0) oso_pieces.list[kept++]=oso_pieces.list[i];
++    oso_pieces.n=kept;
++}
++
++/* Back, but not living yet. shared/play/cameagain.py */
++static struct { unsigned long at,owner; unsigned why; } oso_came_wait[4]; /* owner: whoever went out */
++/* Who waited in vain: a team wipe, somebody else in the seat, or too long. */
++static unsigned oso_came_over(void)
++{
++    unsigned i,over=0;
++    for (i=0;i<4;++i) if (oso_came_wait[i].at && (oso_life_wiped() || oso_came_wait[i].owner!=(unsigned long)oso_owner_id(i) ||
++        oso_sim+1ul-oso_came_wait[i].at>OSO_PIECES_FRESH)) over|=1u<<i;
++    return over;
++}
++static void oso_came_note(unsigned out,unsigned waits,unsigned came)
++{
++    unsigned i;
++    for (i=0;i<4;++i) {
++        unsigned bit=1u<<i;
++        if (out&bit) oso_came_wait[i].owner=(unsigned long)oso_owner_id(i);
++        if (!(waits&bit)) {
++            if ((came&bit) && oso_came_wait[i].at && oso_life_log)
++                fprintf(oso_life_log,"CAME %lu %u %lu %u\n",oso_sim,i+1u,oso_sim+1ul-oso_came_wait[i].at,oso_came_wait[i].why);
++            oso_came_wait[i].at=0;
++        } else if (!oso_came_wait[i].at) {
++            HIE_tdstSuperObject *hero=(HIE_tdstSuperObject *)oso_player_actor((int)i+1);
++            MS_tdxHandleToStandardGame st=hero ? oso_std(hero) : NULL;
++            oso_came_wait[i].at=oso_sim+1ul;
++            oso_came_wait[i].why=((oso_active_roster()&oso_combat_roster()&bit) ? 0u : 1u) | (!st ? 2u : (st->ucHitPoints ? 0u : 4u) |
++                ((st->ucMiscFlags&GAM_C_Active) ? 0u : 8u) | (hero->hGlobalMatrix ? 0u : 16u) |
++                ((st->ucMiscFlags&GAM_C_DesactivateAtAll) ? 32u : 0u) | (oso_hero_terminal(hero) ? 64u : 0u));
++        }
++    }
++}
++
++static void oso_pieces_step(void)
++{
++    unsigned long trame=g_stEngineStructure.stEngineTimer.ulTrameNumber,age;
++    unsigned out;
++    int i,why,kept=0;
++    if (oso_seat() || !oso_life_enabled() || !gp_stDynamicWorld) return;
++    if (oso_pieces.world!=gp_stDynamicWorld || oso_pieces.submap!=g_stEngineStructure.lSubMapNumber || trame<oso_pieces.trame) {
++        memset(&oso_pieces,0,sizeof oso_pieces);
++        oso_pieces.world=gp_stDynamicWorld;
++        oso_pieces.submap=g_stEngineStructure.lSubMapNumber;
++    }
++    oso_pieces.trame=trame;
++    out=oso_campaign_deaths()&15u;
++    oso_pieces.out&=~oso_came_over();
++    oso_pieces.came=oso_pieces.out&~out&oso_campaign_live(1);
++    if (oso_pieces.came) oso_pieces.back=1;
++    for (i=0;i<4;++i) if (oso_pieces.came&(1u<<i)) oso_pieces.held[i+1]=oso_sim;
++    /* Back, but not counted as living in this tick: asked again in the next. shared/play/cameagain.py */
++    oso_pieces.out=out|(oso_pieces.out&~oso_pieces.came&oso_active_roster()&15u);
++    oso_came_note(out,oso_pieces.out&~out,oso_pieces.came);
++    if (!oso_pieces.back && !oso_pieces_came(OSO_PIECES_FRESH) && oso_sim%OSO_PIECES_EVERY) return;
++    oso_pieces_scan();
++    if (oso_life.clock_paused || oso_life_wiped() || oso_party_paused() || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return;
++    for (i=0;i<oso_pieces.n;++i) {
++        OsoPiece *p=oso_pieces.list+i;
++        MS_tdxHandleToStandardGame s=oso_std(p->so);
++        if (oso_pieces.back || p->kind==OSO_PIECE_DRAW) p->due=1;
++        if (oso_piece_here(&p->home,p->kind)) p->due=p->now=1;
++        age=oso_sim-p->since;
++        why=age>=OSO_PIECES_WAIT ? 2 : p->due && ((s->ucMiscFlags&GAM_C_DesactivateAtAll) || p->now ||
++            (age>=OSO_PIECES_FALL && p->kind!=OSO_PIECE_PILLAR)) ? 1 : 0;
++        if (why) {
++            int wait=oso_piece_wait(p);
++            if (!wait && !oso_piece_restore(p->so)) wait=2; /* somebody on it */
++            if (!wait) { if (p->kind==OSO_PIECE_DRAW) oso_bridge_back(); oso_piece_note(p,"BACK",why,age); continue; }
++            if (!p->told) { p->told=1; oso_piece_note(p,"WAIT",wait,age); }
++        }
++        oso_pieces.list[kept++]=*p;
++    }
++    oso_pieces.n=kept;
++    oso_pieces.back=0;
++}
+ #endif
+ #endif

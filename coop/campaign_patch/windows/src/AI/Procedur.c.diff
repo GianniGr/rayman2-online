@@ -1,0 +1,459 @@
+--- a/src/AI/Procedur.c
++++ b/src/AI/Procedur.c
+@@ -471,6 +471,7 @@
+         {
+ 
+             hKilledObject = M_GetSetParam_p_stEngineObjValue(&stParam);
++            if (!hKilledObject) return p_stTree; /* Nobody: shared/play/once.py */
+ 
+             if (oso_world_guard_action(hKilledObject)) return p_stTree;
+             if (!OSO_SCRIPT_ALLOWED(hKilledObject,0,0u)) return p_stTree;
+@@ -494,11 +495,27 @@
+             p_stTree = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, &stParam);
+ 
+             hKilledObject = M_GetSetParam_p_stEngineObjValue(&stParam);
+-
+-            if (oso_world_guard_action(hKilledObject)) return p_stTree;
++            if (!hKilledObject) return p_stTree; /* Nobody: shared/play/once.py */
++
++            { extern int oso_lastshot_end(void *,void *); /* shared/play/lastshot.py */
++              if (oso_lastshot_end(p_SuperObjPerso,hKilledObject)) {
++                  fn_vSetProcedureActionReturn(C_ACTION_ENGINE_STOP | C_ACTION_ENGINE_STOP_RULE);
++                  return p_stTree;
++              } }
++            if (oso_world_guard_action(hKilledObject)) {
++                extern void oso_reel_ends(void *,void *); /* shared/play/filmdone.py */
++                oso_reel_ends(p_SuperObjPerso,hKilledObject);
++                return p_stTree;
++            }
+             if (!OSO_SCRIPT_ALLOWED(hKilledObject,0,0u)) return p_stTree;
+ #ifdef RAYMAN2_REGRESS
+             oso_ri_event("KILL_CALL",p_SuperObjPerso,hKilledObject && hKilledObject->h_StandardGame ? M_GetSuperObject(hKilledObject) : NULL,p_stTree,-1,139);
++#endif
++#if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
++            { extern int oso_hosted_spared(void *,void *);
++              if (oso_hosted_spared(p_SuperObjPerso,hKilledObject)) return p_stTree; }
++            { extern int oso_stone_spares(void *,void *); /* shared/play/stonewait.py */
++              if (oso_stone_spares(p_SuperObjPerso,hKilledObject)) return p_stTree; }
+ #endif
+             fn_vKillEngineObjectOrAlwaysByPointer(hKilledObject);
+             { extern void oso_temple_fight_killed(void *,void *,void *);
+@@ -630,6 +647,8 @@
+         {
+             struct tdstEngineObject_ *p_stActivateObject;
+             p_stActivateObject = M_GetSetParam_p_stEngineObjValue(&stValue);
++            { extern int oso_relief_mute(void *,void *,const void *);
++              if (p_stActivateObject && oso_relief_mute(p_SuperObjPerso,M_GetSuperObject(p_stActivateObject),NULL)) return p_stTree; }
+             if (!oso_world_guard_action(p_stActivateObject)) {
+                 extern void oso_razor_activate(void *,void *);
+ #ifdef RAYMAN2_REGRESS
+@@ -669,6 +688,7 @@
+                 int ri_before=object && object->h_StandardGame ? object->h_StandardGame->ucMiscFlags : -1;
+ #endif
+                 fn_vDesactiveAnObject(object);
++                { extern void oso_openaway_by(void *,void *); oso_openaway_by(p_SuperObjPerso,object); } /* shared/play/openaway.py */
+                 { extern void oso_rf_action(void *,void *,void *,int);
+                   oso_rf_action(p_SuperObjPerso,p_stTree,object,0); }
+                 if (p_SuperObjPerso==oso_finish_controller || p_SuperObjPerso==oso_finish_proxy) {
+@@ -688,6 +708,12 @@
+ 
+     case eProc_ChangeMapNoAutosave:
+     case eProc_ChangeMap:
++        { extern int oso_pause_leaves(void *,const char *); /* shared/play/abandon.py */
++          if (oso_pause_leaves(p_SuperObjPerso,fn_szGetStringFromTextOrStringParam(&stValue))) return p_stTree; }
++#ifdef OSO_CONTACT_GUEST
++        { extern void oso_lastpicture_ask(void *,const char *); /* shared/play/lastpicture.py */
++          oso_lastpicture_ask(p_SuperObjPerso,fn_szGetStringFromTextOrStringParam(&stValue)); }
++#endif
+         { extern int oso_script_exit_map(void *,void *,int,const char *);
+           extern int oso_finish_map(void *,void *,int,const char *,long,const char *);
+           extern void oso_trace_map_guard(void *, int, int, int, const char *);
+@@ -1925,9 +1951,13 @@
+     switch (eProcedureId)
+     {
+     case eProc_SendSoundRequest:
++#ifdef RAYMAN2_REGRESS
++        { extern int oso_smoke_call(void *,void *,void *); if (!oso_smoke_call(p_SuperObjPerso,p_stTree-1,NULL)) break; }
++#endif
+         SND_fn_lSendRequestSound((SND_tdxHandle) hNewSuperObjPerso, GAM_g_lSoundObjectTypeAnim, uRefEvt, 0, NULL);
+         break;
+     case eProc_SendMusicRequest:
++        { extern int oso_others_music(void *); if (oso_others_music(p_SuperObjPerso)) break; }
+ #ifdef OSO_SCENE_AUDIO_GUEST
+         {
+             extern int oso_scene_audio_begin(void *,void *,void *,void *);
+@@ -2094,6 +2124,8 @@
+ 
+     M_EvalNextParameter(&stParam);
+ 
++    { extern int oso_relief_mute(void *,void *,const void *);
++      if (oso_relief_mute(p_SuperObjPerso,p_stAimedObject,NULL)) return p_stTree; }
+     bTest = (char)((p_stAimedObject != p_SuperObjPerso) || !AI_M_bGetDoingIntel(p_stMind));
+     AI_v_InternalChangeComportProcedure(p_stAimedObject, 0,AI_M_p_stGetIntelligence(p_stMind), M_GetSetParam_pComport(&stParam), bTest);
+ 
+@@ -2138,6 +2170,8 @@
+ 
+     M_EvalNextParameter(&stParam);
+ 
++    { extern int oso_relief_mute(void *,void *,const void *);
++      if (oso_relief_mute(p_SuperObjPerso,p_stAimedObject,NULL)) return p_stTree; }
+     bTest = (char)((p_stAimedObject != p_SuperObjPerso) || AI_M_bGetDoingIntel(p_stMind));
+     AI_v_InternalChangeComportProcedure(p_stAimedObject, 1,AI_M_p_stGetReflex(p_stMind), M_GetSetParam_pComport(&stParam), bTest);
+ 
+@@ -2275,9 +2309,17 @@
+         ulCurrentBits |= ulMask;
+       else
+         ulCurrentBits &= ~ulMask;
++      if (ulMask==GAM_C_CustBitNoAI && (ulCurrentBits&ulMask) && !(oso_bits_before&ulMask)) {
++          extern int oso_wakeful_refuse(void *,void *); /* shared/play/wakeful.py */
++          if (oso_wakeful_refuse(p_SuperObjPerso,hNewSuperObjPerso)) ulCurrentBits&=~ulMask;
++      }
+ 
+       if ((ulCurrentBits | fn_ulStandardGameGetCustomBits(hStdGame)) & GAM_C_CustBitProjectile)
+           oso_note_projectile(hNewSuperObjPerso,hStdGame->otObjectPersonalType);
++      if (ulMask==GAM_C_CustBitNoAI && (ulCurrentBits&ulMask) && !(oso_bits_before&ulMask)) {
++          extern int oso_sign_awake(void *,void *); /* shared/play/signawake.py */
++          if (oso_sign_awake(p_SuperObjPerso,hNewSuperObjPerso)) ulCurrentBits&=~ulMask;
++      }
+       fn_vStandardGameSetCustomBits(hStdGame, ulCurrentBits);
+       if (ulMask==GAM_C_CustBitNoAI) {
+           extern void oso_prelude_bit(void *,void *,void *,unsigned long,unsigned long);
+@@ -2447,8 +2489,14 @@
+     p_stNext  = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, &stParam);
+     pszString = fn_szGetStringFromTextOrStringParam(&stParam);
+ 
++#if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
++    { extern void oso_missing_show(void); oso_missing_show(); }
++#endif
+     p_stNext = fn_p_stEvalTree(p_SuperObjPerso, p_stNext, &stParam);
+     iValue   = M_ReturnParam_lValue(&stParam);
++#if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
++    { extern void oso_missing_hide(void); oso_missing_hide(); }
++#endif
+ 
+     _itoa((int)iValue, pszString, 10);
+     return p_stNext;
+@@ -2925,6 +2973,8 @@
+ 
+     M_EvalNextParameter(&stParam);
+     stSightVector = M_GetSetParam_stVectorValue(&stParam);
++    { extern void oso_sjoin_sight(void *,void *);
++      oso_sjoin_sight(hNewSuperObjPerso,&stSightVector); }
+ 
+     hGlobalMatrix = HIE_fn_hGetSuperObjectGlobalMatrix(hNewSuperObjPerso);
+     hLocalMatrix  = HIE_fn_hGetSuperObjectMatrix(hNewSuperObjPerso);
+@@ -3763,6 +3813,16 @@
+   {
+   case eProc_FixePositionPerso:
+     {
++      extern int oso_opening_stays(void *,void *);
++      if (oso_opening_stays(p_SuperObjPerso,hPerso)) return p_stTree;
++      { extern int oso_relief_place(void *,void *,void *);
++        if (oso_relief_place(p_SuperObjPerso,hPerso,p_stVector)) return p_stTree; }
++      { extern int oso_lastshot_place(void *,void *);
++        if (oso_lastshot_place(p_SuperObjPerso,hPerso)) return p_stTree; } /* shared/play/lastshot.py */
++      { extern int oso_own_film_place(void *,void *,void *);
++        if (oso_own_film_place(p_SuperObjPerso,hPerso,p_stVector)) return p_stTree; } /* shared/play/clarkfilm.py */
++      { extern int oso_sjoin_place(void *,void *,void *);
++        if (oso_sjoin_place(p_SuperObjPerso,hPerso,p_stVector)) return p_stTree; }
+       h_Dynam = M_GetMSHandle(hPerso,Dynam);
+ 
+       if ( h_Dynam )
+@@ -5292,6 +5352,15 @@
+ typedef int Procedur_fn_p_stReadAnalogJoystickMario_knob0, Procedur_fn_p_stReadAnalogJoystickMario_knob1,
+ 	Procedur_fn_p_stReadAnalogJoystickMario_knob2, Procedur_fn_p_stReadAnalogJoystickMario_knob3,
+ 	Procedur_fn_p_stReadAnalogJoystickMario_knob4;
++/* Keys turned by a camera that is no number do nothing that step.
++ * See shared/play/filmcam.py. */
++static int oso_keys_sound(const MTH3D_tdstVector *v)
++{
++    unsigned bits[3];
++    memcpy(bits,v,sizeof bits); /* by its bits: a comparison may be compiled as if there were no nan */
++    return (bits[0]&0x7ffffffful)<0x49742400ul && (bits[1]&0x7ffffffful)<0x49742400ul && (bits[2]&0x7ffffffful)<0x49742400ul;
++}
++
+ AI_tdstNodeInterpret *__cdecl fn_p_stReadAnalogJoystickMario(
+     HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
+ {
+@@ -5639,6 +5708,7 @@
+         MTH3D_M_vMulScalarVector(&stV1, MTH_M_xMul(xDotX, stJoyVector.xX), pPersoV0);
+         MTH3D_M_vMulScalarVector(&stV2, MTH_M_xMul(xDotZ, stJoyVector.xZ), pPersoV2);
+         MTH3D_M_vAddVector(&stJoyVector, &stV1, &stV2);
++        if (!oso_keys_sound(&stJoyVector)) MTH3D_M_vNullVector(&stJoyVector);
+ 
+         xAngleRotation = 0.0f;
+     }
+@@ -5708,6 +5778,7 @@
+             MTH3D_M_vMulMatrixVector(&stJoyVector, &stSystem, &stJoyVector);
+         }
+ 
++        if (!oso_keys_sound(&stJoyVector)) MTH3D_M_vNullVector(&stJoyVector);
+         if (MTH3D_M_bIsNullVector(&stJoyVector))
+         {
+             goto fin;
+@@ -5988,6 +6059,31 @@
+ }
+ 
+ /* 0x0046FC60 */
++/* A bit outside its list is not written. See shared/play/withinlist.py. */
++static int oso_withinlist(HIE_tdstSuperObject *asker,AI_tdstMind *mind,unsigned id,unsigned long bit)
++{
++    extern unsigned long oso_snapshot_tick(void);
++    extern int oso_seat(void);
++    static unsigned many;
++    tdstArray *list;
++    tdstEngineObject *obj;
++    const char *path;
++    FILE *f;
++    if (M_GetDsgVarType(mind,id)!=eDsgVarType_IntegerArray) return 1;
++    list=(tdstArray *)M_GetDsgVarAddr(mind,id);
++    if ((bit>>5)<M_ARRAY_SIZE(list)) return 1;
++    if (many==256) return 0;
++    ++many;
++    path=getenv("OSO_CAMERA_LOG");
++    if (!path || !*path || (f=fopen(path,"ab"))==NULL) return 0;
++    obj=asker ? (tdstEngineObject *)HIE_fn_hGetSuperObjectObject(asker) : NULL;
++    fprintf(f,"OUTSIDELIST %lu %d %ld %u %ld %u\n",oso_snapshot_tick(),oso_seat(),
++            obj && obj->h_StandardGame ? (long)obj->h_StandardGame->otObjectPersonalType : -1L,
++            id,(long)(bit+1),(unsigned)M_ARRAY_SIZE(list));
++    fclose(f);
++    return 0;
++}
++
+ AI_tdstNodeInterpret *__cdecl fn_p_stSetBooleanInArray(
+     HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
+ {
+@@ -6061,6 +6157,18 @@
+ 			unsigned long	ulPos		= (ulIndex >> 5);
+ 			unsigned long	ulBit		= (ulIndex & 31);
+ 
++            if (!oso_withinlist(p_SuperObjPerso,p_stMind,ucArrayId,ulIndex)) {
++                /* The halves after the write: not written. */
++#ifdef RAYMAN2_REGRESS
++                oso_wipe_charge_after(0,0,0);
++#endif
++                oso_temple_fight_written(p_SuperObjPerso,p_stTree,0);
++                if (mounted) oso_shell_exit_written(0);
++                if (direct) oso_direct_written(0);
++                if (finish) oso_finish_written(0);
++                if (ball) oso_ball_written(0);
++                break;
++            }
+ 			if( fn_ucGetDsgVar(ucArrayId , (unsigned char)ulPos , p_stMind , &stParam) == C_VALID_GET )
+ 			{
+ 				unsigned ulValue = M_GetSetParam_lValue(&stParam);
+@@ -7795,6 +7903,88 @@
+ }
+ 
+ /* 0x00472290 */
++/* Actors that steer a camera by their own parts. One that was switched off
++ * lost its parts, and an order for the movement it is already on would not
++ * build them again. See shared/play/filmcam.py. */
++static struct {
++    void *actor;
++    int off,said;
++    unsigned long during; /* the scene it fell asleep in */
++} oso_shot[16];
++extern unsigned long oso_scene_id(void);
++static char oso_shot_level[32];
++static int oso_shot_find(void *actor)
++{
++    int i;
++    if (strncmp(oso_shot_level,g_stEngineStructure.szLevelName,sizeof oso_shot_level-1)) {
++        memset(oso_shot,0,sizeof oso_shot);
++        strncpy(oso_shot_level,g_stEngineStructure.szLevelName,sizeof oso_shot_level-1);
++    }
++    for (i=0;i<16;++i) if (actor && oso_shot[i].actor==actor) return i;
++    return -1;
++}
++static void oso_shot_note(const char *what,void *actor)
++{
++#ifdef RAYMAN2_REGRESS
++    const char *path=getenv("OSO_SHOWN_LOG");
++    FILE *f=path && *path ? fopen(path,"ab") : NULL;
++    if (f) {
++        fprintf(f,"%s %d\n",what,(int)M_GetMSHandle((HIE_tdstSuperObject *)actor,StandardGame)->otObjectPersonalType+1);
++        fclose(f);
++    }
++#else
++    (void)what;
++    (void)actor;
++#endif
++}
++/* 1: it was switched off after its last order, so this one isn't obeyed. */
++int oso_shot_steers(void *actor,void *camera,void *next)
++{
++    AI_tdstNodeInterpret *node=next;
++    int i;
++    if (!actor || actor==camera || !node || node->eType!=E_ti_Function ||
++        M_eFuncIdInterpret(node)!=eFunc_GetModuleAbsolutePosition) return 0;
++    i=oso_shot_find(actor);
++    if (i>=0) {
++        if (oso_shot[i].during && oso_shot[i].during==oso_scene_id()) return 0;
++        if (oso_shot[i].off && !oso_shot[i].said) {
++            oso_shot[i].said=1;
++            oso_shot_note("CAMERA_LEFT",actor);
++        }
++        return oso_shot[i].off;
++    }
++    for (i=0;i<16;++i) if (!oso_shot[i].actor) {
++        oso_shot[i].actor=actor;
++        oso_shot[i].off=oso_shot[i].said=0;
++        break;
++    }
++    return 0;
++}
++void oso_shot_off(void *actor)
++{
++    int i=oso_shot_find(actor);
++    if (i<0) return;
++    oso_shot[i].off=1;
++    oso_shot[i].during=0;
++}
++/* Its area fell asleep, or it is among the sleeping: shared/play/arrive.py */
++void oso_shot_asleep(void *actor)
++{
++    int i=oso_shot_find(actor);
++    if (i<0 || oso_shot[i].off) return;
++    oso_shot[i].off=1;
++    oso_shot[i].during=oso_scene_id();
++}
++static int oso_shot_again(HIE_tdstSuperObject *actor,void *state)
++{
++    int i=oso_shot_find(actor),again;
++    if (i<0 || !oso_shot[i].off) return 0;
++    oso_shot[i].off=oso_shot[i].said=0;
++    again=state && state==(void *)fn_h3dDataGetFirstStateOfAction(M_GetMSHandle(actor,3dData));
++    if (again) oso_shot_note("CAMERA_AGAIN",actor);
++    return again;
++}
++
+ AI_tdstNodeInterpret *__cdecl fn_p_stChangeActionProcedure(
+     HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
+ {
+@@ -7816,8 +8006,9 @@
+     else
+         bHandleSkippedEventsIfRelevant = FALSE;
+ 
+-    if (PLA_fn_bSetNewState(hNewSuperObjPerso, h_WantedState, (ACP_tdxBool)(eProcedureId == eProc_ChangeActionForce),
+-                            bHandleSkippedEventsIfRelevant, FALSE))
++    int oso_again=oso_shot_again(hNewSuperObjPerso,h_WantedState);
++    if (PLA_fn_bSetNewState(hNewSuperObjPerso, h_WantedState, (ACP_tdxBool)(oso_again || eProcedureId == eProc_ChangeActionForce),
++                            bHandleSkippedEventsIfRelevant, (ACP_tdxBool)oso_again))
+     {
+ 
+         void *h_Dynam = M_GetMSHandle(hNewSuperObjPerso,Dynam);
+@@ -8470,6 +8661,9 @@
+     MTH3D_tdstVector      stVec1, stVec2;
+     void                 *hVisualMaterial;
+     float                 xValue;
++#ifdef RAYMAN2_REGRESS
++    AI_tdstNodeInterpret *oso_call=p_stTree-1; /* shared/play/smoke.py */
++#endif
+ 
+     if (eProcedureId != eProc_LaunchAGO)
+         return p_stTree;
+@@ -8477,10 +8671,21 @@
+     M_EvalNextParameter(&stParam);
+     ulEffectType = M_GetSetParam_ulValue(&stParam);
+ 
++#ifdef RAYMAN2_REGRESS
++    extern int oso_smoke_part(int,void *); /* shared/play/smokewho.py */
++#else
++#define oso_smoke_part(part,to) 0
++#endif
++    if (oso_smoke_part(1,&stVec1)) p_stTree=fn_p_stSkipThisArgument(p_stTree);
++    else {
+     M_EvalNextParameter(&stParam);
+     stVec1 = M_GetSetParam_stVertexValue(&stParam);
++    }
++    if (oso_smoke_part(2,&stVec2)) p_stTree=fn_p_stSkipThisArgument(p_stTree);
++    else {
+     M_EvalNextParameter(&stParam);
+     stVec2 = M_GetSetParam_stVertexValue(&stParam);
++    }
+ 
+     /* 0x00419B90 */
+     M_EvalNextParameter(&stParam);
+@@ -8488,10 +8693,26 @@
+     if (M_GetSetParam_hGameMaterial(&stParam) != NULL)
+         hVisualMaterial = GMT_fn_hGetVisualMaterial(M_GetSetParam_hGameMaterial(&stParam));
+ 
++    if (oso_smoke_part(3,&xValue)) p_stTree=fn_p_stSkipThisArgument(p_stTree);
++    else {
+     M_EvalNextParameter(&stParam);
+     xValue = M_ReturnParam_xValue(&stParam);
+-
++    }
++
++#ifdef RAYMAN2_REGRESS
++    { extern int oso_smoke_call(void *,void *,void *); if (!oso_smoke_call(p_SuperObjPerso,oso_call,&stVec1)) return p_stTree; }
++    if (ulEffectType == 55) { /* shared/play/ballstars.py */
++        extern int oso_ballstars(void *,MTH3D_tdstVector *,MTH3D_tdstVector *,void **,float *);
++        if (!oso_ballstars(p_SuperObjPerso,&stVec1,&stVec2,&hVisualMaterial,&xValue)) return p_stTree;
++    }
++#endif
++#ifdef OSO_CONTACT_GUEST
++    if (ulEffectType==175) { extern void oso_sparks_fly(void *,MTH3D_tdstVector *); oso_sparks_fly(p_SuperObjPerso,&stVec2); } /* shared/play/sparks.py */
++#endif
+     AGO_vAddParticle(ulEffectType, &stVec1, &stVec2, hVisualMaterial, xValue);
++#if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
++    if (ulEffectType==125) { extern void oso_face_wrote(void *,float); oso_face_wrote(p_SuperObjPerso,xValue); } /* shared/play/facegone.py */
++#endif
+ #ifdef RAYMAN2_ADVANCED_SETTINGS
+     if (ulEffectType == 125) {
+         extern void oso_pause_icon(void *, float, void *);
+@@ -8551,6 +8772,43 @@
+     return p_stTree;
+ }
+ 
++#if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
++/* What closes the score, and for whom. See shared/play/scoreword.py. */
++enum { OSO_SCORE_TEXT=665, OSO_SCORE_LINE=21, OSO_SCORE_KEPT=9000 }; /* ms; the relay keeps a seat for 8000 */
++void oso_score_wait(char *out,unsigned long size,int seat)
++{
++    extern const char *oso_name(int);
++    char *c;
++    unsigned long used=(unsigned long)strlen(out);
++    snprintf(out+used,size-used,"waiting for %.24s.",oso_name(seat));
++    for (c=out+used;*c;++c) if (*c=='/') *c=' ';
++}
++static char *oso_score_word(unsigned long line,int text,long handle,char *native)
++{
++    extern int oso_seat(void),oso_dead(void);
++    extern unsigned oso_roster(void);
++    static char say[64];
++    static unsigned long there;
++    static int known;
++    unsigned party,live,who=1;
++    int me=oso_seat();
++    if (me<1 || me>4 || !text || handle!=OSO_SCORE_TEXT || line!=OSO_SCORE_LINE || !native ||
++        _stricmp(g_stEngineStructure.szLevelName,"Raycap")) return native;
++    party=oso_roster()&15u;
++    if (!known || (party&1u)) { known=1; there=GetTickCount(); }
++    else if (GetTickCount()-there>=OSO_SCORE_KEPT) {
++        live=party&~(unsigned)oso_dead();
++        if (live&(1u<<(me-1))) who=(unsigned)me;
++        else for (who=1;who<4 && !(live&(1u<<(who-1)));) ++who;
++        if (!live) who=1;
++    }
++    strcpy(say,"/c:/o200:");
++    if (who==(unsigned)me) strcat(say,"Press Shoot to continue.");
++    else oso_score_wait(say,sizeof say,(int)who);
++    return say;
++}
++#endif
++
+ AI_tdstNodeInterpret *__cdecl fn_p_stJFFTXTProcedure(
+     HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
+ {
+@@ -8579,6 +8837,9 @@
+         stPosition.xZ = stParam.uParam.a_xVectorValue[2];
+         p_stNext = fn_p_stEvalTree(p_SuperObjPerso, p_stNext, &stParam);
+         pszString = fn_szGetStringFromTextOrStringParam(&stParam);
++#if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
++        pszString = oso_score_word(ulStringNumber,stParam.eType==E_vt_Text,stParam.uParam.lValue,pszString); /* shared/play/scoreword.py */
++#endif
+ #ifdef RAYMAN2_ADVANCED_SETTINGS
+         oso_row_handle = stParam.eType == E_vt_Text ? stParam.uParam.lValue : -1;
+ #endif

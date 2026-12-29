@@ -1,0 +1,67 @@
+--- a/src/AI/Operator.c
++++ b/src/AI/Operator.c
+@@ -339,6 +339,30 @@
+    if (fn_ucGetDsgVar(ucVarId, ucIndex, AI_M_stGetMindOfSuperObj(hSuperObjPerso), p_stValue)==C_INVALID_GET)
+    {
+    }
++}
++
++/* Which script asked nobody for a field. See shared/play/emptyfield.py. */
++#include <stdio.h>
++#include <stdlib.h>
++static void oso_emptyfield(HIE_tdstSuperObject *asker,int field)
++{
++    extern unsigned long oso_snapshot_tick(void);
++    extern int oso_seat(void);
++    static struct { long who; int field; } told[16];
++    static unsigned many;
++    tdstEngineObject *obj=asker ? (tdstEngineObject *)HIE_fn_hGetSuperObjectObject(asker) : NULL;
++    long who=obj && obj->h_StandardGame ? (long)obj->h_StandardGame->otObjectPersonalType : -1;
++    const char *path;
++    FILE *f;
++    unsigned i;
++    for (i=0;i<many;++i) if (told[i].who==who && told[i].field==field) return;
++    if (many==16) return;
++    told[many].who=who;
++    told[many++].field=field;
++    path=getenv("OSO_CAMERA_LOG");
++    if (!path || !*path || (f=fopen(path,"ab"))==NULL) return;
++    fprintf(f,"EMPTYFIELD %lu %d %ld %d\n",oso_snapshot_tick(),oso_seat(),who,field);
++    fclose(f);
+ }
+ 
+ /* 0x00481CE0 */
+@@ -415,6 +439,7 @@
+         tdeFieldId eFieldId = M_eFieldIdInterpret(p_stTree);
+         p_stTree++;
+         /* Keep the native field lookup and typed result. */
++        if (!hSuperObjPerso) oso_emptyfield(p_SuperObjPerso,(int)eFieldId);
+         fn_vOperatorGetField(eFieldId, hSuperObjPerso, (AI_tdstGetSetParam *)p_lValue);
+         if (eFieldId==eField_Position && M_IsVectorType((AI_tdstGetSetParam *)p_lValue)) {
+             extern void oso_ski_water_read(void *,void *,void *,MTH3D_tdstVector *);
+@@ -794,6 +819,9 @@
+             HIE_tdstSuperObject *hero=oso_bast_barrel_position(p_SuperObjPerso,hSuperObjPerso,p_stTree);
+             if (hero) fn_vOperatorGetField(eField_Position,hero,p_stValue);
+         }
++        extern int oso_stone_keeps(void *,void *,long);
++        if (eOperatorId!=eOperator_Affect || ucXYZflag || eTypeInterpret!=E_ti_DsgVarRef || ucVarId!=16 ||
++            !oso_stone_keeps(p_SuperObjPerso,hSuperObjPerso,(long)M_GetSetParam_lValue(p_stValue)))
+     	fn_vSetFieldOrDsgVarForAffectOperator(hSuperObjPerso,eTypeInterpret,ucVarId,ucIndex,eFieldId,p_stValue);
+         if (oso_dock) oso_mine_dock_end(&oso_sample);
+       }
+@@ -988,6 +1016,15 @@
+         return fn_p_stSkipThisArgument(p_stTree);
+     }
+ #endif
++    if (M_GetTypeInterpret(p_stTree)==E_ti_Procedure) {
++        extern int oso_relief_mute(void *,void *,const void *);
++        extern int oso_swing_mute(void *,void *,int);
++        if (oso_relief_mute(hCurrentSuperObjPerso,hNewCurrentSuperObjPerso,p_stTree) ||
++            oso_swing_mute(hCurrentSuperObjPerso,hNewCurrentSuperObjPerso,(int)M_eProcedureIdInterpret(p_stTree))) {
++            M_Full_GetSetParam_Integer(p_stValue,0);
++            return fn_p_stSkipThisArgument(p_stTree);
++        }
++    }
+ 	fn_vSetUltraOperatorPerso(hCurrentSuperObjPerso,hNewCurrentSuperObjPerso);
+ 	M_EvalOneParameter(hCurrentSuperObjPerso,p_stTree,p_stTree,p_stValue);
+    	return(p_stTree);

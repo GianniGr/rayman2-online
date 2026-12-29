@@ -1,0 +1,12 @@
+--- a/src/AI/Functio1.c
++++ b/src/AI/Functio1.c
+@@ -2407,6 +2407,9 @@
+                 unsigned long ulValue = p_stValue->uParam.lValue;
+ 
+                 M_Full_GetSetParam_Integer(p_stValue, (ulValue & (1 << ulIndexFirstBit)) ? 1 : 0);
++                { extern long oso_relief_flag(void *,unsigned long,long);
++                  long flag=oso_relief_flag(p_SuperObjPerso,ulFirstIndex+1,(ulValue & (1 << ulIndexFirstBit)) ? 1 : 0);
++                  M_Full_GetSetParam_Integer(p_stValue,flag); }
+             }
+             break;
+         }

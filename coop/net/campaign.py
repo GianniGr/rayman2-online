@@ -15,9 +15,9 @@ import tempfile
 from typing import NamedTuple, Optional, Tuple
 
 if __package__:
-    from .checkpoints import replace_bytes
+    from .checkpoints import Path, patiently, replace_bytes
 else:
-    from checkpoints import replace_bytes
+    from checkpoints import Path, patiently, replace_bytes
 
 
 _LEVEL = re.compile(r"[A-Za-z0-9_]{1,15}")
@@ -306,7 +306,7 @@ class Campaign:
                     prepare(self._path, state, raw)
                 if self._dedicated and self.snapshot:
                     replace_bytes(self._intent, self._fingerprint(raw))
-                os.replace(temp.name, self._path)
+                patiently(lambda: os.replace(temp.name, self._path))
                 self.snapshot = raw
             finally:
                 Path(temp.name).unlink(missing_ok=True)

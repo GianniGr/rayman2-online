@@ -1,0 +1,139 @@
+--- a/src/oso_camera_follow.h
++++ b/src/oso_camera_follow.h
+@@ -1354,6 +1354,116 @@
+     oso_camera_anchor=now;
+ }
+ #endif
++#if defined(OSO_REJOIN_CAMERA) && !defined(OSO_CONTACT_GUEST) && !defined(OSO_CAMERA_FIXTURE)
++/* Player 1 was put somewhere else: the host's camera goes along, as in
++ * GAM/Basic.c's jump inside a map. See shared/play/hostlens.py. */
++static struct {
++    HIE_tdstSuperObject *world,*ray;
++    MTH3D_tdstVector at;
++    unsigned due,why;
++} oso_host_lens;
++static void oso_host_lens_log(const char *what,float n)
++{
++    if (!oso_life_log) return;
++    fprintf(oso_life_log,"HOST_LENS %lu %s %.1f\n",(unsigned long)GAM_g_ulEngineTrameNumber,what,n);
++    fflush(oso_life_log);
++}
++static float oso_host_lens_gap(const MTH3D_tdstVector *a,const MTH3D_tdstVector *b)
++{
++    float x=a->xX-b->xX,y=a->xY-b->xY,z=a->xZ-b->xZ;
++    return (float)sqrt(x*x+y*y+z*z);
++}
++/* 0: done or not needed. Otherwise why it has to wait. */
++static unsigned oso_host_lens_cut(HIE_tdstSuperObject *ray)
++{
++    static const OsoSkiType standard={2,1,1};
++    tdxHandleToViewportManagement view=(tdxHandleToViewportManagement)
++        g_stEngineStructure.a_hViewportArray;
++    HIE_tdstSuperObject *camera;
++    MS_tdxHandleToCineinfo info;
++    MS_tdxHandleToInternalCineinfo current,work;
++    MS_tdxHandleToStandardGame st=oso_std(ray);
++    DNM_tdstDynamics *dyn;
++    DNM_tdstParsingDatas *parser;
++    MTH3D_tdstVector target,pos,offset={0,2,2},up={0,0,1};
++    float reach,away;
++    if (!view || !view->bValid || !(camera=view->hCamera) || camera!=g_stEngineStructure.h_StdCamCaracter ||
++        !camera->hLocalMatrix || !camera->hGlobalMatrix || !oso_ski_view_match(camera,&standard)) return 1;
++    if (!st || !st->ucHitPoints || !(st->ucMiscFlags & GAM_C_Active) || (st->ucMiscFlags & GAM_C_DesactivateAtAll)) return 2;
++    if (oso_reflex(ray,14) || oso_camera_terminal(ray,NULL) || oso_view_attached(ray)) return 3;
++    if (oso_scene_active() || oso_control_sequence() || oso_encounter_waiting() || GAM_g_bEngineFrozen ||
++        GAM_g_bInGameMenu || oso_party_paused() || oso_life_wiped()) return 4;
++    if (!SECT_hFatherSector || !M_GetMSHandle(camera,SectInfo) || !(dyn=oso_life_dyn(camera)) ||
++        !DNM_M_p_stDynamicsGetReport(dyn) || !(parser=fn_p_stDynamGetParsingDatas(M_GetMSHandle(camera,Dynam))) ||
++        !(info=M_GetMSHandle(camera,Cineinfo)) || !(current=info->hCurrent) || !(work=info->hWork) ||
++        !info->hInit || !info->hVisibility || work==current || work==info->hInit || work==info->hVisibility ||
++        current==info->hInit || current==info->hVisibility || info->hInit==info->hVisibility ||
++        (info->ucPerIAFlags & C_PerIAFlags_PosIsForced) || !oso_camera_single(current,ray) ||
++        ((info->ucVolIAFlags & C_VolIAFlags_CurrentAlreadyCopiedInWork) && !oso_camera_single(work,ray)) ||
++        ((info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied) && !oso_camera_single(info->hVisibility,ray))) return 5;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(ray),&target);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),&pos);
++    if (!oso_stand_valid(&target) || !oso_stand_valid(&pos)) return 6;
++    away=oso_host_lens_gap(&target,&pos);
++    reach=(info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied ? info->hVisibility : current)->xDistMax+5.0f;
++    if (!(reach>=12.0f)) reach=12.0f;
++    if (away<=reach) { oso_host_lens_log("NEAR",away); return 0; }
++    POS_fn_vMulMatrixVertex(&pos,HIE_fn_hGetSuperObjectGlobalMatrix(ray),&offset);
++    if (!oso_stand_valid(&pos)) return 6;
++    if (info->ucPerIAFlags & C_PerIAFlags_VisibilityCopied) CAM_fn_vSetCineinfoCurrentFromVisibility(info);
++    CAM_fn_vSetCineinfoWorkFromCurrent(info);
++    info->eState=CAM_e_State_GoToOptimal;
++    info->stLastFailedOrigin=info->stLastFailedWanted=(MTH3D_tdstVector){0};
++    info->xCounter1=info->xCounter2=info->xCounter3=info->xCounter4=0;
++    info->xLastDeltaCut=0;
++    info->cLastCutAngleSens=0;
++    info->bCanDoBestPos=TRUE;
++    info->ucPerIAFlags&=~(C_PerIAFlags_ConstraintMoveVisFailure|C_PerIAFlags_NoShift);
++    info->ucVolIAFlags&=~C_VolIAFlags_CameraNotMove;
++    CAM_fn_vUpdateTargetPosition(info);
++    fn_vInitAveragePositionDatasIfNecessary(info);
++    CAM_fn_vForceCameraPos(camera,&pos);
++    CAM_fn_vForceCameraTgt(camera,&target,&up);
++    CAM_fn_vForceBestPosition(camera);
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(camera),DNM_M_p_stCPDGetPosition(parser));
++    DNM_M_xCPDGetLastAngleMoveCam(parser)=0;
++    oso_host_lens_log("CUT",away);
++    return 0;
++}
++/* Before the engine's own camera pass, once per step. */
++static void oso_host_lens_step(HIE_tdstSuperObject *ray)
++{
++    MTH3D_tdstVector now;
++    unsigned why;
++    float moved;
++    if (!ray || ray!=g_stEngineStructure.g_hMainActor || !ray->hGlobalMatrix || !gp_stDynamicWorld ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying) return;
++    POS_fn_vGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(ray),&now);
++    if (!oso_stand_valid(&now)) return;
++    if (oso_host_lens.world!=gp_stDynamicWorld || oso_host_lens.ray!=ray) {
++        memset(&oso_host_lens,0,sizeof oso_host_lens);
++        oso_host_lens.world=gp_stDynamicWorld;
++        oso_host_lens.ray=ray;
++        oso_host_lens.at=now;
++    }
++    moved=oso_host_lens_gap(&now,&oso_host_lens.at);
++    oso_host_lens.at=now;
++    if (moved>=25.0f || oso_host_lens_put) { /* a save is applied before this pass can see where they stood */
++        oso_host_lens_put=0;
++        oso_host_lens.due=300;
++        oso_host_lens.why=0;
++        oso_host_lens_log("MOVED",moved);
++    }
++    if (!oso_host_lens.due || GAM_g_ulEngineTrameNumber<=1) return;
++    why=oso_host_lens_cut(ray);
++    if (!why) oso_host_lens.due=0;
++    else {
++        if (why!=oso_host_lens.why) oso_host_lens_log("WAIT",(float)why);
++        if (!--oso_host_lens.due) oso_host_lens_log("LATE",(float)why);
++    }
++    oso_host_lens.why=why;
++}
++#endif
+ static void oso_camera_pass(void)
+ {
+     static unsigned long epoch;
+@@ -1414,6 +1524,9 @@
+         if (host_follow && saved && saved==oso_player_actor(1) && (oso_camera_living() & 1u))
+             oso_camera_return(saved);
+     }
++#if defined(OSO_REJOIN_CAMERA) && !defined(OSO_CONTACT_GUEST) && !defined(OSO_CAMERA_FIXTURE)
++    if (!local && host_follow) oso_host_lens_put=1; /* it was with a survivor: shared/play/hostlens.py */
++#endif
+     host_follow=0;
+     host_lease=0;
+     if (!local || local>4 || !saved || !oso_snapshot_tick() ||
+@@ -1423,6 +1536,9 @@
+         oso_watch=(OsoSpectator){0};
+         watched_generation=0;
+         return_pending=last_local=0;
++#if defined(OSO_REJOIN_CAMERA) && !defined(OSO_CONTACT_GUEST) && !defined(OSO_CAMERA_FIXTURE)
++        if (!local) oso_host_lens_step(saved); /* shared/play/hostlens.py */
++#endif
+         CAM_fn_vCameraManagement();
+         return;
+     }

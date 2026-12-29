@@ -316,6 +316,63 @@ static void apply(int count)
     oso_island_world(rows,count,tick,line);
 }
 
+static void passage_cases(void)
+{
+    for (int seat=1;seat<=4;seat++) {
+        setup();
+        oso_island_reset();
+        ++tick;
+        publish();
+        guest=seat;
+        oso_island_world(rows,6,tick,line);
+        assert(!oso_island_passage(&a[4].so) && !oso_island_passage(&a[5].so));
+        ++tick;
+        rows[4].interaction=IS_OPEN;
+        rows[4].flags=11;
+        rows[5].interaction=IS_EARLY;
+        oso_island_world(rows,5,tick,line);
+        assert(!oso_island_passage(&a[4].so));
+        rows[4].flags=10;
+        oso_island_world(rows,6,tick,line);
+        assert(!oso_island_passage(&a[4].so));
+        rows[4].flags=11;
+        oso_island_world(rows,6,tick,line);
+        assert(oso_island_passage(&a[4].so) && !oso_island_passage(&a[5].so));
+        rows[5].interaction=IS_OPEN;
+        rows[5].flags=43;
+        oso_island_world(rows,6,tick,line);
+        assert(!oso_island_passage(&a[5].so)); /* conflicting repeat */
+        ++tick;
+        oso_island_world(rows,6,tick,line);
+        for (int i=0;i<6;i++) assert(!!oso_island_passage(&a[i].so)==(i>=4));
+        assert(!oso_island_passage(NULL));
+        for (int i=4;i<6;i++) {
+            Actor copy=a[i];
+            copy.so.hLinkedObject.p_Void=&copy.obj;
+            copy.obj.h_StandardGame=&copy.st;
+            copy.st.h_SuperObject=&copy.so;
+            assert(oso_island_id(&copy.so) && !oso_island_passage(&copy.so));
+            a[i].so.hFatherDyn=&idle;
+            assert(!oso_island_passage(&a[i].so));
+            a[i].so.hFatherDyn=&world;
+            assert(a[i].st.ucMiscFlags==14 && !a[i].st.ulCustomBits);
+        }
+        --tick; assert(!oso_island_passage(&a[5].so)); ++tick;
+        guest=0; assert(!oso_island_passage(&a[5].so));
+        guest=seat%4+1; assert(!oso_island_passage(&a[5].so)); guest=seat;
+        reconnect=1; assert(!oso_island_passage(&a[5].so)); reconnect=0;
+        ++epoch; assert(!oso_island_passage(&a[5].so));
+        oso_island_world(rows,6,tick,line);
+        assert(oso_island_passage(&a[4].so) && oso_island_passage(&a[5].so));
+        ++tick;
+        rows[4].interaction=rows[5].interaction=IS_CLOSED;
+        rows[4].flags=rows[5].flags=14;
+        oso_island_world(rows,6,tick,line);
+        assert(!oso_island_passage(&a[4].so) && !oso_island_passage(&a[5].so));
+        oso_island_reset();
+    }
+}
+
 int main(void)
 {
     FILE *f=fopen("island_nodes.bin","rb");
@@ -423,6 +480,8 @@ int main(void)
     apply(6); assert(!draws);
     oso_island_reset(); assert(!oso_island_owns(&a[0].so));
     strcpy(engine.szLevelName,"Bast_10"); assert(!oso_island_id(&a[0].so));
+    passage_cases();
+    puts("PASS Ile_10: independent strip/door collision, four guest seats, rejoin and closure");
     puts("PASS island x86: scoped native contacts, controller, clocks, inner hit, guest poses and reconnect");
     return 0;
 }

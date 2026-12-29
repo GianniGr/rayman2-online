@@ -1,8 +1,8 @@
 """Launch the rendering build from a private copy of the user's Windows game data."""
 import argparse
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -50,7 +50,7 @@ def offer_game_report(result, compatibility):
 
 
 def client_environment(profile, gl, world_config, trace_dir=None):
-    env = {k:v for k,v in os.environ.items() if not k.startswith(("OSO_", "R2_REGRESS_"))}
+    env = {k:v for k,v in os.environ.items() if not k.startswith(("OSO_", "R2_REGRESS_", "QA_", "P1081_")) and k != "RAYMAN2_USER_DIR"}
     if gl:
         # A launcher update replaces the whole kit. Keep only preferences
         # here; never import the native options file's solo save directory.
@@ -72,6 +72,24 @@ def client_environment(profile, gl, world_config, trace_dir=None):
     return env
 
 
+def keep_session_log(box, result):
+    """Playtest versions (-dev) only: the server's own log stays beside Play.cmd. It is never sent anywhere."""
+    try:
+        import launch
+        if "-dev." not in launch.MOD_VERSION:
+            return
+        import time
+        folder = ROOT / "session-logs"
+        folder.mkdir(exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        with (folder / (stamp + "-game.txt")).open("x", encoding="utf-8") as stream:
+            stream.write("Version %s\nGame exit code 0x%08X\n" % (launch.MOD_VERSION, result & 0xffffffff))
+        for path in sorted((box / "host-control").glob("server*.log")):
+            shutil.copyfile(path, folder / (stamp + "-" + path.name))
+    except (OSError, ImportError, AttributeError):
+        pass
+
+
 def main(*, standalone=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare-only", action="store_true", help="Check staging without opening any window")
@@ -81,6 +99,14 @@ def main(*, standalone=False):
     parser.add_argument("--trace-dir", type=Path, help="Record camera, health and placement data in a new guest directory")
     parser.add_argument("--gog-wrapper", action="store_true", help="Copy the installed GOG DirectDraw wrapper to this test copy")
     args = parser.parse_args()
+    for key in list(os.environ):  # the game and the server it hosts start clean, whoever called
+        if key.startswith(("OSO_", "R2_REGRESS_", "QA_", "P1081_")) or key == "RAYMAN2_USER_DIR":
+            os.environ.pop(key)
+    if not args.prepare_only and ((ROOT/"checksums.json").exists() or not (ROOT/"private_kit/launch.py").is_file()):
+        if not args.compatibility or not (ROOT/"launch.py").is_file():
+            raise ValueError("Missing local mod version. Start from the launcher.")
+        import launch
+        launch.require_compatibility(ROOT, args.compatibility)
     world_config = {}
     if args.world_profile is not None:
         from world.profiles import profile_env
@@ -125,6 +151,7 @@ def main(*, standalone=False):
             env["OSO_COMPAT"] = args.compatibility
             from net.menu_host import run_client
             result = run_client(ROOT,box,local,env,args.compatibility)
+            keep_session_log(box, result)
         else:
             result = subprocess.call([local],cwd=folder,env=env)
     if standalone:

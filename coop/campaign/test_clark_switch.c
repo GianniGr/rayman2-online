@@ -24,8 +24,16 @@
 #define FALSE 0
 enum {eDsgVarType_Boolean=0,eDsgVarType_Integer=5,eDsgVarType_Float=7,eDsgVarType_Perso=9};
 typedef float MTH_tdxReal;
-typedef struct { long id; char family[16],model[16]; int flags,hp,maximum,interaction; unsigned cast_pose;
-                 struct {float xX,xY,xZ;} pos; } OsoEntity;
+typedef struct {float xX,xY,xZ;} MTH3D_tdstVector;
+typedef struct {
+    long id;
+    char family[16], model[16];
+    int flags, hp, maximum, interaction, priority, platform, facing;
+    unsigned riders,cast_pose;
+    unsigned pose_site,pose_clip,pose_number;
+    short rotation[6];
+    MTH3D_tdstVector pos;
+} OsoEntity;
 typedef struct { unsigned long tick,epoch; int seat; } OsoGuestSwitch;
 typedef void *tdxHandleToState;
 typedef struct { int eType,ucDepth; union {long lValue; void *p_stEngObjValue;} uParam; } AI_tdstNodeInterpret;
@@ -54,7 +62,7 @@ static HIE_tdstSuperObject root,inactive,ray,guest,*gp_stDynamicWorld=&root,*gp_
 static struct { char szLevelName[16]; int eEngineMode; HIE_tdstSuperObject *g_hMainActor,*g_hNextMainActor; }
     g_stEngineStructure={"Morb_20",1,&ray};
 static struct { HIE_tdstSuperObject *actor,*target; unsigned pirate,reads; } oso_enemy;
-static int mySeat,reconnecting,kills,poses,myRule=1,scene;
+static int mySeat,reconnecting,kills,clarkPoses,myRule=1,scene;
 static unsigned roster=5,participants=5,unavailable;
 static unsigned long myTick=20,myEpoch=3;
 static unsigned worldWord;
@@ -77,7 +85,7 @@ static void PLA_fn_bSetNewState(HIE_tdstSuperObject *s,void *a,int force,int eve
 {
     assert(mySeat && s && a && !force && !events && !speed);
     s->obj.action=a;
-    ++poses;
+    ++clarkPoses;
 }
 #define fn_h3dDataGetFirstStateOfAction(d) (*(d))
 #define fn_h3dDataGetWantedState(d) (*(d))
@@ -515,7 +523,37 @@ static void arena(void)
     second.contact=1;
     guest.ground=1;
     fourth.contact=fourth.ground=1;
-    poll17(2,2,&ray); /* living P1 */
+    /* Park P1 outside. One grounded visitor must own all four reads.
+     * Cover every guest, party size, priority and a stale join. */
+    poll17(2,20,&fourth);
+    for (unsigned mask=3;mask<=15;mask+=2) {
+        roster=participants=mask;
+        second.contact=second.ground=guest.contact=guest.ground=1;
+        HIE_tdstSuperObject *first=(mask&2) ? &second : (mask&4) ? &guest : &fourth;
+        poll17(2,20,first);
+        ray.contact=ray.ground=1; poll17(2,20,&ray);
+        ray.ground=0; poll17(2,20,first);
+        ray.contact=0;
+        fresh=mask&14; poll17(2,2,&ray); fresh=0;
+        unavailable=mask&14; poll17(2,2,&ray); unavailable=0;
+        participants=1; poll17(2,2,&ray);
+    }
+    roster=participants=15;
+    second.ground=guest.contact=0;
+    fourth.ground=0; poll17(2,2,&ray); fourth.ground=1;
+    fourth.superimposed=1; poll17(2,2,&ray); fourth.superimposed=0;
+    fourth.terminal=22; poll17(2,2,&ray); fourth.terminal=0;
+    generations[3]=0; poll17(2,2,&ray); generations[3]=4;
+    generations[3]=1; poll17(2,2,&ray); generations[3]=4;
+    generations[0]=0; poll17(2,2,&ray); generations[0]=1;
+    ray.superimposed=1; poll17(2,2,&ray); ray.superimposed=0;
+    ray.hGlobalMatrix=0; poll17(2,2,&ray); ray.hGlobalMatrix=1;
+    scene=1; poll17(2,2,&ray); scene=0;
+    reconnecting=1; poll17(2,2,&ray); reconnecting=0;
+    g_stEngineStructure.g_hNextMainActor=&guest; poll17(2,2,&ray);
+    g_stEngineStructure.g_hNextMainActor=NULL;
+    site2[4].uParam.lValue=2; poll17(2,2,&ray); site2[4].uParam.lValue=1;
+    poll17(2,20,&fourth);
     ray.obj.st.ucMiscFlags=2; poll17(2,2,&ray); ray.obj.st.ucMiscFlags=6;
     ray.terminal=22;
     poll17(2,20,&fourth);
@@ -643,14 +681,14 @@ int main(void)
     capture(6,1,1); /* first wait can outlast switch A */
     for (int j=0;j<=CS_AND;j++) a[j].so.obj.st.ulCustomBits=0x40;
     mirror();
-    assert(beam_signal() && poses==2 && !a[CS_A].buf[20]);
+    assert(beam_signal() && clarkPoses==2 && !a[CS_A].buf[20]);
     assert(a[CS_A].so.obj.st.ulCustomBits==0x40 && a[CS_B].so.obj.st.ulCustomBits==0x8000040);
     assert(oso_cs_skip(laser,&a[CS_BEAM].ai,6) && !oso_cs_skip(laser,&a[CS_BEAM].ai,4));
     assert(oso_cs_skip(clark,&a[CS_CLARK].ai,1) && !oso_cs_skip(clark,&a[CS_CLARK].ai,3));
     assert(oso_cs_skip(&a[CS_AND].so,&a[CS_AND].ai,1));
     assert(oso_cs_skip(&a[CS_B].so,&a[CS_B].ai,1));
     assert(!oso_cs_skip(&ray,&a[CS_B].ai,1));
-    mirror(); assert(poses==2);
+    mirror(); assert(clarkPoses==2);
     mySeat=4; assert(!beam_signal()); mySeat=3;
     gp_stInactiveDynamicWorld=&guest; assert(!beam_signal()); gp_stInactiveDynamicWorld=&inactive;
     ++myEpoch; assert(!beam_signal()); --myEpoch;

@@ -1,0 +1,44 @@
+--- a/src/AI/ActMain.c
++++ b/src/AI/ActMain.c
+@@ -41,6 +41,9 @@
+     if (PLA_fn_bTestIfEndOfAction(p_SuperObjPerso))
+         return C_DefaultMetaActionFinished;
+ 
++#ifdef RAYMAN2_REGRESS
++    { extern void oso_unseen_wait(void *); oso_unseen_wait(p_SuperObjPerso); }
++#endif
+     return C_DefaultMetaActionNotFinished;
+ }
+ 
+@@ -49,6 +52,9 @@
+ {
+     if (PLA_fn_bTestIfEndOfAction(p_SuperObjPerso))
+         return C_DefaultMetaActionFinished;
++#ifdef RAYMAN2_REGRESS
++    { extern void oso_unseen_wait(void *); oso_unseen_wait(p_SuperObjPerso); }
++#endif
+     return C_DefaultMetaActionNotFinished;
+ }
+ 
+@@ -57,6 +63,9 @@
+ {
+     if (PLA_fn_bTestIfEndOfAnim(p_SuperObjPerso))
+         return C_DefaultMetaActionFinished;
++#ifdef RAYMAN2_REGRESS
++    { extern void oso_unseen_wait(void *); oso_unseen_wait(p_SuperObjPerso); }
++#endif
+     return C_DefaultMetaActionNotFinished;
+ }
+ 
+@@ -71,6 +80,11 @@
+     lTimer = fn_lGetActionParamlValue(0, p_SuperObjPerso);
+     { extern void oso_rf_wait(void *,void *,long);
+       oso_rf_wait(p_SuperObjPerso,p_stTree,lTimer); }
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++    { extern void oso_cpb_wait(void *,void *,long,int);
++      oso_cpb_wait(p_SuperObjPerso,p_stTree,lTimer,0); }
++#endif
++
+     { extern void oso_prelude_wait(void *,void *,long);
+       oso_prelude_wait(p_SuperObjPerso,p_stTree,lTimer); }
+     { extern void oso_razor_wait(void *,long);

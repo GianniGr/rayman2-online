@@ -1,0 +1,221 @@
+--- a/src/oso_pool_trace.h
++++ b/src/oso_pool_trace.h
+@@ -44,12 +44,16 @@
+     return -1;
+ }
+ 
++typedef struct { unsigned long id[4],stamp,source; } P1192Witness;
+ typedef struct {
+     HIE_tdstSuperObject *root,*parent,*child;
+     AI_tdstDsgMem *parent_mem,*child_mem;
+     unsigned long rank,hidden;
+     int restored,captured;
+     const P666Site *site;
++    P1192Witness witness;
++    int rearm; /* I3: created, verified return, observed I2. */
++    uint64_t serial;
+ } P666Slot;
+ static P666Slot p666_slots[P666_CAP];
+ static const P666Site *p1102_map;
+@@ -109,11 +113,100 @@
+         !st->ucPlatFormType && !HIE_fn_SO_bIsSuperimposed(so);
+ }
+ 
++extern uint64_t oso_air_serial(unsigned long,void *);
++extern uint64_t oso_bast_barrel_serial(unsigned long,void *,void *);
++
++static int p1216_only(const P666Slot *s)
++{
++    if (!oso_cage_lum_pool(s->rank) || g_stAlways.d_hAlwaysGenerator[s->rank]!=s->parent ||
++        s->child!=g_stAlways.d_stAlwaysSuperObject+s->rank ||
++        !s->serial || oso_air_serial(s->rank,s->child)!=s->serial) return 0;
++    for (unsigned long j=0;j<g_stAlways.ulMaxNumberOfAlways;j++)
++        if (j!=s->rank && g_stAlways.d_hAlwaysGenerator[j]==s->parent) return 0;
++    return 1;
++}
++
++/* Same PC shape convention as oso_hatch_shape. Check relocated links separately. */
++static int p1216_shape(AI_tdstNodeInterpret *t,unsigned n,uint32_t expected)
++{
++    uint32_t h=2166136261u;
++    if (!t) return 0;
++    for (unsigned j=0;j<n;j++) {
++        unsigned kind=t[j].eType;
++        if ((!t[j].ucDepth)!=(j+1==n) || (kind==8)!=(j+1==n)) return 0;
++        h=(h^t[j].ucDepth)*16777619u;
++        h=(h^kind)*16777619u;
++        if (kind!=23 && kind!=24 && kind!=28 && kind!=30 && kind!=32 && kind!=35)
++            h^=(uint32_t)t[j].uParam.lValue;
++        h*=16777619u;
++    }
++    return h==expected;
++}
++
++/* Only the synchronous normal I3r1 return can advance a provisional birth.
++ * The interpreter still owns d5, subtype, and the subsequent switch to I2. */
++void p1216_return(void *parent,void *model,void *child,void *next,void *current,uint64_t before)
++{
++    tdstEngineObject *o,*proto=model;
++    AI_tdstMind *m,*cm,*pm;
++    AI_tdstIntelligence *ai=current;
++    AI_tdstComport *r;
++    AI_tdstNodeInterpret *t,*a,*b;
++    MS_tdxHandleToStandardGame st;
++    P666Slot *s=p666_slots;
++    if (!child) return;
++    for (;s<p666_slots+P666_CAP;s++) if (s->child==child && s->rearm==1) break;
++    if (s==p666_slots+P666_CAP) return;
++    if (!ai || !proto || parent!=s->parent || !p1216_only(s) ||
++        s->serial!=before+1 || oso_bast_barrel_serial(s->rank,child,parent)!=s->serial ||
++        p666_site(s->parent,0)!=(int)(s-p666_slots) || s->site!=p666_get((int)(s-p666_slots)) ||
++        p666_phase(s->parent,0)!=3 ||
++        !(o=HIE_fn_hGetSuperObjectObject(s->parent)) || !o->h_Brain ||
++        !(m=o->h_Brain->p_stMind) || m->p_stIntelligence!=ai || !m->p_stAIModel ||
++        ai->p_p_stScriptAI!=&m->p_stAIModel->p_stScriptAIIntell ||
++        !(r=(*ai->p_p_stScriptAI)->p_stComport) || ai->p_stCurrentComport!=r+2 ||
++        r[0].p_stSchedule || r[1].p_stSchedule || r[2].p_stSchedule ||
++        !r[0].p_stRules || !r[1].p_stRules || !r[2].p_stRules ||
++        !(t=r[2].p_stRules->p_stNodeInterpret) || next!=t+209 ||
++        !p1216_shape(t,248,0xa2a21669u) ||
++        !p1216_shape(a=r[0].p_stRules->p_stNodeInterpret,258,0x45856ccau) ||
++        !p1216_shape(b=r[1].p_stRules->p_stNodeInterpret,50,0x5126760cu) ||
++        t[202].uParam.p_stEngObjValue!=proto || t[192].uParam.p_stEngObjValue!=proto ||
++        a[212].uParam.p_stEngObjValue!=proto || a[202].uParam.p_stEngObjValue!=proto ||
++        !(st=proto->h_StandardGame) || st->otObjectPersonalType!=s->site->prototype-1 ||
++        st->otObjectFamilyType!=9 || st->otObjectModelType!=s->site->child ||
++        !(st->ucMiscFlags&GAM_C_Always) || !proto->h_Brain || !(pm=proto->h_Brain->p_stMind) ||
++        !pm->p_stAIModel || t[216].uParam.p_stModel!=pm->p_stAIModel ||
++        a[226].uParam.p_stModel!=pm->p_stAIModel ||
++        !(o=HIE_fn_hGetSuperObjectObject(s->child)) || !o->h_Brain ||
++        !(cm=o->h_Brain->p_stMind) || cm==pm || cm->p_stAIModel!=pm->p_stAIModel ||
++        !cm->p_stAIModel->p_stScriptAIIntell || cm->p_stAIModel->p_stScriptAIIntell->ulNbComport!=6 ||
++        !cm->p_stAIModel->p_stScriptAIIntell->p_stComport ||
++        (void *)b[36].uParam.lValue!=(AI_tdstComport *)cm->p_stAIModel->p_stScriptAIIntell->p_stComport+4 ||
++        (void *)b[48].uParam.lValue!=r+2 || (void *)t[239].uParam.lValue!=r+1 ||
++        (void *)t[246].uParam.lValue!=r+1 || !b[8].uParam.lValue ||
++        t[4].uParam.lValue!=b[8].uParam.lValue || t[8].uParam.lValue!=b[8].uParam.lValue ||
++        t[21].uParam.lValue!=b[8].uParam.lValue || t[25].uParam.lValue!=b[8].uParam.lValue ||
++        t[143].uParam.lValue!=b[8].uParam.lValue) {
++        *s=(P666Slot){0};
++        return;
++    }
++    s->rearm=2;
++}
++
++static int p666_valid(int,P666Slot *);
+ static void p666_forget(unsigned long rank)
+ {
+     for (int i=0;i<P666_CAP;i++) {
+         P666Slot *s=p666_slots+i;
+         if (s->child && s->rank==rank) {
++            s->witness=(P1192Witness){0};
++            if (s->rearm && (s->rearm!=3 || !p666_valid(i,s) ||
++                (s->restored!=2 && (p666_phase(s->child,1)!=6 ||
++                !(s->child->ulFlags&HIE_C_Flag_ulHidden))))) {
++                *s=(P666Slot){0};
++                continue;
++            }
+             if (s->hidden || s->captured || s->restored==2) { s->child=NULL; s->child_mem=NULL; }
+             else *s=(P666Slot){0};
+         }
+@@ -124,19 +217,34 @@
+ {
+     HIE_tdstSuperObject *parent,*child;
+     AI_tdstDsgMem *p,*c;
+-    int i,restore;
++    int i,restore,phase;
++    /* A new allocation is not evidence of valid I3 retirement. */
++    for (int j=0;j<P666_CAP;j++)
++        if (p666_slots[j].rearm && p666_slots[j].child && p666_slots[j].rank==rank)
++            p666_slots[j]=(P666Slot){0};
+     p666_forget(rank);
+-    if (!oso_cage_lum_pool(rank) || !(parent=g_stAlways.d_hAlwaysGenerator[rank]) ||
+-        (i=p666_site(parent,0))<0) return;
++    if (!oso_cage_lum_pool(rank) || !(parent=g_stAlways.d_hAlwaysGenerator[rank])) return;
++    if ((i=p666_site(parent,0))<0) {
++        /* A malformed new birth by this same parent cannot inherit an old hide. */
++        for (int j=0;j<P666_CAP;j++)
++            if (p666_slots[j].parent==parent) p666_slots[j]=(P666Slot){0};
++        return;
++    }
+     restore=p1102_root==gp_stDynamicWorld && p1102_map==p666_map() && (p1102_pending&(1u<<i));
+     /* A second simultaneous child makes this association ambiguous. */
+     if (p666_slots[i].child) { p666_slots[i]=(P666Slot){0}; return; }
+     p666_slots[i]=(P666Slot){0};
+     if (!p666_child(child=g_stAlways.d_stAlwaysSuperObject+rank,rank,p666_get(i)) ||
+-        p666_phase(parent,0)!=1 || !p666_at(child,i,1) ||
++        ((phase=p666_phase(parent,0))!=1 && phase!=3) || !p666_at(child,i,1) ||
+         !(p=oso_cage_lum_mem(parent)) || !(c=oso_cage_lum_mem(child)) ||
+         p==c || p->p_cDsgMemBuffer==c->p_cDsgMemBuffer) return;
+     p666_slots[i]=(P666Slot){gp_stDynamicWorld,parent,child,p,c,rank,0,restore,0,p666_get(i)};
++    if (phase==3) {
++        P666Slot *s=p666_slots+i;
++        s->rearm=1;
++        s->serial=oso_air_serial(rank,child);
++        if (!p1216_only(s)) *s=(P666Slot){0};
++    }
+ }
+ 
+ /* Find the fixed actor afresh, including an ambiguity check. Never follow
+@@ -177,6 +285,16 @@
+         (*cm->p_p_stDsgVar)->ucNbDsgVar!=11 || (*cm->p_p_stDsgVar)->ulSize!=51 ||
+         !oso_cage_lum_field(cm,0,50,eDsgVarType_0To255,0,1) ||
+         cm->p_cDsgMemBuffer[50]!=3) return 0;
++    if (s->rearm) {
++        int cp=p666_phase(c,1);
++        if (s->rearm==1 || !p1216_only(s) || (cp!=1 && cp!=5 && cp!=6) ||
++            pm->p_cDsgMemBuffer==cm->p_cDsgMemBuffer ||
++            !oso_cage_lum_field(pm,1,32,eDsgVarType_Boolean,0,1) || pm->p_cDsgMemBuffer[32]!=1) return 0;
++        if (s->rearm==2) {
++            if (phase!=2 || dormant) return 0;
++            s->rearm=3;
++        }
++    }
+     return 1;
+ }
+ 
+@@ -314,6 +432,7 @@
+ }
+ #else
+ extern int p666_current(unsigned long,const char *);
++extern int p1192_identity(unsigned long,const char *,int,unsigned long [4]);
+ /* Called at character submission, after native WORLD commit. No cached
+  * guest decision survives another pass, visit, lease or allocation. */
+ int p666_display(HIE_tdstSuperObject *so,POS_tdstCompletePosition *local)
+@@ -326,8 +445,16 @@
+     const P666Site *site;
+     if (!so || !local) return 0;
+     for (i=0;i<P666_CAP && so!=p666_slots[i].child;i++) {}
+-    if (i==P666_CAP || !(site=p666_get(i)) || p666_slots[i].site!=site ||
+-        !p666_current(tick=oso_snapshot_tick(),site->level) ||
++    if (i==P666_CAP) return 0;
++    P666Slot *slot=p666_slots+i;
++    P1192Witness prior=slot->witness, current={0};
++    int strict;
++    /* Any contradictory sample or failed binding consumes the witness. */
++    slot->witness=(P1192Witness){0};
++    if (!(site=p666_get(i)) || slot->site!=site) return 0;
++    tick=oso_snapshot_tick();
++    strict=p666_current(tick,site->level);
++    if (!p1192_identity(tick,site->level,strict,current.id) ||
+         g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
+         !(line=oso_world_line()) || !strstr(line,",M1:") ||
+         !p666_valid(i,p666_slots+i) || !p666_at(so,i,1) ||
+@@ -337,7 +464,16 @@
+         if (!(item=strstr(line,base))) continue;
+         at=item+strlen(base);
+         if (!p666_parse(&at,item,tick,site->uid,(j&1 ? 46 : 14)-(j>=2 ? 4 : 0),&level,&sample) || strcmp(level,site->level)) return 0;
+-        if (sample.hidden) return sample.hidden>=oso_scene_visit() ? -1 : 0;
++        if (sample.hidden) {
++            if (sample.hidden<oso_scene_visit() || sample.hidden>tick) return 0;
++            current.stamp=sample.hidden;
++            current.source=tick;
++            if (!strict && (prior.stamp!=sample.hidden || prior.source>tick ||
++                memcmp(prior.id,current.id,sizeof current.id))) return 0;
++            slot->witness=strict ? current : prior;
++            return -1;
++        }
++        if (!strict) return 0;
+         if (p666_slots[i].parent->hFatherDyn!=gp_stDynamicWorld) return 0;
+         *local=*(POS_tdstCompletePosition *)so->hLocalMatrix;
+         v=*POS_fn_p_stGetTranslationVector(local);

@@ -1,0 +1,131 @@
+--- a/src/oso_guardian_outro.h
++++ b/src/oso_guardian_outro.h
+@@ -80,6 +80,17 @@
+     return best;
+ }
+ 
++/* Beaten before this visit: no fight here, his key is set and the level has
++ * taken him away. See shared/play/pastfilm.py. */
++static int oso_guardian_past(void)
++{
++    HIE_tdstSuperObject *body;
++    if (oso_guardian_outro.stopped || oso_guardian_fight.token || oso_outer ||
++        oso_stage!=OSO_ENCOUNTER_IDLE || oso_guardian_fight_key()!=1) return 0;
++    body=oso_ly_find(14,11,13,"STN_fayagwod");
++    return !body || (oso_std(body)->ucMiscFlags&(GAM_C_Active|GAM_C_DesactivateAtAll))==GAM_C_DesactivateAtAll;
++}
++
+ static AI_tdstNodeInterpret *oso_guardian_room(HIE_tdstSuperObject *actor,int playing)
+ {
+     HIE_tdstSuperObject *ray,*proxy;
+@@ -88,9 +99,10 @@
+     AI_tdstNodeInterpret *n;
+     const char *wp;
+     void *empty=NULL;
+-    if (!actor || actor!=oso_guardian_outro.controller || !oso_guardian_outro.stopped ||
++    if (!actor || actor!=oso_guardian_outro.controller ||
++        (!oso_guardian_past() && (!oso_guardian_outro.stopped ||
+         oso_stage!=OSO_ENCOUNTER_RELEASED || oso_terminal_group!=OSO_GUARDIAN_GROUP ||
+-        !oso_terminal_token || oso_terminal_token!=oso_guardian_fight.token ||
++        !oso_terminal_token || oso_terminal_token!=oso_guardian_fight.token)) ||
+         oso_outer || !oso_guardian_playing() || oso_guardian_fight_key()!=1 ||
+         actor!=oso_ly_find(25,16,20,"NIK_OLD_THX") ||
+         !(oso_std(actor)->ulCustomBits&GAM_C_CustBitAIUser1) ||
+@@ -159,11 +171,70 @@
+     unsigned bit;
+     if (!g->pursuit || g->pursuit>4 || !g->lease || g->root!=gp_stDynamicWorld) return 0;
+     bit=1u<<(g->pursuit-1);
++    /* Lost with health left: they come back themselves, so nobody else has to
++     * be there for him to let go. */
++    if (oso_spared&bit) return 1;
+     return (!(oso_active_roster()&bit) || (deaths&bit) ||
+             oso_actor_generation(g->pursuit)!=g->lease) &&
+            (oso_campaign_live(1)&~oso_fresh_clones()&~bit);
+ }
+ 
++static const unsigned char *oso_key_field(AI_tdstMind *,unsigned,unsigned,unsigned,unsigned);
++/* Once a tick, after his script: the place he walks from, never one he was
++ * pulled to. Steps 2 to 5 all go along d7. */
++static HIE_tdstSuperObject *oso_onpath_body(void)
++{
++    HIE_tdstSuperObject *so;
++    if (!oso_guardian_fight.body || !oso_guardian_fight_bound() || !gp_stDynamicWorld) return NULL;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn)
++        if (so==oso_guardian_fight.body)
++            return oso_guardian_fight_body(so) && so->hGlobalMatrix ? so : NULL;
++    return NULL;
++}
++static void oso_onpath_keep(void)
++{
++    OsoGuardianFight *g=&oso_guardian_fight;
++    HIE_tdstSuperObject *so;
++    AI_tdstMind *m;
++    const MTH3D_tdstVector *pos,*way;
++    if (g->behavior<2 || g->behavior>5 || !(so=oso_onpath_body()) || !(m=oso_rejoin_mind(so)) ||
++        oso_barrel_rule(m->p_stIntelligence)!=g->behavior ||
++        !(way=(const MTH3D_tdstVector *)oso_key_field(m,17,7,eDsgVarType_Vector,12)) ||
++        !(pos=POS_fn_vGetTranslationVectorReadOnly(so->hGlobalMatrix)) ||
++        !oso_coord(pos->xX) || !oso_coord(pos->xY) || !oso_coord(pos->xZ)) return;
++    oso_onpath.body=so;
++    oso_onpath.root=gp_stDynamicWorld;
++    oso_onpath.token=g->token;
++    oso_onpath.pos=*pos;
++    oso_onpath.way=*way;
++}
++static void oso_onpath_return(HIE_tdstSuperObject *so)
++{
++    MTH3D_tdstVector at=oso_onpath.pos;
++    if (oso_onpath.body!=so || oso_onpath.root!=gp_stDynamicWorld ||
++        oso_onpath.token!=oso_guardian_fight.token || !M_GetMSHandle(so,Dynam)) return;
++    MEC_vInitTranslation(fn_p_stDynamGetDynamics(M_GetMSHandle(so,Dynam)),so,&at);
++    oso_guardian_fight_trace("ON_PATH");
++}
++static int oso_guardian_dropped(void)
++{
++    OsoGuardianFight *g=&oso_guardian_fight;
++    oso_onpath_keep();
++    return g->behavior==6 && g->pursuit && g->pursuit<=4 && g->root==gp_stDynamicWorld &&
++           ((oso_spared>>(g->pursuit-1)) & 1u);
++}
++/* I2 rule 3 begins the whirl. Not for somebody who came back just now. */
++int oso_guardian_hold(void *actor,void *tree)
++{
++    OsoGuardianFight *g=&oso_guardian_fight;
++    AI_tdstMind *m;
++    AI_tdstComport *c;
++    if (!actor || !tree || actor!=g->body || g->behavior!=2 || !oso_guardian_fight_bound() ||
++        oso_enemy.actor!=actor || oso_enemy.spatial_only || !oso_caught_fresh(oso_enemy.target) ||
++        !(m=oso_rejoin_mind((HIE_tdstSuperObject *)actor)) || oso_barrel_rule(m->p_stIntelligence)!=2) return 0;
++    c=m->p_stIntelligence->p_stCurrentComport;
++    return c->ucNbRules==5 && c->p_stRules && tree==(void *)c->p_stRules[2].p_stNodeInterpret;
++}
+ static AI_tdstMind *oso_guardian_chase(HIE_tdstSuperObject *so)
+ {
+     OsoGuardianFight *g=&oso_guardian_fight;
+@@ -237,6 +308,8 @@
+      * direction and handles any real bit 29 on its next native turn. */
+     if (!fn_ucChangeComportIntell(ai,ai->p_stPrevComport)) return;
+     fn_v3dDataSetBrainComputationFrequency(M_GetMSHandle(so,3dData),2);
++    /* First him, then the player: their place keeps clear of his. */
++    oso_onpath_return(so);
+     oso_guardian_capture_target=(OsoGuardianContact){0};
+     oso_director_change(so,0,ai,old);
+ }
+@@ -435,7 +508,7 @@
+     if (!oso_active_roster() &&
+         (oso_council_defer(actor,tree) || oso_poloc_hold_exit(actor,tree))) return 1;
+     if (oso_axel_defer(actor,tree)) return 1;
+-    if (!oso_guardian_fight.token || !actor || !tree) return 0;
++    if (!actor || !tree || (!oso_guardian_fight.token && actor!=oso_guardian_outro.controller)) return 0;
+ #if defined(RAYMAN2_REGRESS) && defined(OSO_TARGETING_H)
+     if (actor==oso_guardian_fight.body && oso_guardian_fight.behavior==6)
+         return oso_guardian_pursuit(actor,tree);
+@@ -453,7 +526,7 @@
+ {
+     AI_tdstNodeInterpret *n;
+     HIE_tdstSuperObject *hero,*arena,*ray;
+-    if (!oso_guardian_fight.token || !original) return original;
++    if (!original || !actor || (!oso_guardian_fight.token && actor!=oso_guardian_outro.controller)) return original;
+     if (actor!=oso_guardian_outro.controller) {
+         ray=g_stEngineStructure.g_hMainActor;
+         if (!ray || original!=HIE_fn_hGetSuperObjectObject(ray) ||

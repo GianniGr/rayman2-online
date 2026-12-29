@@ -30,6 +30,10 @@ typedef struct {
     unsigned long peer_owner[3];
     OsoPlumBatch batch;
     uint64_t retry_lease; /* Sole guest: require the pre-existing reservation. */
+    unsigned main_return; /* Only a proved gap can issue this one-shot receipt. */
+    AI_tdstDsgMem *held_mem;
+    const char *held_init;
+    unsigned char held_position[12];
 } OsoPlumLoss;
 static OsoPlumLoss oso_plum_losses[OSO_KEY_COUNT];
 
@@ -47,8 +51,50 @@ typedef struct {
 } OsoPlumRetry;
 static OsoPlumRetry oso_plum_retry;
 
+/* Each failed apply authorizes at most one guarded hierarchy walk.
+ * The original loss expires normally. Retain no failed clone. */
+typedef struct {
+    OsoPlumLoss loss;
+    unsigned long frame,owners[4];
+    uint64_t reserved[4],serial;
+    unsigned joining;
+    AI_tdstMind *hero_mind;
+    AI_tdstDsgMem *hero_mem,*ball_mem;
+    char *hero_storage;
+    unsigned index,visits,rolled_back;
+    unsigned previous,initial_mask,return_hp;
+#ifdef OSO_PLUM_NATIVE_OFFER
+    unsigned failures,offer,ended,partial,verified,saved_hp;
+    unsigned long asked_frame,first_ms;
+    uint64_t asked_tick;
+#endif
+#ifdef OSO_PLUM_NATIVE_WALK
+    enum { OSO_FREEZE_OFF, OSO_FREEZE_ARMED, OSO_FREEZE_SEEN } freeze;
+#endif
+    enum { OSO_GAP_NONE, OSO_GAP_APPLY, OSO_GAP_SYNC, OSO_GAP_WALK,
+           OSO_GAP_RETRY, OSO_GAP_RESYNC, OSO_GAP_READY } stage;
+} OsoPlumGap;
+static OsoPlumGap oso_plum_gap;
+#ifdef OSO_PLUM_RECOVERY_FIXTURE
+/* test_plum_recovery.c owns its OsoSeats and serial in this TU. */
+static unsigned joined;
+static unsigned oso_new_guests(void) { return joined & oso_fresh_clones(); }
+static uint64_t oso_plum_allocation(unsigned *pending)
+{
+    *pending=oso_native.joining;
+    return serial;
+}
+#endif
+
+static void oso_plum_gap_clear(void)
+{
+    oso_plum_gap=(OsoPlumGap){0};
+    oso_plum_watch=(OsoPlumWatch){0};
+}
+
 static void oso_plum_recovery_clear(void)
 {
+    oso_plum_gap_clear();
     oso_plum_retry=(OsoPlumRetry){0};
     oso_plum_retry_binding=NULL;
     memset(oso_plum_losses,0,sizeof oso_plum_losses);
@@ -167,6 +213,50 @@ static int oso_plum_recovery_cursor(AI_tdstMind *m,unsigned phase,unsigned initi
 
 /* Resolve by traversal before touching a cached fixed handle. No lookup
  * through the old clone, which may already be a new Always allocation. */
+/* Only the two fixed Plum receivers. Count personal IDs before filtering
+ * malformed copies. Never infer absence or credit from visibility. */
+static int oso_plum_fixed_pair(unsigned i)
+{
+    const OsoPlumKeyProfile *p=oso_plum_key_profiles+i;
+    return !_stricmp(g_stEngineStructure.szLevelName,"Plum_10") &&
+        ((p->ball==46 && p->socket==73) || (p->ball==74 && p->socket==35));
+}
+
+static HIE_tdstSuperObject *oso_plum_fixed_socket(unsigned i)
+{
+    const OsoPlumKeyProfile *p=oso_plum_key_profiles+i;
+    HIE_tdstSuperObject *roots[2]={gp_stDynamicWorld,gp_stInactiveDynamicWorld};
+    HIE_tdstSuperObject *so,*found=NULL;
+    unsigned r,balls=0;
+    int socket;
+    if (!roots[0] || !roots[1] || roots[0]==roots[1]) return NULL;
+    for (r=0;r<2;++r) {
+        for (so=roots[r]->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+            MS_tdxHandleToStandardGame st=oso_std(so);
+            AI_tdstMind *m;
+            if (!st) continue;
+            /* An unlinked walk can have zero balls. Never ignore an
+             * additional personal ID just because its model is invalid. */
+            if (st->otObjectPersonalType==p->ball-1 &&
+                (r || balls++ || so->hFatherDyn!=roots[r] ||
+                 oso_key_index(so,&socket)!=(int)i || socket)) return NULL;
+            if (st->otObjectPersonalType!=p->socket-1) continue;
+            if (found || so->hFatherDyn!=roots[r] ||
+                oso_key_index(so,&socket)!=(int)i || !socket ||
+                (st->ulCustomBits&GAM_C_CustBitAIUser1) ||
+                (st->ucMiscFlags&7u)!=(r ? 2u : 6u)) return NULL;
+            if (r && ((st->ucMiscFlags&0x40u) || st->ucPlatFormType ||
+                (so->ulFlags&(HIE_C_Flag_ulHidden|HIE_C_Flag_Superimposed)) ||
+                (int)st->eInitFlagWhenDeadOrTaken!=p->socket_reset)) return NULL;
+            m=oso_key_mind(so);
+            if (!oso_key_mode(m,p,1) || oso_key_byte(m,3,0)!=p->colour) return NULL;
+            found=so;
+        }
+    }
+    return found;
+}
+
+
 static tdstEngineObject *oso_plum_recovery_ball(unsigned index,const OsoPlumKey *old)
 {
     HIE_tdstSuperObject *so,*ball=NULL,*others[OSO_KEY_COUNT]={0},*trigger=NULL;
@@ -203,7 +293,8 @@ static tdstEngineObject *oso_plum_recovery_ball(unsigned index,const OsoPlumKey 
             ball=so;
         }
     }
-    if (old->seat==1 && main_sockets!=1) return NULL;
+    if (old->seat==1 && (oso_plum_fixed_pair(index) ?
+        !oso_plum_fixed_socket(index) : main_sockets!=1)) return NULL;
     if (!ball || ball->hFatherDyn!=gp_stDynamicWorld || ball==g_stEngineStructure.g_hMainActor ||
         (ball->ulFlags&(HIE_C_Flag_ulHidden|HIE_C_Flag_Superimposed)) ||
         !(st=oso_std(ball)) || (st->ucMiscFlags&7)!=6 || st->ucPlatFormType ||
@@ -346,6 +437,9 @@ static int oso_plum_current_hold(unsigned i,OsoPlumLoss *out,int *live)
     if (oso_barrel_rule(m->p_stIntelligence)!=4 || oso_barrel_rule(m->p_stReflex)!=2) return 0;
     *out=(OsoPlumLoss){*k,obj,m,m->p_stDsgMem->p_cDsgMemBuffer,
         session,k->owner,OSO_PLUM_DEPARTED,0,tick+1};
+    out->held_mem=m->p_stDsgMem;
+    out->held_init=out->held_mem->p_cDsgMemBufferInit;
+    memcpy(out->held_position,out->storage+8,sizeof out->held_position);
     return 1;
 }
 
@@ -479,6 +573,588 @@ static int oso_plum_retry_matches(unsigned ready,const unsigned long ids[4],
     return 1;
 }
 
+static int oso_plum_main_arrival(const OsoPlumLoss *p);
+
+/* Called after the full ball check, which requires exactly one receiver. */
+static HIE_tdstSuperObject *oso_plum_gap_socket(unsigned i)
+{
+    HIE_tdstSuperObject *so;
+    int socket;
+    if (oso_plum_fixed_pair(i)) return oso_plum_fixed_socket(i);
+    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn)
+        if (oso_key_index(so,&socket)==(int)i && socket) return so;
+    return NULL;
+}
+
+#ifdef OSO_PLUM_NATIVE_WALK
+/* Only after validating the template and resolving the fixed ball. */
+static int oso_plum_same_steps(const OsoPlumLoss *p,unsigned long published)
+{
+    return !GAM_g_bInGameMenu && !GAM_g_bEngineIsInPaused &&
+        !g_stEngineStructure.g_hNextMainActor && GAM_g_ulEngineTrameNumber!=published &&
+        p->old.hero->hFatherDyn==gp_stDynamicWorld && !oso_std(p->old.hero)->ucPlatFormType &&
+        oso_std(p->old.hero)->ulLastTrame==published && oso_std(p->old.ball)->ulLastTrame==published;
+}
+#endif
+
+/* Only the native host with life records can establish this stronger
+ * history. Losing it does not change ordinary absent-P1 recovery. Called
+ * after validating the retained main slot, ball and storage identities. */
+static unsigned oso_plum_return_health(const OsoPlumGap *g,unsigned long published)
+{
+#ifdef OSO_LIFE_H
+    const OsoPlumLoss *p=&g->loss;
+    const OsoReturn *r=oso_returns;
+    MS_tdxHandleToStandardGame st=oso_std(p->old.hero);
+    unsigned j,mask=p->peer_mask;
+    if (GAM_g_bEngineFrozen || GAM_g_bInGameMenu || GAM_g_bEngineIsInPaused ||
+        g_stEngineStructure.g_hNextMainActor || oso_main_held(p->old.hero) ||
+        p->old.hero->hFatherDyn!=gp_stDynamicWorld || st->ucPlatFormType ||
+        GAM_g_ulEngineTrameNumber==published || st->ulLastTrame!=published ||
+        oso_std(p->old.ball)->ulLastTrame!=published ||
+        oso_life.clock_paused || oso_life.token || oso_life.encounter!=OSO_FREE_PLAY ||
+        oso_life.pending!=OSO_CONTINUE || oso_life.recovery.id ||
+        r->owner!=p->old.owner || !r->used || !r->hp || r->returning || r->dead ||
+        r->ticks || !st->ucHitPoints || st->ucHitPoints>st->ucHitPointsMax) return 0;
+    if (g->stage==OSO_GAP_APPLY) {
+        /* First presence and failed apply precede life's departure. */
+        if (oso_life.roster!=g->previous || !(g->previous&1u) || g->frame-published!=1ul) return 0;
+    } else if (g->stage==OSO_GAP_READY) {
+        /* The successful batch saw life still private. The roster edge
+         * and the completed HP restore must both be visible now. */
+        if (oso_life.roster!=(mask|1u) ||
+            st->ucHitPoints!=(r->hp<st->ucHitPointsMax ? r->hp : st->ucHitPointsMax)) return 0;
+        for (j=1;j<4;++j) if (mask&(1u<<j)) {
+            HIE_tdstSuperObject *a=oso_player_actor(j+1);
+            MS_tdxHandleToStandardGame guest;
+            if (r[j].owner!=g->owners[j] || !r[j].used || r[j].dead || r[j].returning ||
+                !a || a!=p->batch.actor[j-1] || !(guest=oso_std(a)) ||
+                !guest->ucHitPoints || guest->ucHitPoints>guest->ucHitPointsMax) return 0;
+        }
+    } else if (oso_life.roster!=mask) return 0;
+    return r->hp;
+#else
+    (void)g; (void)published;
+    return 0;
+#endif
+}
+
+static int oso_plum_public_main(const OsoPlumLoss *p)
+{
+    return !p->continuing && !p->retry_lease && p->peer_mask &&
+        oso_active_roster()==(p->peer_mask|1u) &&
+        oso_player_actor(1)==p->old.hero && oso_actor_generation(1)==p->old.lease &&
+        oso_owner_id(0)==p->old.owner;
+}
+
+/* Host presence runs before owners change. A pending ID can be visible
+ * for multiple polls before first readiness. An earlier failed reserved
+ * return can also leave its full lease preloaded in an empty ready slot. */
+static void oso_plum_gap_begin(unsigned i,const OsoPlumLoss *p,const unsigned long *ids)
+{
+    OsoPlumGap g={0};
+    unsigned j,n,mask=p->peer_mask;
+    HIE_tdstSuperObject *socket;
+    if (!mask || (mask&~14u) || p->retry_lease || p->main_tick==UINT64_MAX ||
+        oso_plum_gap.stage || !(socket=oso_plum_gap_socket(i))) return;
+    g.serial=oso_plum_allocation(&g.joining);
+    if (g.serial<p->session || g.serial<p->old.lease || (g.joining&~14u)) return;
+    for (j=0;j<4;++j) {
+        OsoPlumPresence slot;
+        unsigned bit=1u<<j;
+        g.owners[j]=ids[j];
+        for (n=0;n<j;++n) if (ids[j] && ids[n]==ids[j]) return;
+        if (!j) continue;
+        if (!oso_plum_presence_read(j+1,&slot) || slot.session!=p->session ||
+            slot.lease>g.serial || slot.reserved>g.serial || ((mask&bit) && !ids[j])) return;
+        if (ids[j]!=oso_owner_id(j)) {
+            /* Match oso_host_presence, including inactive owner changes. */
+            if (ids[j]) g.joining|=bit;
+            else g.joining&=~bit;
+        } else if (mask&bit) {
+            if (slot.actor) return;
+            if (slot.reserved) {
+                if ((g.joining&bit) ||
+                    slot.lease!=((oso_active_roster()&bit) ? slot.reserved : 0)) return;
+                g.reserved[j]=slot.reserved;
+            } else if (slot.lease || !(g.joining&bit)) return;
+        } else if (ids[j])
+            g.reserved[j]=slot.lease ? slot.lease : slot.reserved;
+    }
+    g.hero_mind=oso_key_mind(p->old.hero);
+    if (!g.hero_mind || !(g.hero_mem=g.hero_mind->p_stDsgMem) ||
+        !(g.hero_storage=g.hero_mem->p_cDsgMemBuffer)) return;
+    g.ball_mem=p->mind->p_stDsgMem;
+    g.index=i;
+    g.loss=*p;
+    g.loss.continuing=0;
+    g.frame=GAM_g_ulEngineTrameNumber;
+    g.stage=OSO_GAP_APPLY;
+    g.previous=oso_active_roster();
+    g.initial_mask=mask;
+    g.return_hp=oso_plum_return_health(&g,oso_modules[0].tick);
+#ifdef OSO_PLUM_NATIVE_OFFER
+    g.saved_hp=g.return_hp;
+    g.first_ms=GetTickCount();
+#endif
+#ifdef OSO_PLUM_NATIVE_WALK
+    if (g.frame-oso_modules[0].tick==1ul && oso_plum_same_steps(p,oso_modules[0].tick))
+        g.freeze=OSO_FREEZE_ARMED;
+#endif
+    oso_plum_gap=g;
+    oso_plum_watch=(OsoPlumWatch){oso_plum_keys+i,p->old,socket,0,0,0,oso_modules[0].tick};
+}
+
+static int oso_plum_gap_consistent(const OsoPlumGap *g)
+{
+    unsigned pending,j,expected=g->joining;
+    const OsoPlumLoss *p=&g->loss;
+    /* Successful apply consumes joining only after its batch callback. */
+    if (g->stage==OSO_GAP_READY) {
+        if (oso_new_guests()!=(expected&p->peer_mask)) return 0;
+        expected&=~p->peer_mask;
+    } else if (oso_new_guests()) return 0;
+    if (oso_plum_allocation(&pending)!=g->serial || pending!=expected ||
+        oso_key_mind(p->old.hero)!=g->hero_mind || g->hero_mind->p_stDsgMem!=g->hero_mem ||
+        g->hero_mem->p_cDsgMemBuffer!=g->hero_storage || p->mind->p_stDsgMem!=g->ball_mem)
+        return 0;
+    for (j=1;j<4;++j)
+        if (oso_modules[j].id==(unsigned long)oso_plum_key_profiles[g->index].ball &&
+            GAM_g_ulEngineTrameNumber-oso_modules[j].tick<=1ul) return 0;
+    return 1;
+}
+
+static int oso_plum_gap_state(OsoPlumGap *g,int arrived)
+{
+    const OsoPlumLoss *p=&g->loss;
+    const OsoPlumKey *k=oso_plum_keys+g->index;
+    uint64_t tick;
+    unsigned j,mask=p->peer_mask;
+    if (oso_plum_watch.key!=k || !oso_plum_retry_play() || oso_life_wiped() ||
+        ((oso_dead_mask()|oso_new_deaths)&(mask|1u)) ||
+        (p->main_return ? (!arrived || !oso_plum_public_main(p)) :
+         (oso_active_roster()!=mask || oso_player_actor(1) || oso_actor_generation(1))) ||
+        oso_plum_main_hold(&p->old,&tick)!=p->session || tick!=p->main_tick ||
+        !oso_std(p->old.hero)->ucHitPoints ||
+        oso_plum_recovery_ball(g->index,&p->old)!=p->object ||
+        oso_plum_gap_socket(g->index)!=oso_plum_watch.socket ||
+        oso_key_mind(p->old.ball)!=p->mind || !oso_plum_gap_consistent(g) ||
+        g->ball_mem->p_cDsgMemBuffer!=p->storage ||
+        oso_barrel_rule(p->mind->p_stIntelligence)!=4 || oso_barrel_rule(p->mind->p_stReflex)!=2 ||
+        !gp_stDynamicWorld->hGlobalMatrix ||
+        !SAI_fn_p_vGetTableValuePointerOf(&p->object->h_3dData->stGLIObjectMatrix,M_3dData_SAIFlags))
+        return 0;
+#ifdef OSO_PLUM_NATIVE_WALK
+    /* The original I4 copy must have come from the preceding native
+     * step, with the same P1 and ball both treated in that step. Keep
+     * their stamps unchanged through the failed batch and every retry.
+     * Losing this extra proof before a frozen visit leaves the ordinary
+     * two-dispatch path intact. After such a visit it is mandatory. */
+    if (g->freeze!=OSO_FREEZE_OFF) {
+        if (!oso_plum_same_steps(p,oso_plum_watch.published)) {
+            if (g->freeze==OSO_FREEZE_SEEN) return 0;
+            g->freeze=OSO_FREEZE_OFF;
+        }
+        /* Thaw by the next presence, and through apply and life sync.
+         * Never use an engine freeze as permission to reset. */
+        if (g->freeze==OSO_FREEZE_SEEN && GAM_g_bEngineFrozen &&
+            (g->stage!=OSO_GAP_WALK || GAM_g_ulEngineTrameNumber!=g->frame)) return 0;
+    }
+#endif
+    if (g->return_hp && g->return_hp!=oso_plum_return_health(g,oso_plum_watch.published))
+        g->return_hp=0;
+    if (p->main_return && (!g->return_hp || oso_plum_watch.allow_cancel ||
+        oso_key_player(1,p->old.hero)!=g->hero_mind)) return 0;
+    if (g->stage!=OSO_GAP_APPLY &&
+        (!oso_plum_watch.canceled || oso_plum_watch.dropping || k->world!=p->old.world || k->ball!=p->old.ball ||
+         k->hero || k->object || k->owner || k->lease || k->seat || k->phase || k->request ||
+         oso_modules[0].id || oso_modules[0].lease || oso_modules[0].tick)) return 0;
+    for (j=1;j<4;++j) {
+        OsoPlumPresence slot;
+        if (oso_owner_id(j)!=g->owners[j] || !oso_plum_presence_read(j+1,&slot) ||
+            slot.session!=p->session || slot.reserved!=g->reserved[j]) return 0;
+        if (arrived && (mask&(1u<<j))) continue; /* P383 checks the fresh actor. */
+        if (slot.actor || slot.lease!=((mask&(1u<<j)) ? g->reserved[j] : 0) ||
+            oso_player_actor(j+1) || oso_actor_generation(j+1)) return 0;
+    }
+    return 1;
+}
+
+#ifdef OSO_PLUM_NATIVE_OFFER
+/* Only a failed, life-cancelled host update can request a local restart.
+ * The request belongs to this watch. No file, wipe, or seat authority. */
+enum { OSO_PLUM_LIMIT=1024, OSO_PLUM_MISSED=1, OSO_PLUM_TIMEOUT=2 };
+
+/* HOLD_SECONDS is eight seconds. A realtime 60 Hz run would lose its
+ * owner evidence before 1024 attempts. Neither a stalled clock nor a
+ * single long frame should request a restart. Unsigned Win32 ms wrap. */
+static int oso_plum_due(const OsoPlumGap *g)
+{
+    unsigned long elapsed=GetTickCount()-g->first_ms;
+    return g->failures==OSO_PLUM_LIMIT ||
+        (g->failures>=60 && g->failures<OSO_PLUM_LIMIT && elapsed>=2000ul && elapsed<0x80000000ul);
+}
+
+/* A traversal can temporarily omit a direct child. Do not follow a cached
+ * ball pointer while unlinked. Only keep an independently identified P1
+ * or receiver quiet for the rest of this one failed walk. This cannot
+ * record either required visit or authorize a reset. */
+static int oso_plum_unlinked(OsoPlumGap *g,unsigned bit)
+{
+    const OsoPlumLoss *p=&g->loss;
+    const OsoPlumKeyProfile *profile=oso_plum_key_profiles+g->index;
+    HIE_tdstSuperObject *so,*rx=NULL;
+    const OsoPlumKey *k=oso_plum_keys+g->index;
+    unsigned main=0,i,pending;
+    uint64_t tick;
+    int socket;
+    if ((bit!=1 && bit!=4) || g->offer || g->freeze==OSO_FREEZE_OFF ||
+        (g->visits&2u) || !oso_plum_retry_play() || oso_life_wiped() ||
+        oso_plum_watch.key!=k || k->world!=p->old.world || k->ball!=p->old.ball ||
+        k->seat || k->hero || k->object || k->lease || k->owner || k->phase || k->request ||
+        oso_plum_losses[g->index].session || ((oso_dead_mask()|oso_new_deaths)&(p->peer_mask|1u)) ||
+        oso_plum_allocation(&pending)!=g->serial || pending!=g->joining || oso_new_guests() ||
+        GAM_g_bInGameMenu || GAM_g_bEngineIsInPaused || g_stEngineStructure.g_hNextMainActor ||
+        p->old.world!=gp_stDynamicWorld || oso_active_roster()!=p->peer_mask ||
+        oso_player_actor(1) || oso_actor_generation(1) ||
+        oso_plum_main_hold(&p->old,&tick)!=p->session || tick!=p->main_tick ||
+        oso_key_mind(p->old.hero)!=g->hero_mind || g->hero_mind->p_stDsgMem!=g->hero_mem ||
+        g->hero_mem->p_cDsgMemBuffer!=g->hero_storage ||
+        oso_std(p->old.hero)->ulLastTrame!=oso_plum_watch.published ||
+        p->old.hero->hFatherDyn!=gp_stDynamicWorld || !oso_std(p->old.hero)->ucHitPoints ||
+        !oso_plum_watch.canceled || oso_plum_watch.allow_cancel || oso_plum_watch.dropping ||
+        oso_modules[0].id || oso_modules[0].lease || oso_modules[0].tick) return 0;
+    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
+        if (so==p->old.ball) return 0;
+        if (so==p->old.hero) ++main;
+        if (oso_key_index(so,&socket)!=(int)g->index) continue;
+        if (!socket || rx) return 0;
+        rx=so;
+    }
+    for (i=1;i<4;++i) {
+        OsoPlumPresence slot;
+        if (oso_modules[i].id==(unsigned long)profile->ball || oso_owner_id(i)!=g->owners[i] ||
+            !oso_plum_presence_read(i+1,&slot) || slot.session!=p->session || slot.actor ||
+            slot.reserved!=g->reserved[i] || oso_player_actor(i+1) || oso_actor_generation(i+1) ||
+            slot.lease!=((p->peer_mask&(1u<<i)) ? g->reserved[i] : 0)) return 0;
+    }
+    if (oso_plum_fixed_pair(g->index)) {
+        rx=oso_plum_gap_socket(g->index);
+        return main==1 && rx && rx==oso_plum_watch.socket;
+    }
+    return main==1 && rx && rx==oso_plum_watch.socket && rx->hFatherDyn==gp_stDynamicWorld &&
+        (oso_std(rx)->ucMiscFlags&7u)==6u && !(oso_std(rx)->ulCustomBits&GAM_C_CustBitAIUser1) &&
+        oso_key_mode(oso_key_mind(rx),profile,1) && oso_key_byte(oso_key_mind(rx),3,0)==profile->colour;
+}
+
+/* Additional proof for the local restart only. Call after gap_state has
+ * resolved the ball, main slot, receiver and private storage. A clone's
+ * stale d59 alone is not a claim; its actual mailbox must be idle. */
+static int oso_plum_restart_safe(const OsoPlumGap *g,int arrived)
+{
+    const OsoPlumLoss *p=&g->loss;
+    HIE_tdstSuperObject *so;
+    unsigned i,main=0;
+    if (g->freeze==OSO_FREEZE_OFF || GAM_g_bEngineFrozen || p->main_return ||
+        !oso_plum_same_steps(p,oso_plum_watch.published) ||
+        oso_plum_watch.allow_cancel || oso_plum_losses[g->index].session ||
+        oso_life.roster!=p->peer_mask || oso_life.clock_paused || oso_life.token ||
+        oso_life.encounter!=OSO_FREE_PLAY || oso_life.pending!=OSO_CONTINUE ||
+        oso_life.recovery.id || oso_main_held(p->old.hero) ||
+        oso_returns[0].owner!=p->old.owner || !oso_returns[0].used || !g->saved_hp ||
+        oso_returns[0].hp!=g->saved_hp ||
+        oso_returns[0].dead || oso_returns[0].returning || oso_returns[0].ticks ||
+        oso_std(p->old.hero)->ucHitPoints>oso_std(p->old.hero)->ucHitPointsMax ||
+        (arrived && !oso_plum_main_arrival(p))) return 0;
+    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn)
+        if (so==p->old.hero) ++main;
+    if (main!=1) return 0;
+    for (i=0;i<OSO_KEY_COUNT;++i) {
+        const OsoPlumKey *k=oso_plum_keys+i;
+        if (i!=g->index && (k->ball==p->old.ball || k->hero==p->old.hero || k->seat==1)) return 0;
+    }
+    for (i=1;i<4;++i) {
+        if (oso_modules[i].id==(unsigned long)oso_plum_key_profiles[g->index].ball) return 0;
+        if (!(p->peer_mask&(1u<<i))) continue;
+        if (oso_returns[i].owner!=g->owners[i] || !oso_returns[i].used || oso_returns[i].dead) return 0;
+        if (arrived && (oso_returns[i].returning ||
+            oso_key_byte(oso_key_mind(p->batch.actor[i-1]),115,80)!=0)) return 0;
+    }
+    return 1;
+}
+
+/* Last step of an already authorized P1 loss. OTI_PlayerDead keeps
+ * d4, so I1 would otherwise place at an old R2 sample and turn gravity
+ * off. Restore only the authored empty vector before native callbacks. */
+static int oso_plum_start_position(unsigned i,const OsoPlumLoss *p)
+{
+    static const unsigned char empty[12]={0};
+    if (p->old.seat!=1) return 1;
+    if (!oso_plum_fixed_pair(i) || p->old.phase!=OSO_KEY_HELD ||
+        !p->held_mem || p->mind->p_stDsgMem!=p->held_mem ||
+        p->held_mem->p_cDsgMemBuffer!=p->storage || !p->held_init ||
+        p->held_mem->p_cDsgMemBufferInit!=p->held_init ||
+        memcmp(p->held_init+8,empty,sizeof empty) ||
+        memcmp(p->storage+8,p->held_position,sizeof empty)) return 0;
+    if (memcmp(p->held_position,empty,sizeof empty))
+        memcpy(p->storage+8,empty,sizeof empty);
+    return 1;
+}
+
+static void oso_plum_restart_accept(OsoPlumGap *g,int arrived)
+{
+    HIE_tdstSuperObject *ball=g->loss.old.ball;
+    tdstEngineObject *obj=g->loss.object;
+    int ok=g->ended && g->verified && g->frame==GAM_g_ulEngineTrameNumber &&
+        g->frame-g->asked_frame==1ul && g->asked_tick && g->asked_tick!=UINT64_MAX &&
+        g->loss.main_tick==g->asked_tick+1 && (g->visits&3u)==3u &&
+        ((g->offer==OSO_PLUM_MISSED && g->stage==(arrived ? OSO_GAP_READY : OSO_GAP_WALK)) ||
+         (g->offer==OSO_PLUM_TIMEOUT && !arrived && g->stage==OSO_GAP_RESYNC &&
+          oso_plum_due(g))) &&
+        oso_fresh_clones()==(arrived ? g->loss.peer_mask : g->rolled_back) &&
+        oso_plum_gap_state(g,arrived) && oso_plum_restart_safe(g,arrived);
+    if (ok) ok=oso_plum_start_position(g->index,&g->loss);
+    oso_plum_gap_clear();
+    if (!ok) return;
+    fn_vInitOneObject(obj,OTI_PlayerDead);
+    MEC_fn_vImposeActorMatrix(ball);
+}
+
+/* GameEng, outside both hierarchy walks. Never synthesize a visit. A
+ * missing visit costs a separate, complete new walk on the next apply.
+ * A long complete history yields to ordinary settlement on +1. */
+static void oso_plum_restart_end(void)
+{
+    OsoPlumGap *g=&oso_plum_gap;
+    int arrived=g->stage==OSO_GAP_READY;
+    if (g->stage!=OSO_GAP_WALK && !(arrived && g->offer==OSO_PLUM_MISSED)) return;
+    if (g->ended || g->frame!=GAM_g_ulEngineTrameNumber) {
+        oso_plum_gap_clear();
+        return;
+    }
+    g->ended=1;
+    if (!g->offer && (g->visits&3u)==3u && !oso_plum_due(g)) return;
+    if (oso_fresh_clones()!=(arrived ? g->loss.peer_mask : g->rolled_back) ||
+        !oso_plum_gap_state(g,arrived)) {
+        oso_plum_gap_clear();
+        return;
+    }
+    if (g->offer==OSO_PLUM_MISSED) {
+        if ((g->visits&3u)==3u) oso_plum_restart_accept(g,arrived);
+        else oso_plum_gap_clear();
+        return;
+    }
+    if (oso_plum_restart_safe(g,0)) {
+        g->asked_frame=g->frame;
+        g->asked_tick=g->loss.main_tick;
+        g->offer=(g->visits&3u)==3u ? OSO_PLUM_TIMEOUT : OSO_PLUM_MISSED;
+    }
+}
+#endif
+
+/* GameEng.c before life/input/AI/physics. Suppress only these exact fixed
+ * actors in the failed update. A direct reaction bypass revokes the watch. */
+static int oso_plum_gap_guard(HIE_tdstSuperObject *so)
+{
+    OsoPlumGap *g=&oso_plum_gap;
+    unsigned bit=oso_plum_watched_actor(so);
+    if (!bit) return 0;
+#ifdef OSO_PLUM_NATIVE_OFFER
+    if (!g->ended && g->frame==GAM_g_ulEngineTrameNumber && !((g->visits|g->partial)&bit)) {
+        if (g->stage==OSO_GAP_READY && g->offer==OSO_PLUM_MISSED &&
+            oso_plum_gap_state(g,1) && oso_plum_restart_safe(g,1)) {
+            g->visits|=bit;
+            return 1;
+        }
+        if (g->stage==OSO_GAP_WALK && oso_fresh_clones()==g->rolled_back &&
+            oso_plum_unlinked(g,bit)) {
+            g->partial|=bit;
+            return 1;
+        }
+    }
+    if (g->ended || (g->partial&bit)) { oso_plum_gap_clear(); return 0; }
+#endif
+    if (g->stage!=OSO_GAP_WALK || GAM_g_ulEngineTrameNumber!=g->frame ||
+        (g->visits&bit) || oso_fresh_clones()!=g->rolled_back ||
+        !oso_plum_gap_state(g,0)) {
+        oso_plum_gap_clear();
+        return 0;
+    }
+    g->visits|=bit;
+    return 1;
+}
+
+/* Only the nonplatform dynamic walker calls this, on its frozen branch
+ * after checking active and not already treated. No visit can be supplied
+ * by the next presence poll. Never run or stamp a skipped actor. */
+#ifdef OSO_PLUM_NATIVE_WALK
+static void oso_plum_gap_frozen(HIE_tdstSuperObject *so,HIE_tdstSuperObject *main)
+{
+    OsoPlumGap *g=&oso_plum_gap;
+    unsigned bit=oso_plum_watched_actor(so);
+    if (!(bit&3u)) return;
+    if (!GAM_g_bEngineFrozen || main!=g->loss.old.hero ||
+        g->freeze==OSO_FREEZE_OFF || g->stage!=OSO_GAP_WALK ||
+        GAM_g_ulEngineTrameNumber!=g->frame) {
+        oso_plum_gap_clear();
+        return;
+    }
+    g->freeze=OSO_FREEZE_SEEN;
+    /* Share cancellation, exact identity, rollback and duplicate checks
+     * with sector dispatch. A rejected observation clears the watch. */
+    (void)oso_plum_gap_guard(so);
+}
+#endif
+static void oso_plum_gap_presence(unsigned ready,const unsigned long *ids)
+{
+    OsoPlumGap *g=&oso_plum_gap;
+    unsigned j;
+    if (!g->stage) return;
+    /* Never fold P1 into the allocation mask. A simultaneous return
+     * requires the original guest set, even after an earlier contraction. */
+    unsigned returning=ready&1u;
+    if (returning) {
+        if (ready!=(g->initial_mask|1u) || g->initial_mask!=g->loss.peer_mask) {
+            oso_plum_gap_clear();
+            return;
+        }
+        ready&=~1u;
+    }
+    if (g->stage==OSO_GAP_WALK &&
+        ((g->visits&3u)==3u
+#ifdef OSO_PLUM_NATIVE_OFFER
+         || (g->ended && g->offer==OSO_PLUM_MISSED && !returning)
+#endif
+        ) && ids &&
+        GAM_g_ulEngineTrameNumber-g->frame==1ul &&
+        (ready==g->loss.peer_mask ||
+         (g->loss.peer_mask==12u && (ready==4u || ready==8u))) &&
+        !oso_plum_losses[g->index].session && !oso_fresh_clones() &&
+        oso_plum_gap_state(g,0)) {
+        for (j=0;j<4;++j) if (ids[j]!=g->owners[j]) break;
+        if (j==4 && (!returning || g->return_hp)) {
+            /* Only after proving the previous roster and all four owners:
+             * P3 or P4 may sit out. Keep reservations and pending joins. */
+#ifdef OSO_PLUM_NATIVE_OFFER
+            if (g->offer==OSO_PLUM_MISSED && (g->verified || !oso_plum_restart_safe(g,0))) {
+                oso_plum_gap_clear();
+                return;
+            }
+#endif
+            g->loss.peer_mask=ready;
+            g->loss.main_return=returning;
+            g->stage=OSO_GAP_RETRY;
+            return;
+        }
+    }
+    oso_plum_gap_clear();
+}
+
+static void oso_plum_gap_batch(int result,uint64_t session,uint64_t tick,const uint64_t *lease)
+{
+    OsoPlumGap *g=&oso_plum_gap;
+    OsoPlumLoss *p=&g->loss;
+    unsigned j,n,mask=p->peer_mask,allocated;
+    int retry=g->stage==OSO_GAP_RETRY,arrived=result==1;
+    if (!g->stage) return;
+    allocated=oso_fresh_clones();
+    /* A retry needs its own presence, next tick and next engine frame.
+     * Only -2 proves rollback. A failed last tick has no safe successor. */
+    if ((!retry && g->stage!=OSO_GAP_APPLY) || (!arrived && result!=-2) ||
+        (arrived && !retry) || (!arrived && tick==UINT64_MAX) ||
+        !lease || session!=p->session || tick!=p->main_tick+retry ||
+        GAM_g_ulEngineTrameNumber-g->frame!=(unsigned long)retry ||
+        lease[0]!=p->old.lease || oso_active_roster()!=(mask|p->main_return) ||
+        (p->main_return && (!retry || !arrived || !g->return_hp)) ||
+        (arrived ? allocated!=mask : (allocated&~mask) || allocated==mask))
+        goto reject;
+    for (j=1;j<4;++j) {
+        uint64_t gen=lease[j];
+        if (!(mask&(1u<<j))) {
+            if (gen) goto reject;
+            continue;
+        }
+        /* Any lower requested seat must precede this rolled-back clone. */
+        if ((allocated&(1u<<j)) && (mask&~allocated&((1u<<j)-1u))) goto reject;
+        /* oso_actor_frame spends one serial per unreserved seat in seat
+         * order, including unattempted seats after the first failed spawn. */
+        if (!gen || (g->reserved[j] ? g->reserved[j]!=gen :
+            (g->serial==UINT64_MAX || ++g->serial!=gen))) goto reject;
+        for (n=0;n<4;++n)
+            if (n!=j && (lease[n]==gen || g->reserved[n]==gen)) goto reject;
+        if (arrived) {
+            if (oso_actor_generation(j+1)!=gen ||
+                !(p->batch.actor[j-1]=oso_player_actor(j+1))) goto reject;
+            p->batch.lease[j-1]=gen;
+        }
+    }
+    p->main_tick=tick;
+    if (!oso_plum_gap_state(g,arrived)) goto reject;
+    g->frame=GAM_g_ulEngineTrameNumber;
+    if (arrived) g->stage=OSO_GAP_READY;
+    else {
+        g->rolled_back=allocated;
+        /* Never re-arm cancellation. The first roster drop consumed it. */
+        if (!retry) oso_plum_watch.allow_cancel=1;
+        g->stage=retry ? OSO_GAP_RESYNC : OSO_GAP_SYNC;
+    }
+    return;
+reject:
+    oso_plum_gap_clear();
+}
+
+/* The first failed sync consumes the ordinary loss in recovery_tick.
+ * Every subsequent sync requires it to be absent. Only a complete fresh
+ * apply can issue a single new receipt to the existing reset path. */
+static void oso_plum_gap_sync(void)
+{
+    OsoPlumGap *g=&oso_plum_gap;
+    if (!g->stage) return;
+    if (GAM_g_ulEngineTrameNumber==g->frame) {
+        uint64_t prior=oso_plum_losses[g->index].session;
+        if (((g->stage==OSO_GAP_SYNC && prior==g->loss.session) ||
+             (g->stage==OSO_GAP_RESYNC && !prior)) &&
+            oso_fresh_clones()==g->rolled_back && oso_plum_gap_state(g,0)) {
+#ifdef OSO_PLUM_NATIVE_OFFER
+            if (g->offer==OSO_PLUM_TIMEOUT ||
+                (g->failures==OSO_PLUM_LIMIT && g->offer!=OSO_PLUM_MISSED)) {
+                if (g->offer==OSO_PLUM_TIMEOUT && g->ended) {
+                    g->verified=1;
+                    oso_plum_restart_accept(g,0);
+                } else oso_plum_gap_clear();
+                return;
+            }
+            if (g->offer==OSO_PLUM_MISSED && (!g->ended || !oso_plum_restart_safe(g,0))) {
+                oso_plum_gap_clear();
+                return;
+            }
+            ++g->failures;
+            g->verified=g->offer==OSO_PLUM_MISSED;
+            g->partial=g->ended=0;
+#endif
+            g->visits=0;
+            g->stage=OSO_GAP_WALK;
+            return;
+        }
+        if (g->stage==OSO_GAP_READY && !prior && oso_plum_gap_state(g,1) &&
+            oso_plum_main_arrival(&g->loss)) {
+#ifdef OSO_PLUM_NATIVE_OFFER
+            if (g->offer==OSO_PLUM_MISSED) {
+                if (g->ended && oso_plum_restart_safe(g,1)) {
+                    g->verified=1;
+                    g->visits=g->partial=g->ended=0;
+                    return;
+                }
+                oso_plum_gap_clear();
+                return;
+            }
+#endif
+            oso_plum_losses[g->index]=g->loss;
+        }
+    }
+    oso_plum_gap_clear();
+}
+
 static void oso_plum_main_departure(unsigned ready,const unsigned long ids[4])
 {
     unsigned i;
@@ -507,6 +1183,7 @@ static void oso_plum_main_departure(unsigned ready,const unsigned long ids[4])
                 (oso_player_actor(s) && ids[s-1] && ids[s-1]==oso_owner_id(s-1)))
                 p->continuing|=1u<<(s-1);
         }
+        if (live) oso_plum_gap_begin(i,p,ids);
         return;
     }
 }
@@ -516,6 +1193,7 @@ static void oso_plum_main_departure(unsigned ready,const unsigned long ids[4])
 void oso_plum_recovery_batch(int applied,uint64_t session,uint64_t tick,const uint64_t lease[4])
 {
     unsigned i;
+    oso_plum_gap_batch(applied,session,tick,lease);
     oso_plum_retry_applied(applied,session,tick,lease);
     for (i=0;i<OSO_KEY_COUNT;++i) {
         OsoPlumLoss *p=oso_plum_losses+i;
@@ -524,6 +1202,7 @@ void oso_plum_recovery_batch(int applied,uint64_t session,uint64_t tick,const ui
         if (p->old.seat!=1 || !mask) continue;
         p->batch=next;
         if (mask&(mask-1u)) p->continuing&=~oso_fresh_clones();
+        else if (applied==-2) p->continuing=0; /* The sole spawn failed. */
         if ((mask&~14u) || applied!=1 || session!=p->session || tick!=p->main_tick ||
             !lease || oso_active_roster()!=mask || oso_fresh_clones()!=mask) continue;
         for (s=2;s<=4;++s) if (mask&(1u<<(s-1))) {
@@ -563,7 +1242,8 @@ static int oso_plum_main_arrival(const OsoPlumLoss *p)
 {
     unsigned s,n,count=0,mask=p->peer_mask;
     AI_tdstMind *seen[3];
-    if (!mask || (mask&~14u) || oso_active_roster()!=mask || oso_fresh_clones()!=mask) return 0;
+    if (!mask || (mask&~14u) || oso_active_roster()!=(mask|p->main_return) ||
+        oso_fresh_clones()!=mask) return 0;
     for (s=2;s<=4;++s) if (mask&(1u<<(s-1))) {
         AI_tdstMind *m;
         if (!oso_plum_main_arrival_slot(p,s)) return 0;
@@ -584,8 +1264,9 @@ static int oso_plum_main_confirmed(const OsoPlumLoss *p)
 {
     uint64_t tick;
     return p->session && p->main_tick && p->edge==OSO_PLUM_DEPARTED && !p->replacement &&
-        p->next_owner==p->old.owner && !(oso_active_roster()&1u) &&
-        !oso_player_actor(1) && !oso_actor_generation(1) && !oso_modules[0].id &&
+        p->next_owner==p->old.owner && !oso_modules[0].id &&
+        (p->main_return ? oso_plum_public_main(p) :
+         (!(oso_active_roster()&1u) && !oso_player_actor(1) && !oso_actor_generation(1))) &&
         oso_plum_main_hold(&p->old,&tick)==p->session && tick==p->main_tick &&
         (!p->retry_lease || oso_std(p->old.hero)->ucHitPoints) &&
         ((!p->retry_lease && oso_plum_main_live_peer(p->continuing)) ||
@@ -646,6 +1327,7 @@ static int oso_plum_recovery_allocating(const OsoPlumLoss *p)
 void oso_plum_recovery_presence(unsigned ready,const unsigned long ids[4])
 {
     unsigned i;
+    oso_plum_gap_presence(ready,ids);
     if (!ids || !oso_key_host()) {
         oso_plum_retry=(OsoPlumRetry){0};
         oso_plum_retry_binding=NULL;
@@ -689,6 +1371,7 @@ void oso_plum_recovery_presence(unsigned ready,const unsigned long ids[4])
 static void oso_plum_recovery_tick(void)
 {
     unsigned i;
+    oso_plum_gap_sync();
     oso_plum_retry_sync();
     for (i=0;i<OSO_KEY_COUNT;++i) {
         OsoPlumLoss p=oso_plum_losses[i];
@@ -719,6 +1402,7 @@ static void oso_plum_recovery_tick(void)
             !gp_stDynamicWorld->hGlobalMatrix ||
             !SAI_fn_p_vGetTableValuePointerOf(&obj->h_3dData->stGLIObjectMatrix,M_3dData_SAIFlags))
             continue;
+        if (!oso_plum_start_position(i,&p)) continue;
         fn_vInitOneObject(obj,OTI_PlayerDead);
         MEC_fn_vImposeActorMatrix(p.old.ball);
     }

@@ -1,0 +1,74 @@
+--- a/src/AI/CAM_Proc.c
++++ b/src/AI/CAM_Proc.c
+@@ -63,15 +63,24 @@
+     }
+ 
+     extern float oso_ski_lens_work(MS_tdxHandleToCineinfo);
+-    extern float oso_jail_slide_step(MS_tdxHandleToCineinfo);
++    extern float oso_pace_step(MS_tdxHandleToCineinfo);
+     float oso_step=oso_ski_lens_work(hCineinfo);
+-    float oso_slide=oso_step>0 ? 0 : oso_jail_slide_step(hCineinfo);
++    extern float oso_borrow_step(MS_tdxHandleToCineinfo);
++    float oso_slide=oso_step>0 ? 0 : oso_pace_step(hCineinfo);
++    if (oso_step<=0 && oso_slide<=0) oso_slide=oso_borrow_step(hCineinfo);
++    { extern void oso_ridemode_why(MS_tdxHandleToCineinfo,float,float); /* shared/play/ridemode.py */
++      oso_ridemode_why(hCineinfo,oso_step,oso_slide); }
++    { extern void oso_ridepace(MS_tdxHandleToCineinfo,float *,float *); /* shared/play/ridepace.py */
++      oso_ridepace(hCineinfo,&oso_step,&oso_slide); }
+     if (oso_slide>0 && g_stEngineStructure.stEngineTimer.ulUsefulDeltaTime) {
+-        stStruct.cTgtPersoIsMovingRelative=1;
++        /* On a platform the native camera asks about the move across it. */
++        extern HIE_tdstSuperObject *CAM_fn_hGetFather(HIE_tdstSuperObject *);
++        if (CAM_fn_hGetFather(stStruct.hCineinfoWork->hSuperObjectTargeted)==NULL)
++            stStruct.cTgtPersoIsMovingRelative=1;
+         oso_step=oso_slide;
+     }
+     CAM_fn_vUpdateGeneralCamera(&stStruct);
+-    /* CAM_fn_vComputeSpeed's moving-target terms for a mirrored skier or slider.
++    /* CAM_fn_vComputeSpeed's moving-target terms for a mirrored skier or player.
+      * Only raise the local parser speed; do not write a dynamics report. */
+     if (oso_step>0 && stStruct.hCineinfoWork->hSuperObjectTargeted==g_stEngineStructure.g_hMainActor &&
+         !stStruct.hCineinfoWork->hSecondSuperObjectTargeted && !(stStruct.hCineinfoWork->uwIAFlags &
+@@ -1199,6 +1208,7 @@
+     return p_stTree;
+ }
+ 
++extern void oso_lens_order(void *,void *,int,const float *);
+ /* 0x0047EC20 */
+ AI_tdstNodeInterpret *__cdecl CAM_fn_p_stSetForce(
+     HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
+@@ -1223,6 +1233,12 @@
+     M_EvalNextParameter(&stValue);
+     lChangingMode = M_GetSetParam_lValue(&stValue);
+ 
++    { extern int oso_shot_steers(void *,void *,void *);
++      if ((eProcedureId==eProc_Cam_ForceTarget || eProcedureId==eProc_Cam_ForcePosition) &&
++          oso_shot_steers(p_SuperObjPerso,hCamera,p_stTree)) {
++          M_EvalNextParameter(&stValue);
++          return p_stTree;
++      } }
+     M_EvalNextParameter(&stValue);
+     p_stValue = &M_GetSetParam_stVertexValue(&stValue);
+     MTH3D_M_vCopyVector(&stTempVector, p_stValue);
+@@ -1260,6 +1276,12 @@
+         default :
+             break;
+     }
++
++    { extern void oso_openfly(void *,void *,int,const float *); /* shared/play/openfly.py */
++      if (uwFlag==C_IAFlags_PositionIsAlreadyComputed) oso_openfly(p_SuperObjPerso,hCamera,2,&stTempVector.xX); }
++    /* shared/play/behind.py */
++    oso_lens_order(p_SuperObjPerso,hCamera,uwFlag==C_IAFlags_RefAxisIsAlreadyComputed ? 1 :
++                   uwFlag==C_IAFlags_PositionIsAlreadyComputed ? 2 : 4,&stTempVector.xX);
+ 
+     CAM_fn_vSetResetInternalFlag
+     (
+@@ -1312,6 +1334,8 @@
+ 
+     hCineinfo = M_GetMSHandle(hCamera, Cineinfo);
+ 
++    { extern int oso_ridehold_order(void *,void *); /* shared/play/ridehold.py */
++      if (oso_ridehold_order(p_SuperObjPerso,hCamera)) return p_stTree; }
+     if (!hCineinfo->bCanDoBestPos)
+     {
+ 

@@ -1,0 +1,43 @@
+--- a/src/oso_direct_teleport.h
++++ b/src/oso_direct_teleport.h
+@@ -276,26 +276,30 @@
+ /* A disconnect can preserve both the owner and the native actor lease.
+  * Bind the relay's socket generation too, but read only on real contact
+  * and at commit points, never in the map's ordinary distance loop. */
+-static int oso_direct_drivers(unsigned long generations[4])
+-{
+-    const char *dir=getenv("OSO_DIR");
+-    char path[4096];
++static int oso_direct_seats(unsigned long generations[4],int everyone)
++{
+     unsigned long owners[4];
+     unsigned i;
+-    FILE *f;
+     int ok;
+-    if (!dir || !*dir || strlen(dir)+sizeof "/drivers.txt">sizeof path) return 0;
+-    snprintf(path,sizeof path,"%s/drivers.txt",dir);
+-    if (!(f=fopen(path,"rb"))) return 0;
++    extern FILE *oso_open_driver_snapshot(void);
++    extern unsigned oso_present_roster(void);
++    FILE *f=oso_open_driver_snapshot();
++    if (!f) return 0;
+     for (i=0;i<4;i++) owners[i]=oso_owner_id(i);
+-    ok=oso_driver_binding(f,oso_active_roster(),owners,generations);
++    /* the relay's file has everybody: ridejoin.py; seat by seat: inbetween.py */
++    ok=everyone ? oso_driver_everyone(f,oso_present_roster(),owners,generations) :
++                  oso_driver_seats(f,oso_present_roster(),owners,generations);
+     return fclose(f)==0 && ok;
+ }
++static int oso_direct_drivers(unsigned long generations[4])
++{
++    return oso_direct_seats(generations,1);
++}
+ 
+ static unsigned long oso_direct_connection(unsigned seat)
+ {
+     unsigned long generations[4];
+-    return oso_direct_drivers(generations) ? generations[seat-1] : 0;
++    return oso_direct_seats(generations,0) ? generations[seat-1] : 0;
+ }
+ 
+ #ifdef OSO_DEATH_HEALTH

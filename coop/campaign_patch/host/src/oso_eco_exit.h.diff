@@ -1,0 +1,128 @@
+--- a/src/oso_eco_exit.h
++++ b/src/oso_eco_exit.h
+@@ -16,11 +16,15 @@
+     {"Plum_10","ECO_au_revoir_rayman_I3",221,16,54,8,6,7,0,0},
+     {"Plum_10","ECO_au_revoir_rayman_I4",223,16,54,13.7f,13,3,0,0},
+     {"Plum_10","ECO_au_revoir_rayman_I1",219,16,54,5,2,6,8,67},
+-    {"Plum_10","ECO_au_revoir_rayman_I2",220,16,54,5,5,4,5,68}
++    {"Plum_10","ECO_au_revoir_rayman_I2",220,16,54,5,5,4,5,68},
++    /* shared/play/passage.py. #126 there has no other map and is no row. */
++    {"Plum_00","YAL_ECO_au_revoir_rayman_I1",128,33,43,5.8f,5,10,0,0},
++    {"Plum_00","YAL_ECO_au_revoir_rayman_I3",130,33,43,6.5f,4,11,0,0}
+ };
+ static const struct { int selector; const char *literal; } oso_eco_routes[]={
+     {0,NULL},{1,"boat02"},{2,"astro_00"},{110,"plum_10$02"},{111,"plum_10$02$01"},
+-    {112,"plum_10$02$02"},{120,"plum_10$03"},{121,"plum_10$03$01"},{130,"plum_10$04"}
++    {112,"plum_10$02$02"},{120,"plum_10$03"},{121,"plum_10$03$01"},{130,"plum_10$04"},
++    {211,NULL},{220,"plum_00$02$00"},{20,"plum_20"} /* 211 moves Rayman, no map: never one of ours */
+ };
+ static const char *const oso_eco_levers[]={"YAL_STN_tour_nique_I1","YAL_STN_tour_nique_I2"};
+ 
+@@ -71,7 +75,7 @@
+     void *model;
+     AI_tdstScriptAI *script;
+     MS_tdxHandleToStandardGame controller;
+-    AI_tdstNodeInterpret *trees[9];
++    AI_tdstNodeInterpret *trees[12];
+     HIE_tdstSuperObject *lever;
+     char *initial,*vars;
+     int route,phase,rule;
+@@ -146,6 +150,14 @@
+     }
+ }
+ 
++/* I4 rule 9 as far as its question: is it exit 211? */
++static int oso_eco_moves(const AI_tdstNodeInterpret *n)
++{
++    static const OsoFadeNode ask[]={{1,0,0},{2,1,4},{3,11,0},{3,12,211},{1,0,8}};
++    int i;
++    for (i=0;n && i<5;++i) if (n[i].ucDepth!=ask[i].depth || n[i].eType!=ask[i].type || n[i].uParam.lValue!=ask[i].arg) return 0;
++    return n!=NULL;
++}
+ /* Type-9 d4 holds a SuperObject, not a literal engine object. */
+ enum { ECO_SPAN=16+sizeof(void *), ECO_DISTANCE=ECO_SPAN+4 };
+ static float oso_eco_float(const char *buf,int offset)
+@@ -239,7 +251,7 @@
+         s->entry=c[2].p_stRules->p_stNodeInterpret;
+         s->plane=c[k].p_stRules->p_stNodeInterpret;
+         g->trees[0]=c[k].p_stRules[1].p_stNodeInterpret;
+-        for (i=1;i<=8;i++) g->trees[i]=c[3].p_stRules[i-1].p_stNodeInterpret;
++        for (i=1;i<=(p->first>8 ? 11 : 8);i++) g->trees[i]=c[3].p_stRules[i-1].p_stNodeInterpret;
+     }
+     if (s->table!=c || g->mind!=m || g->lever!=lever || g->model!=m->p_stAIModel ||
+         g->controller!=oso_std(s->actor) || g->script!=script ||
+@@ -249,8 +261,8 @@
+         !oso_eco_shape(s,s->entry,oso_eco_entry,0) ||
+         !oso_eco_shape(s,s->plane,p->lever ? oso_eco_plane : oso_eco_radial,0) ||
+         !oso_eco_shape(s,g->trees[0],oso_eco_retreat,0)) return 0;
+-    for (i=1;i<=8;i++) if (g->trees[i]!=c[3].p_stRules[i-1].p_stNodeInterpret ||
+-        !oso_eco_shape(s,g->trees[i],oso_eco_dispatch+(i==1 ? 0 : 4),i)) return 0;
++    for (i=1;i<=(p->first>8 ? 11 : 8);i++) if (g->trees[i]!=c[3].p_stRules[i-1].p_stNodeInterpret ||
++        !(i==9 ? oso_eco_moves(g->trees[i]) : oso_eco_shape(s,g->trees[i],oso_eco_dispatch+(i==1 ? 0 : 4),i))) return 0;
+     return 1;
+ }
+ 
+@@ -396,6 +408,11 @@
+     return 1;
+ }
+ 
++#ifdef RAYMAN2_REGRESS
++static void oso_fadeback_exit(OsoEco *); /* oso_fade_back.h, shared/play/lock/fadeback.py */
++static void oso_fadeback_exit_used(OsoEco *);
++static int oso_fadeback_exit_keeps(OsoEco *);
++#endif
+ static void oso_eco_tick(void)
+ {
+     int i;
+@@ -413,6 +430,9 @@
+             else *g=(OsoEco){0};
+             continue;
+         }
++#ifdef RAYMAN2_REGRESS
++        if (oso_fadeback_exit_keeps(g)) continue;
++#endif
+         /* drivers.txt may already show a departure or JOIN while presence
+          * still describes the prior bodies. Defer that read to sync only
+          * for a complete in-band Boat traversal. A changed socket vetoes. */
+@@ -560,6 +580,9 @@
+         r->failed=1;
+         return 0;
+     }
++#ifdef RAYMAN2_REGRESS
++    oso_fadeback_exit_used(r->pin);
++#endif
+     r->saving=1;
+     return 1;
+ }
+@@ -731,6 +754,9 @@
+         source=s->entry;
+     } else {
+         if (s->actor!=actor || s->ai!=ai) goto reject;
++#ifdef RAYMAN2_REGRESS
++        if (oso_fadeback_exit_keeps(g)) return -1;
++#endif
+         if (!oso_eco_owned(g)) {
+             if (g_ucNRule==1 && tree==s->plane && oso_eco_retire(g)) return -1;
+             goto reject;
+@@ -748,6 +774,11 @@
+     run.at=-1;
+     run.copy=copy;
+     if (tree!=source || !oso_eco_current(&run)) goto reject;
++    if (g->phase==4 && g->rule==9 && g->route>9) { /* not exit 211: nothing to run, and its tree is longer than a copy */
++        if (!oso_eco_receipt(g) || !oso_eco_finish(g)) goto reject;
++        ++g->rule;
++        return 1;
++    }
+     for (i=0;i<37;i++) {
+         copy[i]=tree[i];
+         copy[i].uwNodeToSkip=0;
+@@ -775,6 +806,9 @@
+         if (!oso_eco_owned(g)) goto reject;
+         if (!oso_eco_private(g,1)) g->init=NULL;
+         oso_ai_observe(actor,1,"ECO_OWNER_SEAT",(int)s->seat);
++#ifdef RAYMAN2_REGRESS
++        oso_fadeback_exit(g);
++#endif
+     } else if (run.phase==4) {
+         if (run.rule>=g->route || run.at!=(run.rule==1 ? 4 : 0) || !oso_eco_current(&run) ||
+             !oso_eco_receipt(g)) goto reject;

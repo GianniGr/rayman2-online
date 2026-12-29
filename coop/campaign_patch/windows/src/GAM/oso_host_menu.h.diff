@@ -1,0 +1,36 @@
+--- a/src/GAM/oso_host_menu.h
++++ b/src/GAM/oso_host_menu.h
+@@ -17,6 +17,9 @@
+     char players[4][16];
+ } OsoLobby;
+ static OsoLobby oso_lobby;
++/* A server started here and stopped again. Its preview stays until it has closed; it's no server to go to. */
++static int oso_lobby_left;
++static unsigned oso_host_port;
+ 
+ static int oso_lobby_refresh(int force)
+ {
+@@ -40,6 +43,10 @@
+     }
+     if (memcmp(next.magic,"RTL1",4) || !next.port || next.capacity<2 ||
+         next.capacity>4 || next.story>4) memset(&next,0,sizeof next);
++    if (oso_lobby_left) {
++        if (next.port) memset(&next,0,sizeof next);
++        else oso_lobby_left=0;
++    }
+     for (i=0;i<4;i++) next.players[i][15]=0;
+     if (memcmp(&next,&oso_lobby,sizeof next)) {
+         oso_lobby=next;
+@@ -144,7 +151,11 @@
+ 
+ static void oso_host_stop(void)
+ {
+-    if (oso_host_pending && oso_host_write(0)) oso_host_pending=0;
++    if (oso_host_pending && oso_host_write(0)) {
++        oso_host_pending=0;
++        oso_lobby_left=1;
++        memset(&oso_lobby,0,sizeof oso_lobby);
++    }
+ }
+ 
+ static int oso_host_poll(char ip[16], char port[6], char error[48])

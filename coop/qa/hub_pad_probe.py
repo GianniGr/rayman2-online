@@ -17,7 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "patched/Rayman2.exe/src/AI/Procedur.c"
 START = b"AI_tdstNodeInterpret *__cdecl fn_p_stReadAnalogJoystickMario(\n"
-DIGEST = "2e362dad25e8fa91d77b774d7db4a66163137210c363815348e5e3a377b2d004"
+DIGEST = "8198359d13d2c36c02ea2ff62d1bc0594c0d1a8c335211bdb88e691ac52d3686"
 COLUMNS = ("PAD tick frame seat plane bound validated keyboard kbd_x kbd_y "
            "center raw_force basis basis_x basis_y axis_x axis_y force true_force "
            "joy_x joy_y joy_z angle sector")
