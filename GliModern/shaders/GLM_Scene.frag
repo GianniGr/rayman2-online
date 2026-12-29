@@ -1,6 +1,6 @@
 /*
  ----------------------------------------------------------------------------------------
-  GLM_Scene.frag : the scene's triangles: texture times colour, then the fog
+  GLM_Scene.frag : the scene's triangles: the object's lights, texture times colour, then the fog
   (GliVKvf.dll/shaders/GLI_TLVertex.frag). Textures with holes have a pipeline of their own,
   the others keep the depth test before the shader. The blended ones give their colour times
   their alpha, and as alpha what is taken from behind: nothing where the texture is added.
@@ -17,11 +17,37 @@ layout(set = 0, binding = 3) uniform texture2D u_a_Texture[];
 layout(location = 0) in vec4 v_Color;
 layout(location = 1) in vec2 v_UV;
 layout(location = 2) in float v_Fog;
-layout(location = 3) flat in uvec3 v_Draw;
+layout(location = 3) flat in uvec4 v_Draw;
+layout(location = 4) in vec3 v_Position;
+layout(location = 5) in vec3 v_Normal;
 layout(location = 0) out vec4 o_Color;
+/* the start colour with the object's lights, through the element's colour terms */
+vec4 GLM_fn_vLit(uint ulDraw)
+{
+    uint  ulFirst = f.a_stDraw[ulDraw].ulFirstLight, ulEnd = ulFirst + f.a_stDraw[ulDraw].ulNbLights;
+    vec3  n = v_Normal * inversesqrt(max(dot(v_Normal, v_Normal), 1e-12));     /* an object without normals has 0 */
+    vec4  stSum = v_Color;
+
+    for ( uint i = ulFirst ; i < ulEnd ; i++ )
+    {
+        GLM_tdstLight l = f.a_stLight[f.a_ulObjectLight[i]];
+        float xScale = 1.0;
+
+        if ( l.ulKind == C_ulLightPainting )
+        {
+            vec3 a = f.a_stDraw[ulDraw].a3_v_Camera[0].xyz, b = f.a_stDraw[ulDraw].a3_v_Camera[1].xyz, c = f.a_stDraw[ulDraw].a3_v_Camera[2].xyz;
+            vec3 stLength2 = a * a + b * b + c * c;     /* of the object's axes */
+
+            xScale = sqrt(max(stLength2.x, max(stLength2.y, stLength2.z)));
+        }
+        stSum += GLM_fn_vLight(l, v_Position, n, xScale);
+    }
+    return clamp((stSum * f.a_stDraw[ulDraw].v_ColorsMul + f.a_stDraw[ulDraw].v_ColorsAdd) * (512.0 / 255.0), 0.0, 1.0);
+}
+
 void main()
 {
-    vec4 stColor = v_Color;
+    vec4 stColor = v_Draw.w != 0u ? GLM_fn_vLit(v_Draw.w - 1u) : v_Color;
 
     if ( (v_Draw.x & C_ulTexture) != 0u )
     {

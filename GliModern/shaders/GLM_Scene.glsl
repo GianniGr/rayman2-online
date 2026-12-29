@@ -49,3 +49,33 @@ struct GLM_tdstDraw
     uint  ulFirstLight;     /* in the objects' lists */
     uint  ulNbLights;
 };
+
+layout(set = 0, binding = 0, std430) readonly buffer GLM_tdstFrame
+{
+    vec4  v_Projection;     /* camera to screen pixels: x and y scale, x and y centre */
+    vec4  v_Screen;         /* xy: its pixels, z: the near plane */
+    vec4  v_WaveBase;       /* the three axes' phase, w: the float whose low bits are the index */
+    vec4  v_WaveAmplitude;
+    vec4  a16_v_WaveSine[16];
+    GLM_tdstLight a_stLight[1024];
+    uint a_ulObjectLight[8192];
+    GLM_tdstDraw a_stDraw[];
+} f;
+
+/* the light at a point, as the original's formulas (GLI_HwLight.glsl), all in camera space */
+vec4 GLM_fn_vLight(GLM_tdstLight l, vec3 p, vec3 n, float xScale)
+{
+    if ( l.ulKind == C_ulLightParallel )
+        return l.v_Color * max(-dot(n, l.v_Position), 0.0);
+
+    vec3  v = p - l.v_Position;
+    float xR2 = dot(v, v);
+
+    if ( xR2 >= l.xFar2 && xR2 >= l.xNear2 )
+        return vec4(0.0);
+
+    float xFactor = xR2 < l.xNear2 ? 1.0 : (l.xFar2 - xR2) * l.xSpan;
+
+    /* a painting one lights by the distance alone */
+    return l.v_Color * (l.ulKind == C_ulLightPainting ? xFactor * xScale : xFactor * max(-dot(n, v) * inversesqrt(max(xR2, 1e-12)), 0.0));
+}

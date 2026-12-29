@@ -2,7 +2,7 @@
  ----------------------------------------------------------------------------------------
   GLM_Scene.vert : the scene's triangles, from the driver's resident elements
 
-  Points, colours and fog as the original's draw computes them (GliVKvf.dll/shaders/
+  Points, start colours and fog as the original's draw computes them (GliVKvf.dll/shaders/
   GLI_HwElement.vert). The depth is near / z
   (1 at the near plane, 0 far away) plus the draw's offset in the engine's 0.25 / z.
  ----------------------------------------------------------------------------------------
@@ -18,17 +18,6 @@ layout(location = 4) in vec3 a_EndPosition;     /* a morph's end element, else t
 layout(location = 5) in vec3 a_EndNormal;
 layout(location = 6) in uint a_Draw;            /* blended: its GLM_tdstDraw, else the instance's */
 layout(constant_id = 1) const bool C_bBlended = false;  /* sorted on the CPU: the position is in camera space */
-layout(set = 0, binding = 0, std430) readonly buffer GLM_tdstFrame
-{
-    vec4  v_Projection;     /* camera to screen pixels: x and y scale, x and y centre */
-    vec4  v_Screen;         /* xy: its pixels, z: the near plane */
-    vec4  v_WaveBase;       /* the three axes' phase, w: the float whose low bits are the index */
-    vec4  v_WaveAmplitude;
-    vec4  a16_v_WaveSine[16];
-    GLM_tdstLight a_stLight[1024];
-    uint a_ulObjectLight[8192];
-    GLM_tdstDraw a_stDraw[];
-} f;
 layout(set = 0, binding = 1, std430) readonly buffer GLM_tdstColors
 {
     uint a_ulColor[];       /* a point: 4 signed 16 bit values, 1/256 units */
@@ -36,7 +25,9 @@ layout(set = 0, binding = 1, std430) readonly buffer GLM_tdstColors
 layout(location = 0) out vec4 v_Color;
 layout(location = 1) out vec2 v_UV;
 layout(location = 2) out float v_Fog;
-layout(location = 3) flat out uvec3 v_Draw;     /* flags, texture, the fog's colour */
+layout(location = 3) flat out uvec4 v_Draw;     /* flags, texture, the fog's colour, the draw + 1: its lights are summed per pixel, 0: none */
+layout(location = 4) out vec3 v_Position;       /* in camera space, for the lights */
+layout(location = 5) out vec3 v_Normal;
 
 float GLM_fn_xWave(float xPhase)
 {
@@ -61,27 +52,10 @@ vec3 GLM_fn_vWave(vec3 p)
     return p + vec3(GLM_fn_xWave(xX), GLM_fn_xWave(xY), GLM_fn_xWave(xZ)) * f.v_WaveAmplitude.xyz;
 }
 
-/* the light at a point, as the original's formulas (GLI_HwLight.glsl), all in camera space */
-vec4 GLM_fn_vLight(GLM_tdstLight l, vec3 p, vec3 n, float xScale)
-{
-    if ( l.ulKind == C_ulLightParallel )
-        return l.v_Color * max(-dot(n, l.v_Position), 0.0);
-
-    vec3  v = p - l.v_Position;
-    float xR2 = dot(v, v);
-
-    if ( xR2 >= l.xFar2 && xR2 >= l.xNear2 )
-        return vec4(0.0);
-
-    float xFactor = xR2 < l.xNear2 ? 1.0 : (l.xFar2 - xR2) * l.xSpan;
-
-    /* a painting one lights by the distance alone */
-    return l.v_Color * (l.ulKind == C_ulLightPainting ? xFactor * xScale : xFactor * max(-dot(n, v) * inversesqrt(max(xR2, 1e-12)), 0.0));
-}
-
 void main()
 {
-    GLM_tdstDraw d = f.a_stDraw[C_bBlended ? a_Draw : uint(gl_InstanceIndex)];
+    uint ulDraw = C_bBlended ? a_Draw : uint(gl_InstanceIndex);
+    GLM_tdstDraw d = f.a_stDraw[ulDraw];
     vec4 stPosition = vec4(a_Position, 1.0);
     vec3 stNormal = a_Normal;
 
@@ -108,17 +82,12 @@ void main()
 
         stStart = vec4(bitfieldExtract(a2_l.x, 0, 16), a2_l.x >> 16, bitfieldExtract(a2_l.y, 0, 16), a2_l.y >> 16) * 0.00390625;
     }
-    if ( d.ulNbLights != 0u )
-    {
-        vec3  n = stTurn * stNormal;
-        float xScale = max(length(stTurn[0]), max(length(stTurn[1]), length(stTurn[2])));
-
-        n *= inversesqrt(max(dot(n, n), 1e-12));    /* an object without normals has 0 */
-        for ( uint i = 0u ; i < d.ulNbLights ; i++ )
-            stStart += GLM_fn_vLight(f.a_stLight[f.a_ulObjectLight[d.ulFirstLight + i]], stLit, n, xScale);
-    }
-    /* the original's packed bytes: half is 255 */
-    v_Color = clamp(round((stStart * d.v_ColorsMul + d.v_ColorsAdd) * 512.0), 0.0, 255.0) / 255.0;
+    /* the original's packed bytes: half is 255; with lights the fragment shader makes the colour */
+    if ( d.ulNbLights == 0u )
+        stStart = clamp(round((stStart * d.v_ColorsMul + d.v_ColorsAdd) * 512.0), 0.0, 255.0) / 255.0;
+    v_Color = stStart;
+    v_Position = stLit;
+    v_Normal = stTurn * stNormal;
 
     if ( (d.ulFlags & C_ulChrome) != 0u )
         v_UV = vec2(dot(d.a3_v_Camera[0].xyz, stNormal) + 1.0, 1.0 - dot(d.a3_v_Camera[1].xyz, stNormal)) * 0.5;
@@ -134,5 +103,5 @@ void main()
         else if ( cam.z > d.v_Fog.x )
             v_Fog = clamp(round((1.0 - (cam.z - d.v_Fog.x) * d.v_Fog.y) * 256.0), 0.0, 255.0) / 255.0;
     }
-    v_Draw = uvec3(d.ulFlags, d.ulTexture, d.ulFogColor);
+    v_Draw = uvec4(d.ulFlags, d.ulTexture, d.ulFogColor, d.ulNbLights != 0u ? ulDraw + 1u : 0u);
 }

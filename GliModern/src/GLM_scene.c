@@ -244,7 +244,8 @@ static long GLM_fn_bMakeSets(void)
         a_stBinding[i].binding = (uint32_t)i;
         a_stBinding[i].descriptorType = a_eType[i];
         a_stBinding[i].descriptorCount = a_ulCount[i];
-        a_stBinding[i].stageFlags = i < 2 ? VK_SHADER_STAGE_VERTEX_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
+        /* the fragment shader reads only the first buffer, but with the second one for the vertex shader alone an MX130 reads 0 from it */
+        a_stBinding[i].stageFlags = i < 2 ? VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
         /* a frame may be handed over more than once before its flip */
         a_ulFlags[i] = i < 2 ? 0 : VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
     }

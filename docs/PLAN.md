@@ -129,7 +129,7 @@ turns it on without it and checks it: whatever the draw sends is looked up in th
 **The frame.** Built so far, on with Port Options "Modern graphics" (`ModernGraphics` in `ubi.ini`; `R2_MODERN=1` or `0` in the
 environment goes first): the hand-over and the triangles
 (`GLM_scene.c`) with their textures, start colours, fog, morphs and the wave effect, drawn into the module's own image; the sky after the solid ones, where nothing covers it; then the see-through ones with the sprites, particles and
-tints, sorted one by one as the original's list and drawn at once. The objects' lights are the original's, per point, all in
+tints, sorted one by one as the original's list and drawn at once. The objects' lights are the original's formulas, summed per pixel, all in
 camera space; two differences are meant. Where the original cuts a triangle at the view's edges it mixes the colours in
 whole steps and loses up to 7 of 255 at every cut, so large see-through surfaces come out darker and thinner (Ball,
 Whale_05); this renderer's are exact. And the original lights a mirrored part (a left hand made from the right one) with
