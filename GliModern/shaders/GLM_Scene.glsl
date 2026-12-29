@@ -38,12 +38,14 @@ struct GLM_tdstLight
 struct GLM_tdstGlow
 {
     vec3  v_Position;
-    float xSpan;            /* 1 / reach^2 */
+    float xSpan;            /* 1 / reach^2, 0: none, and none after it */
     vec3  v_Color;
-    float xUnused;
+    float xReach;
 };
-#define C_ulGlowTilesX  64u
-#define C_ulGlowTilesY  36u
+/* their light's grid: its slices as tiles of one picture, exp2(slice * step) before the camera, 1 to 150 */
+const vec2  C_v_GlowTile = vec2(64.0, 36.0);
+const vec2  C_v_GlowTiles = vec2(8.0, 4.0);
+const float C_xGlowStep = 0.23319;
 
 /* an actor's shadow, in camera space (GLM_tdstShadow): the push constants of GLM_Shade */
 struct GLM_tdstShadow
@@ -84,7 +86,6 @@ layout(set = 0, binding = 0, std430) readonly buffer GLM_tdstFrame
     GLM_tdstLight a_stLight[1024];
     uint a_ulObjectLight[8192];
     GLM_tdstGlow a_stGlow[32];
-    uint a_ulGlowTile[C_ulGlowTilesX * C_ulGlowTilesY];     /* a bit for each that the tile of the picture may show */
     GLM_tdstDraw a_stDraw[];
 } f;
 

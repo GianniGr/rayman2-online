@@ -24,7 +24,9 @@ void GLM_fn_vCloseScene(void);
 #define GLM_C_lImageScene       2
 #define GLM_C_lImageDepth       3
 #define GLM_C_lImageShadow      4       /* the actors as their lights see them (GLM_shadow.c) */
-#define GLM_C_lNbImages         5
+#define GLM_C_lImageGlow        5       /* the light of what glows on its grid (GLM_glow.c) */
+#define GLM_C_lImageGlowWay     6
+#define GLM_C_lNbImages         7
 
 /* what an image is drawn over (GLM_fn_vDrawImage) */
 #define GLM_C_lTargetScene      0
@@ -83,9 +85,7 @@ VkShaderModule GLM_fn_hCreateShadeShader(long _bFragment);
 void GLM_fn_vCloseShadows(void);
 
 /* ---- What glows (GLM_glow.c) ------------------------------------------------------- */
-#define GLM_C_lMaxGlows     32      /* a bit for each in a tile */
-#define GLM_C_lGlowTilesX   64
-#define GLM_C_lGlowTilesY   36
+#define GLM_C_lMaxGlows     32
 
 typedef struct GLM_tdstGlow_
 {
@@ -100,15 +100,19 @@ typedef struct GLM_tdstGlows_
     struct
     {
         float a3_xPosition[3];
-        float xSpan;            /* 1 / reach^2 */
+        float xSpan;            /* 1 / reach^2, 0: none, and none after it */
         float a3_xColor[3];
-        float xUnused;
+        float xReach;
     } a_stLight[GLM_C_lMaxGlows];
-    uint32_t a_ulTile[GLM_C_lGlowTilesX * GLM_C_lGlowTilesY];
 } GLM_tdstGlows;
 
 void GLM_fn_vFindGlows(const struct SCT_tdstScene_ *_p_stScene, const struct GLI_tdstHwMatrix_ *_p_stCamera);
-void GLM_fn_vWriteGlows(GLM_tdstGlows *_p_stOut, const float *_a4_xProjection, const float *_a4_xScreen);
+void GLM_fn_vWriteGlows(GLM_tdstGlows *_p_stOut);
 long GLM_fn_bGlowsOn(const float *_a4_xSphere);
+long GLM_fn_bMakeGlows(VkPipelineLayout _hLayout);
+VkSampler GLM_fn_hGetGlowSampler(void);
+long GLM_fn_bIsGlowWanted(const GLI_tdstVKHandOver *_p_stFrame);
+void GLM_fn_vRecordGlows(VkCommandBuffer _hCommands, VkPipelineLayout _hLayout, VkDescriptorSet _hSet);
+void GLM_fn_vCloseGlows(void);
 
 #endif /* GLM_PRIV_H */

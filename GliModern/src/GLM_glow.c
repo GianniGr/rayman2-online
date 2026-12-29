@@ -16,6 +16,8 @@
 #include <math.h>
 #include <string.h>
 
+#include "GliModern/GLM_GlowShader.h"
+
 #define C_xCell         5.0f        /* of the grid */
 #define C_lMaxCorners   256
 #define C_lNbKeys       1024        /* a power of two */
@@ -26,6 +28,12 @@
 #define C_xMoreStrength 0.4f        /* and of endless power so much more */
 #define C_xWeakPower    0.03f       /* half as strong */
 #define C_xMinColor     0.01f       /* a weaker part is not seen; up to twice this it fades in */
+
+/* shaders/GLM_Scene.glsl: 8 x 4 slices of 64 x 36 points */
+#define C_ulGlowWidth       512u
+#define C_ulGlowHeight      144u
+#define C_eGlowFormat       VK_FORMAT_B10G11R11_UFLOAT_PACK32
+#define C_eGlowWayFormat    VK_FORMAT_R8G8B8A8_UNORM
 
 typedef struct GLM_tdstCornerOfGrid_
 {
@@ -42,6 +50,8 @@ static GLM_tdstGlow         GLM_gs_a_stGlow[C_lMaxCorners];
 static float                GLM_gs_a_xWeight[C_lMaxCorners];
 static long                 GLM_gs_lNbGlows = 0;
 static long                 GLM_gs_bGlow = -1;      /* -1: not asked yet */
+static VkPipeline           GLM_gs_hGlowPipeline = VK_NULL_HANDLE;
+static VkSampler            GLM_gs_hGlowSampler = VK_NULL_HANDLE;
 
 /* R2_GLOW=0 in the environment, for tests: none */
 static long GLM_fn_bGlow(void)
@@ -298,56 +308,23 @@ void GLM_fn_vFindGlows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatrix *
     }
 }
 
-/* the tiles along one axis that a sphere can be seen in, as those between the two lines through the camera that touch it */
-static void GLM_fn_vFindTiles(long *_p_lFirst, long *_p_lLast, float _xAt, float _xZ, float _xRadius, float _xScale, float _xMiddle, float _xSize, long _lNbTiles)
+/* for GLM_Glow.frag */
+void GLM_fn_vWriteGlows(GLM_tdstGlows *_p_stOut)
 {
-    float xSquare = _xZ * _xZ - _xRadius * _xRadius, xRoot, xLow, xHigh;
+    GLM_tdstGlows stGlows;
+    long i;
 
-    *_p_lFirst = 0;
-    *_p_lLast = _lNbTiles - 1;
-    if ( _xZ <= _xRadius * 1.01f )
-    {
-        return;         /* the camera is in it or beside it */
-    }
-    xRoot = _xRadius * sqrtf(_xAt * _xAt + xSquare);
-    xLow = ((_xAt * _xZ - xRoot) / xSquare * _xScale + _xMiddle) / _xSize * (float)_lNbTiles;
-    xHigh = ((_xAt * _xZ + xRoot) / xSquare * _xScale + _xMiddle) / _xSize * (float)_lNbTiles;
-    *_p_lFirst = (long)SDL_clamp(floorf(SDL_min(xLow, xHigh)), 0.0f, (float)_lNbTiles);
-    *_p_lLast = (long)SDL_clamp(floorf(SDL_max(xLow, xHigh)), -1.0f, (float)(_lNbTiles - 1));
-}
-
-/* the glows and, for each tile of the picture, which of them it may show: a pixel reads no other */
-void GLM_fn_vWriteGlows(GLM_tdstGlows *_p_stOut, const float *_a4_xProjection, const float *_a4_xScreen)
-{
-    static GLM_tdstGlows s_stGlows;
-    long i, lX, lY;
-
-    if ( GLM_gs_lNbGlows == 0 )
-    {
-        return;         /* no draw asks for them */
-    }
-    memset(&s_stGlows, 0, sizeof(s_stGlows));
+    memset(&stGlows, 0, sizeof(stGlows));
     for ( i = 0 ; i < GLM_gs_lNbGlows ; i++ )
     {
         const GLM_tdstGlow *p_stGlow = &GLM_gs_a_stGlow[i];
-        long lLeft, lRight, lTop, lBottom;
 
-        memcpy(s_stGlows.a_stLight[i].a3_xPosition, p_stGlow->a3_xPosition, sizeof(p_stGlow->a3_xPosition));
-        memcpy(s_stGlows.a_stLight[i].a3_xColor, p_stGlow->a3_xColor, sizeof(p_stGlow->a3_xColor));
-        s_stGlows.a_stLight[i].xSpan = 1.0f / (p_stGlow->xReach * p_stGlow->xReach);
-        GLM_fn_vFindTiles(&lLeft, &lRight, p_stGlow->a3_xPosition[0], p_stGlow->a3_xPosition[2], p_stGlow->xReach, _a4_xProjection[0], _a4_xProjection[2],
-                          _a4_xScreen[0], GLM_C_lGlowTilesX);
-        GLM_fn_vFindTiles(&lTop, &lBottom, p_stGlow->a3_xPosition[1], p_stGlow->a3_xPosition[2], p_stGlow->xReach, _a4_xProjection[1], _a4_xProjection[3],
-                          _a4_xScreen[1], GLM_C_lGlowTilesY);
-        for ( lY = lTop ; lY <= lBottom ; lY++ )
-        {
-            for ( lX = lLeft ; lX <= lRight ; lX++ )
-            {
-                s_stGlows.a_ulTile[lY * GLM_C_lGlowTilesX + lX] |= 1u << i;
-            }
-        }
+        memcpy(stGlows.a_stLight[i].a3_xPosition, p_stGlow->a3_xPosition, sizeof(p_stGlow->a3_xPosition));
+        memcpy(stGlows.a_stLight[i].a3_xColor, p_stGlow->a3_xColor, sizeof(p_stGlow->a3_xColor));
+        stGlows.a_stLight[i].xReach = p_stGlow->xReach;
+        stGlows.a_stLight[i].xSpan = 1.0f / (p_stGlow->xReach * p_stGlow->xReach);
     }
-    memcpy(_p_stOut, &s_stGlows, sizeof(s_stGlows));
+    memcpy(_p_stOut, &stGlows, sizeof(stGlows));
 }
 
 /* whether one reaches the sphere, in camera space (radius 0: not known) */
@@ -371,4 +348,157 @@ long GLM_fn_bGlowsOn(const float *_a4_xSphere)
         }
     }
     return 0;
+}
+
+/*----------------------------------------------------------------------------------------*/
+/* Their pass                                                                              */
+/*----------------------------------------------------------------------------------------*/
+static long GLM_fn_bMakeGlowPipeline(VkPipelineLayout _hLayout)
+{
+    static const VkDynamicState a2_eDynamic[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    static const VkFormat a2_eFormat[2] = { C_eGlowFormat, C_eGlowWayFormat };
+    VkShaderModuleCreateInfo stModule;
+    VkPipelineShaderStageCreateInfo a2_stStage[2];
+    VkPipelineVertexInputStateCreateInfo stVertexInput;
+    VkPipelineInputAssemblyStateCreateInfo stAssembly;
+    VkPipelineViewportStateCreateInfo stViewport;
+    VkPipelineRasterizationStateCreateInfo stRaster;
+    VkPipelineMultisampleStateCreateInfo stMultisample;
+    VkPipelineColorBlendAttachmentState a2_stBlend[2];
+    VkPipelineColorBlendStateCreateInfo stBlend;
+    VkPipelineDynamicStateCreateInfo stDynamic;
+    VkPipelineRenderingCreateInfo stRendering;
+    VkGraphicsPipelineCreateInfo stInfo;
+    long bMade;
+
+    memset(a2_stStage, 0, sizeof(a2_stStage));
+    memset(&stModule, 0, sizeof(stModule));
+    stModule.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    stModule.codeSize = sizeof(GLM_gs_a_ulGlowVertex);
+    stModule.pCode = GLM_gs_a_ulGlowVertex;
+    bMade = M_VK(CreateShaderModule)(GLI_g_hVKDevice, &stModule, NULL, &a2_stStage[0].module) == VK_SUCCESS;
+    stModule.codeSize = sizeof(GLM_gs_a_ulGlowFragment);
+    stModule.pCode = GLM_gs_a_ulGlowFragment;
+    bMade = M_VK(CreateShaderModule)(GLI_g_hVKDevice, &stModule, NULL, &a2_stStage[1].module) == VK_SUCCESS && bMade;
+    a2_stStage[0].sType = a2_stStage[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    a2_stStage[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    a2_stStage[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    a2_stStage[0].pName = a2_stStage[1].pName = "main";
+    memset(&stVertexInput, 0, sizeof(stVertexInput));
+    stVertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    memset(&stAssembly, 0, sizeof(stAssembly));
+    stAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    stAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    memset(&stViewport, 0, sizeof(stViewport));
+    stViewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    stViewport.viewportCount = stViewport.scissorCount = 1;
+    memset(&stRaster, 0, sizeof(stRaster));
+    stRaster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    stRaster.polygonMode = VK_POLYGON_MODE_FILL;
+    stRaster.cullMode = VK_CULL_MODE_NONE;
+    stRaster.lineWidth = 1.0f;
+    memset(&stMultisample, 0, sizeof(stMultisample));
+    stMultisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    stMultisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    memset(a2_stBlend, 0, sizeof(a2_stBlend));
+    a2_stBlend[0].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    a2_stBlend[1] = a2_stBlend[0];
+    memset(&stBlend, 0, sizeof(stBlend));
+    stBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    stBlend.attachmentCount = 2;
+    stBlend.pAttachments = a2_stBlend;
+    memset(&stDynamic, 0, sizeof(stDynamic));
+    stDynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    stDynamic.dynamicStateCount = 2;
+    stDynamic.pDynamicStates = a2_eDynamic;
+    memset(&stRendering, 0, sizeof(stRendering));
+    stRendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+    stRendering.colorAttachmentCount = 2;
+    stRendering.pColorAttachmentFormats = a2_eFormat;
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    stInfo.pNext = &stRendering;
+    stInfo.stageCount = 2;
+    stInfo.pStages = a2_stStage;
+    stInfo.pVertexInputState = &stVertexInput;
+    stInfo.pInputAssemblyState = &stAssembly;
+    stInfo.pViewportState = &stViewport;
+    stInfo.pRasterizationState = &stRaster;
+    stInfo.pMultisampleState = &stMultisample;
+    stInfo.pColorBlendState = &stBlend;
+    stInfo.pDynamicState = &stDynamic;
+    stInfo.layout = _hLayout;
+    bMade = bMade && M_VK(CreateGraphicsPipelines)(GLI_g_hVKDevice, VK_NULL_HANDLE, 1, &stInfo, NULL, &GLM_gs_hGlowPipeline) == VK_SUCCESS;
+    M_VK(DestroyShaderModule)(GLI_g_hVKDevice, a2_stStage[0].module, NULL);
+    M_VK(DestroyShaderModule)(GLI_g_hVKDevice, a2_stStage[1].module, NULL);
+    return bMade;
+}
+
+/* the grid's two images, their sampler and the pass's pipeline */
+long GLM_fn_bMakeGlows(VkPipelineLayout _hLayout)
+{
+    static const VkExtent2D stExtent = { C_ulGlowWidth, C_ulGlowHeight };
+    VkSamplerCreateInfo stSampler;
+
+    if ( GLM_gs_hGlowPipeline != VK_NULL_HANDLE )
+    {
+        return 1;
+    }
+    memset(&stSampler, 0, sizeof(stSampler));
+    stSampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    stSampler.magFilter = stSampler.minFilter = VK_FILTER_LINEAR;
+    stSampler.addressModeU = stSampler.addressModeV = stSampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    return GLM_fn_bMakeImage(GLM_C_lImageGlow, C_eGlowFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, stExtent, VK_SAMPLE_COUNT_1_BIT)
+           && GLM_fn_bMakeImage(GLM_C_lImageGlowWay, C_eGlowWayFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, stExtent, VK_SAMPLE_COUNT_1_BIT)
+           && M_VK(CreateSampler)(GLI_g_hVKDevice, &stSampler, NULL, &GLM_gs_hGlowSampler) == VK_SUCCESS && GLM_fn_bMakeGlowPipeline(_hLayout);
+}
+
+VkSampler GLM_fn_hGetGlowSampler(void)
+{
+    return GLM_gs_hGlowSampler;
+}
+
+long GLM_fn_bIsGlowWanted(const GLI_tdstVKHandOver *_p_stFrame)
+{
+    (void)_p_stFrame;
+    return GLM_gs_lNbGlows != 0;        /* else no draw reads them */
+}
+
+void GLM_fn_vRecordGlows(VkCommandBuffer _hCommands, VkPipelineLayout _hLayout, VkDescriptorSet _hSet)
+{
+    static const VkViewport stViewport = { 0.0f, 0.0f, (float)C_ulGlowWidth, (float)C_ulGlowHeight, 0.0f, 1.0f };
+    VkRenderingAttachmentInfo a2_stColor[2];
+    VkRenderingInfo stInfo;
+
+    memset(a2_stColor, 0, sizeof(a2_stColor));
+    a2_stColor[0].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    a2_stColor[0].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    a2_stColor[0].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    a2_stColor[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    a2_stColor[1] = a2_stColor[0];
+    a2_stColor[0].imageView = GLM_fn_hGetView(GLM_C_lImageGlow);
+    a2_stColor[1].imageView = GLM_fn_hGetView(GLM_C_lImageGlowWay);
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    stInfo.renderArea.extent.width = C_ulGlowWidth;
+    stInfo.renderArea.extent.height = C_ulGlowHeight;
+    stInfo.layerCount = 1;
+    stInfo.colorAttachmentCount = 2;
+    stInfo.pColorAttachments = a2_stColor;
+    M_VK(CmdBeginRendering)(_hCommands, &stInfo);
+    M_VK(CmdSetViewport)(_hCommands, 0, 1, &stViewport);
+    M_VK(CmdSetScissor)(_hCommands, 0, 1, &stInfo.renderArea);
+    M_VK(CmdBindPipeline)(_hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, GLM_gs_hGlowPipeline);
+    M_VK(CmdBindDescriptorSets)(_hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, _hLayout, 0, 1, &_hSet, 0, NULL);
+    M_VK(CmdDraw)(_hCommands, 3, 1, 0, 0);
+    M_VK(CmdEndRendering)(_hCommands);
+}
+
+/* the images go with the passes */
+void GLM_fn_vCloseGlows(void)
+{
+    M_VK(DestroyPipeline)(GLI_g_hVKDevice, GLM_gs_hGlowPipeline, NULL);
+    M_VK(DestroySampler)(GLI_g_hVKDevice, GLM_gs_hGlowSampler, NULL);
+    GLM_gs_hGlowPipeline = VK_NULL_HANDLE;
+    GLM_gs_hGlowSampler = VK_NULL_HANDLE;
 }

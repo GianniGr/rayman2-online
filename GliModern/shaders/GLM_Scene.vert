@@ -26,10 +26,12 @@ invariant gl_Position;      /* GLM_Shade.vert draws the same depth again */
 layout(location = 0) out vec4 v_Color;
 layout(location = 1) out vec2 v_UV;
 layout(location = 2) out float v_Fog;
-layout(location = 3) flat out uvec4 v_Draw;     /* flags, texture, the fog's colour, the draw + 1: lights are summed per pixel, 0: none */
+layout(location = 3) flat out uvec4 v_Draw;     /* flags, texture, the fog's colour, the draw + 1: its lights are summed per pixel, 0: none */
 layout(location = 4) out vec3 v_Position;       /* in camera space, for the lights */
 layout(location = 5) out vec3 v_Normal;
 layout(location = 6) out vec4 v_Beyond;         /* what the point's colour lost to its limits: light makes up for it first */
+layout(location = 7) flat out vec4 v_LightMul;  /* what light is taken times */
+layout(location = 8) noperspective out vec2 v_OnScreen;     /* 0 to 1 */
 
 void main()
 {
@@ -62,6 +64,8 @@ void main()
     stStart = (stStart * d.v_ColorsMul + d.v_ColorsAdd) * 512.0;
     v_Color = clamp(round(stStart), 0.0, 255.0) / 255.0;
     v_Beyond = (stStart - clamp(stStart, 0.0, 255.0)) / 255.0;
+    v_LightMul = d.v_ColorsMul * (512.0 / 255.0);
+    v_OnScreen = gl_Position.xy / gl_Position.w * 0.5 + 0.5;
     v_Position = stLit;
     v_Normal = stTurn * stNormal;
 
@@ -72,5 +76,5 @@ void main()
     v_UV = (v_UV + d.v_UV.xy) * d.v_UV.zw;
 
     v_Fog = GLM_fn_xFog(d, cam.z);
-    v_Draw = uvec4(d.ulFlags, d.ulTexture, d.ulFogColor, d.ulNbLights != 0u || (d.ulFlags & C_ulGlow) != 0u ? ulDraw + 1u : 0u);
+    v_Draw = uvec4(d.ulFlags, d.ulTexture, d.ulFogColor, d.ulNbLights != 0u ? ulDraw + 1u : 0u);
 }

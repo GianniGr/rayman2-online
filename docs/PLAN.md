@@ -174,8 +174,9 @@ comes first and clears the target itself: ending a pass and going on with it cos
 - Glows (`GLM_glow.c`; `R2_GLOW=0`: none): each sprite whose picture is added to what is behind it gives light, its texture's mean colour (taken at
   the upload) times its area. Sparks come in hundreds, so their power is gathered on a grid of 5 units fixed in the world, by shares that
   change evenly as they move. Joining near sprites into one light instead jumped by up to 37 % from frame to frame, now 5. At most 32 are left,
-  the weakest fade out first. The picture has 64 x 36 tiles, each with a bit for every light it may show; a pixel reads only those.
-  AMD card, scene pass: 0.04 to 0.22 ms more, with the lights in the objects' lists 0.4 to 1.0. They throw no shadows. Beams and lava are
+  the weakest fade out first. The pass "glow" (`GLM_Glow.frag`) sums them once a frame on a grid before the camera, 64 x 36 points in 32 slices, as tiles
+  of one small picture, with the way the light goes in a second; a pixel reads four values, however many lights. AMD card: 0.03 to 0.07 ms more. Summed per
+  pixel, even with a list for each tile of the picture, an MX130 paid 1.6 to 5.5 ms. They throw no shadows. Beams and lava are
   no sprites and give no light yet.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.

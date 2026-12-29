@@ -14,6 +14,7 @@ layout(constant_id = 0) const bool C_bCutOut = false;
 layout(constant_id = 1) const bool C_bBlended = false;
 layout(set = 0, binding = 2) uniform sampler u_a_Sampler[4];
 layout(set = 0, binding = 3) uniform texture2D u_a_Texture[];
+layout(set = 0, binding = 5) uniform sampler2D u_a_Glow[2];
 layout(location = 0) in vec4 v_Color;
 layout(location = 1) in vec2 v_UV;
 layout(location = 2) in float v_Fog;
@@ -21,45 +22,39 @@ layout(location = 3) flat in uvec4 v_Draw;
 layout(location = 4) in vec3 v_Position;
 layout(location = 5) in vec3 v_Normal;
 layout(location = 6) in vec4 v_Beyond;
+layout(location = 7) flat in vec4 v_LightMul;
+layout(location = 8) noperspective in vec2 v_OnScreen;
 layout(location = 0) out vec4 o_Color;
-/* a bit for each of the lights that the pixel's tile may show */
-uint GLM_fn_ulGlowTile(vec3 p)
+/* the light of what glows between two slices of its grid (GLM_Glow.frag): four values read, however many lights */
+vec3 GLM_fn_vGlows(vec3 n)
 {
-    vec2  stAt = (p.xy / p.z * f.v_Projection.xy + f.v_Projection.zw) / f.v_Screen.xy;
-    uvec2 stTile = uvec2(clamp(stAt, 0.0, 0.9999) * vec2(C_ulGlowTilesX, C_ulGlowTilesY));
+    float xSlice = clamp(log2(max(v_Position.z, 1.0)) / C_xGlowStep, 0.0, C_v_GlowTiles.x * C_v_GlowTiles.y - 1.001), xFirst = floor(xSlice);
+    vec2  stIn = clamp(v_OnScreen, 0.5 / C_v_GlowTile, 1.0 - 0.5 / C_v_GlowTile);
+    vec2  stA = (vec2(mod(xFirst, C_v_GlowTiles.x), floor(xFirst / C_v_GlowTiles.x)) + stIn) / C_v_GlowTiles;
+    vec2  stB = (vec2(mod(xFirst + 1.0, C_v_GlowTiles.x), floor((xFirst + 1.0) / C_v_GlowTiles.x)) + stIn) / C_v_GlowTiles;
+    vec3  stLight = mix(textureLod(u_a_Glow[0], stA, 0.0).rgb, textureLod(u_a_Glow[0], stB, 0.0).rgb, xSlice - xFirst);
 
-    return f.a_ulGlowTile[stTile.y * C_ulGlowTilesX + stTile.x];
-}
+    if ( stLight == vec3(0.0) )
+        return stLight;
+    vec3  stWay = mix(textureLod(u_a_Glow[1], stA, 0.0).rgb, textureLod(u_a_Glow[1], stB, 0.0).rgb, xSlice - xFirst) * 2.0 - 1.0;
 
-/* the light of what glows: round and soft, no edge at its end; a side turned away gets a little, as it is no point */
-vec3 GLM_fn_vGlows(uint ulTile, vec3 p, vec3 n)
-{
-    vec3  stSum = vec3(0.0);
-
-    for ( ; ulTile != 0u ; ulTile &= ulTile - 1u )
-    {
-        int   i = findLSB(ulTile);
-        vec4  stLight = vec4(f.a_stGlow[i].v_Position, f.a_stGlow[i].xSpan);
-        vec3  v = p - stLight.xyz;
-        float xR2 = dot(v, v), xFall = 1.0 - xR2 * stLight.w;
-
-        if ( xFall > 0.0 )
-            stSum += f.a_stGlow[i].v_Color * (xFall * xFall * max(0.5 - 0.5 * dot(n, v) * inversesqrt(max(xR2, 1e-12)), 0.0));
-    }
-    return stSum;
+    /* a side turned away gets a little: what glows is no point */
+    return stLight * max(0.5 - 0.5 * dot(n, stWay), 0.0);
 }
 
 /* the point's colour and the object's lights, through the element's colour terms. A wall far below black at one
    point is as dark between its points as without lights: only the light is held against what is beyond */
-vec4 GLM_fn_vLit(uint ulDraw)
+vec4 GLM_fn_vLit()
 {
-    uint  ulGlow = (v_Draw.x & C_ulGlow) != 0u ? GLM_fn_ulGlowTile(v_Position) : 0u;
-    uint  ulFirst = f.a_stDraw[ulDraw].ulFirstLight, ulEnd = ulFirst + f.a_stDraw[ulDraw].ulNbLights;
+    uint  ulDraw = v_Draw.w - 1u, ulFirst = 0u, ulEnd = 0u;
     vec3  n = v_Normal * inversesqrt(max(dot(v_Normal, v_Normal), 1e-12));     /* an object without normals has 0 */
     vec4  stSum = vec4(0.0);
 
-    if ( ulGlow == 0u && ulFirst == ulEnd )
-        return v_Color;
+    if ( v_Draw.w != 0u )
+    {
+        ulFirst = f.a_stDraw[ulDraw].ulFirstLight;
+        ulEnd = ulFirst + f.a_stDraw[ulDraw].ulNbLights;
+    }
     for ( uint i = ulFirst ; i < ulEnd ; i++ )
     {
         GLM_tdstLight l = f.a_stLight[f.a_ulObjectLight[i]];
@@ -74,16 +69,16 @@ vec4 GLM_fn_vLit(uint ulDraw)
         }
         stSum += GLM_fn_vLight(l, v_Position, n, xScale);
     }
-    if ( ulGlow != 0u )
-        stSum.rgb += GLM_fn_vGlows(ulGlow, v_Position, n);
-    stSum *= f.a_stDraw[ulDraw].v_ColorsMul * (512.0 / 255.0);
+    if ( (v_Draw.x & C_ulGlow) != 0u )
+        stSum.rgb += GLM_fn_vGlows(n);
+    stSum *= v_LightMul;
     stSum = mix(max(stSum + v_Beyond, min(stSum, 0.0)), min(stSum + v_Beyond, max(stSum, 0.0)), greaterThan(v_Beyond, vec4(0.0)));
     return clamp(v_Color + stSum, 0.0, 1.0);
 }
 
 void main()
 {
-    vec4 stColor = v_Draw.w != 0u ? GLM_fn_vLit(v_Draw.w - 1u) : v_Color;
+    vec4 stColor = v_Draw.w != 0u || (v_Draw.x & C_ulGlow) != 0u ? GLM_fn_vLit() : v_Color;
 
     if ( (v_Draw.x & C_ulTexture) != 0u )
     {
