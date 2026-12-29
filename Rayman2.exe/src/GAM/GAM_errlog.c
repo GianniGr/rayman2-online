@@ -91,8 +91,7 @@ static void fn_vWriteLog(const char *szText, size_t ulLength)
 {
     if ( gs_p_stLogFile != NULL )
     {
-        SDL_WriteIO(gs_p_stLogFile, szText, ulLength);
-        SDL_FlushIO(gs_p_stLogFile);
+        SDL_WriteIO(gs_p_stLogFile, szText, ulLength);     /* the system has it: a crash of the game loses nothing */
     }
     else if ( !gs_bLogOpenTried && gs_ulEarlyLength + ulLength <= sizeof(gs_a_cEarly) )
     {
@@ -131,6 +130,11 @@ static void SDLCALL fn_vLogOutput(void *p_vData, int iCategory, SDL_LogPriority 
             szLine[iLength - 1] = '\n';
         }
         fn_vWriteLog(szLine, (size_t)iLength);
+        /* FIX(BUGS.md#61) onto the disk only an error: the frame waits for it (6 ms on an SSD) */
+        if ( ePriority >= SDL_LOG_PRIORITY_ERROR && gs_p_stLogFile != NULL )
+        {
+            SDL_FlushIO(gs_p_stLogFile);
+        }
     }
     if ( strcmp(szError, SDL_GetError()) != 0 )
     {
@@ -490,6 +494,14 @@ void GAM_fn_vOpenLog(void)
         gs_p_stLogFile = SDL_IOFromFile(szPath, "ab");
         if ( gs_p_stLogFile != NULL )
         {
+            /* where SDL writes through stdio (not on Windows): no buffer of the game's own */
+            FILE *p_stFile = (FILE *)SDL_GetPointerProperty(SDL_GetIOProperties(gs_p_stLogFile),
+                                                            SDL_PROP_IOSTREAM_STDIO_FILE_POINTER, NULL);
+
+            if ( p_stFile != NULL )
+            {
+                setvbuf(p_stFile, NULL, _IONBF, 0);
+            }
             SDL_strlcpy(gs_szLogPath, szPath, sizeof(gs_szLogPath));
             atexit(fn_vReportAtExit);
         }

@@ -14,6 +14,7 @@ not listed here.
   copied there at the end. A frame costs the graphics card up to a quarter less (GeForce MX130, Full HD).
 - **Vulkan stutters less**: the graphics card's programs are made at the start, not when a picture first needs one, and
   the game no longer waits for the graphics card when something new appears during play.
+- **Fixed**: a short stutter whenever something new appeared during play. Every line of the log file waited for the disk.
 - **Fixed**: a see-through character could vanish in plain view when the one drawn before it was far away. Found in the
   code; no such place is known in the game.
 - **Fixed**: a moving light could go missing on the scenery, depending on which character was drawn last. Found in the
