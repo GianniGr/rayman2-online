@@ -19,7 +19,8 @@ not listed here.
 - **Fixed (Vulkan)**: a missing wait between two parts of a frame, which could show wrong pixels on some graphics cards.
   None were reported.
 - **Fixed (64-bit)**: some objects showed the wrong half of their texture, such as some wooden planks.
-- **Fixed (64-bit)**: a light that is switched off no longer goes on lighting objects.
+- **Fixed (64-bit)**: characters were lit by lights that are switched off. Globox, for example, was half black in one
+  scene.
 
 ## v0.8.1 (2026-12-28)
 
