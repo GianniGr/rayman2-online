@@ -171,13 +171,18 @@ comes first and clears the target itself: ending a pass and going on with it cos
   for it: 3.5 ms more on an MX130 with the shadows in a storage buffer, 1.0 in a uniform buffer; now 0.2 to 0.8 (Intel UHD 0.4 to 1.0), with
   nearly all its arithmetic at the corners. The edge is soft, wider the farther behind the actor: four compared samples in tiles of 256
   cost what one in 512 did. The original's round shadow is not in the feed: Modern never draws it.
+- The scenery throws no shadow on the actors (measured 29.12.2026, the first 300 frames of 70 levels, the world's collision geometry): walls stand between an actor and
+  most of the light the original gives it, for half of the played ones 84 % or more. It shines through them on purpose; with real shade they would be nearly black.
+  Of the levels where the played actor has a shadow lamp (27), the lamp is mostly behind a wall in 5; it lights the floor there all the same, so
+  the shadow's direction is right.
 - Glows (`GLM_glow.c`; `R2_GLOW=0`: none): each sprite whose picture is added to what is behind it gives light, its texture's mean colour (taken at
   the upload) times its area. Sparks come in hundreds, so their power is gathered on a grid of 5 units fixed in the world, by shares that
   change evenly as they move. Joining near sprites into one light instead jumped by up to 37 % from frame to frame, now 5. At most 32 are left,
   the weakest fade out first. The pass "glow" (`GLM_Glow.frag`) sums them once a frame on a grid before the camera, 48 x 27 points in 24 slices, as tiles
   of one small picture, with the way the light goes in a second; a pixel reads four values, however many lights. AMD card: 0.03 to 0.07 ms more, MX130 and
   Intel UHD 1.0 to 1.5, nearly all of it the four reads at every pixel (half the grid's points: 0.1 less). Summed per pixel, even with a list for each tile
-  of the picture, an MX130 paid 1.6 to 5.5 ms. Objects that no glow reaches have pipelines without it. They throw no shadows. Beams and lava are
+  of the picture, an MX130 paid 1.6 to 5.5 ms. Objects that no glow reaches have pipelines without it. They throw no shadows: tried
+  as lamps of the actors' shadows (29.12.2026), at most 0.08 % of a picture's pixels changed; most are too near the actor or too low. Beams and lava are
   no sprites and give no light yet.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.
