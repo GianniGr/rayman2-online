@@ -34,6 +34,11 @@
 #define C_lMaxPoints            2500            /* GLI_xSendObjectToViewportWithLights draws no larger object */
 #define C_ulColorBytes          (4ul << 20)     /* the start colours of a frame: 512 K points */
 #define C_lMaxBlended           8192            /* triangles; the original's list holds 2048 */
+#define C_lMaxLights            1024            /* of a scene; at most 400 were seen in one */
+#define C_lMaxObjectLights      8192            /* the objects' lists together */
+#define C_ulLightParallel       1u
+#define C_ulLightSpherical      2u
+#define C_ulLightPainting       3u
 #define C_ulInFrontBits         0x38D1B717ul    /* GLI_hwdrv.c: the 1/z bias of objects over coplanar ones, 1e-4 */
 
 /* shaders/GLM_Scene.glsl */
@@ -66,6 +71,23 @@ typedef struct GLM_tdstView_
     float a64_xWaveSine[64];
 } GLM_tdstView;
 
+/* a light of the scene, in camera space; its colour is 0 in the channels it does not light */
+typedef struct GLM_tdstLight_
+{
+    float    a4_xColor[4];
+    float    a3_xPosition[3];       /* a parallel one's: its axis */
+    float    xNear2;
+    float    xFar2;
+    float    xSpan;                 /* 1 / (far^2 - near^2) */
+    uint32_t ulKind;                /* C_ulLight* */
+    uint32_t ulUnused;
+} GLM_tdstLight;
+
+/* before the draws */
+#define C_ulLightOffset  sizeof(GLM_tdstView)
+#define C_ulListOffset   (C_ulLightOffset + C_lMaxLights * sizeof(GLM_tdstLight))
+#define C_ulDrawOffset   (C_ulListOffset + C_lMaxObjectLights * sizeof(uint32_t))
+
 typedef struct GLM_tdstDraw_
 {
     float a12_xCamera[12];
@@ -79,7 +101,8 @@ typedef struct GLM_tdstDraw_
     uint32_t ulTexture;
     uint32_t ulFlags;
     uint32_t ulFirstColor;
-    uint32_t a2_ulUnused[2];
+    uint32_t ulFirstLight;
+    uint32_t ulNbLights;
 } GLM_tdstDraw;
 
 /* a draw as the CPU sorts and records it */
@@ -266,7 +289,7 @@ static long GLM_fn_bMakeSets(void)
     {
         return 0;
     }
-    GLM_gs_ulColorOffset = sizeof(GLM_tdstView) + C_lMaxDraws * sizeof(GLM_tdstDraw);
+    GLM_gs_ulColorOffset = C_ulDrawOffset + C_lMaxDraws * sizeof(GLM_tdstDraw);
     GLM_gs_ulColorOffset = (GLM_gs_ulColorOffset + ulAlign - 1) / ulAlign * ulAlign;
     GLM_gs_ulCornerOffset = GLM_gs_ulColorOffset + C_ulColorBytes;
     for ( i = 0 ; i < C_lVKNbFrames ; i++ )
@@ -610,11 +633,11 @@ static void GLM_fn_vObjectToCamera(float *_a12_xRow, const SCT_tdstSceneObject *
     }
 }
 
-/* false: its sphere is outside the clip window or behind the camera; the square of its distance */
-static long GLM_fn_bSeen(const SCT_tdstSceneObject *_p_stObject, const float *_a12_xRow, const float _a4_a3_xPlane[4][3], float *_p_xDistance)
+/* false: its sphere is outside the clip window or behind the camera. The sphere in camera space: centre and radius, 0: none */
+static long GLM_fn_bSeen(const SCT_tdstSceneObject *_p_stObject, const float *_a12_xRow, const float _a4_a3_xPlane[4][3], float *_a4_xSphere)
 {
     const MTH3D_tdstVector *p_stC = &_p_stObject->p_stGeo->xBoudingSphereCenter;
-    float a3_xC[3], xScale = 0.0f, xRadius = _p_stObject->p_stGeo->xBoudingSphereRadius;
+    float *a3_xC = _a4_xSphere, xScale = 0.0f, xRadius = _p_stObject->p_stGeo->xBoudingSphereRadius;
     long i;
 
     for ( i = 0 ; i < 3 ; i++ )
@@ -624,8 +647,8 @@ static long GLM_fn_bSeen(const SCT_tdstSceneObject *_p_stObject, const float *_a
         a3_xC[i] = _a12_xRow[4 * i] * p_stC->xX + _a12_xRow[4 * i + 1] * p_stC->xY + _a12_xRow[4 * i + 2] * p_stC->xZ + _a12_xRow[4 * i + 3];
         xScale = xLength > xScale ? xLength : xScale;
     }
-    *_p_xDistance = a3_xC[0] * a3_xC[0] + a3_xC[1] * a3_xC[1] + a3_xC[2] * a3_xC[2];
     xRadius *= sqrtf(xScale);
+    _a4_xSphere[3] = xRadius;
     if ( !(xRadius > 0.0f) )
     {
         return 1;
@@ -648,31 +671,135 @@ static long GLM_fn_bSeen(const SCT_tdstSceneObject *_p_stObject, const float *_a
     return 1;
 }
 
-/* the sum of the object's ambient lights (GLI_vSendObjectToAmbientLight) */
-static void GLM_fn_vSumAmbient(GEO_tdstColor *_p_stSum, const SCT_tdstScene *_p_stScene, const SCT_tdstSceneObject *_p_stObject)
+static void GLM_fn_vSayFull(void)
 {
-    long i;
+    if ( !GLM_gs_bFull )
+    {
+        SDL_Log("GliModern: more to draw than fits, %d elements, %d blended triangles or %d lights", C_lMaxDraws, C_lMaxBlended, C_lMaxLights);
+    }
+    GLM_gs_bFull = 1;
+}
+
+/* the scene's lights into the frame's buffer (GLI_vSendObjectToLights). No spot light is in any level, and a box light
+   (GLI_C_lParallelLight_With_Limit) lights no object that has a sphere: both are left out */
+static void GLM_fn_vWriteLights(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatrix *_p_stCamera)
+{
+    GLM_tdstLight *d_stOut = (GLM_tdstLight *)(_p_stData->p_ucMapped + C_ulLightOffset);
+    const float *a16_xC = _p_stCamera->a16_xValue;
+    long i, k;
+
+    if ( _p_stScene->lNbLights > C_lMaxLights )
+    {
+        GLM_fn_vSayFull();
+    }
+    for ( i = 0 ; i < _p_stScene->lNbLights && i < C_lMaxLights ; i++ )
+    {
+        const GLI_tdstLight *p_stLight = _p_stScene->d_stLight[i].p_stLight;
+        const MTH3D_tdstMatrix *p_stRotation = &p_stLight->stMatrix.stRotationMatrixPriv;
+        const MTH3D_tdstVector *p_stAt = &p_stLight->stMatrix.stTranslationVectorPriv;
+        GLM_tdstLight stLight;
+
+        memset(&stLight, 0, sizeof(stLight));
+        if ( p_stLight->lTypeOfLight == GLI_C_lParallelLight )
+        {
+            stLight.ulKind = C_ulLightParallel;
+            for ( k = 0 ; k < 3 ; k++ )
+            {
+                stLight.a3_xPosition[k] = a16_xC[k] * p_stRotation->stCol_0.xZ + a16_xC[4 + k] * p_stRotation->stCol_1.xZ
+                                          + a16_xC[8 + k] * p_stRotation->stCol_2.xZ;
+            }
+        }
+        else if ( p_stLight->lTypeOfLight == GLI_C_lSphericalLight )
+        {
+            stLight.ulKind = p_stLight->bIsPainting ? C_ulLightPainting : C_ulLightSpherical;
+            for ( k = 0 ; k < 3 ; k++ )
+            {
+                stLight.a3_xPosition[k] = a16_xC[k] * p_stAt->xX + a16_xC[4 + k] * p_stAt->xY + a16_xC[8 + k] * p_stAt->xZ + a16_xC[12 + k];
+            }
+            stLight.xNear2 = p_stLight->xNear * p_stLight->xNear;
+            stLight.xFar2 = p_stLight->xFar * p_stLight->xFar;
+            stLight.xSpan = stLight.xNear2 != stLight.xFar2 ? 1.0f / (stLight.xFar2 - stLight.xNear2) : 1.0f;
+        }
+        else
+        {
+            continue;       /* in no object's list */
+        }
+        if ( p_stLight->ucIsAlpha != 1 )
+        {
+            stLight.a4_xColor[0] = p_stLight->stColor.xR;
+            stLight.a4_xColor[1] = p_stLight->stColor.xG;
+            stLight.a4_xColor[2] = p_stLight->stColor.xB;
+        }
+        /* GLI_vSendObjectToSphericalLightMain takes a value over 2 for 0, the other two for 2 */
+        if ( p_stLight->ucIsAlpha <= 1 || (p_stLight->ucIsAlpha > 2 && stLight.ulKind == C_ulLightSpherical) )
+        {
+            stLight.a4_xColor[3] = p_stLight->stColor.xA;
+        }
+        memcpy(&d_stOut[i], &stLight, sizeof(stLight));
+    }
+}
+
+/* the object's lights: the sum of the ambient ones (GLI_vSendObjectToAmbientLight), the others that reach its
+   sphere into the frame's lists. Gives their number */
+static long GLM_fn_lListLights(GEO_tdstColor *_p_stSum, GLM_tdstFrame *_p_stData, long _lFirst, const SCT_tdstScene *_p_stScene,
+                               const SCT_tdstSceneObject *_p_stObject, const GLI_tdstHwMatrix *_p_stCamera, const float *_a4_xSphere)
+{
+    uint32_t *d_ulOut = (uint32_t *)(_p_stData->p_ucMapped + C_ulListOffset) + _lFirst;
+    const float *a16_xC = _p_stCamera->a16_xValue;
+    long i, k, lNb = 0;
 
     memset(_p_stSum, 0, sizeof(*_p_stSum));
     for ( i = 0 ; i < _p_stObject->lNbLights ; i++ )
     {
-        const GLI_tdstLight *p_stLight = _p_stScene->d_stLight[_p_stScene->d_lObjectLight[_p_stObject->lFirstLight + i]].p_stLight;
+        long lLight = _p_stScene->d_lObjectLight[_p_stObject->lFirstLight + i];
+        const GLI_tdstLight *p_stLight = _p_stScene->d_stLight[lLight].p_stLight;
 
-        if ( !p_stLight->b_lOnOff || p_stLight->lTypeOfLight != GLI_C_lAmbientLight )
+        if ( !p_stLight->b_lOnOff )
         {
             continue;
         }
-        if ( p_stLight->ucIsAlpha != 1 )
+        if ( p_stLight->lTypeOfLight == GLI_C_lAmbientLight )
         {
-            _p_stSum->xR += p_stLight->stColor.xR;
-            _p_stSum->xG += p_stLight->stColor.xG;
-            _p_stSum->xB += p_stLight->stColor.xB;
+            if ( p_stLight->ucIsAlpha != 1 )
+            {
+                _p_stSum->xR += p_stLight->stColor.xR;
+                _p_stSum->xG += p_stLight->stColor.xG;
+                _p_stSum->xB += p_stLight->stColor.xB;
+            }
+            if ( p_stLight->ucIsAlpha <= 1 )
+            {
+                _p_stSum->xA += p_stLight->stColor.xA;
+            }
+            continue;
         }
-        if ( p_stLight->ucIsAlpha <= 1 )
+        if ( (p_stLight->lTypeOfLight != GLI_C_lParallelLight && p_stLight->lTypeOfLight != GLI_C_lSphericalLight) || lLight >= C_lMaxLights )
         {
-            _p_stSum->xA += p_stLight->stColor.xA;
+            continue;
         }
+        if ( p_stLight->lTypeOfLight == GLI_C_lSphericalLight && _a4_xSphere[3] > 0.0f )
+        {
+            const MTH3D_tdstVector *p_stAt = &p_stLight->stMatrix.stTranslationVectorPriv;
+            float xReach = p_stLight->xFar + _a4_xSphere[3], xDistance = 0.0f;
+
+            for ( k = 0 ; k < 3 ; k++ )
+            {
+                float xPart = a16_xC[k] * p_stAt->xX + a16_xC[4 + k] * p_stAt->xY + a16_xC[8 + k] * p_stAt->xZ + a16_xC[12 + k] - _a4_xSphere[k];
+
+                xDistance += xPart * xPart;
+            }
+            if ( xDistance > xReach * xReach )
+            {
+                continue;
+            }
+        }
+        if ( _lFirst + lNb == C_lMaxObjectLights )
+        {
+            GLM_fn_vSayFull();
+            break;
+        }
+        d_ulOut[lNb++] = (uint32_t)lLight;
     }
+    return lNb;
 }
 
 /* the wave effect's colours in place of the start colours, alpha stays (GLI_DoSinusEffetOnRLI) */
@@ -760,15 +887,6 @@ static void GLM_fn_vMakePicture(GLM_tdstDraw *_p_stDraw, GLM_tdstFrame *_p_stDat
     {
         _p_stDraw->ulFlags = (_p_stDraw->ulFlags | C_ulSolid) & ~(uint32_t)C_ulAdditive;
     }
-}
-
-static void GLM_fn_vSayFull(void)
-{
-    if ( !GLM_gs_bFull )
-    {
-        SDL_Log("GliModern: more to draw than fits, %d elements or %d blended triangles", C_lMaxDraws, C_lMaxBlended);
-    }
-    GLM_gs_bFull = 1;
 }
 
 /* room for a triangle in GLM_gs_a_stBlended, NULL: full. The key is the original's (GLI_InsertListNode): the upper
@@ -904,7 +1022,7 @@ static long GLM_fn_lAddSprites(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p
     static const uint32_t s_ulInFront = C_ulInFrontBits;
     const SCT_tdstSceneObject *p_stObject = _lObject >= 0 ? &_p_stScene->d_stObject[_lObject] : NULL;
     const tdstFogParams *p_stFog = NULL;
-    GLM_tdstDraw *d_stOut = (GLM_tdstDraw *)(_p_stData->p_ucMapped + sizeof(GLM_tdstView));
+    GLM_tdstDraw *d_stOut = (GLM_tdstDraw *)(_p_stData->p_ucMapped + C_ulDrawOffset);
     GLM_tdstDraw stDraw, stLast;
     long i, bLast = 0;
 
@@ -987,7 +1105,7 @@ static long GLM_fn_lAddSprites(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p
 static void GLM_fn_vAddSky(GLM_tdstFrame *_p_stData, const SCT_tdstSceneSky *_p_stSky, const GLM_tdstView *_p_stView,
                            const struct GLD_tdstViewportAttributes_ *_p_stVpt, long *_p_lNbDraws)
 {
-    GLM_tdstDraw *d_stOut = (GLM_tdstDraw *)(_p_stData->p_ucMapped + sizeof(GLM_tdstView));
+    GLM_tdstDraw *d_stOut = (GLM_tdstDraw *)(_p_stData->p_ucMapped + C_ulDrawOffset);
     GLM_tdstCorner a6_stCorner[6];
     float a4_a3_xCamera[4][3], a4_a2_xUV[4][2];
     GLM_tdstDraw stDraw;
@@ -1028,18 +1146,19 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
     static ISI_tdstColor s_a_stColor[C_lMaxPoints];
     static float s_a_a3_xCamera[C_lMaxPoints][3];       /* the object's points, when it has blended elements */
     static const uint32_t s_ulInFront = C_ulInFrontBits;
-    GLM_tdstDraw *d_stOut = (GLM_tdstDraw *)(_p_stData->p_ucMapped + sizeof(GLM_tdstView));
+    GLM_tdstDraw *d_stOut = (GLM_tdstDraw *)(_p_stData->p_ucMapped + C_ulDrawOffset);
     unsigned char *d_ucColor = _p_stData->p_ucMapped + GLM_gs_ulColorOffset;
     float a4_a3_xPlane[4][3], xInFront;
     GLI_tdstHwMatrix stCamera;
     GLM_tdstDraw stDraw;
-    long lObject, lElement, lNbCalls = 0, lNbDraws = 0, lSprite = 0;
+    long lObject, lElement, lNbCalls = 0, lNbDraws = 0, lSprite = 0, lNbLights = 0;
     size_t ulNbColors = 0;
 
     GLM_gs_lNbBlended = 0;
     memcpy(&xInFront, &s_ulInFront, sizeof(xInFront));
     GLM_fn_vMakePlanes(a4_a3_xPlane, _p_stView, _p_stVpt);
     GLI_fn_vHwMatrixOfPosition(&stCamera, (POS_tdstCompletePosition *)&_p_stScene->stCamera);
+    GLM_fn_vWriteLights(_p_stData, _p_stScene, &stCamera);
     GLM_fn_vAddSky(_p_stData, &_p_stScene->stSky, _p_stView, _p_stVpt, &lNbDraws);
     for ( lObject = 0 ; lObject < _p_stScene->lNbObjects ; lObject++ )
     {
@@ -1047,7 +1166,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
         const SCT_tdstSceneSector *p_stSector = p_stObject->lSector >= 0 ? &_p_stScene->d_stSector[p_stObject->lSector] : NULL;
         const SCT_tdstSceneElement *d_stElement = &_p_stScene->d_stElement[p_stObject->lFirstElement];
         GEO_tdstColor stAmbient;
-        float xDistance;
+        float a4_xSphere[4];
         long bPrepared = 0, bMorph = 0, bPoints = 0;
         uint32_t ulObjectFlags = 0;
 
@@ -1065,7 +1184,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
             bMorph |= d_stElement[lElement].hHwEnd != NULL;
         }
         GLM_fn_vObjectToCamera(stDraw.a12_xCamera, p_stObject, &stCamera, _p_stVpt);
-        if ( !GLM_fn_bSeen(p_stObject, stDraw.a12_xCamera, (const float (*)[3])a4_a3_xPlane, &xDistance) && !bMorph )
+        if ( !GLM_fn_bSeen(p_stObject, stDraw.a12_xCamera, (const float (*)[3])a4_a3_xPlane, a4_xSphere) && !bMorph )
         {
             continue;
         }
@@ -1094,7 +1213,13 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
                 size_t ulNbPoints = (size_t)p_stObject->p_stGeo->xNbPoints;
 
                 bPrepared = 1;
-                GLM_fn_vSumAmbient(&stAmbient, _p_stScene, p_stObject);
+                if ( bMorph )
+                {
+                    a4_xSphere[3] = 0.0f;       /* the start's only */
+                }
+                stDraw.ulFirstLight = (uint32_t)lNbLights;
+                stDraw.ulNbLights = (uint32_t)GLM_fn_lListLights(&stAmbient, _p_stData, lNbLights, _p_stScene, p_stObject, &stCamera, a4_xSphere);
+                lNbLights += (long)stDraw.ulNbLights;
                 stDraw.ulFogColor = 0;
                 memset(stDraw.a4_xFog, 0, sizeof(stDraw.a4_xFog));
                 if ( p_stSector != NULL && p_stSector->bFog )
@@ -1129,7 +1254,6 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
             stDraw.xDepthOffset = (p_stMaterial->ulFlags & GLI_C_ulSceneInFront) ? xInFront : 0.0f;
             stDraw.ulFlags = ulObjectFlags | GLM_fn_ulMaterialFlags(_p_stData, p_stMaterial, &stDraw.ulTexture);
             if ( p_stMaterial->ulFlags & GLI_C_ulSceneNoFog ) stDraw.ulFlags &= ~(uint32_t)C_ulFog;
-            stDraw.a2_ulUnused[0] = stDraw.a2_ulUnused[1] = 0;
             if ( bBlended )
             {
                 long i, k;
@@ -1164,7 +1288,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
                 stDraw.ulFlags |= C_ulMorph;
             }
             memcpy(&d_stOut[lNbDraws], &stDraw, sizeof(stDraw));    /* mapped: written, never read */
-            p_stCall->xKey = xDistance;
+            p_stCall->xKey = a4_xSphere[0] * a4_xSphere[0] + a4_xSphere[1] * a4_xSphere[1] + a4_xSphere[2] * a4_xSphere[2];
             p_stCall->ulIndex = (uint32_t)lNbDraws++;
             p_stCall->bCutOut = (stDraw.ulFlags & C_ulTexture) != 0 && (stDraw.ulFlags & (C_ulColourKey | C_ulAlphaTest)) != 0;
             p_stCall->bNoZTest = (p_stMaterial->ulFlags & GLI_C_ulSceneNoZTest) != 0;

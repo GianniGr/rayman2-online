@@ -16,6 +16,22 @@
 #define C_ulAdditive     0x4000u    /* blended: the texture's colour is added, not lit */
 #define C_ulSolid        0x8000u    /* in the blended list, but nothing of what is behind it shows */
 
+#define C_ulLightParallel   1u
+#define C_ulLightSpherical  2u
+#define C_ulLightPainting   3u
+
+/* a light, in camera space (GLM_tdstLight) */
+struct GLM_tdstLight
+{
+    vec4  v_Color;          /* 0 in the channels it does not light */
+    vec3  v_Position;       /* a parallel one's: its axis */
+    float xNear2;
+    float xFar2;
+    float xSpan;            /* 1 / (far^2 - near^2) */
+    uint  ulKind;           /* C_ulLight* */
+    uint  ulUnused;
+};
+
 /* one element of an object (GLM_tdstDraw) */
 struct GLM_tdstDraw
 {
@@ -30,5 +46,6 @@ struct GLM_tdstDraw
     uint  ulTexture;        /* in the texture array */
     uint  ulFlags;          /* C_ul* */
     uint  ulFirstColor;     /* of the object's points in the start colours */
-    uint  a2_ulUnused[2];
+    uint  ulFirstLight;     /* in the objects' lists */
+    uint  ulNbLights;
 };
