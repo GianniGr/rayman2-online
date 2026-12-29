@@ -185,7 +185,11 @@ comes first and clears the target itself: ending a pass and going on with it cos
   as lamps of the actors' shadows (29.12.2026), at most 0.08 % of a picture's pixels changed; most are too near the actor or too low. Beams, flames and
   splashes of lava are triangles; their textures are known by name (the table below), and they give light the same way, each triangle halved until no side
   is longer than a cell of the grid, so a beam lights along all its length. In a picture of them (Seat_11) that costs what glows cost anywhere, MX130 0.9 ms,
-  Intel UHD 1.2, where sprites glow already (Bast_22) nothing more. Lava and acid give none yet.
+  Intel UHD 1.2, where sprites glow already (Bast_22) nothing more.
+- Lava and acid give no light of their own (measured 29.12.2026, the 15 levels that have some): the original lights them already, the scenery in its stored
+  colours, the actors by the lamps of their sector. An actor 1.5 above the lava of Earth, Helic and Plum gets a red of 0.7 to 1.2 (1 is full), above the acid of
+  Cask_30 and Morb_00 three quarters of its light are green; more would count it twice. Without such lamps are Boat01, a few small patches in a blue light,
+  and backdrops or single pools (Rhop_10, Bast_20, Bast_22).
 - Kinds of surface by texture name (survey of 29.12.2026: every element of the 70 levels, and which texture each pixel shows at the start and 5 seconds
   later; each name looked at as a picture, the large ones in their scene). The engine has no such mark, so a kind is found by the name when the
   texture is uploaded. Area: of one element, median / largest, in square units; share: of the picture, mean over all levels.
