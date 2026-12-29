@@ -22,7 +22,8 @@
 #define C_xMaxReach     10.0f       /* of endless power; the power of one unit wide and high, all white, reaches 7 */
 #define C_xHalfPower    1.0f        /* (C_xMaxReach / 7)^2 - 1 */
 #define C_xMinReach     0.5f        /* less lights nothing but itself */
-#define C_xStrength     0.55f       /* at its place, of endless power; half is white */
+#define C_xStrength     0.55f       /* at its place, of a small one; half is white */
+#define C_xMoreStrength 0.4f        /* and of endless power so much more */
 #define C_xWeakPower    0.03f       /* half as strong */
 #define C_xMinColor     0.01f       /* a weaker part is not seen; up to twice this it fades in */
 
@@ -242,7 +243,7 @@ void GLM_fn_vFindGlows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatrix *
             continue;
         }
         /* its part of what all together light */
-        xScale = C_xStrength / (xPower + C_xWeakPower) * SDL_min((xReach - C_xMinReach) / C_xMinReach, 1.0f);
+        xScale = (C_xStrength + C_xMoreStrength * xPower / (xPower + C_xHalfPower)) / (xPower + C_xWeakPower) * SDL_min((xReach - C_xMinReach) / C_xMinReach, 1.0f);
         for ( k = 0 ; k < 3 ; k++ )
         {
             stGlow.a3_xColor[k] = p_stCorner->a3_xColor[k] * xScale;
