@@ -301,11 +301,35 @@ void __cdecl GLI_fn_vCloseTextureUploads(void)
     gs_hUploadFence = VK_NULL_HANDLE;
 }
 
-/* beams, flames and splashes of lava, by the file's name: the engine has no mark for them. The other textures that
-   are added show daylight or what is lit already */
-static long GLI_fn_bTextureGlows(const struct GLI_tdstTexture_ *_p_stTexture)
+/* what the texture shows, by how its file's name begins: the engine has no mark for it. Each name was looked at in the
+   levels; the list is docs/PLAN.md's "Kinds of surface" */
+static long GLI_fn_lSurfaceOfTexture(const struct GLI_tdstTexture_ *_p_stTexture)
 {
-    static const char * const s_a_szName[] = { "faisc", "laser_map", "flamp_", "boule_de_feu", "flash1_", "plouf_lave" };
+    static const struct
+    {
+        const char *szName;
+        long        lSurface;
+    } s_a_stName[] =
+    {
+        /* the other textures that are added show daylight or what is lit already */
+        { "faisc", C_lVKSurfaceGlows }, { "laser_map", C_lVKSurfaceGlows }, { "flamp_", C_lVKSurfaceGlows }, { "boule_de_feu", C_lVKSurfaceGlows },
+        { "flash1_", C_lVKSurfaceGlows }, { "plouf_lave", C_lVKSurfaceGlows },
+        { "pirates_fer01", C_lVKSurfaceMetal }, { "pirates_plaq", C_lVKSurfaceMetal }, { "cime_tuy0", C_lVKSurfaceMetal },
+        { "machine_base_tuyo", C_lVKSurfaceMetal }, { "machines_poutrelle", C_lVKSurfaceMetal }, { "machines_porte", C_lVKSurfaceMetal },
+        { "machines_encarporte", C_lVKSurfaceMetal }, { "machines_pass", C_lVKSurfaceMetal }, { "machines_rampe", C_lVKSurfaceMetal },
+        { "machines_clapet", C_lVKSurfaceMetal }, { "machines_ferforge", C_lVKSurfaceMetal }, { "bat_haut", C_lVKSurfaceMetal },
+        { "bat_amiral_cok", C_lVKSurfaceMetal }, { "bat_amiral_reac", C_lVKSurfaceMetal }, { "bat_amiral_prou", C_lVKSurfaceMetal },
+        { "petigalion_toyo", C_lVKSurfaceMetal }, { "petigalion_hublo", C_lVKSurfaceMetal }, { "tonneau_metal", C_lVKSurfaceMetal },
+        { "grillage", C_lVKSurfaceMetal }, { "chaine01", C_lVKSurfaceMetal }, { "cage", C_lVKSurfaceMetal }, { "rhop_barreaux", C_lVKSurfaceMetal },
+        { "morbide_grill", C_lVKSurfaceMetal }, { "freddox_", C_lVKSurfaceMetal }, { "piratesbire_b", C_lVKSurfaceMetal },
+        { "piratesbire_corp", C_lVKSurfaceMetal }, { "piratesbire_face", C_lVKSurfaceMetal }, { "pir_gorille", C_lVKSurfaceMetal },
+        { "smallpihoes", C_lVKSurfaceMetal }, { "smallpimains", C_lVKSurfaceMetal }, { "smallpibouche", C_lVKSurfaceMetal }, { "tallpi", C_lVKSurfaceMetal },
+        { "pirate_tresor", C_lVKSurfaceMetal }, { "ptiz_cour_", C_lVKSurfaceMetal },
+        { "eau_vapeur", C_lVKSurfaceOther }, { "eau_bouillon", C_lVKSurfaceOther },
+        { "eau_", C_lVKSurfaceWet }, { "eau1_", C_lVKSurfaceWet }, { "eau2_", C_lVKSurfaceWet }, { "cine_eau2", C_lVKSurfaceWet },
+        { "foret_eau_", C_lVKSurfaceWet }, { "marais_eau", C_lVKSurfaceWet }, { "morbie_pass", C_lVKSurfaceWet },
+        { "beach_roche_ss", C_lVKSurfaceWet }, { "fond02", C_lVKSurfaceWet }
+    };
     const char *szName = _p_stTexture->szFileName, *szAt;
     size_t i;
 
@@ -316,14 +340,14 @@ static long GLI_fn_bTextureGlows(const struct GLI_tdstTexture_ *_p_stTexture)
             szName = szAt + 1;
         }
     }
-    for ( i = 0 ; i < sizeof(s_a_szName) / sizeof(s_a_szName[0]) ; i++ )
+    for ( i = 0 ; i < sizeof(s_a_stName) / sizeof(s_a_stName[0]) ; i++ )
     {
-        if ( SDL_strncasecmp(szName, s_a_szName[i], SDL_strlen(s_a_szName[i])) == 0 )
+        if ( SDL_strncasecmp(szName, s_a_stName[i].szName, SDL_strlen(s_a_stName[i].szName)) == 0 )
         {
-            return 1;
+            return s_a_stName[i].lSurface;
         }
     }
-    return 0;
+    return C_lVKSurfaceOther;
 }
 
 /* of a thousand of its texels or so; the key's colour (three bytes, NULL: none) is no light */
@@ -434,7 +458,7 @@ GLI_VK_DRV_vDownLoadTextures(long bRestore, long lTextureMode, int bReloading)
         }
         GLI_fn_vMeanOfTexture(p_stVKTexture, *(const unsigned char **)(p_ucTexture + C_lTexBitmap), lWidth * lHeight,
                               p_stVKTexture->bColorKey ? p_ucTexture + C_lTexChromaKey : NULL);
-        p_stVKTexture->bGlows = GLI_fn_bTextureGlows((const struct GLI_tdstTexture_ *)p_ucTexture);
+        p_stVKTexture->lSurface = GLI_fn_lSurfaceOfTexture((const struct GLI_tdstTexture_ *)p_ucTexture);
 
         /* mip levels: the engine halves its conversion buffer in place, level by level */
         for ( lLevel = 1 ; lLevel <= lLevels ; lLevel++ )

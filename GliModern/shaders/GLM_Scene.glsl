@@ -9,6 +9,8 @@
 #define C_ulWave         0x0008u    /* the wave effect moves its points */
 #define C_ulMorph        0x0010u
 #define C_ulGlow         0x0020u    /* a light of GLM_glow.c may reach the object */
+#define C_ulMetal        0x0040u    /* lights shine on it (vk_tex.c, by the texture's name) */
+#define C_ulWet          0x0080u
 #define C_ulSampler      8          /* two bits */
 #define C_ulTexture      0x0400u
 #define C_ulAlphaFormat  0x0800u    /* the texture's format has alpha */

@@ -26,6 +26,18 @@ layout(location = 6) in vec4 v_Beyond;
 layout(location = 7) flat in vec4 v_LightMul;
 layout(location = 8) noperspective in vec2 v_OnScreen;
 layout(location = 0) out vec4 o_Color;
+vec3 g_stShine = vec3(0.0);     /* what the lights shine back, before the texture */
+
+/* a light's reflection to the camera; _stTo: the way to it */
+void GLM_fn_vShine(vec3 _stLight, vec3 _stTo, vec3 n)
+{
+    vec3  stHalf = _stTo - normalize(v_Position);
+    float xPower = (v_Draw.x & C_ulMetal) != 0u ? 20.0 : 50.0;
+
+    /* nothing on a side turned away */
+    g_stShine += _stLight * pow(max(dot(n, stHalf), 0.0) * inversesqrt(max(dot(stHalf, stHalf), 1e-6)), xPower) * clamp(4.0 * dot(n, _stTo), 0.0, 1.0);
+}
+
 /* the light of what glows between two slices of its grid (GLM_Glow.frag): four values read, however many lights */
 vec3 GLM_fn_vGlows(vec3 n)
 {
@@ -39,6 +51,13 @@ vec3 GLM_fn_vGlows(vec3 n)
         return stLight;
     vec3  stWay = mix(textureLod(u_a_Glow[1], stA, 0.0).rgb, textureLod(u_a_Glow[1], stB, 0.0).rgb, xSlice - xFirst) * 2.0 - 1.0;
 
+    if ( (v_Draw.x & (C_ulMetal | C_ulWet)) != 0u )
+    {
+        float xWay = length(stWay);
+
+        /* from many ways at once there is no reflection: its place would be where the camera is */
+        GLM_fn_vShine(stLight * (xWay * xWay), -stWay / max(xWay, 1e-3), n);
+    }
     /* a side turned away gets a little: what glows is no point */
     return stLight * max(0.5 - 0.5 * dot(n, stWay), 0.0);
 }
@@ -68,7 +87,16 @@ vec4 GLM_fn_vLit()
 
             xScale = sqrt(max(stLength2.x, max(stLength2.y, stLength2.z)));
         }
-        stSum += GLM_fn_vLight(l, v_Position, n, xScale);
+        vec4 stLight = GLM_fn_vLight(l, v_Position, n, xScale);
+
+        stSum += stLight;
+        if ( (v_Draw.x & (C_ulMetal | C_ulWet)) != 0u && l.ulKind != C_ulLightPainting )
+        {
+            vec3 stTo = l.ulKind == C_ulLightParallel ? -l.v_Position : normalize(l.v_Position - v_Position);
+
+            /* without the angle: that is the reflection's */
+            GLM_fn_vShine(max(stLight.rgb, 0.0) / max(dot(n, stTo), 0.05), stTo, n);
+        }
     }
     if ( C_bGlow && (v_Draw.x & C_ulGlow) != 0u )
         stSum.rgb += GLM_fn_vGlows(n);
@@ -97,11 +125,16 @@ void main()
         }
         stColor.rgb = C_bBlended && (v_Draw.x & C_ulAdditive) != 0u ? t.rgb : stColor.rgb * t.rgb;
         stColor.a *= t.a;
+        /* metal colours it, on water and stone it keeps the light's colour; the texture's dark parts are rough */
+        g_stShine *= (v_Draw.x & C_ulMetal) != 0u ? 2.0 * t.rgb : vec3(0.15 + 0.35 * max(t.r, max(t.g, t.b)));
     }
     if ( (v_Draw.x & C_ulFog) != 0u )
+    {
+        g_stShine *= v_Fog;
         stColor.rgb = mix(unpackUnorm4x8(v_Draw.z).rgb, stColor.rgb, v_Fog);
+    }
     if ( C_bBlended && (v_Draw.x & C_ulSolid) == 0u )
-        o_Color = vec4(stColor.rgb * stColor.a, (v_Draw.x & C_ulAdditive) != 0u ? 0.0 : stColor.a);
+        o_Color = vec4(stColor.rgb * stColor.a + g_stShine, (v_Draw.x & C_ulAdditive) != 0u ? 0.0 : stColor.a);
     else
-        o_Color = vec4(stColor.rgb, 1.0);
+        o_Color = vec4(stColor.rgb + g_stShine, 1.0);
 }

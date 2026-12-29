@@ -49,6 +49,8 @@
 #define C_ulWave         0x0008ul
 #define C_ulMorph        0x0010ul
 #define C_ulGlow         0x0020ul
+#define C_ulMetal        0x0040ul
+#define C_ulWet          0x0080ul
 #define C_lSamplerShift  8
 #define C_ulTexture      0x0400ul
 #define C_ulAlphaFormat  0x0800ul
@@ -913,6 +915,20 @@ static void GLM_fn_vMakeFog(GLM_tdstDraw *_p_stDraw, const tdstFogParams *_p_stF
     _p_stDraw->ulFogColor = GLM_fn_ulFogColor(&_p_stFog->stColor);
 }
 
+/* R2_SHINE=0 in the environment, for tests: nothing shines */
+static long GLM_fn_bShine(void)
+{
+    static long s_bShine = -1;
+
+    if ( s_bShine < 0 )
+    {
+        const char *szValue = SDL_getenv("R2_SHINE");
+
+        s_bShine = szValue == NULL || szValue[0] != '0';
+    }
+    return s_bShine;
+}
+
 /* what the shader does with a material, its texture's place in the set */
 static uint32_t GLM_fn_ulMaterialFlags(GLM_tdstFrame *_p_stData, const GLI_tdstSceneMaterial *_p_stMaterial, uint32_t *_p_ulSlot)
 {
@@ -922,6 +938,12 @@ static uint32_t GLM_fn_ulMaterialFlags(GLM_tdstFrame *_p_stData, const GLI_tdstS
     if ( _p_stMaterial->ulFlags & GLI_C_ulSceneColourKey ) ulFlags |= C_ulColourKey;
     if ( _p_stMaterial->ulFlags & GLI_C_ulSceneAlphaTest ) ulFlags |= C_ulAlphaTest;
     if ( _p_stMaterial->ulFlags & GLI_C_ulSceneAdditive ) ulFlags |= C_ulAdditive;
+    if ( (ulFlags & (C_ulTexture | C_ulAdditive)) == C_ulTexture && GLM_fn_bShine() )
+    {
+        long lSurface = ((const GLI_tdstVKTexture *)_p_stMaterial->p_stTexture->p_stSpecParam)->lSurface;
+
+        ulFlags |= lSurface == C_lVKSurfaceMetal ? C_ulMetal : lSurface == C_lVKSurfaceWet ? C_ulWet : 0;
+    }
     return ulFlags;
 }
 

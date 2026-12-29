@@ -186,6 +186,10 @@ comes first and clears the target itself: ending a pass and going on with it cos
   splashes of lava are triangles; their textures are known by name (the table below), and they give light the same way, each triangle halved until no side
   is longer than a cell of the grid, so a beam lights along all its length. In a picture of them (Seat_11) that costs what glows cost anywhere, MX130 0.9 ms,
   Intel UHD 1.2, where sprites glow already (Bast_22) nothing more.
+- Metal, water and wet stone shine (`R2_SHINE=0` in the environment: nothing does): `vk_tex.c` knows them by the texture's name, the scene's shader adds the
+  reflection of the glows and of the object's lamps that have a direction, coloured by the texture on metal, half as strong and in the light's colour on the others. The scenery's
+  stored light has no direction and lamps that light by distance alone have none either, so both leave no highlight. Where a glow comes from many ways at once
+  its reflection fades: it would follow the camera. Other surfaces pay nothing but the question.
 - Lava and acid give no light of their own (measured 29.12.2026, the 15 levels that have some): the original lights them already, the scenery in its stored
   colours, the actors by the lamps of their sector. An actor 1.5 above the lava of Earth, Helic and Plum gets a red of 0.7 to 1.2 (1 is full), above the acid of
   Cask_30 and Morb_00 three quarters of its light are green; more would count it twice. Without such lamps are Boat01, a few small patches in a blue light,

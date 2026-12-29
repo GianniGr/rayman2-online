@@ -204,7 +204,7 @@ static void GLM_fn_vGatherElements(const SCT_tdstScene *_p_stScene, const float 
                 continue;
             }
             p_stVK = (const GLI_tdstVKTexture *)p_stMaterial->p_stTexture->p_stSpecParam;
-            if ( p_stVK == NULL || !p_stVK->bGlows )
+            if ( p_stVK == NULL || p_stVK->lSurface != C_lVKSurfaceGlows )
             {
                 continue;
             }

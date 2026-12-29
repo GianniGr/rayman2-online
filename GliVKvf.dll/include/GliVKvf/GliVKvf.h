@@ -155,6 +155,12 @@ extern GLI_tdstVKFunctions GLI_g_stVK;
 #define C_lVKNbAnisotropies     5
 #define C_lVKNbSamplers         (C_lVKNbAddressModes * C_lVKNbAnisotropies)
 
+/* what it shows, for GliModern/ */
+#define C_lVKSurfaceOther       0
+#define C_lVKSurfaceGlows       1       /* triangles with it give light: a beam, a flame */
+#define C_lVKSurfaceMetal       2
+#define C_lVKSurfaceWet         3       /* water, wet stone, ice */
+
 typedef struct GLI_tdstVKTexture_
 {
     VkImage         hImage;
@@ -167,7 +173,7 @@ typedef struct GLI_tdstVKTexture_
     long            bMipMaps;           /* mip levels uploaded */
     long            lSlot;              /* its place among the textures (GliModern/'s array), -1: none */
     float           a3_xMean[3];        /* the mean of its colours times their alpha, 0 to 1 (GliModern/: what a glowing one lights) */
-    long            bGlows;             /* triangles with it give light (GliModern/): a beam, a flame */
+    long            lSurface;           /* C_lVKSurface* */
     unsigned long   ulSerial;           /* another one for each image made, 0: none (a handle may come back) */
 } GLI_tdstVKTexture;
 
