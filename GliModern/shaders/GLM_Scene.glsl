@@ -43,9 +43,9 @@ struct GLM_tdstGlow
     float xReach;
 };
 /* their light's grid: its slices as tiles of one picture, exp2(slice * step) before the camera, 1 to 150 */
-const vec2  C_v_GlowTile = vec2(64.0, 36.0);
-const vec2  C_v_GlowTiles = vec2(8.0, 4.0);
-const float C_xGlowStep = 0.23319;
+const vec2  C_v_GlowTile = vec2(48.0, 27.0);
+const vec2  C_v_GlowTiles = vec2(6.0, 4.0);
+const float C_xGlowStep = 0.31429;
 
 /* an actor's shadow, in camera space (GLM_tdstShadow): the push constants of GLM_Shade */
 struct GLM_tdstShadow

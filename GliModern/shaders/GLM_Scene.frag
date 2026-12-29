@@ -12,6 +12,7 @@
 #include "GLM_Scene.glsl"
 layout(constant_id = 0) const bool C_bCutOut = false;
 layout(constant_id = 1) const bool C_bBlended = false;
+layout(constant_id = 2) const bool C_bGlow = false;     /* a glow may reach the object; blended: where its flag is set too */
 layout(set = 0, binding = 2) uniform sampler u_a_Sampler[4];
 layout(set = 0, binding = 3) uniform texture2D u_a_Texture[];
 layout(set = 0, binding = 5) uniform sampler2D u_a_Glow[2];
@@ -69,7 +70,7 @@ vec4 GLM_fn_vLit()
         }
         stSum += GLM_fn_vLight(l, v_Position, n, xScale);
     }
-    if ( (v_Draw.x & C_ulGlow) != 0u )
+    if ( C_bGlow && (v_Draw.x & C_ulGlow) != 0u )
         stSum.rgb += GLM_fn_vGlows(n);
     stSum *= v_LightMul;
     stSum = mix(max(stSum + v_Beyond, min(stSum, 0.0)), min(stSum + v_Beyond, max(stSum, 0.0)), greaterThan(v_Beyond, vec4(0.0)));
@@ -78,7 +79,7 @@ vec4 GLM_fn_vLit()
 
 void main()
 {
-    vec4 stColor = v_Draw.w != 0u || (v_Draw.x & C_ulGlow) != 0u ? GLM_fn_vLit() : v_Color;
+    vec4 stColor = v_Draw.w != 0u || (C_bGlow && (v_Draw.x & C_ulGlow) != 0u) ? GLM_fn_vLit() : v_Color;
 
     if ( (v_Draw.x & C_ulTexture) != 0u )
     {

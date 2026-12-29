@@ -29,9 +29,9 @@
 #define C_xWeakPower    0.03f       /* half as strong */
 #define C_xMinColor     0.01f       /* a weaker part is not seen; up to twice this it fades in */
 
-/* shaders/GLM_Scene.glsl: 8 x 4 slices of 64 x 36 points */
-#define C_ulGlowWidth       512u
-#define C_ulGlowHeight      144u
+/* shaders/GLM_Scene.glsl: 6 x 4 slices of 48 x 27 points */
+#define C_ulGlowWidth       288u
+#define C_ulGlowHeight      108u
 #define C_eGlowFormat       VK_FORMAT_B10G11R11_UFLOAT_PACK32
 #define C_eGlowWayFormat    VK_FORMAT_R8G8B8A8_UNORM
 
