@@ -3,11 +3,12 @@
 set(R2_GLM_SOURCES
   src/GLM_frame.c
   src/GLM_pass.c
-  src/GLM_scene.c)
+  src/GLM_scene.c
+  src/GLM_shadow.c)
 
 set(R2_GLM_GEN ${CMAKE_CURRENT_BINARY_DIR}/gen/GliModern)
 set(R2_GLM_SPV)
-foreach(szShader GLM_Scene.vert GLM_Scene.frag GLM_Image.vert GLM_Image.frag)
+foreach(szShader GLM_Scene.vert GLM_Scene.frag GLM_Image.vert GLM_Image.frag GLM_Shadow.vert)
   set(szSpv ${R2_GLM_GEN}/${szShader}.spv)
   add_custom_command(OUTPUT ${szSpv}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${R2_GLM_GEN}
@@ -20,7 +21,8 @@ endforeach()
 set(R2_GLM_EMBED ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/embed_spv.cmake)
 list(GET R2_GLM_SPV 0 1 szSceneSpv)
 list(GET R2_GLM_SPV 2 3 szImageSpv)
-set(R2_GLM_SHADER_H ${R2_GLM_GEN}/GLM_Shaders.h ${R2_GLM_GEN}/GLM_PassShaders.h)
+list(GET R2_GLM_SPV 4 szShadowSpv)
+set(R2_GLM_SHADER_H ${R2_GLM_GEN}/GLM_Shaders.h ${R2_GLM_GEN}/GLM_PassShaders.h ${R2_GLM_GEN}/GLM_ShadowShader.h)
 add_custom_command(OUTPUT ${R2_GLM_SHADER_H}
   COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_GEN}/GLM_Shaders.h"
           "-DNAMES=GLM_gs_a_ulSceneVertex$<SEMICOLON>GLM_gs_a_ulSceneFragment"
@@ -30,6 +32,8 @@ add_custom_command(OUTPUT ${R2_GLM_SHADER_H}
           "-DNAMES=GLM_gs_a_ulImageVertex$<SEMICOLON>GLM_gs_a_ulImageFragment"
           "-DFILES=$<JOIN:${szImageSpv},$<SEMICOLON>>"
           -P ${R2_GLM_EMBED}
+  COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_GEN}/GLM_ShadowShader.h" "-DNAMES=GLM_gs_a_ulShadowVertex"
+          "-DFILES=${szShadowSpv}" -P ${R2_GLM_EMBED}
   DEPENDS ${R2_GLM_SPV} ${R2_GLM_EMBED}
   COMMENT "GliModern: shaders"
   VERBATIM)

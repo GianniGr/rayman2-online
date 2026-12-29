@@ -69,6 +69,8 @@ typedef struct SCT_tdstSceneSector_
 	ACP_tdxBool					bFog;
 	tdstFogParams				stFog;
 	MTH_tdxReal					xFar;			/* 0: none */
+	long						lFirstMapLight;	/* the static lights its scenery's start colours are the sum of: in d_lObjectLight */
+	long						lNbMapLights;
 } SCT_tdstSceneSector;
 
 /* An object. hSprObj is its stable id: the same superobject from draw to draw. The pointers

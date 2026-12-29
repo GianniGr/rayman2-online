@@ -303,6 +303,13 @@ static void SCT_fn_vAddSceneSector(HIE_tdstSuperObject *_hSprObjSector, long _lD
 			SCT_fn_vAddObjectLight(lLight);
 	}
 	SCT_gs_stWalk.lNbActors = p_stScene->lNbObjectLights - SCT_gs_stWalk.lFirstActors;
+	stSector.lFirstMapLight = p_stScene->lNbObjectLights;
+	LST2_M_StaticForEachElementOf(&hSector->stListOfStaticLights, hElement, i)
+	{
+		if (GLI_ucGetObjectLighted(hElement->hStaticLights) & GLI_C_LightMap)
+			SCT_fn_vAddObjectLight(SCT_fn_lAddSceneLight(hElement->hStaticLights, NULL, SCT_C_ulSceneLightStatic));
+	}
+	stSector.lNbMapLights = p_stScene->lNbObjectLights - stSector.lFirstMapLight;
 	SCT_gs_stWalk.lSector = p_stScene->lNbSectors;
 	if (SCT_fn_bSceneRoom((void **)&p_stScene->d_stSector, &p_stScene->lMaxSectors, p_stScene->lNbSectors, sizeof(SCT_tdstSceneSector)))
 		p_stScene->d_stSector[p_stScene->lNbSectors++] = stSector;

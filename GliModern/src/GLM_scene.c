@@ -188,6 +188,7 @@ void GLM_fn_vCloseScene(void)
 {
     long i;
 
+    GLM_fn_vCloseShadows();
     GLM_fn_vClosePasses();
     GLM_fn_vDropPipelines();
     for ( i = 0 ; i < C_lVKNbFrames ; i++ )
@@ -1155,6 +1156,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
     GLM_fn_vMakePlanes(a4_a3_xPlane, _p_stView, _p_stVpt);
     GLI_fn_vHwMatrixOfPosition(&stCamera, (POS_tdstCompletePosition *)&_p_stScene->stCamera);
     GLM_fn_vWriteLights(_p_stData, _p_stScene, &stCamera);
+    GLM_fn_vChooseShadows(_p_stScene, &stCamera);
     GLM_fn_vAddSky(_p_stData, &_p_stScene->stSky, _p_stView, _p_stVpt, &lNbDraws);
     for ( lObject = 0 ; lObject < _p_stScene->lNbObjects ; lObject++ )
     {
@@ -1163,7 +1165,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
         const SCT_tdstSceneElement *d_stElement = &_p_stScene->d_stElement[p_stObject->lFirstElement];
         GEO_tdstColor stAmbient;
         float a4_xSphere[4];
-        long bPrepared = 0, bMorph = 0, bPoints = 0;
+        long bPrepared = 0, bMorph = 0, bPoints = 0, lShadow;
         uint32_t ulObjectFlags = 0;
 
         if ( lSprite < _p_stScene->lNbSprites && _p_stScene->d_stSprite[lSprite].lObject == lObject )
@@ -1179,6 +1181,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
         {
             bMorph |= d_stElement[lElement].hHwEnd != NULL;
         }
+        lShadow = GLM_fn_lShadowOf(p_stObject);
         GLM_fn_vObjectToCamera(stDraw.a12_xCamera, p_stObject, &stCamera, _p_stVpt);
         if ( !GLM_fn_bSeen(p_stObject, stDraw.a12_xCamera, (const float (*)[3])a4_a3_xPlane, a4_xSphere) && !bMorph )
         {
@@ -1291,6 +1294,10 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
             p_stCall->bNoZWrite = (p_stMaterial->ulFlags & GLI_C_ulSceneNoZWrite) != 0;
             p_stCall->bLate = p_stCall->bNoZTest || p_stCall->bNoZWrite;
             p_stCall->ucCull = (unsigned char)p_stMaterial->lCull;
+            if ( lShadow >= 0 && !p_stCall->bLate )
+            {
+                GLM_fn_vAddShadowDraw(lShadow, &p_stCall->stElement, p_stCall->hEndBuffer, p_stCall->ulEndOffset, p_stCall->ulIndex);
+            }
             lNbCalls++;
         }
     }
@@ -1540,16 +1547,28 @@ static void GLM_fn_vRecordOutputPass(const GLI_tdstVKHandOver *_p_stFrame)
     stInfo.pColorAttachments = &stColor;
     M_VK(CmdBeginRendering)(_p_stFrame->hCommands, &stInfo);
     M_VK(CmdSetScissor)(_p_stFrame->hCommands, 0, 1, &_p_stFrame->stClipWindow);
-    GLM_fn_vDrawImage(_p_stFrame->hCommands, GLM_C_lTargetDriver, GLM_C_lImageScene);
+    GLM_fn_vDrawImage(_p_stFrame->hCommands, GLM_C_lTargetDriver, GLM_fn_bShadowMap() ? GLM_C_lImageShadow : GLM_C_lImageScene);
     M_VK(CmdEndRendering)(_p_stFrame->hCommands);
+}
+
+static long GLM_fn_bIsShadowWanted(const GLI_tdstVKHandOver *_p_stFrame)
+{
+    (void)_p_stFrame;
+    return GLM_fn_bShadowMap();
+}
+
+static void GLM_fn_vRecordShadowPass(const GLI_tdstVKHandOver *_p_stFrame)
+{
+    GLM_fn_vRecordShadows(_p_stFrame->hCommands, GLM_gs_a_stFrame[_p_stFrame->lFrame].hSet);
 }
 
 static const GLM_tdstPass GLM_gs_a_stPass[] =
 {
     { "behind", 0, 1u << GLM_C_lImageBehind, 1, GLM_fn_bIsBehindWanted, GLM_fn_vRecordBehindPass },
+    { "shadow", 0, 1u << GLM_C_lImageShadow, 0, GLM_fn_bIsShadowWanted, GLM_fn_vRecordShadowPass },
     { "scene", 1u << GLM_C_lImageBehind, 1u << GLM_C_lImageSceneMulti | 1u << GLM_C_lImageScene | 1u << GLM_C_lImageDepth, 0,
       NULL, GLM_fn_vRecordScenePass },
-    { "output", 1u << GLM_C_lImageScene, 0, 0, NULL, GLM_fn_vRecordOutputPass },
+    { "output", 1u << GLM_C_lImageScene | 1u << GLM_C_lImageShadow, 0, 0, NULL, GLM_fn_vRecordOutputPass },
 };
 
 /* everything a frame like this needs, made once; nothing to do in the frames after it */
@@ -1559,7 +1578,8 @@ long GLM_fn_bMakeScene(const GLI_tdstVKHandOver *_p_stFrame)
     {
         return 0;
     }
-    if ( !GLM_fn_bMakeSets() || !GLM_fn_bMakePasses() || !GLM_fn_bMakeImages(_p_stFrame) || !GLM_fn_bMakePipelines(_p_stFrame) )
+    if ( !GLM_fn_bMakeSets() || !GLM_fn_bMakePasses() || !GLM_fn_bMakeImages(_p_stFrame) || !GLM_fn_bMakePipelines(_p_stFrame)
+         || !GLM_fn_bMakeShadows(GLM_gs_hSetLayout) )
     {
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliModern: the scene's passes could not be made");
         GLM_gs_bFailed = 1;

@@ -126,7 +126,7 @@ VkImageView GLM_fn_hGetView(long _lImage)
 static void GLM_fn_vUseImage(VkCommandBuffer _hCommands, long _lImage, long _bWrite, long _bCopy)
 {
     GLM_tdstImage *p_stImage = &GLM_gs_a_stImage[_lImage];
-    long bDepth = _lImage == GLM_C_lImageDepth;
+    long bDepth = _lImage == GLM_C_lImageDepth || _lImage == GLM_C_lImageShadow;
     VkImageLayout eLayout;
     VkPipelineStageFlags2 ulStage;
     VkAccessFlags2 ulAccess;

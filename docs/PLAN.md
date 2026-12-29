@@ -160,6 +160,9 @@ comes first and clears the target itself: ending a pass and going on with it cos
   shadow on the scenery has to take away its light's share computed per point.
 - No depth pass before the scene (tried 29.12.2026): the solid objects are drawn front to back and a pixel is cheap, so it made most
   frames up to 0.09 ms slower on an MX130 and an Intel UHD.
+- Shadows, being built (`GLM_shadow.c`; not in the picture yet, `R2_SHADOW_MAP=1` in the environment shows the map): the eight actors nearest to the
+  camera have a tile each of one 2048 x 1024 depth image, filled by their bounding sphere as the strongest of their sector's map lights that
+  shines down on them sees them. Most of those lights are painting ones (lit by distance alone); their place gives the direction.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.
 
