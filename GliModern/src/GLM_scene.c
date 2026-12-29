@@ -1412,7 +1412,7 @@ static void GLM_fn_vRecordCalls(VkCommandBuffer _hCommands, long _lFirst, long _
     }
 }
 
-void GLM_fn_vDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstViewportAttributes_ *_p_stVpt)
+long GLM_fn_bDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstViewportAttributes_ *_p_stVpt)
 {
     const SCT_tdstScene *p_stScene = SCT_fn_p_stGetScene();
     GLM_tdstFrame *p_stData = &GLM_gs_a_stFrame[_p_stFrame->lFrame];
@@ -1423,13 +1423,13 @@ void GLM_fn_vDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
 
     if ( GLM_gs_bFailed )
     {
-        return;
+        return 0;
     }
     if ( !GLM_fn_bMakeSets() || !GLM_fn_bMakeDepth(_p_stFrame) || !GLM_fn_bMakePipelines(_p_stFrame) )
     {
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliModern: the scene pass could not be made");
         GLM_gs_bFailed = 1;
-        return;
+        return 0;
     }
     GLM_fn_vWriteSamplers(p_stData, _p_stFrame->lFirstSampler);
     GLM_fn_vMakeView(&stView, _p_stFrame, ((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam);
@@ -1459,7 +1459,8 @@ void GLM_fn_vDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
     stColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     stColor.imageView = _p_stFrame->hColorView;
     stColor.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    stColor.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;        /* the driver cleared it: a second clear costs an Intel UHD 0.2 ms */
+    stColor.loadOp = _p_stFrame->bClear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+    memcpy(stColor.clearValue.color.float32, _p_stFrame->a4_xClearColor, sizeof(_p_stFrame->a4_xClearColor));
     stColor.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     memset(&stDepth, 0, sizeof(stDepth));
     stDepth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -1469,7 +1470,7 @@ void GLM_fn_vDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
     stDepth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     memset(&stInfo, 0, sizeof(stInfo));
     stInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    stInfo.renderArea = _p_stFrame->stClipWindow;
+    stInfo.renderArea.extent = _p_stFrame->stExtent;    /* the clear goes beyond the clip window (the scissor) */
     stInfo.layerCount = 1;
     stInfo.colorAttachmentCount = 1;
     stInfo.pColorAttachments = &stColor;
@@ -1483,4 +1484,5 @@ void GLM_fn_vDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
     GLM_fn_vRecordCalls(_p_stFrame->hCommands, lNbEarly, lNbCalls);
     GLM_fn_vRecordBlended(_p_stFrame->hCommands, p_stData);
     M_VK(CmdEndRendering)(_p_stFrame->hCommands);
+    return 1;
 }

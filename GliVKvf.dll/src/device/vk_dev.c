@@ -769,7 +769,7 @@ void __cdecl GLI_VK_DRV_vPrepareForGliFullScreen(void *hwnd)
 int __cdecl GLI_VK_DRV_bBeginScene(void)
 {
     GLI_SetBeginSceneOpaqueTextureState();
-    GLI_DrawBlackPolygons();
+    GLI_VK_fn_vKeepBars(GLI_DrawBlackPolygons);
     return 1;
 }
 

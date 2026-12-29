@@ -200,6 +200,22 @@ static VkImageView      gs_hMultiView = VK_NULL_HANDLE;
 static long     gs_bFrameOpen = 0;
 static long     gs_bAcquireWaited = 0;  /* a submission of the frame waited for the image */
 static long     gs_bRendering = 0;      /* inside vkCmdBeginRendering */
+/* what the frame's next rendering clears (C_lClear*): it starts with the first draw, as ending one
+   and going on after it costs a whole screen's work on some devices */
+#define C_lClearColor       1l
+#define C_lClearDepth       2l
+static long     gs_lClearWaiting = 0;
+static float    gs_a4_xClearColor[4];
+/* the bars around the world, asked for at the scene's start: drawn, with the states of that moment,
+   when the rendering starts, which then may be after the modern renderer's */
+static long     gs_bKeepingBars = 0;
+static struct
+{
+    DWORD               ulCount;            /* 0: none kept */
+    GLI_tdstTLVertex    a_stVertex[GLI_BLACK_POLYGON_MAX_VERTICES];
+    DWORD               a_ulRenderState[C_lNbRenderStates], a_ulStageState[C_lNbStageStates];
+    GLI_tdstVKTexture   *p_stTexture;
+} gs_stBars;
 static uint32_t gs_ulImage = 0;
 
 /* what the frame's command buffer has bound (bValid 0: nothing known) */
@@ -1191,19 +1207,25 @@ static void fn_vContinueBarrier(VkCommandBuffer hCommands)
     M_VK(CmdPipelineBarrier2)(hCommands, &stDependency);
 }
 
-static void fn_vBeginRendering(long bClear)
+static void fn_vDrawKeptBars(void);
+
+static void fn_vOpenRendering(void)
 {
     VkCommandBuffer hCommands = gs_a_stFrame[gs_lFrame].hCommands;
     VkRenderingAttachmentInfo stColor, stDepth;
     VkRenderingInfo stInfo;
 
+    if ( gs_bRendering )
+    {
+        return;
+    }
     memset(&stColor, 0, sizeof(stColor));
     stColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     stColor.imageView = gs_hTargetView;
     stColor.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    stColor.loadOp = bClear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+    stColor.loadOp = (gs_lClearWaiting & C_lClearColor) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
     stColor.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    stColor.clearValue.color.float32[3] = 1.0f;
+    memcpy(stColor.clearValue.color.float32, gs_a4_xClearColor, sizeof(gs_a4_xClearColor));
     if ( gs_hMultiView != VK_NULL_HANDLE )
     {
         /* kept (the rendering may go on after an upload), resolved at each end */
@@ -1216,7 +1238,7 @@ static void fn_vBeginRendering(long bClear)
     stDepth.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     stDepth.imageView = gs_hDepthView;
     stDepth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    stDepth.loadOp = bClear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+    stDepth.loadOp = (gs_lClearWaiting & C_lClearDepth) ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
     stDepth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     stDepth.clearValue.depthStencil.depth = 0.0f;
     memset(&stInfo, 0, sizeof(stInfo));
@@ -1226,14 +1248,16 @@ static void fn_vBeginRendering(long bClear)
     stInfo.colorAttachmentCount = 1;
     stInfo.pColorAttachments = &stColor;
     stInfo.pDepthAttachment = &stDepth;
-    if ( !bClear )
+    if ( gs_lClearWaiting != (C_lClearColor | C_lClearDepth) )
     {
         fn_vContinueBarrier(hCommands);
     }
     M_VK(CmdBeginRendering)(hCommands, &stInfo);
     gs_bRendering = 1;
+    gs_lClearWaiting = 0;
 
     fn_vSetTargetViewport(hCommands);
+    fn_vDrawKeptBars();
 }
 
 static void fn_vEndRendering(void)
@@ -1433,7 +1457,6 @@ void __cdecl GLI_fn_vFinishRecordedWork(void)
         p_stFrame->lChunk = 0;
         p_stFrame->ulUsed = 0;
         fn_vBeginCommands();
-        fn_vBeginRendering(0);
     }
     M_VK(DeviceWaitIdle)(GLI_g_hVKDevice);
 }
@@ -1785,7 +1808,10 @@ static long fn_bBeginFrame(void)
                            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
                            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-    fn_vBeginRendering(1);
+    gs_lClearWaiting = C_lClearColor | C_lClearDepth;
+    gs_a4_xClearColor[0] = gs_a4_xClearColor[1] = gs_a4_xClearColor[2] = 0.0f;
+    gs_a4_xClearColor[3] = 1.0f;
+    gs_stBars.ulCount = 0;
     return 1;
 }
 
@@ -1951,6 +1977,10 @@ void __cdecl GLI_fn_vPresentFrame(int iInterval, long bLowLatency)
         return;
     }
     p_stFrame = &gs_a_stFrame[gs_lFrame];
+    if ( (gs_lClearWaiting & C_lClearColor) || gs_stBars.ulCount != 0 || gs_hMultiView != VK_NULL_HANDLE )
+    {
+        fn_vOpenRendering();        /* nothing drawn: the clear alone; its end resolves the samples */
+    }
     fn_vEndRendering();
     fn_vCopyTarget(p_stFrame->hCommands);
     fn_vRecordPicture(p_stFrame->hCommands, &stPicture);
@@ -2240,6 +2270,15 @@ void __cdecl GLI_VK_fn_vDrawPrimitive(DWORD ulType, DWORD ulVertexType, void *p_
     {
         return;
     }
+    if ( gs_bKeepingBars && !gs_bRendering && ulType == GLI_D3DPT_TRIANGLELIST && ulCount <= GLI_BLACK_POLYGON_MAX_VERTICES )
+    {
+        memcpy(gs_stBars.a_stVertex, p_vVertices, (size_t)ulBytes);
+        memcpy(gs_stBars.a_ulRenderState, gs_a_ulRenderState, sizeof(gs_a_ulRenderState));
+        memcpy(gs_stBars.a_ulStageState, gs_a_ulStageState, sizeof(gs_a_ulStageState));
+        gs_stBars.p_stTexture = gs_p_stTexture;
+        gs_stBars.ulCount = ulCount;
+        return;
+    }
     p_ucData = fn_p_ucAllocFrameBytes(ulBytes, &hBuffer, &ulOffset);
     if ( p_ucData == NULL )
     {
@@ -2255,6 +2294,7 @@ void __cdecl GLI_VK_fn_vDrawPrimitive(DWORD ulType, DWORD ulVertexType, void *p_
         return;
     }
     fn_vCloseDraw();
+    fn_vOpenRendering();
     fn_vApplyStates(ulType, 0);
     fn_vBindVertexBuffer(hBuffer);
     gs_stDraw.bOpen = 1;
@@ -2264,6 +2304,41 @@ void __cdecl GLI_VK_fn_vDrawPrimitive(DWORD ulType, DWORD ulVertexType, void *p_
     gs_stDraw.ulCount = (uint32_t)ulCount;
     gs_stDraw.ulEnd = ulOffset + ulBytes;
     gs_bStatesChanged = 0;
+}
+
+void __cdecl GLI_VK_fn_vKeepBars(void (*p_fn_vDraw)(void))
+{
+    gs_bKeepingBars = 1;
+    p_fn_vDraw();
+    gs_bKeepingBars = 0;
+}
+
+static void fn_vDrawKeptBars(void)
+{
+    DWORD a_ulRenderState[C_lNbRenderStates], a_ulStageState[C_lNbStageStates];
+    GLI_tdstVKTexture *p_stTexture = gs_p_stTexture;
+    DWORD ulCount = gs_stBars.ulCount;
+    long bWithheld = GLI_g_bVKWithheld;
+
+    if ( ulCount == 0 )
+    {
+        return;
+    }
+    gs_stBars.ulCount = 0;
+    memcpy(a_ulRenderState, gs_a_ulRenderState, sizeof(a_ulRenderState));
+    memcpy(a_ulStageState, gs_a_ulStageState, sizeof(a_ulStageState));
+    memcpy(gs_a_ulRenderState, gs_stBars.a_ulRenderState, sizeof(a_ulRenderState));
+    memcpy(gs_a_ulStageState, gs_stBars.a_ulStageState, sizeof(a_ulStageState));
+    gs_p_stTexture = gs_stBars.p_stTexture;
+    GLI_g_bVKWithheld = 0;
+    gs_bStatesChanged = 1;
+    GLI_VK_fn_vDrawPrimitive(GLI_D3DPT_TRIANGLELIST, GLI_D3DFVF_TLVERTEX, gs_stBars.a_stVertex, ulCount, 0);
+    fn_vCloseDraw();
+    memcpy(gs_a_ulRenderState, a_ulRenderState, sizeof(a_ulRenderState));
+    memcpy(gs_a_ulStageState, a_ulStageState, sizeof(a_ulStageState));
+    gs_p_stTexture = p_stTexture;
+    GLI_g_bVKWithheld = bWithheld;
+    gs_bStatesChanged = 1;
 }
 
 /*
@@ -2354,7 +2429,7 @@ long __cdecl GLI_VK_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOff
     unsigned long ulKey = C_ulKeyHw;
     VkRect2D stScissor;
 
-    if ( !gs_bFrameOpen || !gs_bRendering )
+    if ( !gs_bFrameOpen )
     {
         return 0;
     }
@@ -2367,6 +2442,7 @@ long __cdecl GLI_VK_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOff
         ulKey |= C_ulKeyCullFront;
     }
     fn_vCloseDraw();
+    fn_vOpenRendering();
     fn_vApplyStates(GLI_D3DPT_TRIANGLELIST, ulKey);
     M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, gs_hPipelineLayout, 1, 1,
                                 &p_stFrame->hHwSet, 1, &ulDataOffset);
@@ -2396,7 +2472,7 @@ void __cdecl GLI_VK_fn_vWithholdDraws(long bWithhold)
     GLI_g_bVKWithheld = bWithhold;
 }
 
-void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, void (*p_fn_vDraw)(const GLI_tdstVKHandOver *p_stFrame))
+void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, long (*p_fn_bDraw)(const GLI_tdstVKHandOver *p_stFrame))
 {
     GLI_tdstVKHandOver stFrame;
 
@@ -2416,10 +2492,14 @@ void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, void (*p_fn_vDraw)
     stFrame.hColorView = gs_hMultiView != VK_NULL_HANDLE ? gs_hMultiView : gs_hTargetView;
     stFrame.lFrame = gs_lFrame;
     stFrame.lFirstSampler = gs_lAnisotropy;
+    stFrame.bClear = (gs_lClearWaiting & C_lClearColor) != 0;
+    memcpy(stFrame.a4_xClearColor, gs_a4_xClearColor, sizeof(stFrame.a4_xClearColor));
     fn_vContinueBarrier(stFrame.hCommands);
-    p_fn_vDraw(&stFrame);
+    if ( p_fn_bDraw(&stFrame) )
+    {
+        gs_lClearWaiting &= ~C_lClearColor;
+    }
     gs_a_stFrame[gs_lFrame].bHandedOver = 1;
-    fn_vBeginRendering(0);
     gs_stBound.bValid = 0;
     gs_bStatesChanged = 1;
 }
@@ -2441,6 +2521,19 @@ void __cdecl GLI_VK_fn_vClearBuffers(long bZBuffer, long bColor, unsigned long u
         return;
     }
     fn_vCloseDraw();
+    if ( !gs_bRendering && (!bColor || (gs_lClearWaiting & C_lClearColor)) && (!bZBuffer || (gs_lClearWaiting & C_lClearDepth)) )
+    {
+        /* with the frame's first draw */
+        if ( bColor )
+        {
+            gs_a4_xClearColor[0] = (float)(ulColor & 0xff) / 255.0f;
+            gs_a4_xClearColor[1] = (float)((ulColor >> 8) & 0xff) / 255.0f;
+            gs_a4_xClearColor[2] = (float)((ulColor >> 16) & 0xff) / 255.0f;
+            gs_stBars.ulCount = 0;
+        }
+        return;
+    }
+    fn_vOpenRendering();
     memset(a_stClear, 0, sizeof(a_stClear));
     if ( bColor )
     {
@@ -2499,7 +2592,6 @@ static long fn_bCopyBitmapRows(const unsigned int *p_ulRows, long lWidth, long l
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    fn_vBeginRendering(0);
     gs_bBitmapReady = 1;
     return 1;
 }
@@ -2541,6 +2633,7 @@ static void fn_vDrawBitmapQuad(long lLeft, long lTop, long lRight, long lBottom)
     stPush.iColorOp = GLI_D3DTOP_SELECTARG1;
     stPush.iAlphaOp = GLI_D3DTOP_SELECTARG1;
     fn_vCloseDraw();
+    fn_vOpenRendering();
     fn_vBind(0, VK_FALSE, VK_FALSE, VK_COMPARE_OP_ALWAYS, GLI_fn_hGetTextureSet(&gs_stBitmap, C_lAddressClampClamp),
              &stPush);
     fn_vBindVertexBuffer(hBuffer);

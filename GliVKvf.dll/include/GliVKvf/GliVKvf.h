@@ -196,6 +196,8 @@ void __cdecl GLI_VK_fn_vCloseRenderer(void);
 long __cdecl GLI_fn_bCreateSwapchain(void);
 void __cdecl GLI_VK_fn_vResetRenderStates(void);
 void __cdecl GLI_VK_fn_vSetViewport(long lScreenWidth, long lScreenHeight);
+/* p_fn_vDraw's one draw (GLI_DrawBlackPolygons) kept until the frame's rendering starts */
+void __cdecl GLI_VK_fn_vKeepBars(void (*p_fn_vDraw)(void));
 void __cdecl GLI_VK_fn_vClearBuffers(long bZBuffer, long bColor, unsigned long ulColor);
 void __cdecl GLI_VK_fn_vDrawBitmap(const unsigned int *p_ulRGBA, long lWidth, long lHeight,
                                 long lLeft, long lTop, long lRight, long lBottom);
@@ -229,15 +231,18 @@ typedef struct GLI_tdstVKHandOver_
     long                  lFirstSampler;  /* this frame's samplers: C_lVKNbAddressModes from here (GLI_fn_hGetVKSampler) */
     VkFormat              eColorFormat, eDepthFormat;
     VkSampleCountFlagBits eSamples;
+    long                  bClear;         /* nothing drawn yet: the whole target is to be cleared to a4_xClearColor */
+    float                 a4_xClearColor[4];
 } GLI_tdstVKHandOver;
 extern long GLI_g_bVKModern;                        /* the device has what the modern renderer needs (vk_dev.c) */
 extern void (*GLI_g_p_fn_vVKModernClose)(void);     /* called before the device closes, idle; NULL: nothing to drop */
 extern long GLI_g_bVKWithheld;
 /* the engine's draws taken and left out, until 0 or the next present */
 void __cdecl GLI_VK_fn_vWithholdDraws(long bWithhold);
-/* p_fn_vDraw draws the world into the frame's target inside the clip window (left, right, top, bottom
-   in the screen's pixels), outside the driver's rendering, which goes on after it */
-void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, void (*p_fn_vDraw)(const GLI_tdstVKHandOver *p_stFrame));
+/* p_fn_bDraw draws the world into the frame's target inside the clip window (left, right, top, bottom
+   in the screen's pixels), outside the driver's rendering, which goes on after it.
+   Returns 0 when it left the target as it was */
+void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, long (*p_fn_bDraw)(const GLI_tdstVKHandOver *p_stFrame));
 
 #define C_lVKNbTextureSlots     1026    /* the engine's 0x400, the white and the bitmap textures */
 VkSampler __cdecl GLI_fn_hGetVKSampler(long lSampler);

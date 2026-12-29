@@ -130,14 +130,18 @@ turns it on without it and checks it: whatever the draw sends is looked up in th
 (`GLM_scene.c`) with their textures, start colours, fog, morphs and the wave effect, drawn straight into the driver's
 target; the sky after the solid ones, where nothing covers it; then the see-through ones with the sprites, particles and
 tints, sorted one by one as the original's list and drawn at once. The objects' lights are the original's, per point, all in
-camera space; one difference is meant: the original lights a mirrored part (a left hand made from the right one) with
+camera space; two differences are meant. Where the original cuts a triangle at the view's edges it mixes the colours in
+whole steps and loses up to 7 of 255 at every cut, so large see-through surfaces come out darker and thinner (Ball,
+Whale_05); this renderer's are exact. And the original lights a mirrored part (a left hand made from the right one) with
 a parallel light from the mirrored direction, this renderer from the light's. The pause menu's background is the
 driver's, drawn before the hand-over. The passes, the linear colour and the
 pipelines at load are planned. The game still walks and sends the main view as always, so its state and
 the animations' clocks stay the same; the Vulkan driver only withholds those draws. When the world is complete (sectors,
 particles, sky, the pause menu's background, which lies behind the world; `fn_vDisplayAll`, before the counters) the driver
 ends its rendering, the module draws the scene and then its finished picture into the view's clip window (the cinema bars
-are what lies outside it), and the driver goes on in the same command buffer with HUD, menus and full screen tints.
+are what lies outside it), and the driver goes on in the same command buffer with HUD, menus and full screen tints. The
+driver's rendering starts with its first draw and keeps the clear and the bars until then, so the module's pass usually
+comes first and clears the target itself: ending a pass and going on with it cost an Intel UHD 0.3 ms a frame.
 - Passes in one fixed list with the images each reads and writes; the barriers come from that list. No general graph
   compiler: about ten passes are planned.
 - Colour linear, in 16-bit float or a packed 32-bit float format, whichever measures better: full screen memory traffic

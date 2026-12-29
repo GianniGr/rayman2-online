@@ -35,9 +35,9 @@ static void GLM_fn_vClose(void)
     GLM_gs_bInWorld = 0;
 }
 
-static void GLM_fn_vDrawWorld(const GLI_tdstVKHandOver *p_stFrame)
+static long GLM_fn_bDrawWorld(const GLI_tdstVKHandOver *p_stFrame)
 {
-    GLM_fn_vDrawScene(p_stFrame, GLM_gs_p_stVpt);
+    return GLM_fn_bDrawScene(p_stFrame, GLM_gs_p_stVpt);
 }
 
 void GLM_fn_vBeginWorld(void)
@@ -81,6 +81,6 @@ void GLM_fn_vEndWorld(struct GLD_tdstViewportAttributes_ *_p_stVpt, long bShown)
         a4_xClipWindow[2] = (float)_p_stVpt->dwClipTopInPix;
         a4_xClipWindow[3] = (float)_p_stVpt->dwClipBottomInPix;
         GLM_gs_p_stVpt = _p_stVpt;
-        GLI_VK_fn_vHandOver(a4_xClipWindow, GLM_fn_vDrawWorld);
+        GLI_VK_fn_vHandOver(a4_xClipWindow, GLM_fn_bDrawWorld);
     }
 }
