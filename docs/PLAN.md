@@ -184,6 +184,28 @@ comes first and clears the target itself: ending a pass and going on with it cos
   of the picture, an MX130 paid 1.6 to 5.5 ms. Objects that no glow reaches have pipelines without it. They throw no shadows: tried
   as lamps of the actors' shadows (29.12.2026), at most 0.08 % of a picture's pixels changed; most are too near the actor or too low. Beams and lava are
   no sprites and give no light yet.
+- Kinds of surface by texture name (survey of 29.12.2026: every element of the 70 levels, and which texture each pixel shows at the start and 5 seconds
+  later; each name looked at as a picture, the large ones in their scene). The engine has no such mark, so a kind is found by the name when the
+  texture is uploaded. Area: of one element, median / largest, in square units; share: of the picture, mean over all levels.
+
+  | Kind | Names (`_txy`, `.tga` left out) | Levels | Elements | Area | Share |
+  |---|---|---|---|---|---|
+  | beam | `faisc_mort`, `faisc2`, `faisc2_tourelle`, `faisc2_tourelle_bleu`, `laser_map03` | 11 | 54 | 47 / 1309 | 0.28 % |
+  | beam's end | `faisc_centre*` | 8 | 29 | 1 / 17 | 0.01 % |
+  | flame | `flamp_*`, `boule_de_feu*`, `flash1` (as triangles; as sprites they glow already) | 8 | 67 | 14 / 382 | 0.03 % |
+  | lava | `temple_terre_laclave*`, `temple_terre_lave`, `grotte_lavetest*` | 11 | 233 | 854 / 135947 | 1.08 % |
+  | lava splash | `plouf_lave*` | 4 | 20 | 68 / 1653 | 0.01 % |
+  | acid | `mor_likid*` | 4 | 29 | 537 / 17401 | 0.03 % |
+  | water | `eau_eau`, `eau_moove*`, `eau_morf`, `eau1_anu`, `eau2_anu`, `cine_eau2`, `foret_eau*`, `marais_eau*`, `ecume_anu` | 29 | 120 | 1346 / 595960 | 2.12 % |
+  | metal | `pirates_fer01`, `cime_tuy0*`, `machines_*`, `machine_base_tuyo`, `bat_amiral_*`, `petigalion_*`, bars, cages, chains, barrels, the robots' parts | 51 | 1269 | 55 / 82786 | 6.62 % |
+  | wet stone | `morbie_pass02`, `eau_sol*`, `eau_frise*`, `eau_mur*`, `eau_bigporte*`, `beach_roche_ss*`, `fond02` | 19 | 427 | 730 / 590300 | 2.91 % |
+  | crystal, ice, gold | `cryst21*`; `eau_glace*`; `pirate_tresor*`, `ptiz_cour` | 1 to 3 each | 43 | | 0.02 % |
+
+  What follows from it: metal is worth the most, then wet stone and water. Beams are few but light nothing around them although the brightest thing
+  there (Bast_22, Boat02, Seat_11). One element of lava can be a whole river, so its light has to come from its triangles, not from its middle; and the
+  scenery beside lava and acid has their red or green in its stored colours already (Helic_20, Earth_30, Cask_30), so there it is for the actors.
+  Lit windows and lamps (`pirates_lampe01`, `amiral_vitro*`, 37 levels) and the shafts of daylight (`cime_lumierety`, 28 levels) are left out: the stored colours have their
+  light. Names mislead: `templ_feu_*` is painted stone, `cime_lumierety` no lamp.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.
 
