@@ -78,6 +78,9 @@
 #include "AGO/AGO_pub.h"
 #include "GEO/GeoMem.h"
 #include "TMP/Tmp_Ext.h"
+#ifdef RAYMAN2_MODERN
+#include "GliModern/GliModern.h"
+#endif /* RAYMAN2_MODERN */
 #include "GAM/Actions/Dynam.h"
 #include "MOR/MOR.h"
 #include "GAM/ZdxStuff.h"
@@ -1020,6 +1023,9 @@ void fn_vInitLevelLoop(void)
     GAM_fn_vLanguageOnceAfterLoad();
     GAM_fn_vAdvancedSettingsAfterLoad();
     GAM_fn_vRumbleAfterLoad();
+#ifdef RAYMAN2_MODERN
+    GLM_fn_vLevelLoaded();
+#endif /* RAYMAN2_MODERN */
 
     szSaveFirstName[0] = '\0';
     GAM_fn_vReadStringInUbiIniFile("RAYMAN2", "Language",sizeof(szSaveFirstName), szSaveFirstName);

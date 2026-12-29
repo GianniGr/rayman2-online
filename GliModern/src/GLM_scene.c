@@ -1519,12 +1519,9 @@ static const GLM_tdstPass GLM_gs_a_stPass[] =
     { "output", 1u << GLM_C_lImageScene, 0, 0, NULL, GLM_fn_vRecordOutputPass },
 };
 
-long GLM_fn_bDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstViewportAttributes_ *_p_stVpt)
+/* everything a frame like this needs, made once; nothing to do in the frames after it */
+long GLM_fn_bMakeScene(const GLI_tdstVKHandOver *_p_stFrame)
 {
-    const SCT_tdstScene *p_stScene = SCT_fn_p_stGetScene();
-    GLM_tdstFrame *p_stData = &GLM_gs_a_stFrame[_p_stFrame->lFrame];
-    GLM_tdstView stView;
-
     if ( GLM_gs_bFailed )
     {
         return 0;
@@ -1533,6 +1530,19 @@ long GLM_fn_bDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
     {
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliModern: the scene's passes could not be made");
         GLM_gs_bFailed = 1;
+        return 0;
+    }
+    return 1;
+}
+
+long GLM_fn_bDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstViewportAttributes_ *_p_stVpt)
+{
+    const SCT_tdstScene *p_stScene = SCT_fn_p_stGetScene();
+    GLM_tdstFrame *p_stData = &GLM_gs_a_stFrame[_p_stFrame->lFrame];
+    GLM_tdstView stView;
+
+    if ( !GLM_fn_bMakeScene(_p_stFrame) )
+    {
         return 0;
     }
     GLM_fn_vWriteSamplers(p_stData, _p_stFrame->lFirstSampler);

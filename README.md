@@ -38,6 +38,7 @@ You need your own copy of the game. This repository contains no game data and no
 
 - The original's look only, for now
 - Vulkan is faster
+- Vulkan stutters less
 - Fixed
 - Fixed
 - Fixed (Linux)

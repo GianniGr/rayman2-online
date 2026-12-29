@@ -244,6 +244,8 @@ void __cdecl GLI_VK_fn_vWithholdDraws(long bWithhold);
    in the screen's pixels), outside the driver's rendering, which goes on after it.
    Returns 0 when it left the target as it was */
 void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, long (*p_fn_bDraw)(const GLI_tdstVKHandOver *p_stFrame));
+/* what is known of the frame before it opens (size, formats, samples), to make things for it early; 0: nothing yet */
+long __cdecl GLI_VK_fn_bGetTarget(GLI_tdstVKHandOver *p_stFrame);
 
 #define C_lVKNbTextureSlots     1026    /* the engine's 0x400, the white and the bitmap textures */
 VkSampler __cdecl GLI_fn_hGetVKSampler(long lSampler);

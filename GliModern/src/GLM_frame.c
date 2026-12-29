@@ -40,6 +40,17 @@ static long GLM_fn_bDrawWorld(const GLI_tdstVKHandOver *p_stFrame)
     return GLM_fn_bDrawScene(p_stFrame, GLM_gs_p_stVpt);
 }
 
+void GLM_fn_vLevelLoaded(void)
+{
+    GLI_tdstVKHandOver stFrame;
+
+    if ( GLM_fn_bIsOn() && GLI_VK_fn_bGetTarget(&stFrame) )
+    {
+        GLI_g_p_fn_vVKModernClose = GLM_fn_vClose;
+        GLM_fn_bMakeScene(&stFrame);
+    }
+}
+
 void GLM_fn_vBeginWorld(void)
 {
     if ( !GLM_fn_bIsOn() )

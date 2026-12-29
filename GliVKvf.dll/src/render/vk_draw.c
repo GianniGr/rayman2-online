@@ -1559,6 +1559,20 @@ static void fn_vDestroyTarget(void)
 /* the colour target and the depth buffer at lScale % of the swapchain's extent, with lSamples
    samples a pixel (the device idle: they and the pipelines may be in use by the frames in
    flight) */
+/* the pipelines the 70 levels need, before anything is drawn: made during play each costs its frame up to 5 ms */
+static void fn_vMakePipelines(void)
+{
+    static const unsigned long a_ulKey[] = {
+        0, C_ulKeyBlend | 0x56, C_ulKeyBlend | 0x52,     /* D3DBLEND_SRCALPHA with INVSRCALPHA and with ONE */
+        C_ulKeyHw, C_ulKeyHw | C_ulKeyCullBack, C_ulKeyHw | C_ulKeyCullFront };
+    long i;
+
+    for ( i = 0 ; i < (long)(sizeof(a_ulKey) / sizeof(a_ulKey[0])) ; i++ )
+    {
+        fn_hGetPipeline(a_ulKey[i]);
+    }
+}
+
 static long fn_bCreateTarget(long lScale, long lSamples)
 {
     uint32_t ulMax = GLI_g_stVKDeviceProperties.limits.maxImageDimension2D;
@@ -1601,6 +1615,7 @@ static long fn_bCreateTarget(long lScale, long lSamples)
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: %ld-sample image failed", lSamples);
         return 0;
     }
+    fn_vMakePipelines();
     return 1;
 }
 
@@ -1744,6 +1759,20 @@ static long fn_lGetAnisotropy(void)
     return lAnisotropy * C_lVKNbAddressModes;
 }
 
+/* the render scale and the samples as the options ask, no frame open */
+static void fn_vFollowTargetOptions(void)
+{
+    if ( gs_hSwapchain != VK_NULL_HANDLE && !gs_bSwapchainStale
+         && (fn_lGetRenderScale() != gs_lRenderScale || fn_lGetSamples() != gs_lSamples) )
+    {
+        M_VK(DeviceWaitIdle)(GLI_g_hVKDevice);
+        if ( !fn_bCreateTarget(fn_lGetRenderScale(), fn_lGetSamples()) )
+        {
+            gs_bSwapchainStale = 1;
+        }
+    }
+}
+
 static long fn_bBeginFrame(void)
 {
     GLI_tdstVKFrame *p_stFrame;
@@ -1760,15 +1789,7 @@ static long fn_bBeginFrame(void)
         return 0;
     }
     p_stFrame = &gs_a_stFrame[gs_lFrame];
-    if ( gs_hSwapchain != VK_NULL_HANDLE && !gs_bSwapchainStale
-         && (fn_lGetRenderScale() != gs_lRenderScale || fn_lGetSamples() != gs_lSamples) )
-    {
-        M_VK(DeviceWaitIdle)(GLI_g_hVKDevice);
-        if ( !fn_bCreateTarget(fn_lGetRenderScale(), fn_lGetSamples()) )
-        {
-            gs_bSwapchainStale = 1;
-        }
-    }
+    fn_vFollowTargetOptions();
     for ( lTry = 0 ; lTry < 2 ; lTry++ )
     {
         if ( gs_hSwapchain == VK_NULL_HANDLE || gs_bSwapchainStale )
@@ -2521,6 +2542,27 @@ long __cdecl GLI_VK_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOff
 void __cdecl GLI_VK_fn_vWithholdDraws(long bWithhold)
 {
     GLI_g_bVKWithheld = bWithhold;
+}
+
+/* the frame that comes, before a level's first: 0, not known yet (no swapchain, or a frame is open) */
+long __cdecl GLI_VK_fn_bGetTarget(GLI_tdstVKHandOver *p_stFrame)
+{
+    if ( GLI_g_hVKDevice == VK_NULL_HANDLE || gs_hPipelineLayout == VK_NULL_HANDLE || gs_bFrameOpen )
+    {
+        return 0;
+    }
+    fn_vFollowTargetOptions();
+    if ( gs_hSwapchain == VK_NULL_HANDLE || gs_bSwapchainStale )
+    {
+        return 0;
+    }
+    memset(p_stFrame, 0, sizeof(*p_stFrame));
+    p_stFrame->stExtent = gs_stRenderExtent;
+    p_stFrame->eColorFormat = gs_eColorFormat;
+    p_stFrame->eDepthFormat = C_eDepthFormat;
+    p_stFrame->eSamples = (VkSampleCountFlagBits)gs_lSamples;
+    p_stFrame->bClear = 1;
+    return 1;
 }
 
 void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, long (*p_fn_bDraw)(const GLI_tdstVKHandOver *p_stFrame))
