@@ -159,8 +159,7 @@ comes first and clears the target itself: ending a pass and going on with it cos
   show, and a frame of Learn_30 cost an MX130 122 ms instead of 1.5. So a pixel has few lights, and no clusters are needed.
 - No depth pass before the scene (tried 29.12.2026): the solid objects are drawn front to back and a pixel is cheap, so it made most
   frames up to 0.09 ms slower on an MX130 and an Intel UHD.
-- Shadows (`GLM_shadow.c`; `R2_SHADOW_MAP` in the environment: 0 none, 1 shows the map): the eight actors nearest to the camera whose shadow is in
-  sight have a tile each of one 1024 x 512 depth image, filled by their bounding sphere as the strongest of their sector's map lights that
+- Shadows (`GLM_shadow.c`; `R2_SHADOW_MAP` in the environment: 0 none, 1 shows the map): the played actor and the largest others on the screen, eight shadows, have a tile each of one 1024 x 512 depth image, filled by their bounding sphere as the strongest of their sector's map lights that
   shines down steeply enough sees them, from above where there is none (most actors: the lamps are too far). Most of those lights are painting ones
   (lit by distance alone); their place gives the direction. The scenery and other actors lose the light's share AT THE ACTOR (between 0.3 and
   0.7), one number a shadow: a share per point brought hard edges (the trial with the lamps per pixel). It fades out over five radii, for
@@ -170,8 +169,9 @@ comes first and clears the target itself: ending a pass and going on with it cos
   all its arithmetic at the corners.
   The edge is soft, wider the farther behind the actor: four compared samples in a map of 256 pixels an actor cost what one in 512 did (eight in
   512: 0.2 to 0.5 ms more). When another light becomes the strongest, the shadow turns to it within half a second of game time (chosen: up
-  to 94 degrees in a frame, shown: 6). The strongest moving light gives a second shadow with its share; at the levels' starts none does. The farthest
-  of the eight are thin, so none comes or goes at once. The original's round shadow is not in the feed: Modern never draws it.
+  to 94 degrees in a frame, shown: 6). The strongest moving light gives a second shadow with its share; at the levels' starts none does. The smallest
+  of the eight are thin, so none comes or goes at once. A light over 500 radii away is a parallel one: turning to one from above, the distance
+  grew without end and the tile's floats lost the actor (no shadow at all). The original's round shadow is not in the feed: Modern never draws it.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.
 

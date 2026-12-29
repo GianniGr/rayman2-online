@@ -1,6 +1,6 @@
 /*
  ----------------------------------------------------------------------------------------
-  GLM_shadow.c : the shadow map. The actors nearest to the camera have a tile each, drawn as the
+  GLM_shadow.c : the shadow map. The actors largest on the screen have a tile each, drawn as the
   strongest of their sector's map lights that shines down on them sees them, or from above
   where there is none. What lies behind them loses that light's share (GLM_Shade.frag).
 
@@ -33,9 +33,11 @@
 #define C_xShareAbove       0.4f        /* of the light from above, where no lamp is */
 #define C_xMinMoving        0.15f       /* a moving light giving less of the light than this throws none; it grows from there */
 #define C_xEdge             1.08f       /* room in the tile for the soft edge */
-#define C_xFadeKey          0.75f       /* the shadows thin out over the last quarter of the way to the first actor without one */
+#define C_xFadeKey          0.85f       /* the shadows thin out from this share of the first actor's key without one */
 #define C_xTurnTime         150.0f      /* ms: how fast a shadow turns when another light becomes the strongest */
 #define C_lMaxTurning       64
+#define C_xMaxDistance      500.0f      /* radii: a light farther away is a parallel one. The tile's floats need it: turning to one from above, the
+                                           distance grows without end */
 
 /* an actor: its parts' bounding sphere in the world */
 typedef struct GLM_tdstCaster_
@@ -44,7 +46,7 @@ typedef struct GLM_tdstCaster_
     long        lSector;
     float       a3_xCenter[3];
     float       xRadius;
-    float       xKey;                   /* the distance to the camera, squared */
+    float       xKey;                   /* its place in the row: the distance to the camera in radii, squared; 0: the played one's, always first */
 } GLM_tdstCaster;
 
 /* the light an actor's shadow comes from, kept from frame to frame: it turns to another one, it does not jump */
@@ -459,7 +461,7 @@ static void GLM_fn_vAddShadow(const GLM_tdstCaster *_p_stCaster, const float *_a
     long k;
 
     /* on the way between two lights it may come too near: as in GLM_fn_xLightAt */
-    xDistance = _p_stLight->xNearness > 0.0f ? SDL_max(1.0f / _p_stLight->xNearness, 1.25f * xRadius) : 0.0f;
+    xDistance = _p_stLight->xNearness * xRadius > 1.0f / C_xMaxDistance ? SDL_max(1.0f / _p_stLight->xNearness, 1.25f * xRadius) : 0.0f;
     xEndRadius = xDistance > 0.0f ? xRadius * (1.0f + xLength / xDistance) : xRadius;     /* the sphere as large as the cone there */
     for ( k = 0 ; k < 3 ; k++ )
     {
@@ -515,6 +517,7 @@ void GLM_fn_vChooseShadows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatr
 
             p_stCaster->xKey += xPart * xPart;
         }
+        p_stCaster->xKey = p_stCaster->hOwner == _p_stScene->hMainActor ? 0.0f : p_stCaster->xKey / (p_stCaster->xRadius * p_stCaster->xRadius);
     }
     for ( ;; )
     {
@@ -555,7 +558,7 @@ void GLM_fn_vChooseShadows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatr
             a_xKey[lActor] = xKey;
         }
     }
-    /* actors change places in the row: the farthest shadows are thin, so none comes or goes at once. xKey: the first actor's without one */
+    /* actors change places in the row: the smallest ones' shadows are thin, so none comes or goes at once. xKey: the first actor's without one */
     for ( i = 0 ; i < GLM_gs_lNbShadows ; i++ )
     {
         float xNear = sqrtf(a_xKey[i] / SDL_max(xKey, 1e-6f));

@@ -828,6 +828,7 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
 	p_stScene->lNbObjectLights = 0;
 	p_stScene->lNbSprites = 0;
 	p_stScene->stSky.bSky = FALSE;
+	p_stScene->hMainActor = g_stEngineStructure.g_hMainActor;
 	p_stScene->ulTime = g_stEngineStructure.stEngineTimer.ulCurrentTimerCount;
 	SCT_gs_p_stSceneVpt = _p_stVpt;
 	SCT_fn_vIndexPreviousScene();
