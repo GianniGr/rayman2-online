@@ -645,7 +645,8 @@ void GLI_fn_vHwSetObjectLighting(struct GLI_tdstInternalGlobalValuesFor3dEngine_
         GLI_tdstHwObjectLight *p_stHw;
         unsigned char ucIsAlpha;
 
-        if ( p_stLight == NULL || p_stLight->bValid == 0 || g_ucTableOfActiveLightsForChar[lLight] == 0 )
+        /* FIX(BUGS.md#60): one that is off lights nothing, as GLI_vSendObjectToLights has it */
+        if ( p_stLight == NULL || p_stLight->b_lOnOff == 0 || p_stLight->bValid == 0 || g_ucTableOfActiveLightsForChar[lLight] == 0 )
             continue;
         /* the parallel light with limit lights no point of an object with a bounding sphere
            (GLI_vSendObjectToParallelLightOtherType: it returns when the object's sphere meets the
