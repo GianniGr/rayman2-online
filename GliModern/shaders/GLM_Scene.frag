@@ -20,13 +20,15 @@ layout(location = 2) in float v_Fog;
 layout(location = 3) flat in uvec4 v_Draw;
 layout(location = 4) in vec3 v_Position;
 layout(location = 5) in vec3 v_Normal;
+layout(location = 6) in vec4 v_Beyond;
 layout(location = 0) out vec4 o_Color;
-/* the start colour with the object's lights, through the element's colour terms */
+/* the point's colour and the object's lights, through the element's colour terms. A wall far below black at one
+   point is as dark between its points as without lights: only the light is held against what is beyond */
 vec4 GLM_fn_vLit(uint ulDraw)
 {
     uint  ulFirst = f.a_stDraw[ulDraw].ulFirstLight, ulEnd = ulFirst + f.a_stDraw[ulDraw].ulNbLights;
     vec3  n = v_Normal * inversesqrt(max(dot(v_Normal, v_Normal), 1e-12));     /* an object without normals has 0 */
-    vec4  stSum = v_Color;
+    vec4  stSum = vec4(0.0);
 
     for ( uint i = ulFirst ; i < ulEnd ; i++ )
     {
@@ -42,7 +44,9 @@ vec4 GLM_fn_vLit(uint ulDraw)
         }
         stSum += GLM_fn_vLight(l, v_Position, n, xScale);
     }
-    return clamp((stSum * f.a_stDraw[ulDraw].v_ColorsMul + f.a_stDraw[ulDraw].v_ColorsAdd) * (512.0 / 255.0), 0.0, 1.0);
+    stSum *= f.a_stDraw[ulDraw].v_ColorsMul * (512.0 / 255.0);
+    stSum = mix(max(stSum + v_Beyond, min(stSum, 0.0)), min(stSum + v_Beyond, max(stSum, 0.0)), greaterThan(v_Beyond, vec4(0.0)));
+    return clamp(v_Color + stSum, 0.0, 1.0);
 }
 
 void main()
