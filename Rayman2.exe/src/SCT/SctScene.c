@@ -35,6 +35,7 @@
 #include "GLI/Object.h"
 #include "GLI/GLI_BigGlobals.h"
 #include "GLI/GLI_Defn.h"
+#include "GLI/GLI_ratio.h"
 #include "GLI/Vpt3D.h"
 #include "GLI/matstack.h"
 #include "GLI/VisuSet.h"
@@ -870,15 +871,22 @@ void SCT_fn_vAddSceneTint(const MTH3D_tdstVector *_p_stMin, const MTH3D_tdstVect
                           const struct GLI_tdstInternalGlobalValuesFor3dEngine_ *_p_stGlobals)
 {
 	SCT_tdstSceneSprite	*p_stSprite;
+	MTH_tdxReal			xLeft = _p_stMin->xX, xRight = _p_stMax->xX;
 
 	if (!SCT_fn_bSceneFeed() || (p_stSprite = SCT_fn_p_stNewSceneSprite()) == NULL)
 		return;
+	/* a text's box: in the 4:3 band, as GLI_vDraw2DSpriteWithPercent */
+	if (GLI_g_xSafeAreaRatio < 1.0f && !(xLeft <= 0.0f && xRight >= 100.0f))
+	{
+		xLeft = GLI_fn_xToSafeArea(xLeft, 100.0f);
+		xRight = GLI_fn_xToSafeArea(xRight, 100.0f);
+	}
 	memset(p_stSprite, 0, sizeof(*p_stSprite));
 	p_stSprite->lObject = -1;
 	p_stSprite->ulFlags = SCT_C_ulSceneScreen;
-	p_stSprite->stCenter.xX = (_p_stMin->xX + _p_stMax->xX) * 0.5f;
+	p_stSprite->stCenter.xX = (xLeft + xRight) * 0.5f;
 	p_stSprite->stCenter.xY = (_p_stMin->xY + _p_stMax->xY) * 0.5f;
-	p_stSprite->stAxisX.xX = (_p_stMax->xX - _p_stMin->xX) * 0.5f;
+	p_stSprite->stAxisX.xX = (xRight - xLeft) * 0.5f;
 	p_stSprite->stAxisY.xY = (_p_stMax->xY - _p_stMin->xY) * 0.5f;
 	GLI_fn_vGetSceneMaterial(&p_stSprite->stMaterial, _p_stGlobals->hCurrentMaterial, _p_stGlobals->lHierachDrawMask, _xAlpha);
 	p_stSprite->stMaterial.ulFlags |= GLI_C_ulSceneNoFog;
