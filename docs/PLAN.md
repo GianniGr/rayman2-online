@@ -158,6 +158,8 @@ comes first and clears the target itself: ending a pass and going on with it cos
   pixel in place of the stored colours was tried (29.12.2026): they are placed for the points, so between them hard circles and black patches
   show, and a frame of Learn_30 cost an MX130 122 ms instead of 1.5. So a pixel has few lights, and no clusters are needed. A
   shadow on the scenery has to take away its light's share computed per point.
+- No depth pass before the scene (tried 29.12.2026): the solid objects are drawn front to back and a pixel is cheap, so it made most
+  frames up to 0.09 ms slower on an MX130 and an Intel UHD.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.
 
