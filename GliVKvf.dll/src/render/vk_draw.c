@@ -1345,7 +1345,16 @@ static void fn_vSubmit(long bPresent)
     stInfo.pCommandBufferInfos = &stCommands;
     stInfo.signalSemaphoreInfoCount = bPresent ? 1 : 0;
     stInfo.pSignalSemaphoreInfos = &stSignal;
-    M_VK(QueueSubmit2)(GLI_g_hVKQueue, 1, &stInfo, p_stFrame->hFence);
+    if ( M_VK(QueueSubmit2)(GLI_g_hVKQueue, 1, &stInfo, p_stFrame->hFence) == VK_ERROR_DEVICE_LOST )
+    {
+        static long s_bSaid = 0;
+
+        if ( !s_bSaid )
+        {
+            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: the graphics device is lost, no picture from here on");
+        }
+        s_bSaid = 1;
+    }
     gs_bAcquireWaited = 1;
 }
 
