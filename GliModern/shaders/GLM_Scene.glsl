@@ -16,6 +16,7 @@
 #define C_ulAdditive     0x4000u    /* blended: the texture's colour is added, not lit */
 #define C_ulSolid        0x8000u    /* in the blended list, but nothing of what is behind it shows */
 
+
 #define C_ulLightParallel   1u
 #define C_ulLightSpherical  2u
 #define C_ulLightPainting   3u
@@ -30,6 +31,17 @@ struct GLM_tdstLight
     float xSpan;            /* 1 / (far^2 - near^2) */
     uint  ulKind;           /* C_ulLight* */
     uint  ulUnused;
+};
+
+/* an actor's shadow, in camera space (GLM_tdstShadow): the push constants of GLM_Shade */
+struct GLM_tdstShadow
+{
+    vec4  a4_v_Tile[4];     /* camera space to the tile's clip space, by rows */
+    vec4  v_Atlas;          /* the tile in the map: xy: its middle, zw: half its size */
+    vec3  v_Center;         /* the actor's */
+    float xShare;           /* what the light gives of all light there */
+    vec3  v_Way;            /* where its light goes */
+    float xSlope;           /* 1 / how far the shadow reaches */
 };
 
 /* one element of an object (GLM_tdstDraw) */

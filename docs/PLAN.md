@@ -156,13 +156,18 @@ comes first and clears the target itself: ending a pass and going on with it cos
   rest drawn front to back, those with holes in their texture after the others.
 - The scenery keeps its start colours, the level's light stored per point; moving lights light it per pixel. Summing the map's lights per
   pixel in place of the stored colours was tried (29.12.2026): they are placed for the points, so between them hard circles and black patches
-  show, and a frame of Learn_30 cost an MX130 122 ms instead of 1.5. So a pixel has few lights, and no clusters are needed. A
-  shadow on the scenery has to take away its light's share computed per point.
+  show, and a frame of Learn_30 cost an MX130 122 ms instead of 1.5. So a pixel has few lights, and no clusters are needed.
 - No depth pass before the scene (tried 29.12.2026): the solid objects are drawn front to back and a pixel is cheap, so it made most
   frames up to 0.09 ms slower on an MX130 and an Intel UHD.
-- Shadows, being built (`GLM_shadow.c`; not in the picture yet, `R2_SHADOW_MAP=1` in the environment shows the map): the eight actors nearest to the
-  camera have a tile each of one 2048 x 1024 depth image, filled by their bounding sphere as the strongest of their sector's map lights that
-  shines down on them sees them. Most of those lights are painting ones (lit by distance alone); their place gives the direction.
+- Shadows (`GLM_shadow.c`; `R2_SHADOW_MAP` in the environment: 0 none, 1 shows the map): the eight actors nearest to the camera whose shadow is in
+  sight have a tile each of one 2048 x 1024 depth image, filled by their bounding sphere as the strongest of their sector's map lights that
+  shines down steeply enough sees them, from above where there is none (most actors: the lamps are too far). Most of those lights are painting ones
+  (lit by distance alone); their place gives the direction. The scenery and other actors lose the light's share AT THE ACTOR (between 0.3 and
+  0.7), one number a shadow: a share per point brought hard edges (the trial with the lamps per pixel). It fades out over five radii, for
+  no scenery stops a shadow yet, and falls only on sides that face the light. It is drawn over the finished opaque triangles: those it may reach once
+  more, at the same depth, inside its rectangle of the screen, the picture times what is left. Asked in the scene's own shader instead, every
+  pixel paid for it: 3.5 ms more on an MX130 with the shadows in a storage buffer, 1.0 in a uniform buffer; now 0.2 to 0.7 (Intel UHD 0.4 to 0.7), with nearly
+  all its arithmetic at the corners.
 - Every pipeline is made while a level loads or at start, none during play.
 - Where the device lacks what this needs, Modern is not offered and Original runs.
 

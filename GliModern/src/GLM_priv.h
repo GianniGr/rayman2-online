@@ -53,12 +53,33 @@ void GLM_fn_vRunPasses(const GLI_tdstVKHandOver *_p_stFrame, const GLM_tdstPass 
 void GLM_fn_vClosePasses(void);
 
 /* ---- The shadow map (GLM_shadow.c) ------------------------------------------------- */
-long GLM_fn_bShadowMap(void);
+#define GLM_C_lMaxShadows   8
+
+/* shaders/GLM_Scene.glsl; at most 128 bytes, push constants */
+typedef struct GLM_tdstShadow_
+{
+    float a16_xTile[16];        /* camera space to the tile's clip space, by rows */
+    float a4_xAtlas[4];         /* the tile in the map: its middle, half its size */
+    float a3_xCenter[3];        /* the actor's, in camera space */
+    float xShare;               /* what the light gives of all light there */
+    float a3_xWay[3];           /* where its light goes */
+    float xSlope;               /* 1 / how far the shadow reaches */
+} GLM_tdstShadow;
+
+long GLM_fn_bShowsMap(void);
+long GLM_fn_bHasShadows(void);
+VkSampler GLM_fn_hGetShadowSampler(void);
+uint32_t GLM_fn_ulShadowsOn(const struct SCT_tdstSceneObject_ *_p_stObject, const float *_a4_xSphere);
 long GLM_fn_bMakeShadows(VkDescriptorSetLayout _hSetLayout);
-void GLM_fn_vChooseShadows(const struct SCT_tdstScene_ *_p_stScene, const struct GLI_tdstHwMatrix_ *_p_stCamera);
+void GLM_fn_vChooseShadows(const struct SCT_tdstScene_ *_p_stScene, const struct GLI_tdstHwMatrix_ *_p_stCamera,
+                           const float _a4_a3_xPlane[4][3], const float *_a4_xProjection, const float *_a4_xScreen);
 long GLM_fn_lShadowOf(const struct SCT_tdstSceneObject_ *_p_stObject);
-void GLM_fn_vAddShadowDraw(long _lShadow, const GLI_tdstVKElement *_p_stElement, VkBuffer _hEndBuffer, VkDeviceSize _ulEndOffset, uint32_t _ulIndex);
+void GLM_fn_vAddShadowDraw(long _lShadow, const GLI_tdstVKElement *_p_stElement, VkBuffer _hEndBuffer, VkDeviceSize _ulEndOffset, uint32_t _ulIndex, long _bCutOut);
 void GLM_fn_vRecordShadows(VkCommandBuffer _hCommands, VkDescriptorSet _hSet);
+long GLM_fn_lGetNbShadows(void);
+const VkRect2D *GLM_fn_p_stGetShadowPart(long _lShadow);
+const GLM_tdstShadow *GLM_fn_p_stGetShadow(long _lShadow);
+VkShaderModule GLM_fn_hCreateShadeShader(long _bFragment);
 void GLM_fn_vCloseShadows(void);
 
 #endif /* GLM_PRIV_H */

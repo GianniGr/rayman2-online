@@ -3,13 +3,13 @@
   GLM_Scene.vert : the scene's triangles, from the driver's resident elements
 
   Points, start colours and fog as the original's draw computes them (GliVKvf.dll/shaders/
-  GLI_HwElement.vert). The depth is near / z
-  (1 at the near plane, 0 far away) plus the draw's offset in the engine's 0.25 / z.
+  GLI_HwElement.vert).
  ----------------------------------------------------------------------------------------
  */
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "GLM_Scene.glsl"
+#include "GLM_Place.glsl"
 layout(location = 0) in vec3 a_Position;
 layout(location = 1) in vec3 a_Normal;
 layout(location = 2) in vec2 a_UV;
@@ -22,35 +22,13 @@ layout(set = 0, binding = 1, std430) readonly buffer GLM_tdstColors
 {
     uint a_ulColor[];       /* a point: 4 signed 16 bit values, 1/256 units */
 } c;
+invariant gl_Position;      /* GLM_Shade.vert draws the same depth again */
 layout(location = 0) out vec4 v_Color;
 layout(location = 1) out vec2 v_UV;
 layout(location = 2) out float v_Fog;
 layout(location = 3) flat out uvec4 v_Draw;     /* flags, texture, the fog's colour, the draw + 1: its lights are summed per pixel, 0: none */
 layout(location = 4) out vec3 v_Position;       /* in camera space, for the lights */
 layout(location = 5) out vec3 v_Normal;
-
-float GLM_fn_xWave(float xPhase)
-{
-    uint ulIndex = floatBitsToUint(xPhase) & 0x3fu;
-    return f.a16_v_WaveSine[ulIndex >> 2][ulIndex & 3u];
-}
-
-/* GLI_vSinusEffetOn3DVertex: each sum rounded in its order, a neighbour drawn by the original's
-   arithmetic has the same table index */
-vec3 GLM_fn_vWave(vec3 p)
-{
-    precise float xX = f.v_WaveBase.w + f.v_WaveBase.x;
-    precise float xY = p.x + f.v_WaveBase.w;
-    precise float xZ = xY;
-
-    xX = xX + p.y;
-    xX = xX + p.z;
-    xY = xY + f.v_WaveBase.y;
-    xY = xY + p.z;
-    xZ = xZ + f.v_WaveBase.z;
-    xZ = xZ + p.y;
-    return p + vec3(GLM_fn_xWave(xX), GLM_fn_xWave(xY), GLM_fn_xWave(xZ)) * f.v_WaveAmplitude.xyz;
-}
 
 void main()
 {
@@ -65,14 +43,11 @@ void main()
         stNormal = normalize(mix(a_Normal, a_EndNormal, d.xMorphRatio));
     }
     mat3 stTurn = transpose(mat3(d.a3_v_Camera[0].xyz, d.a3_v_Camera[1].xyz, d.a3_v_Camera[2].xyz));
-    vec3 cam = C_bBlended ? a_Position
-               : vec3(dot(d.a3_v_Camera[0], stPosition), dot(d.a3_v_Camera[1], stPosition), dot(d.a3_v_Camera[2], stPosition));
+    vec3 cam = C_bBlended ? a_Position : GLM_fn_vToCamera(d, stPosition);
     vec3 stLit = cam;       /* the wave comes after the lights */
     if ( (d.ulFlags & C_ulWave) != 0u )
         cam = GLM_fn_vWave(cam);
-    vec2 stPixel = cam.xy * f.v_Projection.xy + cam.z * f.v_Projection.zw;
-    gl_Position = vec4((stPixel + 0.5 * cam.z) / f.v_Screen.xy * 2.0 - cam.z,
-                       f.v_Screen.z * (1.0 + 4.0 * d.xDepthOffset * cam.z), cam.z);
+    gl_Position = GLM_fn_vToScreen(cam, d.xDepthOffset);
 
     vec4 stStart = vec4(0.0);
     if ( (d.ulFlags & C_ulStartColors) != 0u )
@@ -95,13 +70,6 @@ void main()
         v_UV = a_UV;
     v_UV = (v_UV + d.v_UV.xy) * d.v_UV.zw;
 
-    v_Fog = 1.0;
-    if ( (d.ulFlags & C_ulFog) != 0u )
-    {
-        if ( cam.z >= d.v_Fog.z )
-            v_Fog = d.v_Fog.w;
-        else if ( cam.z > d.v_Fog.x )
-            v_Fog = clamp(round((1.0 - (cam.z - d.v_Fog.x) * d.v_Fog.y) * 256.0), 0.0, 255.0) / 255.0;
-    }
+    v_Fog = GLM_fn_xFog(d, cam.z);
     v_Draw = uvec4(d.ulFlags, d.ulTexture, d.ulFogColor, d.ulNbLights != 0u ? ulDraw + 1u : 0u);
 }

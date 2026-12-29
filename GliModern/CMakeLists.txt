@@ -8,12 +8,12 @@ set(R2_GLM_SOURCES
 
 set(R2_GLM_GEN ${CMAKE_CURRENT_BINARY_DIR}/gen/GliModern)
 set(R2_GLM_SPV)
-foreach(szShader GLM_Scene.vert GLM_Scene.frag GLM_Image.vert GLM_Image.frag GLM_Shadow.vert)
+foreach(szShader GLM_Scene.vert GLM_Scene.frag GLM_Image.vert GLM_Image.frag GLM_Shadow.vert GLM_Shadow.frag GLM_Shade.vert GLM_Shade.frag)
   set(szSpv ${R2_GLM_GEN}/${szShader}.spv)
   add_custom_command(OUTPUT ${szSpv}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${R2_GLM_GEN}
     COMMAND ${R2_GLSLC} --target-env=vulkan1.2 -O -o ${szSpv} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader}
-    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLM_Scene.glsl
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${szShader} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLM_Scene.glsl ${CMAKE_CURRENT_SOURCE_DIR}/shaders/GLM_Place.glsl
     COMMENT "GliModern: ${szShader}"
     VERBATIM)
   list(APPEND R2_GLM_SPV ${szSpv})
@@ -21,7 +21,7 @@ endforeach()
 set(R2_GLM_EMBED ${CMAKE_SOURCE_DIR}/GliVKvf.dll/shaders/embed_spv.cmake)
 list(GET R2_GLM_SPV 0 1 szSceneSpv)
 list(GET R2_GLM_SPV 2 3 szImageSpv)
-list(GET R2_GLM_SPV 4 szShadowSpv)
+list(GET R2_GLM_SPV 4 5 6 7 szShadowSpv)
 set(R2_GLM_SHADER_H ${R2_GLM_GEN}/GLM_Shaders.h ${R2_GLM_GEN}/GLM_PassShaders.h ${R2_GLM_GEN}/GLM_ShadowShader.h)
 add_custom_command(OUTPUT ${R2_GLM_SHADER_H}
   COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_GEN}/GLM_Shaders.h"
@@ -32,7 +32,7 @@ add_custom_command(OUTPUT ${R2_GLM_SHADER_H}
           "-DNAMES=GLM_gs_a_ulImageVertex$<SEMICOLON>GLM_gs_a_ulImageFragment"
           "-DFILES=$<JOIN:${szImageSpv},$<SEMICOLON>>"
           -P ${R2_GLM_EMBED}
-  COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_GEN}/GLM_ShadowShader.h" "-DNAMES=GLM_gs_a_ulShadowVertex"
+  COMMAND ${CMAKE_COMMAND} "-DOUT=${R2_GLM_GEN}/GLM_ShadowShader.h" "-DNAMES=GLM_gs_a_ulShadowVertex;GLM_gs_a_ulShadowFragment;GLM_gs_a_ulShadeVertex;GLM_gs_a_ulShadeFragment"
           "-DFILES=${szShadowSpv}" -P ${R2_GLM_EMBED}
   DEPENDS ${R2_GLM_SPV} ${R2_GLM_EMBED}
   COMMENT "GliModern: shaders"
