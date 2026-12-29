@@ -167,6 +167,7 @@ typedef struct GLI_tdstVKTexture_
     long            bMipMaps;           /* mip levels uploaded */
     long            lSlot;              /* its place among the textures (GliModern/'s array), -1: none */
     float           a3_xMean[3];        /* the mean of its colours times their alpha, 0 to 1 (GliModern/: what a glowing one lights) */
+    long            bGlows;             /* triangles with it give light (GliModern/): a beam, a flame */
     unsigned long   ulSerial;           /* another one for each image made, 0: none (a handle may come back) */
 } GLI_tdstVKTexture;
 

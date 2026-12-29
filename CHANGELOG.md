@@ -13,7 +13,7 @@ not listed here.
 - **New: Modern graphics** (Port Options, Graphics; 64-bit with Vulkan; off by default): the start of a new renderer
   beside the original one. Characters and objects are lit at every pixel instead of at their corners, so light falls
   smoothly over them, and they throw soft shadows in the shape of their body onto the ground and onto each other. What glows, such as lums,
-  sparks and teleporters, lights its surroundings. Better materials come step by step. It can be switched during play.
+  sparks, teleporters, laser beams and fire, lights its surroundings. Better materials come step by step. It can be switched during play.
 - **Vulkan is faster**: at 100 % render scale the picture is drawn straight into the window's image instead of being
   copied there at the end. A frame costs the graphics card up to a quarter less (GeForce MX130, Full HD).
 - **Vulkan stutters less**: the graphics card's programs are made at the start, not when a picture first needs one, and

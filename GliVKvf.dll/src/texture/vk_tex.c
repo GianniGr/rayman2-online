@@ -8,6 +8,7 @@
 #include "GliVKvf/GliVKvf.h"
 #include "PRF.h"
 #include "GliDX6vf/GLI_TexConvert.h"
+#include "GLI/Specif/textu_st.h"
 
 #include <SDL3/SDL.h>
 #include <stdlib.h>
@@ -300,6 +301,31 @@ void __cdecl GLI_fn_vCloseTextureUploads(void)
     gs_hUploadFence = VK_NULL_HANDLE;
 }
 
+/* beams, flames and splashes of lava, by the file's name: the engine has no mark for them. The other textures that
+   are added show daylight or what is lit already */
+static long GLI_fn_bTextureGlows(const struct GLI_tdstTexture_ *_p_stTexture)
+{
+    static const char * const s_a_szName[] = { "faisc", "laser_map", "flamp_", "boule_de_feu", "flash1_", "plouf_lave" };
+    const char *szName = _p_stTexture->szFileName, *szAt;
+    size_t i;
+
+    for ( szAt = szName ; *szAt != 0 ; szAt++ )
+    {
+        if ( *szAt == '\\' || *szAt == '/' )
+        {
+            szName = szAt + 1;
+        }
+    }
+    for ( i = 0 ; i < sizeof(s_a_szName) / sizeof(s_a_szName[0]) ; i++ )
+    {
+        if ( SDL_strncasecmp(szName, s_a_szName[i], SDL_strlen(s_a_szName[i])) == 0 )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* of a thousand of its texels or so; the key's colour (three bytes, NULL: none) is no light */
 static void GLI_fn_vMeanOfTexture(GLI_tdstVKTexture *_p_stTexture, const unsigned char *_p_ucTexel, long _lNbTexels, const unsigned char *_p_ucKey)
 {
@@ -408,6 +434,7 @@ GLI_VK_DRV_vDownLoadTextures(long bRestore, long lTextureMode, int bReloading)
         }
         GLI_fn_vMeanOfTexture(p_stVKTexture, *(const unsigned char **)(p_ucTexture + C_lTexBitmap), lWidth * lHeight,
                               p_stVKTexture->bColorKey ? p_ucTexture + C_lTexChromaKey : NULL);
+        p_stVKTexture->bGlows = GLI_fn_bTextureGlows((const struct GLI_tdstTexture_ *)p_ucTexture);
 
         /* mip levels: the engine halves its conversion buffer in place, level by level */
         for ( lLevel = 1 ; lLevel <= lLevels ; lLevel++ )

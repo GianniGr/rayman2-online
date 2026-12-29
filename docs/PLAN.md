@@ -175,15 +175,17 @@ comes first and clears the target itself: ending a pass and going on with it cos
   most of the light the original gives it, for half of the played ones 84 % or more. It shines through them on purpose; with real shade they would be nearly black.
   Of the levels where the played actor has a shadow lamp (27), the lamp is mostly behind a wall in 5; it lights the floor there all the same, so
   the shadow's direction is right.
-- Glows (`GLM_glow.c`; `R2_GLOW=0`: none): each sprite whose picture is added to what is behind it gives light, its texture's mean colour (taken at
+- Glows (`GLM_glow.c`; `R2_GLOW` 0: none, 2: the sprites only): each sprite whose picture is added to what is behind it gives light, its texture's mean colour (taken at
   the upload) times its area. Sparks come in hundreds, so their power is gathered on a grid of 5 units fixed in the world, by shares that
   change evenly as they move. Joining near sprites into one light instead jumped by up to 37 % from frame to frame, now 5. At most 32 are left,
   the weakest fade out first. The pass "glow" (`GLM_Glow.frag`) sums them once a frame on a grid before the camera, 48 x 27 points in 24 slices, as tiles
   of one small picture, with the way the light goes in a second; a pixel reads four values, however many lights. AMD card: 0.03 to 0.07 ms more, MX130 and
   Intel UHD 1.0 to 1.5, nearly all of it the four reads at every pixel (half the grid's points: 0.1 less). Summed per pixel, even with a list for each tile
   of the picture, an MX130 paid 1.6 to 5.5 ms. Objects that no glow reaches have pipelines without it. They throw no shadows: tried
-  as lamps of the actors' shadows (29.12.2026), at most 0.08 % of a picture's pixels changed; most are too near the actor or too low. Beams and lava are
-  no sprites and give no light yet.
+  as lamps of the actors' shadows (29.12.2026), at most 0.08 % of a picture's pixels changed; most are too near the actor or too low. Beams, flames and
+  splashes of lava are triangles; their textures are known by name (the table below), and they give light the same way, each triangle halved until no side
+  is longer than a cell of the grid, so a beam lights along all its length. In a picture of them (Seat_11) that costs what glows cost anywhere, MX130 0.9 ms,
+  Intel UHD 1.2, where sprites glow already (Bast_22) nothing more. Lava and acid give none yet.
 - Kinds of surface by texture name (survey of 29.12.2026: every element of the 70 levels, and which texture each pixel shows at the start and 5 seconds
   later; each name looked at as a picture, the large ones in their scene). The engine has no such mark, so a kind is found by the name when the
   texture is uploaded. Area: of one element, median / largest, in square units; share: of the picture, mean over all levels.
@@ -201,8 +203,8 @@ comes first and clears the target itself: ending a pass and going on with it cos
   | wet stone | `morbie_pass02`, `eau_sol*`, `eau_frise*`, `eau_mur*`, `eau_bigporte*`, `beach_roche_ss*`, `fond02` | 19 | 427 | 730 / 590300 | 2.91 % |
   | crystal, ice, gold | `cryst21*`; `eau_glace*`; `pirate_tresor*`, `ptiz_cour` | 1 to 3 each | 43 | | 0.02 % |
 
-  What follows from it: metal is worth the most, then wet stone and water. Beams are few but light nothing around them although the brightest thing
-  there (Bast_22, Boat02, Seat_11). One element of lava can be a whole river, so its light has to come from its triangles, not from its middle; and the
+  What follows from it: metal is worth the most, then wet stone and water. Beams are few but the brightest thing
+  where they are (Bast_22, Boat02, Seat_11). One element of lava can be a whole river, so its light has to come from its triangles, not from its middle; and the
   scenery beside lava and acid has their red or green in its stored colours already (Helic_20, Earth_30, Cask_30), so there it is for the actors.
   Lit windows and lamps (`pirates_lampe01`, `amiral_vitro*`, 37 levels) and the shafts of daylight (`cime_lumierety`, 28 levels) are left out: the stored colours have their
   light. Names mislead: `templ_feu_*` is painted stone, `cime_lumierety` no lamp.
