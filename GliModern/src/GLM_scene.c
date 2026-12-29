@@ -342,7 +342,7 @@ static long GLM_fn_bMakeImages(const GLI_tdstVKHandOver *_p_stFrame)
                              _p_stFrame->stExtent, VK_SAMPLE_COUNT_1_BIT)
            && GLM_fn_bMakeImage(GLM_C_lImageDepth, C_eSceneDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                                 _p_stFrame->stExtent, _p_stFrame->eSamples)
-           && GLM_fn_bMakeImagePipeline(GLM_C_lTargetScene, C_eSceneColorFormat, C_eSceneDepthFormat, _p_stFrame->eSamples)
+           && GLM_fn_bMakeImagePipeline(GLM_C_lTargetScene, C_eSceneColorFormat, VK_FORMAT_UNDEFINED, _p_stFrame->eSamples)
            && GLM_fn_bMakeImagePipeline(GLM_C_lTargetDriver, _p_stFrame->eColorFormat, VK_FORMAT_UNDEFINED, _p_stFrame->eSamples);
 }
 
@@ -1436,6 +1436,37 @@ static void GLM_fn_vRecordBehindPass(const GLI_tdstVKHandOver *_p_stFrame)
                            VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
+/* the picture behind the world into the scene's image, as a rendering of its own without the depth: in one rendering with
+   blended triangles right after it NVIDIA's driver (MX130) lost the device, where Modern came on in the pause menu */
+static void GLM_fn_vRecordBehind(const GLI_tdstVKHandOver *_p_stFrame, long _lImage)
+{
+    VkCommandBuffer hCommands = _p_stFrame->hCommands;
+    VkRenderingAttachmentInfo stColor;
+    VkRenderingInfo stInfo;
+
+    memset(&stColor, 0, sizeof(stColor));
+    stColor.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    stColor.imageView = GLM_fn_hGetView(_lImage);
+    stColor.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    stColor.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    stColor.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    memset(&stInfo, 0, sizeof(stInfo));
+    stInfo.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    stInfo.renderArea.extent = _p_stFrame->stExtent;
+    stInfo.layerCount = 1;
+    stInfo.colorAttachmentCount = 1;
+    stInfo.pColorAttachments = &stColor;
+    M_VK(CmdBeginRendering)(hCommands, &stInfo);
+    M_VK(CmdSetScissor)(hCommands, 0, 1, &_p_stFrame->stClipWindow);
+    GLM_fn_vDrawImage(hCommands, GLM_C_lTargetScene, GLM_C_lImageBehind);
+    M_VK(CmdEndRendering)(hCommands);
+    GLI_fn_vVKImageBarrier(hCommands, GLM_fn_hGetImage(_lImage), VK_IMAGE_ASPECT_COLOR_BIT,
+                           VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                           VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+}
+
 static void GLM_fn_vRecordScenePass(const GLI_tdstVKHandOver *_p_stFrame)
 {
     const GLM_tdstFrame *p_stData = &GLM_gs_a_stFrame[_p_stFrame->lFrame];
@@ -1471,12 +1502,13 @@ static void GLM_fn_vRecordScenePass(const GLI_tdstVKHandOver *_p_stFrame)
     stInfo.colorAttachmentCount = 1;
     stInfo.pColorAttachments = &stColor;
     stInfo.pDepthAttachment = &stDepth;
-    M_VK(CmdBeginRendering)(hCommands, &stInfo);
-    M_VK(CmdSetScissor)(hCommands, 0, 1, &_p_stFrame->stClipWindow);
     if ( GLM_fn_bIsBehindWanted(_p_stFrame) )
     {
-        GLM_fn_vDrawImage(hCommands, GLM_C_lTargetScene, GLM_C_lImageBehind);
+        GLM_fn_vRecordBehind(_p_stFrame, stColor.resolveMode != VK_RESOLVE_MODE_NONE ? GLM_C_lImageSceneMulti : GLM_C_lImageScene);
+        stColor.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     }
+    M_VK(CmdBeginRendering)(hCommands, &stInfo);
+    M_VK(CmdSetScissor)(hCommands, 0, 1, &_p_stFrame->stClipWindow);
     M_VK(CmdSetViewport)(hCommands, 0, 1, &_p_stFrame->stViewport);
     M_VK(CmdBindDescriptorSets)(hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, GLM_gs_hLayout, 0, 1, &p_stData->hSet, 0, NULL);
     GLM_fn_vRecordCalls(hCommands, 0, GLM_gs_lNbEarly);
