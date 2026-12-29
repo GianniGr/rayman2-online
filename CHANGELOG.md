@@ -10,6 +10,8 @@ not listed here.
   ambient occlusion and global illumination are gone from the game, its menu and the launcher, with their pages Lighting
   and Effects. They were built onto the original renderer one by one; a separate modern renderer beside it will replace
   them. Until then v0.8.1 has them. Renderer, anisotropy, render scale, anti-aliasing, widescreen and High FPS stay.
+- **Vulkan is faster**: at 100 % render scale the picture is drawn straight into the window's image instead of being
+  copied there at the end. A frame costs the graphics card up to a quarter less (GeForce MX130, Full HD).
 - **Fixed**: a see-through character could vanish in plain view when the one drawn before it was far away. Found in the
   code; no such place is known in the game.
 - **Fixed**: a moving light could go missing on the scenery, depending on which character was drawn last. Found in the

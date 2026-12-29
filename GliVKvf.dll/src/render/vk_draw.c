@@ -174,6 +174,12 @@ static uint64_t         gs_ulPresentId = 0;        /* the last present's id (VK_
 static long             gs_bPresentWaitFailed = 0; /* a wait failed: the frame's fence from then on */
 static uint32_t         gs_ulNbImages = 0;
 static VkImage          gs_a_hImage[C_lNbSwapImages];
+static VkImageView      gs_a_hImageView[C_lNbSwapImages];   /* colour attachments, where the surface allows it */
+static long             gs_bImagesDrawable = 0;
+/* the frame's swapchain image as it was used last */
+static VkImageLayout         gs_eImageLayout;
+static VkPipelineStageFlags2 gs_ulImageStage;
+static VkAccessFlags2        gs_ulImageAccess;
 static VkSemaphore      gs_a_hRendered[C_lNbSwapImages];   /* the image's frame is drawn */
 static long             gs_bSwapchainStale = 0;            /* made again before the next frame */
 static VkImage          gs_hDepthImage = VK_NULL_HANDLE;
@@ -188,6 +194,7 @@ static VkExtent2D       gs_stRenderExtent;
 static VkImage          gs_hTargetImage = VK_NULL_HANDLE;
 static VkDeviceMemory   gs_hTargetMemory = VK_NULL_HANDLE;
 static VkImageView      gs_hTargetView = VK_NULL_HANDLE;
+static long             gs_bTargetIsImage = 0;     /* at the window's size: the swapchain's image itself, no copy */
 /* anti-aliasing: the multisampled image drawn into, resolved into the target */
 #define C_lSamplesMax           8
 static long             gs_lSamplesLimit = 1;
@@ -199,6 +206,7 @@ static VkImageView      gs_hMultiView = VK_NULL_HANDLE;
 /* the open frame */
 static long     gs_bFrameOpen = 0;
 static long     gs_bAcquireWaited = 0;  /* a submission of the frame waited for the image */
+#define C_ulAcquireStages   (VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
 static long     gs_bRendering = 0;      /* inside vkCmdBeginRendering */
 /* what the frame's next rendering clears (C_lClear*): it starts with the first draw, as ending one
    and going on after it costs a whole screen's work on some devices */
@@ -1050,6 +1058,8 @@ static void fn_vDestroySwapchainImages(void)
     for ( i = 0 ; i < gs_ulNbImages ; i++ )
     {
         M_VK(DestroySemaphore)(GLI_g_hVKDevice, gs_a_hRendered[i], NULL);
+        M_VK(DestroyImageView)(GLI_g_hVKDevice, gs_a_hImageView[i], NULL);
+        gs_a_hImageView[i] = VK_NULL_HANDLE;
     }
     gs_ulNbImages = 0;
     fn_vDestroyTarget();
@@ -1319,7 +1329,7 @@ static void fn_vSubmit(long bPresent)
     memset(&stWait, 0, sizeof(stWait));
     stWait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
     stWait.semaphore = p_stFrame->hAcquired;
-    stWait.stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;   /* the swapchain image is only copied (blitted) into */
+    stWait.stageMask = C_ulAcquireStages;       /* the swapchain image is copied (blitted) into or drawn into */
     memset(&stSignal, 0, sizeof(stSignal));
     stSignal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
     stSignal.semaphore = gs_a_hRendered[gs_ulImage];
@@ -1505,6 +1515,16 @@ static long fn_lGetSamples(void)
     return (lSamples == 2 || lSamples == 4 || lSamples == 8) ? lSamples : 1;
 }
 
+/* the barrier from the swapchain image's last use to the next */
+static void fn_vUseImage(VkCommandBuffer hCommands, VkImageLayout eLayout, VkPipelineStageFlags2 ulStage, VkAccessFlags2 ulAccess)
+{
+    GLI_fn_vVKImageBarrier(hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_ASPECT_COLOR_BIT, gs_eImageLayout, eLayout,
+                           gs_ulImageStage, gs_ulImageAccess, ulStage, ulAccess);
+    gs_eImageLayout = eLayout;
+    gs_ulImageStage = ulStage;
+    gs_ulImageAccess = ulAccess;
+}
+
 static void fn_vDestroyTarget(void)
 {
     if ( gs_hMultiView != VK_NULL_HANDLE )
@@ -1525,7 +1545,7 @@ static void fn_vDestroyTarget(void)
     gs_hDepthView = VK_NULL_HANDLE;
     gs_hDepthImage = VK_NULL_HANDLE;
     gs_hDepthMemory = VK_NULL_HANDLE;
-    if ( gs_hTargetView != VK_NULL_HANDLE )
+    if ( gs_hTargetView != VK_NULL_HANDLE && !gs_bTargetIsImage )
     {
         M_VK(DestroyImageView)(GLI_g_hVKDevice, gs_hTargetView, NULL);
         M_VK(DestroyImage)(GLI_g_hVKDevice, gs_hTargetImage, NULL);
@@ -1556,9 +1576,11 @@ static long fn_bCreateTarget(long lScale, long lSamples)
     if ( gs_stRenderExtent.height < 1 ) gs_stRenderExtent.height = 1;
     if ( gs_stRenderExtent.width > ulMax ) gs_stRenderExtent.width = ulMax;
     if ( gs_stRenderExtent.height > ulMax ) gs_stRenderExtent.height = ulMax;
-    if ( !GLI_fn_bCreateVKImage(gs_eColorFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                                VK_IMAGE_ASPECT_COLOR_BIT, (long)gs_stRenderExtent.width, (long)gs_stRenderExtent.height, 1, 1,
-                                &gs_hTargetImage, &gs_hTargetMemory, &gs_hTargetView) )
+    gs_bTargetIsImage = gs_bImagesDrawable && gs_stRenderExtent.width == gs_stExtent.width && gs_stRenderExtent.height == gs_stExtent.height;
+    if ( !gs_bTargetIsImage
+         && !GLI_fn_bCreateVKImage(gs_eColorFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                   VK_IMAGE_ASPECT_COLOR_BIT, (long)gs_stRenderExtent.width, (long)gs_stRenderExtent.height, 1, 1,
+                                   &gs_hTargetImage, &gs_hTargetMemory, &gs_hTargetView) )
     {
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: colour target %ux%u failed", gs_stRenderExtent.width,
                      gs_stRenderExtent.height);
@@ -1649,6 +1671,11 @@ long __cdecl GLI_fn_bCreateSwapchain(void)
     stInfo.imageExtent = stExtent;
     stInfo.imageArrayLayers = 1;
     stInfo.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    gs_bImagesDrawable = (stCaps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) != 0;
+    if ( gs_bImagesDrawable )
+    {
+        stInfo.imageUsage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    }
     stInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     stInfo.preTransform = stCaps.currentTransform;
     stInfo.compositeAlpha = (stCaps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
@@ -1680,6 +1707,24 @@ long __cdecl GLI_fn_bCreateSwapchain(void)
     for ( i = 0 ; i < gs_ulNbImages ; i++ )
     {
         M_VK(CreateSemaphore)(GLI_g_hVKDevice, &stSemaphore, NULL, &gs_a_hRendered[i]);
+        if ( gs_bImagesDrawable )
+        {
+            VkImageViewCreateInfo stView;
+
+            memset(&stView, 0, sizeof(stView));
+            stView.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            stView.image = gs_a_hImage[i];
+            stView.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            stView.format = gs_eColorFormat;
+            stView.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            stView.subresourceRange.levelCount = 1;
+            stView.subresourceRange.layerCount = 1;
+            if ( M_VK(CreateImageView)(GLI_g_hVKDevice, &stView, NULL, &gs_a_hImageView[i]) != VK_SUCCESS )
+            {
+                gs_a_hImageView[i] = VK_NULL_HANDLE;
+                gs_bImagesDrawable = 0;
+            }
+        }
     }
     return fn_bCreateTarget(fn_lGetRenderScale(), fn_lGetSamples());
 }
@@ -1785,15 +1830,26 @@ static long fn_bBeginFrame(void)
     gs_bFrameOpen = 1;
     gs_bAcquireWaited = 0;
     fn_vBeginCommands();
-    GLI_fn_vVKImageBarrier(p_stFrame->hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_ASPECT_COLOR_BIT,
-                           VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    /* the target's last frame copied out (the copy is in the previous frame's submission) */
-    GLI_fn_vVKImageBarrier(p_stFrame->hCommands, gs_hTargetImage, VK_IMAGE_ASPECT_COLOR_BIT,
-                           VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0,
-                           VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                           VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    /* after the wait for the acquired image (fn_vSubmit) */
+    gs_eImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    gs_ulImageStage = C_ulAcquireStages;
+    gs_ulImageAccess = 0;
+    if ( gs_bTargetIsImage )
+    {
+        gs_hTargetImage = gs_a_hImage[gs_ulImage];
+        gs_hTargetView = gs_a_hImageView[gs_ulImage];
+        fn_vUseImage(p_stFrame->hCommands, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                     VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    }
+    else
+    {
+        /* the target's last frame copied out (the copy is in the previous frame's submission) */
+        GLI_fn_vVKImageBarrier(p_stFrame->hCommands, gs_hTargetImage, VK_IMAGE_ASPECT_COLOR_BIT,
+                               VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                               VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0,
+                               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                               VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    }
     if ( gs_hMultiImage != VK_NULL_HANDLE )
     {
         /* the multisampled image's last frame drawn */
@@ -1853,6 +1909,11 @@ static void fn_vCopyTarget(VkCommandBuffer hCommands)
     VkImageCopy stCopy;
     VkImageBlit stBlit;
 
+    if ( gs_bTargetIsImage )
+    {
+        return;
+    }
+    fn_vUseImage(hCommands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     GLI_fn_vVKImageBarrier(hCommands, gs_hTargetImage, VK_IMAGE_ASPECT_COLOR_BIT,
                            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
@@ -1904,10 +1965,7 @@ static void fn_vRecordPicture(VkCommandBuffer hCommands, tdstPicture *p_stPictur
     {
         return;
     }
-    GLI_fn_vVKImageBarrier(hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_ASPECT_COLOR_BIT,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    fn_vUseImage(hCommands, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
     memset(&stRegion, 0, sizeof(stRegion));
     stRegion.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     stRegion.imageSubresource.layerCount = 1;
@@ -1916,10 +1974,6 @@ static void fn_vRecordPicture(VkCommandBuffer hCommands, tdstPicture *p_stPictur
     stRegion.imageExtent.depth = 1;
     M_VK(CmdCopyImageToBuffer)(hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                p_stPicture->hBuffer, 1, &stRegion);
-    GLI_fn_vVKImageBarrier(hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_ASPECT_COLOR_BIT,
-                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
 }
 
 static void fn_vGivePicture(const GLI_tdstVKFrame *p_stFrame, const tdstPicture *p_stPicture)
@@ -1984,10 +2038,7 @@ void __cdecl GLI_fn_vPresentFrame(int iInterval, long bLowLatency)
     fn_vEndRendering();
     fn_vCopyTarget(p_stFrame->hCommands);
     fn_vRecordPicture(p_stFrame->hCommands, &stPicture);
-    GLI_fn_vVKImageBarrier(p_stFrame->hCommands, gs_a_hImage[gs_ulImage], VK_IMAGE_ASPECT_COLOR_BIT,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                           VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                           VK_PIPELINE_STAGE_2_NONE, 0);
+    fn_vUseImage(p_stFrame->hCommands, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_NONE, 0);
     fn_vSubmit(1);
     fn_vEndCpuTime(p_stFrame);
     fn_vGivePicture(p_stFrame, &stPicture);
