@@ -913,6 +913,7 @@ long __cdecl GLI_VK_fn_bInitRenderer(void)
         }
         GLD_PC_vSetQualityLimit(GLD_PC_C_lQualityAntiAliasing, gs_lSamplesLimit);
     }
+    GLD_PC_vSetQualityLimit(GLD_PC_C_lQualityModern, GLI_g_bVKModern ? 1 : 0);
     gs_hVertexShader = fn_hCreateShader(gs_a_ulTLVertexShader, sizeof(gs_a_ulTLVertexShader));
     gs_hFragmentShader = fn_hCreateShader(gs_a_ulTLFragmentShader, sizeof(gs_a_ulTLFragmentShader));
     /* the lighting check: the shader that compares its lighting with the CPU's */

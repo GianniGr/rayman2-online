@@ -12,20 +12,22 @@
 
 #define C_ulTurnFrames  20ul    /* R2_MODERN=2 */
 
-static long GLM_gs_lAsked = -1;            /* R2_MODERN: 1 on; 2 in turns with the original, for measuring; -1: not read yet */
+static long GLM_gs_lAsked = -2;            /* R2_MODERN: 0 off, 1 on, 2 in turns with the original (for measuring), -1 not set: the setting; -2: not read yet */
 static unsigned long GLM_gs_ulNbWorlds = 0;
 static long GLM_gs_bInWorld = 0;
 static struct GLD_tdstViewportAttributes_ *GLM_gs_p_stVpt = NULL;    /* during the hand-over */
 
 long GLM_fn_bIsOn(void)
 {
-    if ( GLM_gs_lAsked < 0 )
+    if ( GLM_gs_lAsked == -2 )
     {
         const char *szValue = SDL_getenv("R2_MODERN");
 
-        GLM_gs_lAsked = szValue == NULL ? 0 : szValue[0] == '1' ? 1 : szValue[0] == '2' ? 2 : 0;
+        GLM_gs_lAsked = szValue == NULL ? -1 : szValue[0] == '1' ? 1 : szValue[0] == '2' ? 2 : 0;
     }
-    return GLM_gs_lAsked && GLI_g_hVKDevice != VK_NULL_HANDLE && GLI_g_bVKModern;
+    /* the limit is 0 without the Vulkan driver, on a device that lacks something and after a failure: the original's draws */
+    return GLD_PC_lGetQualityLimit(GLD_PC_C_lQualityModern) > 0
+           && (GLM_gs_lAsked == -1 ? GLD_PC_lGetQuality(GLD_PC_C_lQualityModern) : GLM_gs_lAsked) != 0;
 }
 
 /* the device closes, idle: everything made on it goes */

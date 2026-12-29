@@ -94,6 +94,18 @@
       "defaults": { "Rayman2/GLI_DllFile": "GliGL3", "Rayman2/GLI_Dll": "OpenGL3" }
     },
     {
+      "id": "modern",
+      "label": "Modern Graphics",
+      "group": "Graphics",
+      "help": "A new renderer in the making; so far close to the original's picture. 64-bit version with Vulkan only.",
+      "choices": [
+        { "label": "On", "set": { "Rayman2/ModernGraphics": "1" } },
+        { "label": "Off", "set": { "Rayman2/ModernGraphics": "0" } }
+      ],
+      "defaults": { "Rayman2/ModernGraphics": "0" },
+      "when": { "Rayman2/GLI_DllFile": "GliVK" }
+    },
+    {
       "id": "anisotropy",
       "label": "Texture Filtering",
       "group": "Graphics",

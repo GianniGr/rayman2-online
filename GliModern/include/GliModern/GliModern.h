@@ -10,7 +10,8 @@
  ----------------------------------------------------------------------------------------
 */
 
-/* asked for (R2_MODERN=1 in the environment), the Vulkan driver runs and its device has what it needs */
+/* asked for (Port Options, ubi.ini ModernGraphics; R2_MODERN in the environment goes first), the Vulkan driver runs and its device
+   has what it needs */
 long GLM_fn_bIsOn(void);
 /* a level is loaded: what its first picture needs is made now, not in that frame */
 void GLM_fn_vLevelLoaded(void);

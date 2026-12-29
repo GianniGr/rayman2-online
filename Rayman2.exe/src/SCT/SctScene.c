@@ -804,7 +804,10 @@ void SCT_fn_vBuildScene(struct GLD_tdstViewportAttributes_ *_p_stVpt, HIE_tdstSu
 	Uint64											ullStart;
 
 	if (!SCT_fn_bSceneFeed())
+	{
+		SCT_gs_bForget = TRUE;		/* switched on again: what was drawn before is long gone */
 		return;
+	}
 	ullStart = SDL_GetTicksNS();
 	p_stScene = SCT_gs_p_stPrevious;
 	SCT_gs_p_stPrevious = SCT_gs_p_stScene;

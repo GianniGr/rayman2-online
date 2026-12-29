@@ -28,7 +28,8 @@
 #define GAM_C_hGraphicsAnisotropy           19017   /* "Anisotropy" with its value (GLI/DevQual.c) */
 #define GAM_C_hGraphicsRenderScale          19018   /* "Render scale" with its value (GLI/DevQual.c) */
 #define GAM_C_hGraphicsAntiAliasing         19019   /* "Anti-aliasing" with its value (GLI/DevQual.c) */
-/* 19020 to 19026, 19028 to 19030: free */
+#define GAM_C_hGraphicsModern               19020   /* "Modern graphics" with its value (GliModern/) */
+/* 19021 to 19026, 19028 to 19030: free */
 #define GAM_C_hDisplayTitle                 19027   /* Port Options entry and page title: the frames and the view */
 #define GAM_C_hGraphicsRenderer             19031   /* "Renderer" with its value (GLI/Specif/GLI_Drivers.h) */
 #define GAM_C_lNbAdvancedSettingsTexts      32
@@ -52,6 +53,8 @@
 #define GAM_C_szIniAnisotropy               "Anisotropy"
 #define GAM_C_szIniRenderScale              "RenderScale"
 #define GAM_C_szIniAntiAliasing             "AntiAliasing"
+/* ubi.ini key in the same section: 1 the modern renderer (64-bit, Vulkan), 0 (default) the original's */
+#define GAM_C_szIniModern                   "ModernGraphics"
 
 /* The text of a fork handle in the current language (FON_fn_szGetTextPointerForHandle) */
 extern char *GAM_fn_szGetAdvancedSettingsText(long hText);

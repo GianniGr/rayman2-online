@@ -34,7 +34,8 @@ long __cdecl GLD_PC_lGetVerticalSyncInEffect(void);
 #define GLD_PC_C_lQualityAnisotropy     0   /* texture filter: 1 (the original's), 2, 4, 8, 16 */
 #define GLD_PC_C_lQualityRenderScale    1   /* picture drawn at % of the window: 100 (the original's), 50, 75, 150, 200 */
 #define GLD_PC_C_lQualityAntiAliasing   2   /* samples per pixel: 1 (the original's), 2, 4, 8 */
-#define GLD_PC_C_lNbQualities           3
+#define GLD_PC_C_lQualityModern         3   /* the modern renderer (GliModern/): 0 the original's, 1 on */
+#define GLD_PC_C_lNbQualities           4
 void __cdecl GLD_PC_vSetQuality(long lQuality, long lValue);
 long __cdecl GLD_PC_lGetQuality(long lQuality);
 void __cdecl GLD_PC_vSetQualityLimit(long lQuality, long lLimit);

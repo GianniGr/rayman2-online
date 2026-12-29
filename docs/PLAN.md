@@ -126,7 +126,8 @@ then. Lens flares are left out (no level shows one). The feed walks as the origi
 and never writes to the engine. On with the renderer. `R2_SCENE_REPORT=FILE` in the environment
 turns it on without it and checks it: whatever the draw sends is looked up in the feed, one line per level and 50 draws.
 
-**The frame.** Built so far, on with `R2_MODERN=1` in the environment: the hand-over and the triangles
+**The frame.** Built so far, on with Port Options "Modern graphics" (`ModernGraphics` in `ubi.ini`; `R2_MODERN=1` or `0` in the
+environment goes first): the hand-over and the triangles
 (`GLM_scene.c`) with their textures, start colours, fog, morphs and the wave effect, drawn into the module's own image; the sky after the solid ones, where nothing covers it; then the see-through ones with the sprites, particles and
 tints, sorted one by one as the original's list and drawn at once. The objects' lights are the original's, per point, all in
 camera space; two differences are meant. Where the original cuts a triangle at the view's edges it mixes the colours in
@@ -134,7 +135,7 @@ whole steps and loses up to 7 of 255 at every cut, so large see-through surfaces
 Whale_05); this renderer's are exact. And the original lights a mirrored part (a left hand made from the right one) with
 a parallel light from the mirrored direction, this renderer from the light's. The pause menu's background is the
 driver's, drawn before the hand-over and copied under the world. The passes are a fixed list (`GLM_pass.c`): that copy
-where there is one, the scene, the output into the driver's target. The pipelines at load are planned. The game still walks and sends the main view as always, so its state and
+where there is one, the scene, the output into the driver's target. The game still walks and sends the main view as always, so its state and
 the animations' clocks stay the same; the Vulkan driver only withholds those draws. When the world is complete (sectors,
 particles, sky, the pause menu's background, which lies behind the world; `fn_vDisplayAll`, before the counters) the driver
 ends its rendering, the module draws the scene and then its finished picture into the view's clip window (the cinema bars

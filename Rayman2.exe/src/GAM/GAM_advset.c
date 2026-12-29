@@ -397,6 +397,10 @@ static const tdstSettingKind gs_stKindVSync =
     { gs_a_lVSyncs, M_lNbOf(gs_a_lVSyncs), 1, FALSE, fn_lReadVSync, NULL, fn_vVSyncText };
 static const tdstSettingKind gs_stKindFrameLimit =
     { gs_a_lFrameLimits, M_lNbOf(gs_a_lFrameLimits), 0, FALSE, fn_lReadNumber, fn_lNextFrameLimit, fn_vFrameLimitText };
+#ifdef RAYMAN2_MODERN
+static const tdstSettingKind gs_stKindModern =
+    { gs_a_lOnOff, M_lNbOf(gs_a_lOnOff), 0, TRUE, fn_lReadListed, NULL, fn_vOnOffText };
+#endif /* RAYMAN2_MODERN */
 static const tdstSettingKind gs_stKindAnisotropy =
     { gs_a_lAnisotropies, M_lNbOf(gs_a_lAnisotropies), 1, TRUE, fn_lReadListed, NULL, fn_vFactorText };
 static const tdstSettingKind gs_stKindRenderScale =
@@ -423,6 +427,14 @@ static ACP_tdxBool fn_bHighFrameRate(void)
 {
     return (ACP_tdxBool)(GLI_PC_fn_lGetHighFrameRate() != 0);
 }
+
+#ifdef RAYMAN2_MODERN
+/* The bound driver's device has what the modern renderer needs */
+static ACP_tdxBool fn_bModern(void)
+{
+    return (ACP_tdxBool)(GLD_PC_lGetQualityLimit(GLD_PC_C_lQualityModern) > 0);
+}
+#endif /* RAYMAN2_MODERN */
 
 /* The bound driver filters with more than 1 */
 static ACP_tdxBool fn_bAnisotropy(void)
@@ -574,6 +586,12 @@ static tdstSetting gs_a_stSettings[] =
       { "/C:RENDERER - %s", "/C:RENDU - %s", "/C:RENDERIZADOR - %s", "/C:RENDERER - %s", "/C:RENDERER - %s" } },
 #endif /* USE_GLI_VK */
     /* the renderer's: the driver takes a change at its next frame */
+#ifdef RAYMAN2_MODERN
+    { GAM_C_hGraphicsModern, "R2:AdvancedSettings:Modern", GAM_C_szIniModern,
+      &gs_stKindModern, fn_bModern, GLD_PC_C_lQualityModern, NULL, NULL,
+      { "/C:MODERN GRAPHICS - %s", "/C:GRAPHISMES MODERNES - %s", "/C:GR\xE1" "FICOS MODERNOS - %s", "/C:GRAFICA MODERNA - %s",
+        "/C:MODERNE GRAFIK - %s" } },
+#endif /* RAYMAN2_MODERN */
     { GAM_C_hGraphicsAnisotropy, "R2:AdvancedSettings:Anisotropy", GAM_C_szIniAnisotropy,
       &gs_stKindAnisotropy, fn_bAnisotropy, GLD_PC_C_lQualityAnisotropy, NULL, NULL,
       { "/C:ANISOTROPY - %s", "/C:ANISOTROPIE - %s", "/C:ANISOTROP\xED" "A - %s", "/C:ANISOTROPIA - %s",
@@ -761,6 +779,9 @@ static tdstPage gs_stDisplay = { gs_a_stDisplayEntries, M_lNbOf(gs_a_stDisplayEn
 static const tdstPageEntry gs_a_stGraphicsEntries[] =
 {
     { GAM_C_hGraphicsRenderer, NULL, NULL },
+#ifdef RAYMAN2_MODERN
+    { GAM_C_hGraphicsModern, NULL, NULL },
+#endif /* RAYMAN2_MODERN */
     { GAM_C_hGraphicsAnisotropy, NULL, NULL },
     { GAM_C_hGraphicsRenderScale, NULL, NULL },
     { GAM_C_hGraphicsAntiAliasing, NULL, NULL }

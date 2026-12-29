@@ -23,7 +23,8 @@ from PIL import Image, ImageChops
 HERE = os.path.dirname(os.path.abspath(__file__))
 # the first two lines: settings only builds up to v0.8.0 have (the others ignore the keys)
 ORIGINAL = ["SceneryLights=0", "MovingLights=0", "PixelLighting=0", "Shadows=0", "AmbientOcclusion=0",
-            "GlobalIllumination=0", "HDR=0", "Bloom=0", "RenderScale=100", "AntiAliasing=1", "Anisotropy=1"]
+            "GlobalIllumination=0", "HDR=0", "Bloom=0", "RenderScale=100", "AntiAliasing=1", "Anisotropy=1",
+            "ModernGraphics=0"]
 
 
 def to_png(path):
