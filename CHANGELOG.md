@@ -10,14 +10,15 @@ not listed here.
   ambient occlusion and global illumination are gone from the game, its menu and the launcher, with their pages Lighting
   and Effects. They were built onto the original renderer one by one; a separate modern renderer beside it will replace
   them. Until then v0.8.1 has them. Renderer, anisotropy, render scale, anti-aliasing, widescreen and High FPS stay.
-- **New: Modern graphics** (Port Options, Graphics; 64-bit with Vulkan; off by default): the start of a new renderer
+- **New: Modern graphics** (Port Options, a page of its own; 64-bit with Vulkan; off by default): the start of a new renderer
   beside the original one. Characters and objects are lit at every pixel instead of at their corners, so light falls
   smoothly over them, and they throw soft shadows in the shape of their body onto the ground and onto each other. What glows, such as lums,
   sparks, teleporters, laser beams and fire, lights its surroundings. Metal, water and wet stone shine where
   such a light or a lamp falls on them. The surroundings throw their light back on the characters, so the side turned away
   from the lamps is no longer black. Glows, smoke and explosions fade out where they touch a wall or the ground, without
   the straight cut, and water gets clear towards its shore. Fog lies evenly on large
-  surfaces such as sky and water. Beams, sparks, fire and polished metal have a soft halo. Anti-aliasing smooths the edges of leaves and nets too. It can be switched during play. Levels with many beams of
+  surfaces such as sky and water. Beams, sparks, fire and polished metal have a soft halo. Anti-aliasing smooths the edges of leaves and nets too. Shadows, glow light and bloom can be switched off, and Quality (low, medium,
+  high, ultra) sets them together with anisotropy, render scale and anti-aliasing. All of it can be switched during play. Levels with many beams of
   light, such as the Whale Bay, no longer cost it several times what others do.
 - **Vulkan is faster**: at 100 % render scale the picture is drawn straight into the window's image instead of being
   copied there at the end. A frame costs the graphics card up to a quarter less (GeForce MX130, Full HD).

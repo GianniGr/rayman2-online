@@ -73,6 +73,9 @@
 #define C_szActionGraphics      "R2:AdvancedSettings:Graphics"
 /* the Graphics page's rule without condition (each frame): drawn again once the renderer has changed */
 #define C_szActionRendererRefresh "R2:AdvancedSettings:RendererRefresh"
+#ifdef RAYMAN2_MODERN
+#define C_szActionModernPage    "R2:AdvancedSettings:ModernPage"
+#endif /* RAYMAN2_MODERN */
 /* the renderers' names in ubi.ini (GLI/Specif/GLI_Drivers.h) */
 #define C_szDllFileGL3          "GliGL3"
 #define C_szDllFileVK           "GliVK"
@@ -101,7 +104,7 @@
 #define C_lEntryLastLine        850
 #define C_lMaxEntries           (1 + (C_lEntryLastLine - C_lEntryFirstLine) / C_lEntryLineStepDense)
 
-#define C_lNbPages              4       /* the pages with a behaviour of their own */
+#define C_lNbPages              5       /* the pages with a behaviour of their own */
 #define C_lMaxPatchedTrees      8
 #define C_lMaxPageRules         8
 #define C_lMaxCameraRules       16      /* the camera target's behaviour, the page's rule included */
@@ -150,6 +153,18 @@ static char *const gs_a_szGraphicsTitle[] =
     "/C:GRAFICA",
     "/C:GRAFIK"
 };
+#ifdef RAYMAN2_MODERN
+/* the Modern graphics page: its entry on the Port Options page and its title */
+static char gs_szActionModernPage[] = C_szActionModernPage;
+static char *const gs_a_szModernTitle[] =
+{
+    "/C:MODERN GRAPHICS",
+    "/C:GRAPHISMES MODERNES",
+    "/C:GR\xE1" "FICOS MODERNOS",
+    "/C:GRAFICA MODERNA",
+    "/C:MODERNE GRAFIK"
+};
+#endif /* RAYMAN2_MODERN */
 #endif /* USE_GLI_VK */
 static char *const gs_a_szPadButtonsTitle[] =
 {
@@ -364,6 +379,25 @@ static void fn_vRendererText(char *szValue, long lValue, long lLanguage)
 }
 #endif /* USE_GLI_VK */
 
+#ifdef RAYMAN2_MODERN
+#define C_lNbPresets    4
+#define C_lNoPreset     C_lNbPresets    /* the settings are none of them */
+static char *const gs_a_a_szPreset[C_lNbPresets + 1][C_lNbLanguages] =
+{
+    { "LOW", "BASSE", "BAJA", "BASSA", "NIEDRIG" },
+    { "MEDIUM", "MOYENNE", "MEDIA", "MEDIA", "MITTEL" },
+    { "HIGH", "HAUTE", "ALTA", "ALTA", "HOCH" },
+    { "ULTRA", "ULTRA", "ULTRA", "ULTRA", "ULTRA" },
+    { "CUSTOM", "PERSONNALIS\xE9" "E", "PERSONALIZADA", "PERSONALIZZATA", "EIGENE" }
+};
+
+static void fn_vPresetText(char *szValue, long lValue, long lLanguage)
+{
+    strcpy(szValue, gs_a_a_szPreset[lValue][lLanguage]);
+}
+static const long gs_a_lPresets[] = { 0, 1, 2, 3 };
+#endif /* RAYMAN2_MODERN */
+
 static const long gs_a_lOnOff[] = { 0, 1 };
 static const long gs_a_lVSyncs[] = { 1, GLD_PC_C_lVerticalSyncLowLatency, 0 };
 static const long gs_a_lFrameLimits[] = { 0, 30, 60, 90, 120, 144 };    /* 0: no limit */
@@ -400,6 +434,8 @@ static const tdstSettingKind gs_stKindFrameLimit =
 #ifdef RAYMAN2_MODERN
 static const tdstSettingKind gs_stKindModern =
     { gs_a_lOnOff, M_lNbOf(gs_a_lOnOff), 0, TRUE, fn_lReadListed, NULL, fn_vOnOffText };
+static const tdstSettingKind gs_stKindPreset =
+    { gs_a_lPresets, M_lNbOf(gs_a_lPresets), 1, FALSE, NULL, NULL, fn_vPresetText };
 #endif /* RAYMAN2_MODERN */
 static const tdstSettingKind gs_stKindAnisotropy =
     { gs_a_lAnisotropies, M_lNbOf(gs_a_lAnisotropies), 1, TRUE, fn_lReadListed, NULL, fn_vFactorText };
@@ -433,6 +469,12 @@ static ACP_tdxBool fn_bHighFrameRate(void)
 static ACP_tdxBool fn_bModern(void)
 {
     return (ACP_tdxBool)(GLD_PC_lGetQualityLimit(GLD_PC_C_lQualityModern) > 0);
+}
+
+/* The parent of the modern renderer's effects and of the presets */
+static ACP_tdxBool fn_bModernOn(void)
+{
+    return (ACP_tdxBool)(fn_bModern() && GLD_PC_lGetQuality(GLD_PC_C_lQualityModern) != 0);
 }
 #endif /* RAYMAN2_MODERN */
 
@@ -550,6 +592,49 @@ static void fn_vSetInterpolation(long lInterpolation)
     HIE_fn_vSetBlendOn((ACP_tdxBool)(lInterpolation != 0));
 }
 
+#ifdef RAYMAN2_MODERN
+/* The presets: no setting of their own, the values of these. What they are is seen by the
+   settings, so one changed by hand shows as none of them (times: docs/PLAN.md "Modern renderer") */
+static tdstSetting *fn_p_stSettingOfText(long hText);
+static long fn_lGetSetting(const tdstSetting *p_stSetting);
+static void fn_vChangeSetting(const tdstSetting *p_stSetting, long lValue);
+
+static const struct { long hText; long a_lValue[C_lNbPresets]; } gs_a_stPresetSettings[] =
+{
+    { GAM_C_hModernShadows,        {   1,   1,   1,   1 } },   /* a jump needs one to see where it ends */
+    { GAM_C_hModernGlows,          {   0,   1,   1,   1 } },
+    { GAM_C_hModernBloom,          {   0,   1,   1,   1 } },
+    { GAM_C_hGraphicsAnisotropy,   {   1,   1,   8,  16 } },
+    { GAM_C_hGraphicsRenderScale,  { 100, 100, 100, 150 } },
+    { GAM_C_hGraphicsAntiAliasing, {   1,   1,   4,   8 } }
+};
+
+static long fn_lGetPreset(void)
+{
+    long lPreset, l;
+
+    for (lPreset = 0; lPreset < C_lNbPresets; lPreset++)
+    {
+        for (l = 0; l < M_lNbOf(gs_a_stPresetSettings); l++)
+        {
+            if (fn_lGetSetting(fn_p_stSettingOfText(gs_a_stPresetSettings[l].hText)) != gs_a_stPresetSettings[l].a_lValue[lPreset])
+                break;
+        }
+        if (l == M_lNbOf(gs_a_stPresetSettings))
+            return lPreset;
+    }
+    return C_lNoPreset;
+}
+
+static void fn_vSetPreset(long lPreset)
+{
+    long l;
+
+    for (l = 0; l < M_lNbOf(gs_a_stPresetSettings); l++)
+        fn_vChangeSetting(fn_p_stSettingOfText(gs_a_stPresetSettings[l].hText), gs_a_stPresetSettings[l].a_lValue[lPreset]);
+}
+#endif /* RAYMAN2_MODERN */
+
 /*----------------------------------------------------------------------------------------*/
 /* The settings, in the order they are read */
 static tdstSetting gs_a_stSettings[] =
@@ -591,6 +676,18 @@ static tdstSetting gs_a_stSettings[] =
       &gs_stKindModern, fn_bModern, GLD_PC_C_lQualityModern, NULL, NULL,
       { "/C:MODERN GRAPHICS - %s", "/C:GRAPHISMES MODERNES - %s", "/C:GR\xE1" "FICOS MODERNOS - %s", "/C:GRAFICA MODERNA - %s",
         "/C:MODERNE GRAFIK - %s" } },
+    { GAM_C_hModernQuality, "R2:AdvancedSettings:ModernQuality", NULL,
+      &gs_stKindPreset, fn_bModernOn, C_lNoQuality, fn_lGetPreset, fn_vSetPreset,
+      { "/C:QUALITY - %s", "/C:QUALIT\xE9 - %s", "/C:CALIDAD - %s", "/C:QUALIT\xE0 - %s", "/C:QUALIT\xE4T - %s" } },
+    { GAM_C_hModernShadows, "R2:AdvancedSettings:ModernShadows", GAM_C_szIniModernShadows,
+      &gs_stKindOn, fn_bModernOn, GLD_PC_C_lQualityShadows, NULL, NULL,
+      { "/C:SHADOWS - %s", "/C:OMBRES - %s", "/C:SOMBRAS - %s", "/C:OMBRE - %s", "/C:SCHATTEN - %s" } },
+    { GAM_C_hModernGlows, "R2:AdvancedSettings:ModernGlows", GAM_C_szIniModernGlows,
+      &gs_stKindOn, fn_bModernOn, GLD_PC_C_lQualityGlows, NULL, NULL,
+      { "/C:GLOW LIGHT - %s", "/C:LUEURS - %s", "/C:RESPLANDOR - %s", "/C:BAGLIORI - %s", "/C:LICHTSCHEIN - %s" } },
+    { GAM_C_hModernBloom, "R2:AdvancedSettings:ModernBloom", GAM_C_szIniModernBloom,
+      &gs_stKindOn, fn_bModernOn, GLD_PC_C_lQualityBloom, NULL, NULL,
+      { "/C:BLOOM - %s", "/C:BLOOM - %s", "/C:BLOOM - %s", "/C:BLOOM - %s", "/C:BLOOM - %s" } },
 #endif /* RAYMAN2_MODERN */
     { GAM_C_hGraphicsAnisotropy, "R2:AdvancedSettings:Anisotropy", GAM_C_szIniAnisotropy,
       &gs_stKindAnisotropy, fn_bAnisotropy, GLD_PC_C_lQualityAnisotropy, NULL, NULL,
@@ -652,14 +749,14 @@ static void fn_vSetSetting(const tdstSetting *p_stSetting, long lValue)
         GLD_PC_vSetQuality(p_stSetting->lQuality, lValue);
 }
 
-/* The value shown: the setting; of a quality that depends on the bound driver what it works
+/* The value shown: the setting; of a quality with a limit of the bound driver what it works
    with, at most its limit and the original's value while it cannot do it */
 static long fn_lSettingInEffect(const tdstSetting *p_stSetting)
 {
     long lValue = fn_lGetSetting(p_stSetting);
     long lLimit;
 
-    if (p_stSetting->lQuality == C_lNoQuality || p_stSetting->p_fn_bAvailable == NULL)
+    if (!p_stSetting->p_stKind->bUpToLimit || p_stSetting->p_fn_bAvailable == NULL)
         return lValue;
     if (!p_stSetting->p_fn_bAvailable())
         return p_stSetting->p_stKind->lDefault;
@@ -718,20 +815,26 @@ static long fn_lNextValue(const tdstSetting *p_stSetting)
     return p_stKind->lDefault;
 }
 
-/* A press on the setting's entry: the next value, kept in ubi.ini. On an inactive entry, without
-   its files or its parent nothing; a driver's limit may change a frame after the entry was
-   drawn, that press still counts. */
-static void fn_vPressSetting(const tdstSetting *p_stSetting)
+/* A new value, kept in ubi.ini */
+static void fn_vChangeSetting(const tdstSetting *p_stSetting, long lValue)
 {
     char szValue[16];
 
-    if (p_stSetting->bInactive || (p_stSetting->lQuality == C_lNoQuality && !fn_bSettingAvailable(p_stSetting)))
-        return;
-    fn_vSetSetting(p_stSetting, fn_lNextValue(p_stSetting));
+    fn_vSetSetting(p_stSetting, lValue);
     if (p_stSetting->szIniKey == NULL)
         return;
     sprintf(szValue, "%ld", fn_lGetSetting(p_stSetting));
     GAM_fn_vWriteStringInUbiIniFile(C_szIniSection, p_stSetting->szIniKey, szValue);
+}
+
+/* A press on the setting's entry: the next value. On an inactive entry, without
+   its files or its parent nothing; a driver's limit may change a frame after the entry was
+   drawn, that press still counts. */
+static void fn_vPressSetting(const tdstSetting *p_stSetting)
+{
+    if (p_stSetting->bInactive || (!p_stSetting->p_stKind->bUpToLimit && !fn_bSettingAvailable(p_stSetting)))
+        return;
+    fn_vChangeSetting(p_stSetting, fn_lNextValue(p_stSetting));
 }
 
 /*----------------------------------------------------------------------------------------*/
@@ -779,15 +882,25 @@ static tdstPage gs_stDisplay = { gs_a_stDisplayEntries, M_lNbOf(gs_a_stDisplayEn
 static const tdstPageEntry gs_a_stGraphicsEntries[] =
 {
     { GAM_C_hGraphicsRenderer, NULL, NULL },
-#ifdef RAYMAN2_MODERN
-    { GAM_C_hGraphicsModern, NULL, NULL },
-#endif /* RAYMAN2_MODERN */
     { GAM_C_hGraphicsAnisotropy, NULL, NULL },
     { GAM_C_hGraphicsRenderScale, NULL, NULL },
     { GAM_C_hGraphicsAntiAliasing, NULL, NULL }
 };
 static tdstPage gs_stGraphics = { gs_a_stGraphicsEntries, M_lNbOf(gs_a_stGraphicsEntries), GAM_C_hGraphicsTitle, TRUE };
 #endif /* USE_GLI_VK */
+
+#ifdef RAYMAN2_MODERN
+/* The Modern graphics page: the modern renderer (docs/PLAN.md "Modern renderer"), its children after it */
+static const tdstPageEntry gs_a_stModernEntries[] =
+{
+    { GAM_C_hGraphicsModern, NULL, NULL },
+    { GAM_C_hModernQuality, NULL, NULL },
+    { GAM_C_hModernShadows, NULL, NULL },
+    { GAM_C_hModernGlows, NULL, NULL },
+    { GAM_C_hModernBloom, NULL, NULL }
+};
+static tdstPage gs_stModern = { gs_a_stModernEntries, M_lNbOf(gs_a_stModernEntries), GAM_C_hModernTitle, TRUE };
+#endif /* RAYMAN2_MODERN */
 
 /* The Port Options page: the pages it opens, then its own settings; the Dreamcast levels last
    (inactive without DCDATA/) */
@@ -797,6 +910,9 @@ static const tdstPageEntry gs_a_stEntries[] =
 #ifdef USE_GLI_VK
     { GAM_C_hGraphicsTitle, gs_szActionGraphics, &gs_stGraphics },
 #endif /* USE_GLI_VK */
+#ifdef RAYMAN2_MODERN
+    { GAM_C_hModernTitle, gs_szActionModernPage, &gs_stModern },
+#endif /* RAYMAN2_MODERN */
     { GAM_C_hAdvancedSettingsRumble, NULL, NULL },
     { GAM_C_hAdvancedSettingsDreamcast, NULL, NULL }
 };
@@ -855,6 +971,10 @@ char *GAM_fn_szGetAdvancedSettingsText(long hText)
     if (hText == GAM_C_hGraphicsTitle)
         return gs_a_szGraphicsTitle[lLanguage];
 #endif /* USE_GLI_VK */
+#ifdef RAYMAN2_MODERN
+    if (hText == GAM_C_hModernTitle)
+        return gs_a_szModernTitle[lLanguage];
+#endif /* RAYMAN2_MODERN */
     if (hText == GAM_C_hPadButtonsTitle)
         return gs_a_szPadButtonsTitle[lLanguage];
     if (hText >= GAM_C_hFirstPadButton && hText < GAM_C_hFirstPadButton + GAM_C_lNbPadButtonLines)
@@ -882,11 +1002,23 @@ static long fn_lEntryLine(long lNbEntries, long lEntry)
     return lFirst + (lEntry - 1) * C_lEntryLineStepDense;
 }
 
-/* Entry lEntry's state: a setting's inactive while it cannot be used */
+/* Entry lEntry's state: a setting's inactive while it cannot be used, a page's while none of its entries can */
 static long fn_lEntryState(const tdstPage *p_stPage, long lEntry)
 {
     const tdstSetting *p_stSetting = fn_p_stSettingOfText(p_stPage->a_stEntries[lEntry - 1].hText);
+    const tdstPage *p_stSubPage = p_stPage->a_stEntries[lEntry - 1].p_stSubPage;
 
+    if (p_stSubPage != NULL)
+    {
+        long lSub;
+
+        for (lSub = 1; lSub <= p_stSubPage->lNbEntries; lSub++)
+        {
+            if (fn_lEntryState(p_stSubPage, lSub) != C_lStateInactive)
+                return C_lStateNormal;
+        }
+        return C_lStateInactive;
+    }
     if (p_stSetting != NULL && !fn_bSettingAvailable(p_stSetting))
         return C_lStateInactive;
     return C_lStateNormal;

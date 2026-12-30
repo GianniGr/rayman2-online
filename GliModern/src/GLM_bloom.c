@@ -7,6 +7,7 @@
  ----------------------------------------------------------------------------------------
  */
 #include "GLM_priv.h"
+#include "GLI/GLD.h"
 
 #include <SDL3/SDL.h>
 #include <string.h>
@@ -18,7 +19,7 @@ static long         GLM_gs_bBloomAsked = -1, GLM_gs_bToneAsked = -1;   /* -1: no
 static VkExtent2D   GLM_gs_a_stBloomExtent[GLM_C_lNbBlooms];
 static long         GLM_gs_lNbBlooms = 0;
 
-/* R2_BLOOM=0: none */
+/* Port Options' setting; R2_BLOOM=0 in the environment: none */
 static long GLM_fn_bBloomAsked(void)
 {
     if ( GLM_gs_bBloomAsked < 0 )
@@ -27,7 +28,7 @@ static long GLM_fn_bBloomAsked(void)
 
         GLM_gs_bBloomAsked = szValue == NULL || szValue[0] != '0';
     }
-    return GLM_gs_bBloomAsked;
+    return GLM_gs_bBloomAsked && GLD_PC_lGetQuality(GLD_PC_C_lQualityBloom) != 0;
 }
 
 long GLM_fn_bBlooms(void)

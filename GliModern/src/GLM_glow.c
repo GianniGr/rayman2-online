@@ -11,6 +11,7 @@
  ----------------------------------------------------------------------------------------
  */
 #include "GLM_priv.h"
+#include "GLI/GLD.h"
 #include "SCT/SctScene.h"
 
 #include <SDL3/SDL.h>
@@ -79,18 +80,23 @@ static long                 GLM_gs_a_lGlowOf[C_lMaxCorners];    /* the corner's 
 static GLM_tdstGlow         GLM_gs_a_stGlow[C_lMaxCorners];
 static float                GLM_gs_a_xWeight[C_lMaxCorners];
 static long                 GLM_gs_lNbGlows = 0;
-static long                 GLM_gs_lGlow = -1;      /* -1: not asked yet */
+#define C_lFromSetting  3
+static long                 GLM_gs_lGlow = -1;      /* -1: not asked yet, C_lFromSetting: not in the environment */
 static VkPipeline           GLM_gs_hGlowPipeline = VK_NULL_HANDLE;
 static VkSampler            GLM_gs_hGlowSampler = VK_NULL_HANDLE;
 
-/* R2_GLOW in the environment, for tests: 0: none, 2: the sprites only */
+/* Port Options' setting; R2_GLOW in the environment, for tests: 0: none, 2: the sprites only */
 static long GLM_fn_lGlow(void)
 {
     if ( GLM_gs_lGlow < 0 )
     {
         const char *szValue = SDL_getenv("R2_GLOW");
 
-        GLM_gs_lGlow = szValue == NULL || szValue[0] < '0' || szValue[0] > '2' ? 1 : szValue[0] - '0';
+        GLM_gs_lGlow = szValue == NULL || szValue[0] < '0' || szValue[0] > '2' ? C_lFromSetting : szValue[0] - '0';
+    }
+    if ( GLM_gs_lGlow == C_lFromSetting )
+    {
+        return GLD_PC_lGetQuality(GLD_PC_C_lQualityGlows) != 0;
     }
     return GLM_gs_lGlow;
 }

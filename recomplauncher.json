@@ -96,14 +96,50 @@
     {
       "id": "modern",
       "label": "Modern Graphics",
-      "group": "Graphics",
-      "help": "A new renderer in the making; so far close to the original's picture. 64-bit version with Vulkan only.",
+      "group": "Modern Graphics",
+      "help": "A new renderer in the making: light at every pixel, shadows, glows. 64-bit version with Vulkan only.",
       "choices": [
         { "label": "On", "set": { "Rayman2/ModernGraphics": "1" } },
         { "label": "Off", "set": { "Rayman2/ModernGraphics": "0" } }
       ],
       "defaults": { "Rayman2/ModernGraphics": "0" },
       "when": { "Rayman2/GLI_DllFile": "GliVK" }
+    },
+    {
+      "id": "modernshadows",
+      "label": "Shadows",
+      "group": "Modern Graphics",
+      "help": "The characters throw shadows in the shape of their body. With Modern Graphics only.",
+      "choices": [
+        { "label": "On", "set": { "Rayman2/ModernShadows": "1" } },
+        { "label": "Off", "set": { "Rayman2/ModernShadows": "0" } }
+      ],
+      "defaults": { "Rayman2/ModernShadows": "1" },
+      "when": { "Rayman2/ModernGraphics": "1" }
+    },
+    {
+      "id": "modernglows",
+      "label": "Glow Light",
+      "group": "Modern Graphics",
+      "help": "What glows, such as lums, sparks and fire, lights its surroundings. With Modern Graphics only.",
+      "choices": [
+        { "label": "On", "set": { "Rayman2/ModernGlows": "1" } },
+        { "label": "Off", "set": { "Rayman2/ModernGlows": "0" } }
+      ],
+      "defaults": { "Rayman2/ModernGlows": "1" },
+      "when": { "Rayman2/ModernGraphics": "1" }
+    },
+    {
+      "id": "modernbloom",
+      "label": "Bloom",
+      "group": "Modern Graphics",
+      "help": "A soft halo around what is very bright. With Modern Graphics only.",
+      "choices": [
+        { "label": "On", "set": { "Rayman2/ModernBloom": "1" } },
+        { "label": "Off", "set": { "Rayman2/ModernBloom": "0" } }
+      ],
+      "defaults": { "Rayman2/ModernBloom": "1" },
+      "when": { "Rayman2/ModernGraphics": "1" }
     },
     {
       "id": "anisotropy",

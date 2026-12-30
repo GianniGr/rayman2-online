@@ -9,6 +9,7 @@
  ----------------------------------------------------------------------------------------
  */
 #include "GLM_priv.h"
+#include "GLI/GLD.h"
 #include "SCT/SctScene.h"
 #include "GLI/light.h"
 
@@ -76,10 +77,11 @@ static float              GLM_gs_a_xShadowRadius[C_lMaxShadows];   /* at its end
 static long               GLM_gs_lNbShadows = 0;
 static GLM_tdstShadowDraw GLM_gs_a_stShadowDraw[C_lMaxShadowDraws];
 static long               GLM_gs_lNbShadowDraws = 0;
-static long               GLM_gs_lShadowMap = -1;       /* -1: not asked yet */
+#define C_lFromSetting  3
+static long               GLM_gs_lShadowMap = -1;       /* -1: not asked yet, C_lFromSetting: not in the environment */
 static long               GLM_gs_lMaxShadows = C_lMaxShadows;
 
-/* in the environment, for tests: R2_SHADOW_MAP 0: no shadows, 1: the map in place of the picture; R2_SHADOW_MAX: fewer shadows */
+/* Port Options' setting; in the environment, for tests: R2_SHADOW_MAP 0: no shadows, 1: the map in place of the picture; R2_SHADOW_MAX: fewer shadows */
 static long GLM_fn_lShadowMap(void)
 {
     if ( GLM_gs_lShadowMap < 0 )
@@ -88,7 +90,11 @@ static long GLM_fn_lShadowMap(void)
         const char *szMax = SDL_getenv("R2_SHADOW_MAX");
 
         GLM_gs_lMaxShadows = szMax != NULL ? SDL_clamp(SDL_atoi(szMax), 1, C_lMaxShadows) : C_lMaxShadows;
-        GLM_gs_lShadowMap = szValue != NULL && (szValue[0] == '0' || szValue[0] == '1') ? szValue[0] - '0' : 2;
+        GLM_gs_lShadowMap = szValue != NULL && (szValue[0] == '0' || szValue[0] == '1') ? szValue[0] - '0' : C_lFromSetting;
+    }
+    if ( GLM_gs_lShadowMap == C_lFromSetting )
+    {
+        return GLD_PC_lGetQuality(GLD_PC_C_lQualityShadows) != 0 ? 2 : 0;
     }
     return GLM_gs_lShadowMap;
 }

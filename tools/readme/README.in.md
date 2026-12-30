@@ -90,10 +90,11 @@ Gamepad (Xbox layout, other pads by position):
 **Port Options** in the main menu:
 
 - **Display**: High FPS, VSync, FPS limit, Interpolation, Widescreen
-- **Graphics**: renderer (OpenGL, Vulkan), modern graphics (a new renderer in the making: 64-bit, Vulkan), anisotropy (texture filtering), render scale, anti-aliasing
+- **Graphics**: renderer (OpenGL, Vulkan), anisotropy (texture filtering), render scale, anti-aliasing
+- **Modern graphics** (a new renderer in the making: 64-bit, Vulkan): on or off, quality (low to ultra: the settings here and in Graphics at once), shadows, glow light, bloom
 - Rumble, Dreamcast levels
 
-Entries the renderer or the graphics card cannot do are greyed out. The Graphics options are off by default.
+Entries the renderer or the graphics card cannot do are greyed out. The Graphics options and Modern graphics are off by default.
 
 What each option does: [CHANGELOG.md](CHANGELOG.md), v0.7.0.
 

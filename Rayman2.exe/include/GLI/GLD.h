@@ -35,7 +35,11 @@ long __cdecl GLD_PC_lGetVerticalSyncInEffect(void);
 #define GLD_PC_C_lQualityRenderScale    1   /* picture drawn at % of the window: 100 (the original's), 50, 75, 150, 200 */
 #define GLD_PC_C_lQualityAntiAliasing   2   /* samples per pixel: 1 (the original's), 2, 4, 8 */
 #define GLD_PC_C_lQualityModern         3   /* the modern renderer (GliModern/): 0 the original's, 1 on */
-#define GLD_PC_C_lNbQualities           4
+/* the modern renderer's own, each 1 on (default), 0 off */
+#define GLD_PC_C_lQualityShadows        4   /* the characters' shadows */
+#define GLD_PC_C_lQualityGlows          5   /* the light of what glows */
+#define GLD_PC_C_lQualityBloom          6   /* the halo of what is brighter than white */
+#define GLD_PC_C_lNbQualities           7
 void __cdecl GLD_PC_vSetQuality(long lQuality, long lValue);
 long __cdecl GLD_PC_lGetQuality(long lQuality);
 void __cdecl GLD_PC_vSetQualityLimit(long lQuality, long lLimit);

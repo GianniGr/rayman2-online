@@ -233,6 +233,17 @@ comes first and clears the target itself: ending a pass and going on with it cos
   | 4, 150 % | 12.3 / 9.8 | 33.8 / 28.8 |
 
   So 4 samples fit 60 pictures a second on the MX130 with room, on the Intel UHD hardly.
+- Settings (30.12.2026, Port Options "Modern graphics"): `ModernShadows`, `ModernGlows`, `ModernBloom` in `ubi.ini`, asked for at each frame. Quality is no setting of its own: a press writes
+  the values below, and what it shows is read off them (Custom: none of these). Modern's GPU ms a frame in Learn_30, 1920x1080:
+
+  | Quality | Shadows | Glows, bloom | Anisotropy | Scale | Samples | MX130 | Intel UHD |
+  |---|---|---|---|---|---|---|---|
+  | Low | on | off | 1 | 100 % | 1 | 2.0 | 3.5 |
+  | Medium (default) | on | on | 1 | 100 % | 1 | 3.5 | 6.1 |
+  | High | on | on | 8 | 100 % | 4 | 5.4 | 15.4 |
+  | Ultra | on | on | 16 | 150 % | 8 | 15.7 | 55 |
+
+  Shadows stay on in Low: they cost little, and without one a jump's end is hard to see (Modern never draws the original's round shadow).
 - Water mirrors nothing (built and measured 30.12.2026: the scene's picture at half size, 12 steps along the reflection's way through the depth, a weak share that grows towards
   the horizon): it looked right in Whale_05, was hardly to be seen in Learn_30, and cost 0.5 to 2.3 ms a frame on the MX130 and about 6 on the Intel UHD in Whale_05. Fewer steps or
   only the flattest angles did not bring it near 0.5. An option for strong cards, if at all.
@@ -302,9 +313,9 @@ Dreamcast's script calls over to the PC's matching behaviours.
 ## Advanced settings and Dreamcast levels
 
 "Port Options" takes the place of the main menu's website entry (`GAM/GAM_advset.c`): the original menu's
-own objects, filled with the fork's rows (`gs_a_stSettings`), on the pages Display, Graphics, Lighting and
-Effects. A page holds at most 7 entries. What a build can never do is not on its page; what cannot be used now
-is inactive.
+own objects, filled with the fork's rows (`gs_a_stSettings`), on the pages Display, Graphics and Modern
+graphics. A page holds at most 7 entries. What a build can never do is not on its page; what cannot be used now
+is inactive, a page's entry while none of its own can be used.
 
 ## Dreamcast loading
 

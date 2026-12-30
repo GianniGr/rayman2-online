@@ -27,7 +27,8 @@ options and saves there once. An empty file named portable.txt in the game folde
 the game folder instead.
 
 Port Options (main menu): the pages Display (High FPS, VSync, FPS limit, Interpolation, Widescreen),
-Graphics (renderer, modern graphics, anisotropy, render scale, anti-aliasing), then Rumble and Dreamcast levels. Entries the renderer or the graphics card cannot do are greyed out; what this build can never
+Graphics (renderer, anisotropy, render scale, anti-aliasing), Modern graphics (64-bit, Vulkan: on or off,
+quality, shadows, glow light, bloom), then Rumble and Dreamcast levels. Entries the renderer or the graphics card cannot do are greyed out; what this build can never
 do is not listed.
 
 Gamepad (Xbox layout): A jump, X shoot, Y or LB+RB look, LB/RB and right stick camera, RT strafe,

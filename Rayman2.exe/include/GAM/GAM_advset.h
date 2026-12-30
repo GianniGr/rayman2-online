@@ -29,7 +29,12 @@
 #define GAM_C_hGraphicsRenderScale          19018   /* "Render scale" with its value (GLI/DevQual.c) */
 #define GAM_C_hGraphicsAntiAliasing         19019   /* "Anti-aliasing" with its value (GLI/DevQual.c) */
 #define GAM_C_hGraphicsModern               19020   /* "Modern graphics" with its value (GliModern/) */
-/* 19021 to 19026, 19028 to 19030: free */
+#define GAM_C_hModernTitle                  19021   /* Port Options entry and page title: the modern renderer's settings */
+#define GAM_C_hModernQuality                19022   /* "Quality" with its value: several settings at once */
+#define GAM_C_hModernShadows                19023   /* "Shadows" with its value */
+#define GAM_C_hModernGlows                  19024   /* "Glow light" with its value */
+#define GAM_C_hModernBloom                  19025   /* "Bloom" with its value */
+/* 19026, 19028 to 19030: free */
 #define GAM_C_hDisplayTitle                 19027   /* Port Options entry and page title: the frames and the view */
 #define GAM_C_hGraphicsRenderer             19031   /* "Renderer" with its value (GLI/Specif/GLI_Drivers.h) */
 #define GAM_C_lNbAdvancedSettingsTexts      32
@@ -55,6 +60,10 @@
 #define GAM_C_szIniAntiAliasing             "AntiAliasing"
 /* ubi.ini key in the same section: 1 the modern renderer (64-bit, Vulkan), 0 (default) the original's */
 #define GAM_C_szIniModern                   "ModernGraphics"
+/* ubi.ini keys in the same section: the modern renderer's effects, 1 (default) on, 0 off */
+#define GAM_C_szIniModernShadows            "ModernShadows"
+#define GAM_C_szIniModernGlows              "ModernGlows"
+#define GAM_C_szIniModernBloom              "ModernBloom"
 
 /* The text of a fork handle in the current language (FON_fn_szGetTextPointerForHandle) */
 extern char *GAM_fn_szGetAdvancedSettingsText(long hText);
