@@ -90,8 +90,9 @@ layout(set = 0, binding = 0, std430) readonly buffer GLM_tdstFrame
     vec4  v_WaveAmplitude;
     vec4  a16_v_WaveSine[16];
     vec4  v_Up;             /* the world's up, in camera space */
-    GLM_tdstLight a_stLight[1024];
-    uint a_ulObjectLight[8192];
+    vec4  a11_v_Unused[11];         /* the lights begin at a multiple of 256 */
+    GLM_tdstLight a_stUnusedLight[1024];    /* the fragment shader reads these two as uniforms */
+    uint  a_ulUnusedList[8192];
     GLM_tdstGlow a_stGlow[32];
     GLM_tdstDraw a_stDraw[];
 } f;

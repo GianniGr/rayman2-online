@@ -81,6 +81,7 @@ typedef struct GLM_tdstView_
     float a4_xWaveAmplitude[4];
     float a64_xWaveSine[64];
     float a4_xUp[4];
+    float a44_xUnused[44];      /* the lights begin at 512: a uniform buffer's offset */
 } GLM_tdstView;
 
 /* a light of the scene, in camera space; its colour is 0 in the channels it does not light */
@@ -240,16 +241,16 @@ static VkShaderModule GLM_fn_hCreateShader(const uint32_t *p_ulCode, size_t ulSi
 /* the set of each frame in flight: its buffer, the samplers, every texture, the shadow map and the glows */
 static long GLM_fn_bMakeSets(void)
 {
-    static const VkDescriptorType a_eType[7] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+    static const VkDescriptorType a_eType[9] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                                  VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
                                                  VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                                                 VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE };
-    static const uint32_t a_ulCount[7] = { 1, 1, C_lVKNbAddressModes, C_lVKNbTextureSlots, 1, 2, 1 };
-    VkDescriptorSetLayoutBinding a_stBinding[7];
-    VkDescriptorBindingFlags a_ulFlags[7];
+                                                 VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER };
+    static const uint32_t a_ulCount[9] = { 1, 1, C_lVKNbAddressModes, C_lVKNbTextureSlots, 1, 2, 1, 1, 1 };
+    VkDescriptorSetLayoutBinding a_stBinding[9];
+    VkDescriptorBindingFlags a_ulFlags[9];
     VkDescriptorSetLayoutBindingFlagsCreateInfo stFlags;
     VkDescriptorSetLayoutCreateInfo stSetLayout;
-    VkDescriptorPoolSize a_stSize[4];
+    VkDescriptorPoolSize a_stSize[5];
     VkDescriptorPoolCreateInfo stPool;
     VkPipelineLayoutCreateInfo stLayout;
     static const VkPushConstantRange stPush = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(GLM_tdstShadow) };    /* GLM_Shade */
@@ -260,8 +261,12 @@ static long GLM_fn_bMakeSets(void)
     {
         return 1;
     }
+    if ( GLI_g_stVKDeviceProperties.limits.maxUniformBufferRange < C_lMaxLights * sizeof(GLM_tdstLight) )
+    {
+        return 0;       /* 48 KB; every card of a PC takes 64 */
+    }
     memset(a_stBinding, 0, sizeof(a_stBinding));
-    for ( i = 0 ; i < 7 ; i++ )
+    for ( i = 0 ; i < 9 ; i++ )
     {
         a_stBinding[i].binding = (uint32_t)i;
         a_stBinding[i].descriptorType = a_eType[i];
@@ -269,17 +274,17 @@ static long GLM_fn_bMakeSets(void)
         /* the fragment shader reads only the first buffer, but with the second one for the vertex shader alone an MX130 reads 0 from it */
         a_stBinding[i].stageFlags = i < 2 ? VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_FRAGMENT_BIT;
         /* a frame may be handed over more than once before its flip */
-        a_ulFlags[i] = i < 2 ? 0 : VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+        a_ulFlags[i] = i < 2 || i >= 7 ? 0 : VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
     }
     memset(&stFlags, 0, sizeof(stFlags));
     stFlags.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO;
-    stFlags.bindingCount = 7;
+    stFlags.bindingCount = 9;
     stFlags.pBindingFlags = a_ulFlags;
     memset(&stSetLayout, 0, sizeof(stSetLayout));
     stSetLayout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     stSetLayout.pNext = &stFlags;
     stSetLayout.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
-    stSetLayout.bindingCount = 7;
+    stSetLayout.bindingCount = 9;
     stSetLayout.pBindings = a_stBinding;
     a_stSize[0].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     a_stSize[0].descriptorCount = 2 * C_lVKNbFrames;
@@ -293,7 +298,9 @@ static long GLM_fn_bMakeSets(void)
     stPool.maxSets = C_lVKNbFrames;
     a_stSize[3].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     a_stSize[3].descriptorCount = 3 * C_lVKNbFrames;
-    stPool.poolSizeCount = 4;
+    a_stSize[4].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    a_stSize[4].descriptorCount = 2 * C_lVKNbFrames;
+    stPool.poolSizeCount = 5;
     stPool.pPoolSizes = a_stSize;
     if ( M_VK(CreateDescriptorSetLayout)(GLI_g_hVKDevice, &stSetLayout, NULL, &GLM_gs_hSetLayout) != VK_SUCCESS
          || M_VK(CreateDescriptorPool)(GLI_g_hVKDevice, &stPool, NULL, &GLM_gs_hPool) != VK_SUCCESS )
@@ -307,7 +314,7 @@ static long GLM_fn_bMakeSets(void)
     {
         GLM_tdstFrame *p_stFrame = &GLM_gs_a_stFrame[i];
         VkDescriptorSetAllocateInfo stAlloc;
-        VkDescriptorBufferInfo a_stBuffer[2];
+        VkDescriptorBufferInfo a_stBuffer[4];
         VkWriteDescriptorSet stWrite;
         void *p_vMapped;
 
@@ -317,7 +324,7 @@ static long GLM_fn_bMakeSets(void)
         stAlloc.descriptorSetCount = 1;
         stAlloc.pSetLayouts = &GLM_gs_hSetLayout;
         if ( !GLI_fn_bCreateVKBuffer(GLM_gs_ulCornerOffset + 3 * (C_lMaxBlended + 2) * sizeof(GLM_tdstCorner),
-                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &p_stFrame->hBuffer,
+                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &p_stFrame->hBuffer,
                                      &p_stFrame->hMemory, &p_vMapped)
              || M_VK(AllocateDescriptorSets)(GLI_g_hVKDevice, &stAlloc, &p_stFrame->hSet) != VK_SUCCESS )
         {
@@ -325,17 +332,25 @@ static long GLM_fn_bMakeSets(void)
         }
         p_stFrame->p_ucMapped = (unsigned char *)p_vMapped;
         p_stFrame->lFirstSampler = -1;
-        a_stBuffer[0].buffer = a_stBuffer[1].buffer = p_stFrame->hBuffer;
+        a_stBuffer[0].buffer = a_stBuffer[1].buffer = a_stBuffer[2].buffer = a_stBuffer[3].buffer = p_stFrame->hBuffer;
         a_stBuffer[0].offset = 0;
         a_stBuffer[0].range = GLM_gs_ulColorOffset;
         a_stBuffer[1].offset = GLM_gs_ulColorOffset;
         a_stBuffer[1].range = C_ulColorBytes;
+        a_stBuffer[2].offset = C_ulLightOffset;
+        a_stBuffer[2].range = C_lMaxLights * sizeof(GLM_tdstLight);
+        a_stBuffer[3].offset = C_ulListOffset;
+        a_stBuffer[3].range = C_lMaxObjectLights * sizeof(uint32_t);
         memset(&stWrite, 0, sizeof(stWrite));
         stWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         stWrite.dstSet = p_stFrame->hSet;
         stWrite.descriptorCount = 2;        /* goes on in the next binding */
         stWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         stWrite.pBufferInfo = a_stBuffer;
+        M_VK(UpdateDescriptorSets)(GLI_g_hVKDevice, 1, &stWrite, 0, NULL);
+        stWrite.dstBinding = 7;
+        stWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        stWrite.pBufferInfo = &a_stBuffer[2];
         M_VK(UpdateDescriptorSets)(GLI_g_hVKDevice, 1, &stWrite, 0, NULL);
     }
     memset(&stLayout, 0, sizeof(stLayout));

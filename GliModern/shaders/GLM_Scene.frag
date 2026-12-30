@@ -18,6 +18,9 @@ layout(set = 0, binding = 2) uniform sampler u_a_Sampler[4];
 layout(set = 0, binding = 3) uniform texture2D u_a_Texture[];
 layout(set = 0, binding = 5) uniform sampler2D u_a_Glow[2];
 layout(set = 0, binding = 6) uniform texture2D u_Depth;     /* what is behind the blended ones, near / z */
+/* uniforms: from the storage buffer an MX130 takes longer for them, a fifth of the pass where water fills the picture */
+layout(set = 0, binding = 7, std140) uniform GLM_tdstLights { GLM_tdstLight a_stLight[1024]; } l;
+layout(set = 0, binding = 8, std140) uniform GLM_tdstLists { uvec4 a_v_ObjectLight[2048]; } o;
 layout(location = 0) in vec4 v_Color;
 layout(location = 1) in vec2 v_UV;
 layout(location = 2) in float v_Fog;
@@ -27,6 +30,7 @@ layout(location = 5) in vec3 v_Normal;
 layout(location = 6) in vec4 v_Beyond;
 layout(location = 7) flat in vec4 v_LightMul;
 layout(location = 8) noperspective in vec2 v_OnScreen;
+layout(location = 9) flat in float v_Scale;
 layout(location = 0) out vec4 o_Color;
 const float C_xShallow = 0.4;   /* units of water that show it whole */
 vec3 g_stShine = vec3(0.0);     /* what the lights shine back, before the texture */
@@ -69,33 +73,22 @@ vec3 GLM_fn_vGlows(vec3 n)
    point is as dark between its points as without lights: only the light is held against what is beyond */
 vec4 GLM_fn_vLit()
 {
-    uint  ulDraw = v_Draw.w - 1u, ulFirst = 0u, ulEnd = 0u;
+    uint  ulFirst = v_Draw.w >> 16, ulEnd = ulFirst + (v_Draw.w & 0xFFFFu);
     vec3  n = v_Normal * inversesqrt(max(dot(v_Normal, v_Normal), 1e-12));     /* an object without normals has 0 */
     vec4  stSum = vec4(0.0);
 
-    if ( v_Draw.w != 0u )
-    {
-        ulFirst = f.a_stDraw[ulDraw].ulFirstLight;
-        ulEnd = ulFirst + f.a_stDraw[ulDraw].ulNbLights;
-    }
     for ( uint i = ulFirst ; i < ulEnd ; i++ )
     {
-        GLM_tdstLight l = f.a_stLight[f.a_ulObjectLight[i]];
-        float xScale = 1.0;
+        GLM_tdstLight stFrom = l.a_stLight[o.a_v_ObjectLight[i >> 2][i & 3u]];
 
-        if ( l.ulKind == C_ulLightPainting )
-        {
-            vec3 a = f.a_stDraw[ulDraw].a3_v_Camera[0].xyz, b = f.a_stDraw[ulDraw].a3_v_Camera[1].xyz, c = f.a_stDraw[ulDraw].a3_v_Camera[2].xyz;
-            vec3 stLength2 = a * a + b * b + c * c;     /* of the object's axes */
+        vec4 stLight = GLM_fn_vLight(stFrom, v_Position, n, v_Scale);
 
-            xScale = sqrt(max(stLength2.x, max(stLength2.y, stLength2.z)));
-        }
-        vec4 stLight = GLM_fn_vLight(l, v_Position, n, xScale);
-
+        if ( stLight == vec4(0.0) )
+            continue;       /* most lights reach a part of a large surface only */
         stSum += stLight;
-        if ( (v_Draw.x & (C_ulMetal | C_ulWet)) != 0u && l.ulKind != C_ulLightPainting )
+        if ( (v_Draw.x & (C_ulMetal | C_ulWet)) != 0u && stFrom.ulKind != C_ulLightPainting )
         {
-            vec3 stTo = l.ulKind == C_ulLightParallel ? -l.v_Position : normalize(l.v_Position - v_Position);
+            vec3 stTo = stFrom.ulKind == C_ulLightParallel ? -stFrom.v_Position : normalize(stFrom.v_Position - v_Position);
 
             /* without the angle: that is the reflection's */
             GLM_fn_vShine(max(stLight.rgb, 0.0) / max(dot(n, stTo), 0.05), stTo, n);
