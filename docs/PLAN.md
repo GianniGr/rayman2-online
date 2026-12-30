@@ -194,6 +194,9 @@ comes first and clears the target itself: ending a pass and going on with it cos
   anything in it, and texture colours are left out). Both are about as bright (medians 0.23 and 0.19 of full), but an actor's darkest side gets 0.10 from the lamps where the scenery on that
   side has 0.20, and in 26 of 68 levels more than half of the places leave a side black. The colour differs visibly in half of the places, most in Vulca, Bast_22, Boat and
   ile_10. So it is added as a weak fill from the side it comes from, on actors only; the lamps stay as they are.
+  Built in `GLM_bounce.c` (`R2_BOUNCE=0` in the environment: none), without a baked grid or a file: a sector's faces are gathered once into lumps (6-unit cells, six sides, stored
+  colour times the texture's mean), an actor's sum over the lumps within 40 units is one light per colour with a way it comes from, taken by the normal in the vertex shader. 2.5 times
+  what one throw back gives: once is hardly seen. A sector new in the scene fades in over 32 frames, one that leaves keeps its lumps until a cut. Only a lump's own back hides it.
 - Lava and acid give no light of their own (measured 29.12.2026, the 15 levels that have some): the original lights them already, the scenery in its stored
   colours, the actors by the lamps of their sector. An actor 1.5 above the lava of Earth, Helic and Plum gets a red of 0.7 to 1.2 (1 is full), above the acid of
   Cask_30 and Morb_00 three quarters of its light are green; more would count it twice. Without such lamps are Boat01, a few small patches in a blue light,

@@ -60,6 +60,9 @@ void main()
 
         stStart = vec4(bitfieldExtract(a2_l.x, 0, 16), a2_l.x >> 16, bitfieldExtract(a2_l.y, 0, 16), a2_l.y >> 16) * 0.00390625;
     }
+    v_Normal = stTurn * stNormal;
+    vec4 stSide = vec4(v_Normal * inversesqrt(max(dot(v_Normal, v_Normal), 1e-12)), 1.0);
+    stStart.rgb += max(vec3(dot(d.a3_v_Bounce[0], stSide), dot(d.a3_v_Bounce[1], stSide), dot(d.a3_v_Bounce[2], stSide)), 0.0);
     /* the original's packed bytes: half is 255; the fragment shader adds the lights */
     stStart = (stStart * d.v_ColorsMul + d.v_ColorsAdd) * 512.0;
     v_Color = clamp(round(stStart), 0.0, 255.0) / 255.0;
@@ -67,7 +70,6 @@ void main()
     v_LightMul = d.v_ColorsMul * (512.0 / 255.0);
     v_OnScreen = gl_Position.xy / gl_Position.w * 0.5 + 0.5;
     v_Position = stLit;
-    v_Normal = stTurn * stNormal;
 
     if ( (d.ulFlags & C_ulChrome) != 0u )
         v_UV = vec2(dot(d.a3_v_Camera[0].xyz, stNormal) + 1.0, 1.0 - dot(d.a3_v_Camera[1].xyz, stNormal)) * 0.5;

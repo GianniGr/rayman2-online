@@ -102,6 +102,7 @@ typedef struct GLM_tdstDraw_
     float a4_xColorsMul[4];
     float a4_xColorsAdd[4];
     float a4_xFog[4];
+    float a12_xBounce[12];
     float xDepthOffset;
     float xMorphRatio;
     uint32_t ulFogColor;
@@ -197,6 +198,7 @@ void GLM_fn_vCloseScene(void)
 
     GLM_fn_vCloseShadows();
     GLM_fn_vCloseGlows();
+    GLM_fn_vForgetBounce();
     GLM_fn_vClosePasses();
     GLM_fn_vDropPipelines();
     for ( i = 0 ; i < C_lVKNbFrames ; i++ )
@@ -1107,6 +1109,7 @@ static long GLM_fn_lAddSprites(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p
     {
         p_stFog = &_p_stScene->d_stSector[p_stObject->lSector].stFog;
     }
+    memset(&stDraw, 0, sizeof(stDraw));
     for ( ; _lSprite < _p_stScene->lNbSprites && _p_stScene->d_stSprite[_lSprite].lObject == _lObject ; _lSprite++ )
     {
         const SCT_tdstSceneSprite *p_stSprite = &_p_stScene->d_stSprite[_lSprite];
@@ -1188,6 +1191,7 @@ static void GLM_fn_vAddSky(GLM_tdstFrame *_p_stData, const SCT_tdstSceneSky *_p_
     GLM_tdstDraw stDraw;
     long i;
 
+    memset(&stDraw, 0, sizeof(stDraw));
     GLM_gs_bSky = _p_stSky->bSky && *_p_lNbDraws < C_lMaxDraws - 1;
     if ( !GLM_gs_bSky )
     {
@@ -1237,6 +1241,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
     GLI_fn_vHwMatrixOfPosition(&stCamera, (POS_tdstCompletePosition *)&_p_stScene->stCamera);
     GLM_fn_vWriteLights(_p_stData, _p_stScene, &stCamera);
     GLM_fn_vFindGlows(_p_stScene, &stCamera);
+    GLM_fn_vGatherBounce(_p_stScene);
     GLM_fn_vWriteGlows((GLM_tdstGlows *)(_p_stData->p_ucMapped + C_ulGlowOffset));
     GLM_fn_vChooseShadows(_p_stScene, &stCamera, (const float (*)[3])a4_a3_xPlane,
                           _p_stView->a4_xProjection, _p_stView->a4_xScreen);
@@ -1308,6 +1313,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
                 stDraw.ulFirstLight = (uint32_t)lNbLights;
                 stDraw.ulNbLights = (uint32_t)GLM_fn_lListLights(&stAmbient, _p_stData, lNbLights, _p_stScene, p_stObject, &stCamera, a4_xSphere);
                 lNbLights += (long)stDraw.ulNbLights;
+                GLM_fn_vBounceOn(stDraw.a12_xBounce, _p_stScene, p_stObject, &stCamera);
                 if ( GLM_fn_bGlowsOn(a4_xSphere) )
                 {
                     ulObjectFlags |= C_ulGlow;

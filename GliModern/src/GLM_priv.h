@@ -115,4 +115,10 @@ long GLM_fn_bIsGlowWanted(const GLI_tdstVKHandOver *_p_stFrame);
 void GLM_fn_vRecordGlows(VkCommandBuffer _hCommands, VkPipelineLayout _hLayout, VkDescriptorSet _hSet);
 void GLM_fn_vCloseGlows(void);
 
+/* ---- The light the scenery throws back on actors (GLM_bounce.c) --------------------- */
+void GLM_fn_vGatherBounce(const struct SCT_tdstScene_ *_p_stScene);
+void GLM_fn_vBounceOn(float *_a12_xOut, const struct SCT_tdstScene_ *_p_stScene, const struct SCT_tdstSceneObject_ *_p_stObject,
+                      const struct GLI_tdstHwMatrix_ *_p_stCamera);
+void GLM_fn_vForgetBounce(void);
+
 #endif /* GLM_PRIV_H */

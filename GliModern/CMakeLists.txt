@@ -2,6 +2,7 @@
 # the Vulkan driver's device, in the driver's frame. 64-bit builds with the Vulkan driver only.
 set(R2_GLM_SOURCES
   src/GLM_frame.c
+  src/GLM_bounce.c
   src/GLM_glow.c
   src/GLM_pass.c
   src/GLM_scene.c

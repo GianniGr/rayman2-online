@@ -68,6 +68,7 @@ struct GLM_tdstDraw
     vec4  v_ColorsMul;      /* the element's colour terms */
     vec4  v_ColorsAdd;
     vec4  v_Fog;            /* offset, slope, end, what is left of the colour beyond the end */
+    vec4  a3_v_Bounce[3];   /* the scenery's light on an actor, in camera space: red, green, blue; w: from everywhere (GLM_bounce.c) */
     float xDepthOffset;
     float xMorphRatio;
     uint  ulFogColor;       /* R in the low byte */
