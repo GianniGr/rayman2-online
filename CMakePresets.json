@@ -1,0 +1,39 @@
+{
+  "version": 5,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base", "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "windows", "hidden": true, "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"
+    },
+    {
+      "name": "windows-x64", "displayName": "Windows, 64 bit", "inherits": "windows",
+      "architecture": "x64", "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-windows" }
+    },
+    {
+      "name": "windows-x86", "displayName": "Windows, 32 bit", "inherits": "windows",
+      "architecture": "Win32", "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x86-windows" }
+    },
+    {
+      "name": "linux", "displayName": "Linux, this machine's processor (x86_64, aarch64)", "inherits": "base",
+      "generator": "Ninja",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "linux-i686", "displayName": "Linux, 32-bit x86", "inherits": "linux",
+      "toolchainFile": "${sourceDir}/tools/linux-i686.cmake"
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-x64", "configurePreset": "windows-x64", "configuration": "Release" },
+    { "name": "windows-x86", "configurePreset": "windows-x86", "configuration": "Release" },
+    { "name": "linux", "configurePreset": "linux" },
+    { "name": "linux-i686", "configurePreset": "linux-i686" }
+  ]
+}

@@ -1,7 +1,9 @@
 #ifndef RAYMAN2_AI_GSPARAM_H
 #define RAYMAN2_AI_GSPARAM_H
 
-#include "MTH/MTH_types.h"
+#include <stdint.h>
+
+#include "MTH/MTH3D.h"
 
 #define C_INVALID_GET 0
 #define C_VALID_GET   1
@@ -30,18 +32,13 @@ typedef union RGBAStruct_
 #define RGBA_Green(n) (RGBA_Component(n).Green)
 #define RGBA_Blue(n)  (RGBA_Component(n).Blue)
 #define RGBA_Alpha(n) (RGBA_Component(n).Alpha)
-
-#if defined(WIN64)
 /* the union's integers also carry addresses (an entry's button, a list): as wide as a pointer
-   on Windows x64, where long keeps 4 bytes (docs/DEVIATIONS.md) */
-#define AI_tdxLongValue   __int64
-#define AI_tdxULongValue  unsigned __int64
-#else /* WIN64 */
-#define AI_tdxLongValue   long
-#define AI_tdxULongValue  unsigned long
-#endif /* WIN64 */
+   on Windows x64, where long keeps 4 bytes (docs/DEVIATIONS.md); hText as wide, since a
+   comparison writes hText and reads lValue */
+#define AI_tdxLongValue   intptr_t
+#define AI_tdxULongValue  uintptr_t
 
-typedef union AI_tduGetSetParam_
+typedef union tduGetSetParam_
 {
   float          xValue;
   AI_tdxLongValue  lValue;
@@ -68,19 +65,19 @@ typedef union AI_tduGetSetParam_
   struct tdstObjectsTablesList_ *hObjectTable;
   struct tdstFamilyList_      *hFamily;
   struct _SND_tdstBlockEvent  *pSoundEvent;
-  struct AI_tdstComport_      *pComport;
-  long                         hText;
+  struct tdstComport_      *pComport;
+  AI_tdxLongValue              hText;
   struct tdstParticleGenerator_ *hParticleGenerator;
   struct GMT_tdstGameMaterial_ *hGameMaterial;
   struct AI_tdstAIModel_      *p_stModel;
   MTH3D_tdstVector             stVectorValue;
   struct GLI_tdstLight_       *p_stLight;
   struct WP_tdstGraph_        *hGraph;
-  struct AI_tdstMacro_        *p_stMacro;
+  struct tdstMacro_        *p_stMacro;
   float                        a_xVectorValue[3];
-} AI_tduGetSetParam;
+} tduGetSetParam;
 
-typedef union AI_tduGetSetParamForNode_
+typedef union tduGetSetParamForNode_
 {
   float          xValue;
   AI_tdxLongValue  lValue;
@@ -100,7 +97,7 @@ typedef union AI_tduGetSetParamForNode_
   struct tdstObjectsTablesList_ *hObjectTable;
   struct tdstFamilyList_      *hFamily;
   struct _SND_tdstBlockEvent  *pSoundEvent;
-  struct AI_tdstComport_      *pComport;
+  struct tdstComport_      *pComport;
   long                         hText;
   struct tdstParticleGenerator_ *hParticleGenerator;
   struct GMT_tdstGameMaterial_ *hGameMaterial;
@@ -108,14 +105,14 @@ typedef union AI_tduGetSetParamForNode_
   MTH3D_tdstVector            *p_stVectorValue;
   struct GLI_tdstLight_       *p_stLight;
   struct WP_tdstGraph_        *hGraph;
-  struct AI_tdstMacro_        *p_stMacro;
-} AI_tduGetSetParamForNode;
+  struct tdstMacro_        *p_stMacro;
+} tduGetSetParamForNode;
 
-typedef struct AI_tdstGetSetParam_
+typedef struct tdstGetSetParam_
 {
-    AI_tduGetSetParam uParam;
+    tduGetSetParam uParam;
     enum tdeVariableType_ eType;
-} AI_tdstGetSetParam;
+} tdstGetSetParam;
 
 #define M_tduGetSetParam_Clear(n)              memset((void*)(n),0,sizeof(*(n)));
 
@@ -260,12 +257,24 @@ typedef struct AI_tdstGetSetParam_
 	: ( MTH_M_xLongToReal(M_GetSetParam_lValue(n)) ) \
   )
 
+/* FIX(BUGS.md#45): the original's cell has 4 bytes, and its scripts read a value as another type
+   than was stored (a float as a condition). A value of 4 bytes or less therefore fills the wide
+   cell, else the rest of an address stored there before counts too */
+#if defined(WIDE_POINTERS)
+#define M_GetSetParam_FillCell(n) \
+   M_GetSetParam_lValue(n)=(int32_t) M_GetSetParam_lValue(n)
+#else
+#define M_GetSetParam_FillCell(n)
+#endif /* WIDE_POINTERS */
+
 #define M_Full_GetSetParam_Integer(p_stValue,lValue) \
    M_GetSetParam_lValue(p_stValue)=(long) (lValue); \
+   M_GetSetParam_FillCell(p_stValue); \
    M_GetSetParam_Type(p_stValue)=E_vt_Integer;
 
 #define M_Full_GetSetParam_Float(p_stValue,xValue) \
    M_GetSetParam_xValue(p_stValue)=(xValue); \
+   M_GetSetParam_FillCell(p_stValue); \
    M_GetSetParam_Type(p_stValue)=E_vt_Float;
 
 #define M_Full_GetSetParam_ActionReturn(p_stValue,ucActionReturn) \
@@ -326,6 +335,7 @@ typedef struct AI_tdstGetSetParam_
 
 #define M_Full_GetSetParam_Time(p_stValue,ulValue) \
    M_GetSetParam_ulTimeValue(p_stValue)=(unsigned long) (ulValue); \
+   M_GetSetParam_FillCell(p_stValue); \
    M_GetSetParam_Type(p_stValue)=E_vt_PositiveInteger;
 
 #define M_Full_GetSetParam_SoundEvent(p_stValue,pSndEvent) \

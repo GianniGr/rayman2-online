@@ -8,8 +8,6 @@
 #ifndef __GLI_PVRTEX_H__
 #define __GLI_PVRTEX_H__
 
-#ifdef RAYMAN2_DREAMCAST_LEVELS
-
 #include <stdint.h>
 
 struct GLI_tdstTexture_;
@@ -23,7 +21,5 @@ extern int GLI_fn_bAddPvrTexture(struct GLI_tdstTexture_ *p_stTexture, const uns
 /* GLI_xLoadTextureInTexelField's source for a texture added above: its texels in the
    texel field's order. FALSE for any other texture. */
 extern int GLI_fn_bLoadPvrTexture(struct GLI_tdstTexture_ *p_stTexture, uint32_t *p_ulBuffer);
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */
 
 #endif /* __GLI_PVRTEX_H__ */

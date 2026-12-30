@@ -1,7 +1,7 @@
 #if !defined(__MecCamIdCard_TYPES__)
 #define __MecCamIdCard_TYPES__
 
-#include "DNM/DNM_types.h"
+#include "MEC.h"
 #include "MTH/MTH_flt.h"
 
 #if !defined(ONLY_TYPES)
@@ -12,10 +12,6 @@
 #if defined(_MecCamIdCard_UNDEF)
 #undef _MecCamIdCard_UNDEF
 #undef ONLY_TYPES
-#endif
-
-#ifdef __cplusplus
-extern "C" {
 #endif
 
 typedef struct DNM_stMecCameraIdCard
@@ -45,9 +41,5 @@ typedef struct DNM_stMecCameraIdCard
 #define DNM_M_eCameraIdCardSetIdentity(_p_stCameraIdCard,_eValue) (DNM_M_eCameraIdCardGetIdentity(_p_stCameraIdCard) = _eValue)
 
 #define DNM_M_xCameraIdCardGetInstructionSpeed(_p_stCameraIdCard) DNM_M_Float2Real(5.)
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

@@ -6,15 +6,14 @@
   The viewport array (CAM_fn_vInitCameras: CAM_Nb_Viewport viewport managements, each with
   its camera super-objects and its camera) and the language table (ucNbLanguages language
   codes and texts). The PC's image holds both; the engine structure points at them.
-  Also the PC's map link positions (GAM_PC_g_p_stMapLinkPosList, GAM/GAM_levelload.c): a
+  Also the PC's map link positions (gs_hFirstSubMapPosition, GAM/GAM_levelload.c): a
   list of a key (sub-map, entry), the position the main character takes there, the next node.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/ToolCam.h"
 #include "GAM/STRUCTUR/Engmode.h"
 #include "GLI/Camera.h"
@@ -148,5 +147,3 @@ void GAM_fn_vWideCheckLanguageTable(void *_p_vNative, void *_p_vEngine)
     GAM_fn_vWideCheckField((unsigned char)(memcmp(_p_vNative, _p_vEngine, g_stEngineStructure.ucNbLanguages
                                                   * sizeof(tdstLanguageStructure)) == 0), "szLanguageCode");
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

@@ -10,11 +10,10 @@
   list as arrays, and a table of received light intensities (RLI) besides.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "GEO/GEO_types.h"
+#include "GEO.h"
 #include "GLI/VisuS_st.h"
 #include "GAM/Specif/WideLoad.h"
 
@@ -67,7 +66,7 @@ GEO_tdstVisualSet *fn_h_LoadVisualSet(SNA_tdxWideAddress _xVisualSet)
         xList, hVisualSet->lNumberOfRLI > 0 ? (unsigned long)hVisualSet->lNumberOfRLI : 0, &d_p_vOld);
     hVisualSet->d_hRLI = d_hRLI != NULL ? d_hRLI : (ACP_tdxHandleToRadiosity *)d_p_vOld;
     for (lIndex = 0; d_hRLI != NULL && lIndex < hVisualSet->lNumberOfRLI; lIndex++)
-        d_hRLI[lIndex] = fn_h_LoadRLI(SNA_fn_xWideReadPointer(xList + 4 * (unsigned long)lIndex), hVisualSet);
+        d_hRLI[lIndex] = fn_h_LoadRLI(SNA_fn_xWideReadPointer(xList + 4 * (unsigned long)lIndex));
     return hVisualSet;
 }
 
@@ -89,5 +88,3 @@ void GEO_fn_vWideCheckVisualSet(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckPointers(p_stN, p_stE, d_p_stLodDefinitions, p_stE->xNbLodDefinitions, eWideKindGeometricObject);
     GAM_M_vWideCheckPointers(p_stN, p_stE, d_hRLI, p_stE->lNumberOfRLI, eWideKindRLI);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

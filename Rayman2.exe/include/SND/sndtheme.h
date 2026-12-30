@@ -2,7 +2,6 @@
 #define SND_SNDTHEME_H
 
 #include "SND/sndres.h"
-#include "SND/sndparam_pc.h"
 
 void SND_fn_vInitTheme(void);
 void SND_fn_vDesInitTheme(void);
@@ -17,8 +16,5 @@ void SND_CALL SND_fn_vResumeTheme(SND_tdxHandle canal);
 SndBool SND_fn_bLoadResBinaryTheme(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem,char *pDataBloc);
 void SND_fn_vUnLoadResTheme(tdstBlockResourceMem* mem);
 SndReal SND_CALL SND_fn_rGetPosTheme(SND_tdxHandle voice);
-
-SndBool SND_fn_bGetThemePosition(tduRefRes *current_theme,long* id_part,long* id_loop);
-SndBool SND_fn_bGetAskedTheme(tduRefRes *asked_theme,SndBool *transiting);
 
 #endif

@@ -1,5 +1,5 @@
 #include "GAM/Family.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 
 /* 0x004079B0 */
 void __cdecl fn_vLastDesinitFamilyStructure(void)
@@ -33,7 +33,8 @@ void __cdecl fn_vLastDesinitFamilyStructure(void)
         p_stNextFamily = (p_stNextFamily != NULL) ? p_stNextFamily->hNextBrotherDyn : NULL;
     }
 }
-#include "GAM/GAM_globals.h"
+#include "GAM/ZeMem.h"
+#include "GAM/Micros.h"
 
 void __cdecl fn_vDesinitFamilyStructureForPriority(unsigned char ucPriority)
 {

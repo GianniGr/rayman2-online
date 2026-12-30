@@ -2,13 +2,11 @@
  =======================================================================================
   Name        : GAM_langonce.h
   Description : Language screen only until a language was chosen
-                (RAYMAN2_LANGUAGE_ONCE, GAM/GAM_langonce.c)
+                (GAM/GAM_langonce.c)
  =======================================================================================
  */
 #ifndef __GAM_LANGONCE_H__
 #define __GAM_LANGONCE_H__
-
-#ifdef RAYMAN2_LANGUAGE_ONCE
 
 /* ubi.ini key beside the original's Language, in its section */
 #define GAM_C_szIniLanguageChosen   "LanguageChosen"
@@ -19,7 +17,5 @@ extern void GAM_fn_vLanguageChosen(void);
 /* End of a level load: when a language was chosen at an earlier start, the global actor
    is told so, and the Menu level goes to the main menu instead of the language screen. */
 extern void GAM_fn_vLanguageOnceAfterLoad(void);
-
-#endif /* RAYMAN2_LANGUAGE_ONCE */
 
 #endif /* __GAM_LANGONCE_H__ */

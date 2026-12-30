@@ -15,9 +15,6 @@
 in vec4 v_Color;
 in vec2 v_UV;
 in float v_Fog;
-#ifdef GLI_HW_SHADOW_MAP
-in vec3 v_Shadow;                   /* the point in the shadow map's view */
-#endif
 uniform sampler2D u_Texture;
 uniform int u_HasTexture;
 uniform int u_AlphaFormat;
@@ -43,9 +40,6 @@ void main()
         else if (u_AlphaOp == 4) c.a = t.a * v_Color.a;
     }
     if (u_AlphaTest != 0 && c.a < u_AlphaRef) discard;
-#ifdef GLI_HW_SHADOW_MAP
-    c.rgb *= GLI_fn_xShadowShade(v_Shadow);    /* the drawn actors' shadow (GLI_HwShadow.glsl) */
-#endif
     if (u_Fog != 0) c.rgb = mix(u_FogColor.rgb, c.rgb, v_Fog);
     o_Color = c;
 }

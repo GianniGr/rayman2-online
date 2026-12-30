@@ -1,13 +1,12 @@
 #include <stddef.h>
 #include <string.h>
 #include "SND/sndres.h"
-#include "SND/sndparam_pc.h"
 
-long __cdecl SND_fn_lGetSwitchIndice(long objecttype, SND_tdxHandle objectid, tduRefRes uRes);
+#include "SND/sndswtch.h"
 
 SndBool SND_fn_bIsResourceSwitch(tduRefRes res);
 
-tduRefRes SND_fn_tdGetEffectiveResourceSwitch(tduRefRes res_switch,struct SoundParam_ *par,unsigned char *pucScale_out)
+tduRefRes SND_fn_tdGetEffectiveResourceSwitch(tduRefRes res_switch,SoundParam *par,unsigned char *pucScale_out)
 {
 	tdstSwitchElement*	pSwitchElement;
 	tdstTypeSwitchMem*	pSwitchList;
@@ -98,7 +97,6 @@ struct switch_voice_{
 	unsigned char	ucCachedScale;
 };
 
-#include "SND/sndmem.h"
 #include "SND/sndplay.h"
 
 SND_tdxHandle SND_fn_lPlaySwitch(tduRefRes num_res,SoundParam* par,long prio,SND_td_pfn_vSoundCallback fn_callback,SND_tdxHandle par_callback)
@@ -114,9 +112,9 @@ SND_tdxHandle SND_fn_lPlaySwitch(tduRefRes num_res,SoundParam* par,long prio,SND
 	low_res=SND_fn_tdGetEffectiveResourceSwitch(num_res,par,&ucScale);
 
 	pstSwitchVoice->res_hi=num_res;
-	pstSwitchVoice->prio=prio;
 	pstSwitchVoice->ucCachedScale=ucScale;
 	pstSwitchVoice->res_low=low_res;
+	pstSwitchVoice->prio=prio;
 	pstSwitchVoice->fn_callback=fn_callback;
 	pstSwitchVoice->par_callback=par_callback;
 
@@ -139,12 +137,11 @@ SND_tdxHandle SND_fn_lPlaySwitch(tduRefRes num_res,SoundParam* par,long prio,SND
 }
 
 /* 0x0045A6F0 */
-typedef int sndswtch_SND_fn_bSetParamSwitch_knob0;
 SndBool SND_CALL SND_fn_bSetParamSwitch(SND_tdxHandle voice,SoundParam* par)
 {
 	switch_voice *pstSwitchVoice=(switch_voice*)voice;
-	tduRefRes	new_res;
 	unsigned char	ucScale=0x7F;
+	tduRefRes	new_res;
 	SndBool		bResult=FALSE;
 	SoundParam	stSoundParam;
 
@@ -305,9 +302,11 @@ SndBool SND_fn_bLoadResBinarySwitchOld(tdstBlockResourceDisk *_pBRDisk,tdstBlock
 }
 
 /* 0x0045AA00 */
-tduRefRes SND_fn_tduGetLowestResourceSwitch(tduRefRes uHighRes, struct SoundParam_ *par, SndBool eval)
+tduRefRes SND_fn_tduGetLowestResourceSwitch(tduRefRes uHighRes, SoundParam *par, SndBool eval)
 {
-	return SND_fn_tduGetLowestResourceSnd(SND_fn_tdGetEffectiveResourceSwitch(uHighRes,par,(unsigned char *)&eval),par,eval);
+	unsigned char	ucScale;
+
+	return SND_fn_tduGetLowestResourceSnd(SND_fn_tdGetEffectiveResourceSwitch(uHighRes,par,&ucScale),par,eval);
 }
 
 SndBool SND_fn_bIsResourceSwitch(tduRefRes res)

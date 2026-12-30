@@ -11,36 +11,33 @@
   The condition is true, as the original's.
  =======================================================================================
  */
-#ifdef RAYMAN2_DREAMCAST_LEVELS
 
-#include "AI/AI_types.h"
+#include "AI.h"
 #include "AI/GSParam.h"
 #include "GAM/Specif/DCScript.h"
 
 /* the node after the parameters of the node before p_stTree */
-extern AI_tdstNodeInterpret *__cdecl fn_p_stSwapNextParameter2(AI_tdstNodeInterpret *p_stTree);
+extern tdstNodeInterpret *__cdecl fn_p_stSwapNextParameter2(tdstNodeInterpret *p_stTree);
 
-AI_tdstNodeInterpret *__cdecl fn_p_stDummyCondition(HIE_tdstSuperObject *p_SuperObjPerso,
-                                                    AI_tdstNodeInterpret *p_stTree, long *p_lValue)
+tdstNodeInterpret *__cdecl fn_p_stDummyCondition(HIE_tdstSuperObject *p_SuperObjPerso,
+                                                    tdstNodeInterpret *p_stTree, long *p_lValue)
 {
     (void)p_SuperObjPerso;
     *p_lValue = 1;
     return fn_p_stSwapNextParameter2(p_stTree);
 }
 
-AI_tdstNodeInterpret *__cdecl fn_p_stDummyFunction(HIE_tdstSuperObject *p_SuperObjPerso,
-                                                   AI_tdstNodeInterpret *p_stTree,
-                                                   AI_tdstGetSetParam *p_stValue)
+tdstNodeInterpret *__cdecl fn_p_stDummyFunction(HIE_tdstSuperObject *p_SuperObjPerso,
+                                                   tdstNodeInterpret *p_stTree,
+                                                   tdstGetSetParam *p_stValue)
 {
     (void)p_SuperObjPerso;
     M_Full_GetSetParam_Integer(p_stValue, 0);
     return fn_p_stSwapNextParameter2(p_stTree);
 }
 
-AI_tdstNodeInterpret *__cdecl fn_p_stDummy(HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
+tdstNodeInterpret *__cdecl fn_p_stDummy(HIE_tdstSuperObject *p_SuperObjPerso, tdstNodeInterpret *p_stTree)
 {
     (void)p_SuperObjPerso;
     return fn_p_stSwapNextParameter2(p_stTree);
 }
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */

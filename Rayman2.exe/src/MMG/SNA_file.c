@@ -1,7 +1,7 @@
 /*
  =======================================================================================
   Name        : SNA_file.c
-  Description : Level data files in C-ANSI file mode (FILE_MODE_C_WIN95 not set)
+  Description : Level data files in C-ANSI file mode
 
   The file calls of SNA.c, SNA_reloc.c and GAM_init.c (SNA_pc_M_* in MMG/SNA_pc.h), on
   the C runtime's streams. A handle is the FILE pointer. Each function gives what the
@@ -13,13 +13,8 @@
 #include <stdio.h>
 #include "SND/snddef.h"
 
-#ifndef FILE_MODE_C_WIN95
 
-#ifndef RAYMAN2_NO_PROTECTION
-#error "C-ANSI file mode needs RAYMAN2_NO_PROTECTION: the protection calls the Win32 file API through its own stubs"
-#endif /* RAYMAN2_NO_PROTECTION */
-
-#include "MMG/SNA_pc.h"
+#include "MMG/Specif/PC_SnaFile.h"
 
 /* A failed seek (the Win32 branch gives INVALID_SET_FILE_POINTER; no caller tests it) */
 #define C_ulSeekFailed   0xFFFFFFFFUL
@@ -127,4 +122,3 @@ int __cdecl SNA_fn_bSetFileAttributes(const char *szPath, unsigned long ulAttrib
     return 1;
 }
 
-#endif /* FILE_MODE_C_WIN95 */

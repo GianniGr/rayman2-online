@@ -1,7 +1,7 @@
 #ifndef RAYMAN2_GAM_ALWACT_H
 #define RAYMAN2_GAM_ALWACT_H
 
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 
 #if defined(D_AlwAct_StructureDefine)
 
@@ -11,7 +11,7 @@ typedef struct tdstAlwaysActiveCharacter_
  LST2_M_DynamicElementDeclaration(tdxHandleToAlwaysActiveCharacterNode)
 } tdstAlwaysActiveCharacter;
 
-static __inline void fn_vSetCharacterInAlwaysActiveCharacterNode(tdxHandleToAlwaysActiveCharacterNode hCharNode,struct HIE_tdstSuperObject_ *hCharacter)
+static __inline void fn_vSetCharacterInAlwaysActiveCharacterNode(tdxHandleToAlwaysActiveCharacterNode hCharNode,HIE_tdxHandleToSuperObject hCharacter)
 {
 	tdstAlwaysActiveCharacter *p_stCharNode;
 
@@ -20,6 +20,14 @@ static __inline void fn_vSetCharacterInAlwaysActiveCharacterNode(tdxHandleToAlwa
 }
 
 #endif
+
+HIE_tdxHandleToSuperObject fn_hGetCharacterInAlwaysActiveCharacterNode(tdxHandleToAlwaysActiveCharacterNode hCharNode);
+
+extern ACP_tdxBool fn_bGetIfCharacterIsInAlwaysActiveCharacterList(HIE_tdxHandleToSuperObject hCharacter);
+
+tdxHandleToAlwaysActiveCharacterNode fn_hGetFirstAlwaysActiveCharNode(void);
+
+tdxHandleToAlwaysActiveCharacterNode fn_hGetNextAlwaysActiveCharNode(tdxHandleToAlwaysActiveCharacterNode hCharNode);
 
 #define M_ForEachAlwaysActiveCharacterNode(_hCharNode,_i) \
 for														\

@@ -108,11 +108,7 @@
 
 	NU_M_DEFINE_FUNCTION(eFunc_GetButtonName				    ,"BUT_GetButtonName"        				,"BUT_GetButtonName"               ,"Func_GetButtonName"        		,fn_p_stGetButtonName		,USE_BUTTON_PARAM, USE_STRING_PARAM,   NOT_ULTRA_ABLE  )
 
-#if !defined(U64) && !defined(NITRO)
 	NU_M_DEFINE_FUNCTION(eFunc_GetDriversAvailable			    ,"VID_GetDriversAvailable"		        	,"VID_GetDriversAvailable"         ,"Func_GetDriversAvailable"	        ,fn_p_stGetDriversAvailable	,USE_NO_PARAM, USE_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
-#else
-	NU_M_DEFINE_FUNCTION(eFunc_GetDriversAvailable				,"VID_GetDriversAvailable"					,"VID_GetDriversAvailable"		   ,"Func_GetDriversAvailable"			,fn_p_stDummyFunction		,USE_NO_PARAM, USE_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
-#endif
 
 	M_DEFINE_FUNCTION(eFunc_GetCurrentLanguageId			,"TEXT_GetCurrentLanguageId"	            ,"TEXT_GetCurrentLanguageId"       ,"Func_GetCurrentLanguageId"	        ,fn_p_stGetCurrentLanguageId	,USE_NO_PARAM		,USE_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
 
@@ -131,8 +127,8 @@
 
 	M_DEFINE_FUNCTION(eFunc_CurrentResolution				,"VID_CurrentResolution"		            ,"VID_CurrentResolution"           ,"Func_CurrentResolution"	        ,fn_p_stGetCurrentResolution		,USE_NO_PARAM		,USE_CONSTANT_PARAM,  NOT_ULTRA_ABLE  )
 
-	M_DEFINE_FUNCTION(AI_PC_C_SaveCurrentResolution		,"" ,"" ,"" ,AI_PC_fn_p_stSaveVideoMode			,USE_NO_PARAM		,USE_CONSTANT_PARAM,  NOT_ULTRA_ABLE  )
-	M_DEFINE_FUNCTION(AI_PC_C_IsDisplayModeAvailable	,"" ,"" ,"" ,AI_PC_fn_p_stIsResolutionAvailable	,USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM,  NOT_ULTRA_ABLE  )
+	M_DEFINE_FUNCTION(AI_PC_C_SaveCurrentResolution		,"" ,"" ,"" ,fn_p_stSaveCurrentResolution			,USE_NO_PARAM		,USE_CONSTANT_PARAM,  NOT_ULTRA_ABLE  )
+	M_DEFINE_FUNCTION(AI_PC_C_IsDisplayModeAvailable	,"" ,"" ,"" ,fn_p_stIsDisplayModeAvailable	,USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM,  NOT_ULTRA_ABLE  )
 
 	M_DEFINE_FUNCTION(eFunc_GetBrightness					,"VID_GetBrightness"			            ,"VID_GetBrightness"               ,"Func_GetBrightness"		        ,fn_p_stGetBrightness				,USE_NO_PARAM		,USE_CONSTANT_PARAM,  NOT_ULTRA_ABLE  )
 
@@ -149,29 +145,18 @@
 	M_DEFINE_FUNCTION(eFunc_GetTransparencyZoneMin			,"ACT_LitZoneMinTransparence"				,"ACT_GetTransparencyZoneMin"		,"Func_GetTransparencyZoneMin"		,fn_p_stGetStdGameLimit				,USE_NO_PARAM		,USE_CONSTANT_PARAM		,ULTRA_ABLE)
 	M_DEFINE_FUNCTION(eFunc_GetTransparencyZoneMax			,"ACT_LitZoneMaxTransparence"				,"ACT_GetTransparencyZoneMax"		,"Func_GetTransparencyZoneMax"		,fn_p_stGetStdGameLimit				,USE_NO_PARAM		,USE_CONSTANT_PARAM		,ULTRA_ABLE)
 
-#if !defined(U64) && !defined(NITRO)
 	M_DEFINE_FUNCTION(eFunc_ExecuteVariable					,"PRO_ExecuteVariable"		                ,"PRO_ExecuteVariable"				,"Func_ExecuteVariable"				,fn_p_ExecuteVariable				,USE_ADDR_ARRAY_PARAM USE_ADDR_ARRAY_PARAM, USE_CONSTANT_PARAM, NOT_ULTRA_ABLE )
 	M_DEFINE_FUNCTION(eFunc_ComputeProtectKey				,"ACT_CalculeClefProtection"				,"ACT_ComputeProtectKey"			,"Func_ComputeProtectKey"			,fn_p_stComputeProtectKey			,USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,ULTRA_ABLE)
 	M_DEFINE_FUNCTION(eFunc_Xor								,"MATH_Xor"									,"MATH_Xor"							,"Func_Xor"							,fn_p_stComputeXor					,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
 
 	M_DEFINE_FUNCTION(AI_PC_C_And							,"" ,"" ,"" ,fn_p_stComputeXor					,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
 	M_DEFINE_FUNCTION(AI_PC_C_Or							,"" ,"" ,"" ,fn_p_stComputeXor					,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
-	M_DEFINE_FUNCTION(AI_PC_C_Not							,"" ,"" ,"" ,AI_PC_fn_p_stComputeNotU			,USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
+	M_DEFINE_FUNCTION(AI_PC_C_Not							,"" ,"" ,"" ,fn_p_stComputeNot			,USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
 	M_DEFINE_FUNCTION(eFunc_DivUnsigned						,"MATH_DivU"								,"MATH_DivU"						,"Func_DivU"						,fn_p_stComputeXor				,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
 	M_DEFINE_FUNCTION(eFunc_MulUnsigned						,"MATH_MulU"								,"MATH_MulU"						,"Func_MulU"						,fn_p_stComputeXor					,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
 	M_DEFINE_FUNCTION(eFunc_AddUnsigned						,"MATH_AddU"								,"MATH_AddU"						,"Func_AddU"						,fn_p_stComputeXor					,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
 	M_DEFINE_FUNCTION(eFunc_SubUnsigned						,"MATH_SubU"								,"MATH_SubU"						,"Func_SubU"						,fn_p_stComputeXor					,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
 	M_DEFINE_FUNCTION(eFunc_GetMemoryValue					,"MATH_ValeurMemoire"						,"MATH_MemoryValue"					,"Func_MemoryValue"					,fn_p_stComputeXor					,USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
-#else
-    M_DEFINE_FUNCTION(eFunc_ExecuteVariable					,"PRO_ExecuteVariable"						,"PRO_ExecuteVariable"				,"Func_ExecuteVariable"				,fn_p_stDummyFunction				,USE_ADDR_ARRAY_PARAM USE_ADDR_ARRAY_PARAM, USE_CONSTANT_PARAM, NOT_ULTRA_ABLE )
-	M_DEFINE_FUNCTION(eFunc_ComputeProtectKey				,"ACT_CalculeClefProtection"				,"ACT_ComputeProtectKey"			,"Func_ComputeProtectKey"			,fn_p_stDummyFunction				,USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,ULTRA_ABLE)
-	M_DEFINE_FUNCTION(eFunc_Xor								,"MATH_Xor"									,"MATH_Xor"							,"Func_Xor"							,fn_p_stDummyFunction				,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
-	M_DEFINE_FUNCTION(eFunc_DivUnsigned						,"MATH_DivU"								,"MATH_DivU"						,"Func_DivU"						,fn_p_stDummyFunction				,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
-	M_DEFINE_FUNCTION(eFunc_MulUnsigned						,"MATH_MulU"								,"MATH_MulU"						,"Func_MulU"						,fn_p_stDummyFunction				,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
-	M_DEFINE_FUNCTION(eFunc_AddUnsigned						,"MATH_AddU"								,"MATH_AddU"						,"Func_AddU"						,fn_p_stDummyFunction				,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
-	M_DEFINE_FUNCTION(eFunc_SubUnsigned						,"MATH_SubU"								,"MATH_SubU"						,"Func_SubU"						,fn_p_stDummyFunction				,USE_CONSTANT_PARAM	USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
-	M_DEFINE_FUNCTION(eFunc_GetMemoryValue					,"MATH_ValeurMemoire"						,"MATH_MemoryValue"					,"Func_MemoryValue"					,fn_p_stDummyFunction				,USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )
-#endif
 
 #if 0
 	M_DEFINE_FUNCTION(eFunc_GetCheats					,"FUNC_GetCheats"						,"FUNC_GetCheats"					,"Func_GetCheats"					,fn_GetCheatFlags				,USE_CONSTANT_PARAM	,USE_CONSTANT_PARAM		,  NOT_ULTRA_ABLE  )

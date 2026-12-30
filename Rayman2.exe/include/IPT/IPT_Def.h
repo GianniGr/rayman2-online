@@ -15,4 +15,8 @@
 #define IPT_C_Exchange    1
 #define IPT_C_NoDuplicate 2
 
+#define IPT_C_UnknownKeyBoardType 0
+#define IPT_C_AZERTYKeyBoardType  1
+#define IPT_C_QWERTYKeyBoardType  2
+
 #endif

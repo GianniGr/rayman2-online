@@ -5,14 +5,8 @@
 #define SNDERR_DISPLAY_ONLY_ONCE 2
 #define SNDERR_DISPLAY_IF_WANTED 3
 
-#define __FATAL_ERR_SND__
-#define __WARNING1_ERR_SND__
-#define __WARNING2_ERR_SND__
-#define __WARNING3_ERR_SND__
-
 typedef enum e_uwSndErrNumber_{
 	E_uwSndFatalErr,
-#ifdef __FATAL_ERR_SND__
 
 	E_uwSndMemoryBlockError,
 	E_uwSndThreadDeadLockError,
@@ -20,25 +14,19 @@ typedef enum e_uwSndErrNumber_{
     E_uwSndInitNotDoneError,
     E_uwSndBadHostConfiguration,
 	E_uwSndFatalError4,
-#endif
 	E_uwSndStartOfWarning,
-#ifdef __WARNING1_ERR_SND__
 
 	E_uwSndMemoryAllocError,
 	E_uwSndMemoryReAllocError,
 	E_uwSndCannotOpenFile,
 	E_uwSndErrorReadingFile,
 	E_uwSndINIFileNotFound,
-#endif
-#ifdef __WARNING2_ERR_SND__
 
 	E_uwSndScriptLoadError,
 
 	E_uwSndDLLCannotFindFunction,
 	E_uwSndDLLCannotLoadDLL,
 	E_uwSndEndOfWarningLevel2,
-#endif
-#ifdef __WARNING3_ERR_SND__
 
 	E_uwSndResourceMissing,
 	E_uwSndTooManyEvents,
@@ -96,9 +84,12 @@ typedef enum e_uwSndErrNumber_{
   E_uwSndEventUsesUnloadedBank,
 
 	E_uwSndEndOfWarningLevel3,
-#endif
 	E_uwSndErrNumber
 } e_uwSndErrNumber;
+
+void SND_fn_vUpdateLastError(unsigned long ulChannelId, unsigned short uwErrNum,
+                             long lDebugData, unsigned char ucOpenInfoWindow,
+                             unsigned char ucStopForDebug, char *message);     /* 0x00451540 */
 
 #define SND_M_UpdateLastError(ulChannelId,uwErrNum,lDebugData,ucOpenInfoWindow,ucStopForDebug,message)	\
 	SND_fn_vUpdateLastError(ulChannelId, uwErrNum, lDebugData, ucOpenInfoWindow, ucStopForDebug, message)
@@ -115,5 +106,7 @@ void SND_CALL SND_fn_vDisplayError(unsigned short uwErrNum,char * message);
 void SND_CALL SND_fn_vDisplayErrorEx(unsigned short uwErrNum,char * message,int flags);
 
 #define SND_M_DisplayError(err_num,message) SND_fn_vDisplayError(err_num,"")
+
+#define SND_M_DisplayErrorEx(err_num,message,flags) SND_fn_vDisplayErrorEx(err_num,"",flags)
 
 #endif

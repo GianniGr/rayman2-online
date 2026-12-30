@@ -1,10 +1,15 @@
 #pragma once
 
-#include "ACP/ACP_types.h"
-#include "MTH/MTH_types.h"
-#include "GEO/GEO_types.h"
-#include "POS/POS_types.h"
-#include "GMT/GMT_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "MTH/MTH3D.h"
+#include "GEO.h"
+#include "POS.h"
+#include "HDL/GmtHandl.h"
+#include "MEC/hMecMatC.h"
+#include "GMT/GmtProto.h"
+#include "GMT/GmtStruc.h"
+#include "GMT/GmtFunct.h"
 
 ACP_tdxBool INT_fn_bDetectIntersectSegmentWithFaceOfGeometricObject(
     MTH3D_tdstVector        *p_stVertexA,
@@ -25,9 +30,8 @@ ACP_tdxBool INT_fn_bDetectIntersectGeomObjWithGeomObj(
     GMT_tdxHandleToGameMaterial *_p_hMat1,
     GMT_tdxHandleToGameMaterial *_p_hMat2);
 
-#include "cpa_expt.h"
 struct GLI_tdstDataOfElement_;
-extern CPA_EXPORT ACP_tdxBool INT_fn_bIntersectSegmentWithFaceOfGeometricObject ( MTH3D_tdstVector *p_stVertexA,
+extern ACP_tdxBool INT_fn_bIntersectSegmentWithFaceOfGeometricObject ( MTH3D_tdstVector *p_stVertexA,
                                                          MTH3D_tdstVector *p_stVertexB,
                                                          MTH3D_tdstVector *p_stVectAB,
                                                          GEO_tdstGeometricObject *p_stGeomObj,

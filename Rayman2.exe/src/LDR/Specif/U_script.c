@@ -4,12 +4,8 @@
  * lacks, with the Microsoft C runtime's behaviour.
  ****************************************/
 
-#if defined(LINUX)
 #define _GNU_SOURCE     /* fnmatch's FNM_CASEFOLD */
-#endif /* LINUX */
 #include "cpa_std.h"
-
-#if defined(LINUX)
 
 #include <ctype.h>
 #include <stdarg.h>
@@ -24,6 +20,7 @@
 /* the C library's own calls (u_script.h puts the target's in their place) */
 #undef rand
 #undef srand
+#undef qsort
 #undef sprintf
 
 #define C_lMaxPath  260
@@ -54,6 +51,110 @@ int LDR_fn_iRand( void )
 void LDR_fn_vSeedRand( unsigned int uiSeed )
 {
     gs_uiRandSeed = uiSeed;
+}
+
+/********************************************************************************************
+ * Name: LDR_fn_vQuickSort
+ * Goal: qsort with the Microsoft C runtime's order of equal elements: up to eight elements by
+ *       bringing the last of the greatest to the end, more by a partition around the median of
+ *       the first, middle and last one
+ ********************************************************************************************/
+typedef int (*tdfn_iCompare)( const void *, const void * );
+
+static void fn_vSwapElements( char *p_cA, char *p_cB, size_t ulSize )
+{
+    char cTmp;
+
+    if ( p_cA == p_cB )
+        return;
+    while ( ulSize-- )
+    {
+        cTmp = *p_cA;
+        *p_cA++ = *p_cB;
+        *p_cB++ = cTmp;
+    }
+}
+
+static void fn_vSortRange( char *p_cLow, char *p_cHigh, size_t ulSize, tdfn_iCompare pfn_iCompare )
+{
+    char *p_cMiddle, *p_cUp, *p_cDown, *p_cMax;
+    size_t ulNb;
+
+    while ( p_cLow < p_cHigh )
+    {
+        ulNb = (size_t)( p_cHigh - p_cLow ) / ulSize + 1;
+        if ( ulNb <= 8 )
+        {
+            for ( ; p_cHigh > p_cLow; p_cHigh -= ulSize )
+            {
+                p_cMax = p_cLow;
+                for ( p_cUp = p_cLow + ulSize; p_cUp <= p_cHigh; p_cUp += ulSize )
+                    if ( pfn_iCompare( p_cUp, p_cMax ) > 0 )
+                        p_cMax = p_cUp;
+                fn_vSwapElements( p_cMax, p_cHigh, ulSize );
+            }
+            return;
+        }
+
+        p_cMiddle = p_cLow + ( ulNb / 2 ) * ulSize;
+        if ( pfn_iCompare( p_cLow, p_cMiddle ) > 0 )
+            fn_vSwapElements( p_cLow, p_cMiddle, ulSize );
+        if ( pfn_iCompare( p_cLow, p_cHigh ) > 0 )
+            fn_vSwapElements( p_cLow, p_cHigh, ulSize );
+        if ( pfn_iCompare( p_cMiddle, p_cHigh ) > 0 )
+            fn_vSwapElements( p_cMiddle, p_cHigh, ulSize );
+
+        p_cUp = p_cLow;
+        p_cDown = p_cHigh;
+        for ( ;; )
+        {
+            if ( p_cMiddle > p_cUp )
+                do
+                    p_cUp += ulSize;
+                while ( p_cUp < p_cMiddle && pfn_iCompare( p_cUp, p_cMiddle ) <= 0 );
+            if ( p_cMiddle <= p_cUp )
+                do
+                    p_cUp += ulSize;
+                while ( p_cUp <= p_cHigh && pfn_iCompare( p_cUp, p_cMiddle ) <= 0 );
+            do
+                p_cDown -= ulSize;
+            while ( p_cDown > p_cMiddle && pfn_iCompare( p_cDown, p_cMiddle ) > 0 );
+            if ( p_cDown < p_cUp )
+                break;
+            fn_vSwapElements( p_cUp, p_cDown, ulSize );
+            if ( p_cMiddle == p_cDown )     /* the median itself has moved */
+                p_cMiddle = p_cUp;
+        }
+
+        /* the elements equal to the median beside it are in place */
+        p_cDown += ulSize;
+        if ( p_cMiddle < p_cDown )
+            do
+                p_cDown -= ulSize;
+            while ( p_cDown > p_cMiddle && pfn_iCompare( p_cDown, p_cMiddle ) == 0 );
+        if ( p_cMiddle >= p_cDown )
+            do
+                p_cDown -= ulSize;
+            while ( p_cDown > p_cLow && pfn_iCompare( p_cDown, p_cMiddle ) == 0 );
+
+        /* the shorter part apart, the longer one here: the depth stays small */
+        if ( p_cDown - p_cLow < p_cHigh - p_cUp )
+        {
+            fn_vSortRange( p_cLow, p_cDown, ulSize, pfn_iCompare );
+            p_cLow = p_cUp;
+        }
+        else
+        {
+            fn_vSortRange( p_cUp, p_cHigh, ulSize, pfn_iCompare );
+            p_cHigh = p_cDown;
+        }
+    }
+}
+
+void LDR_fn_vQuickSort( void *p_vBase, size_t ulNb, size_t ulSize, tdfn_iCompare pfn_iCompare )
+{
+    if ( ulNb > 1 )
+        fn_vSortRange( p_vBase, (char *)p_vBase + ( ulNb - 1 ) * ulSize, ulSize, pfn_iCompare );
 }
 
 /********************************************************************************************
@@ -359,48 +460,6 @@ int _findclose( intptr_t hFind )
 }
 
 /********************************************************************************************
- * Name: fn_vFindData32
- * Goal: an entry's _finddata_t in the 32-bit layout
- ********************************************************************************************/
-static void fn_vFindData32( const struct _finddata_t *p_stData, struct _finddata32_t *p_stData32 )
-{
-    p_stData32->attrib = p_stData->attrib;
-    p_stData32->time_create = (int)p_stData->time_create;
-    p_stData32->time_access = (int)p_stData->time_access;
-    p_stData32->time_write = (int)p_stData->time_write;
-    p_stData32->size = (unsigned int)p_stData->size;
-    memcpy( p_stData32->name, p_stData->name, sizeof(p_stData32->name) );
-}
-
-/********************************************************************************************
- * Name: _findfirst32
- * Goal: _findfirst, the entry in the 32-bit layout
- ********************************************************************************************/
-intptr_t _findfirst32( const char *szWindowsPattern, struct _finddata32_t *p_stData32 )
-{
-    struct _finddata_t stData;
-    intptr_t hFind = _findfirst( szWindowsPattern, &stData );
-
-    if ( hFind != -1 )
-        fn_vFindData32( &stData, p_stData32 );
-    return hFind;
-}
-
-/********************************************************************************************
- * Name: _findnext32
- * Goal: _findnext, the entry in the 32-bit layout
- ********************************************************************************************/
-int _findnext32( intptr_t hFind, struct _finddata32_t *p_stData32 )
-{
-    struct _finddata_t stData;
-    int iResult = _findnext( hFind, &stData );
-
-    if ( iResult == 0 )
-        fn_vFindData32( &stData, p_stData32 );
-    return iResult;
-}
-
-/********************************************************************************************
  * Name: _chmod
  * Goal: the read-only attribute only, as the Microsoft C runtime: _S_IWRITE in iMode makes
  *       the file writable for its owner, without it read-only; other permission bits stay
@@ -474,5 +533,3 @@ int _stat( const char *szPath, struct _stat *p_stStat )
     p_stStat->st_size = (long)stStat.st_size;
     return 0;
 }
-
-#endif /* LINUX */

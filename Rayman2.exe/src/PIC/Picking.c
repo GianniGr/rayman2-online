@@ -1,18 +1,19 @@
-#include "ACP/ACP_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
 #include "MTH/MTH3D.h"
-#include "POS/POS_types.h"
-#include "GEO/GEO_types.h"
-#include "GLI/GLI_types.h"
-#include "GLI/GLI_globals.h"
+#include "POS.h"
+#include "GEO.h"
+#include "GLI.h"
+#include "GLI/Specif/PC_Globals.h"
+#include "GLI/matstack.h"
 
 #include "INT/IntersGO.h"
-
-typedef int BOOL;
+#include "PIC/Picking.h"
 
 BOOL PIC_bIntersectSegmentWithGeometricObject(MTH3D_tdstVector *p_stCameraPos,
                                               MTH3D_tdstVector *p_stVertex12,
                                               GEO_tdstGeometricObject *p_stObject ,
-                                              GLI_tdstPickedObject *p_stPickedObject)
+                                              PIC_tdstPickedObject *p_stPickedObject)
 {
 
 	ACP_tdxIndex xNbElements;
@@ -34,12 +35,12 @@ BOOL PIC_bIntersectSegmentWithGeometricObject(MTH3D_tdstVector *p_stCameraPos,
 		MTH3D_tdstVector stTemp;
 		ACP_tdxIndex i;
 
-		POS_fn_vMulMatrixVertex(&stTemp, GLI_g_p_stCurrentMatrix, p_stCameraPos);
+		POS_fn_vMulMatrixVertex(&stTemp, g_p_stCurrentMatrix, p_stCameraPos);
 
 		for(i=0; i<xNbElements; i++)
 		{
 			POS_fn_vMulMatrixVertex(&(p_stPickedObject->aDEF_stDataOfElement[i].stHit),
-				GLI_g_p_stCurrentMatrix,
+				g_p_stCurrentMatrix,
 				&(p_stPickedObject->aDEF_stDataOfElement[i].stHit));
 
 			p_stPickedObject->aDEF_stDataOfElement[i].xDistance =

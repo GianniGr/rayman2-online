@@ -1,23 +1,9 @@
 #ifndef _SNDTYPE_H_
 #define _SNDTYPE_H_
 
-#if (defined(__cplusplus)&& !defined(CPA_ForceCplusplus))
-extern "C" {
-#endif
+#include "SND/snddef.h"
 
-#include "SND\snddef.h"
-
-#ifdef M_SET_ALIGNMENT
-#pragma pack(push)
-#pragma pack(M_SET_ALIGNMENT)
-#endif
-
-#if (defined(U64) || defined(NITRO)) && !defined(ALBankFile)
-#include "libaudio.h"
-
-#endif
-
-#include "SND\sndhandl.h"
+#include "SND/sndhandl.h"
 
 typedef long SndReal;
 #define C_SNDREAL_1 0x10000
@@ -93,22 +79,8 @@ typedef struct _tdstSndBankDescriptor	tdstSndBankDescriptor;
 typedef struct _tdstSndBankHeader tdstSndBankHeader;
 typedef struct _tdstSndBankHead tdstSndBankHead;
 
-#ifdef FILE_MODE_C_WIN95
-	typedef HANDLE tdhSndFile;
-#else
-	#if !defined(GAMECONSOLE)
 		/* PC in C-ANSI file mode: the exe's C runtime stream (SND/sndfile.h) */
 		typedef void * tdhSndFile;
-	#elif defined(DREAMCAST)
-		typedef GDFS tdhSndFile;
-	#else
-		#ifdef FILE_MODE_C_STANDARD
-			typedef int tdhSndFile;
-		#else
-			typedef long tdhSndFile;
-		#endif
-	#endif
-#endif
 
 typedef long tdhSndFileAsync;
 
@@ -144,11 +116,7 @@ struct _MicroLink{
     SndBool bLinked;
 };
 
-#ifdef NB_MICRO_MAX
 #define NB_LINK NB_MICRO_MAX
-#else
-#define NB_LINK 8
-#endif
 
 #define C_SOUNDPARAM_NO_POSITION 1
 #define C_SOUNDPARAM_NO_DOPPLER 2
@@ -315,13 +283,5 @@ typedef struct _SND_tdstCallback {
 typedef struct _virtual_module *SND_tdhVirtualModule;
 
 typedef const char * (*tdpfnResNameCallback)(unsigned long);
-
-#ifdef M_SET_ALIGNMENT
-#pragma pack(pop)
-#endif
-
-#if (defined(__cplusplus)&& !defined(CPA_ForceCplusplus))
-}
-#endif
 
 #endif

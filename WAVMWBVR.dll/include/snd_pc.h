@@ -1,12 +1,7 @@
 #ifndef _SND_PC_H_
 #define _SND_PC_H_
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 SND_tdxHandle	FUN_10006310(tduRefRes res,SoundParam *par,long prio,SND_td_pfn_vSoundCallback fn_callback,SND_tdxHandle par_callback);
-void	FUN_10006500(SND_tdxHandle voice);
 SndBool	FUN_10006510(SND_tdxHandle voice,SoundParam *par);
 SndBool	FUN_100065b0(SND_tdxHandle voice);
 void	FUN_100065e0(SND_tdxHandle voice);
@@ -15,11 +10,8 @@ void	FUN_10006630(SND_tdxHandle voice);
 int		FUN_10006640(SND_tdstInitStruct *pInitStruct);
 void	FUN_10006680(void);
 SndReal	FUN_100066c0(SND_tdxHandle voice);
-SndReal	FUN_100066f0(SND_tdxHandle voice);
-SndBool	FUN_100067e0(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem);
 SndBool	FUN_10006810(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem,char *pDataBloc);
 void	FUN_10006830(tdstBlockResourceMem *mem);
-SndBool	FUN_10006840(tduRefRes res,unsigned char ucVolume);
 SND_tdxHandle	FUN_10006d30(tduRefRes FirstRes,tduRefRes NextRes,SND_td_pfn_vSoundCallback transition_callback,SND_tdxHandle param_callback,SoundParam *par);
 SndBool	FUN_10006ec0(SND_tdxHandle voice,SoundParam *par);
 SndBool	FUN_10006f10(SND_tdxHandle voice,tduRefRes new_res);
@@ -46,21 +38,14 @@ typedef struct _SND_pc_tdstVirtualVoiceFunctions {
 struct _SND_pc_tdstVirtualVoice;
 SND_tdxHandle	FUN_10007930(SND_tdhVirtualModule hModule,tduRefRes res,SoundParam *par,long prio,SND_td_pfn_vSoundCallback fn_callback,SND_tdxHandle par_callback);
 /* 0x10007930 */
-void	FUN_10007ac0(SND_tdhVirtualModule hModule,struct _SND_pc_tdstVirtualVoice *pVoice);
 SndBool	FUN_10007af0(SND_tdhVirtualModule hModule,struct _SND_pc_tdstVirtualVoice *pVoice,SoundParam *par);
 SndBool	FUN_10007b90(SND_tdhVirtualModule hModule,struct _SND_pc_tdstVirtualVoice *pVoice);
 void	FUN_10007c10(SND_tdhVirtualModule hModule,struct _SND_pc_tdstVirtualVoice *pVoice);
 void	FUN_10007c80(SND_tdhVirtualModule hModule,struct _SND_pc_tdstVirtualVoice *pVoice);
 void	FUN_10007ca0(SND_tdhVirtualModule hModule,struct _SND_pc_tdstVirtualVoice *pVoice);
 SndReal	FUN_10007cd0(SND_tdhVirtualModule hModule,struct _SND_pc_tdstVirtualVoice *pVoice);
-SndReal	FUN_10007cf0(SND_tdhVirtualModule hModule,struct _SND_pc_tdstVirtualVoice *pVoice);
 SND_tdhVirtualModule FUN_10007d10(long lNbVoices,SND_pc_tdstVirtualVoiceFunctions *pFunctions);
 void	FUN_10007dd0(SND_tdhVirtualModule hModule);
 void	FUN_10007e30(SND_tdhVirtualModule hModule);
-void	FUN_10007e50(SND_tdhVirtualModule hModule,long lNbVoices);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

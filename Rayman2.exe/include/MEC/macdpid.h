@@ -1,7 +1,8 @@
 #ifndef __MACDPID_H__
 #define __MACDPID_H__
 
-#include "ACP/ACP_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
 #include "MTH/MTH3D.h"
 
 typedef struct stMACDPID

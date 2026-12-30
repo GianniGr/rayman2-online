@@ -10,12 +10,12 @@
   geometric object per zone type or none; a ZDR's octree is in its geometric object.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "GEO/GEO_types.h"
-#include "PCS/PCSStruc.h"
+#include "GEO.h"
+#define PCS_MAIN
+#include "PCS/PCS_Str.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* tdstPhysicalCollSet, retail layout (0x10 bytes) */
@@ -58,5 +58,3 @@ void PCS_fn_vWideCheckCollideSet(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckPointer(p_stN, p_stE, hZde, eWideKindGeometricObject);
     GAM_M_vWideCheckPointer(p_stN, p_stE, hZdr, eWideKindGeometricObject);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

@@ -1,7 +1,7 @@
 #if !defined(__ANIM_S_H__)
 #define __ANIM_S_H__
 
-#include "MTH/MTH_types.h"
+#include "MTH/MTH3D.h"
 #include "GAM/Macros.h"
 
 #define C_ucSOUND_EVENT			0
@@ -33,9 +33,7 @@ typedef struct tdstEventInTable_
 	unsigned char ucPriority;
 	unsigned char ucFirstCall;
 	unsigned char ucPeriod;
-#if !defined(U64) && !defined(NITRO)
 	unsigned long ulBinaryEventId;
-#endif
 } tdstEventInTable;
 
 typedef struct tdstEvent_
@@ -75,10 +73,8 @@ typedef struct tdstFrame3d_
 {
 
 	struct tdstElement3d_ *p_stArrayOfElts3d;
-#if !defined(U64) && !defined(NITRO)
 	struct MTH3D_tdstMatrix_ *p_stAngularSpeedMatrix;
 	struct MTH3D_tdstVector_ *p_stLinearSpeedVector;
-#endif
 
 	tdstPLA_Hierarchy stHierarchy;
 
@@ -99,9 +95,6 @@ typedef struct stMorphData
 
 typedef struct tdstAnim3d_
 {
-  #ifdef _DEBUG_STRING_FOR_PLA_
-    char szAnimName[LEN_DEBUG_STRING];
-  #endif
 
 	unsigned short		uwNumberOfFrames;
 	unsigned char		ucFrameRate;

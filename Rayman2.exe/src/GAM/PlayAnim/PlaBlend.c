@@ -1,7 +1,7 @@
 /*
  =======================================================================================
   Name        : PlaBlend.c
-  Description : The animations between two frames (RAYMAN2_HIGH_FRAMERATE)
+  Description : The animations between two frames
 
   The anim player shows an animation frame by time, at whole frames: the state's frames
   per second (25 or 30 for most) times the time since the state started, rounded down.
@@ -16,23 +16,22 @@
   matrices.
  =======================================================================================
  */
-#if defined(RAYMAN2_HIGH_FRAMERATE)
 
 #include "GAM/PlayAnim.h"
-#include "POS/POS_types.h"
+#include "POS.h"
 #include "MTH/MTH3D.h"
 #include "MTH/MTH_flt.h"
-#include "GAM/A3d.h"
+#include "GAM/PlayAnim/Interpol/a3x_mem.h"
 #include "GAM/Actions/3dData.h"
-#include "HIE/HIE_types.h"
+#include "SPO.h"
 #include "HIE/HieSpObj.h"
-#include "GAM/GAM_globals.h"
+#include "GAM.h"
 #include "GAM/ChanList.h"
 #include "GAM/Actions/StdGame.h"
 #include "GAM/PlayAnim/Interpol/a3x_cach.h"
 
 /* 0x00419BD0 */
-void __cdecl fn_v_InterpolBetweenKeys(tdstKeyFrame *, tdstKeyFrame *, tdstA3dChannel *, void *, unsigned short, float);
+void __cdecl fn_v_InterpolBetweenKeys(tdstKeyFrame *, tdstKeyFrame *, tdstChannel *, void *, unsigned short, float);
 
 /* as PlayAnim.c */
 static const unsigned long PLA_xInterpParamScale_bits = 0x39000000u;
@@ -40,7 +39,7 @@ static const unsigned long PLA_xInterpParamScale_bits = 0x39000000u;
 #define PLA_xInterpParamOne   (-1.0f)
 
 extern BOOL g_bAnimConstantSpeed;
-#define g_ulCurrentTimerCount GAM_g_ulAccumulatedTime
+#define g_ulCurrentTimerCount g_stEngineStructure.stEngineTimer.ulCurrentTimerCount
 
 /* The time the anim player read in the last three steps (0: the last one), and the engine
    frame before the last step's logic (a step in pause runs no logic, no anim player) */
@@ -99,7 +98,7 @@ static void PLA_fn_vBlendCharacterAnimation(HIE_tdstSuperObject *_hCharacter, MT
     tdstAnim3d *p_stAnim;
     tdstFrame3d *p_stFrame3d;
     tdstA3dGENERAL *p_stA3dGENERAL;
-    tdstA3dChannel *p_stChannel;
+    tdstChannel *p_stChannel;
     tdstAChannel *d_stChannelArray;
     unsigned long ulRate, ulStart;
     unsigned short uwStepFrame, uwFrame, uwCnt;
@@ -160,7 +159,7 @@ static void PLA_fn_vBlendCharacterAnimation(HIE_tdstSuperObject *_hCharacter, MT
             continue;
 
         p_stOldKeyFrame = &p_stKeyFrames[p_stFramesKF[
-            (unsigned short)(uwFrame - p_stA3dGENERAL->uwStartFrame) + p_stChannel->ulNumOfFirstFrameKF]];
+            (unsigned short)(uwFrame - p_stA3dGENERAL->uwStartFrame) + p_stChannel->ulNumOfFirstFrameKF].ulNumOfKeyFrame];
 
         if ((p_stOldKeyFrame->uwMask & SEB_xMaskLastKey) == 0)
         {
@@ -178,7 +177,7 @@ static void PLA_fn_vBlendCharacterAnimation(HIE_tdstSuperObject *_hCharacter, MT
         }
         else
         {
-            p_stCurrentKeyFrame = &p_stKeyFrames[p_stFramesKF[p_stChannel->ulNumOfFirstFrameKF]];
+            p_stCurrentKeyFrame = &p_stKeyFrames[p_stFramesKF[p_stChannel->ulNumOfFirstFrameKF].ulNumOfKeyFrame];
             xDT = ((float)(int)(uwFrame - p_stOldKeyFrame->uwFrameNumber) + xFraction)
                 / (float)(int)(p_stA3dGENERAL->uwNumberOfFrames
                                + p_stCurrentKeyFrame->uwFrameNumber - p_stOldKeyFrame->uwFrameNumber);
@@ -221,5 +220,3 @@ void PLA_fn_vBlendAnimations(HIE_tdstSuperObject *_hDynamicWorld, MTH_tdxReal _x
         return;     /* the last step ran no logic, or the clock went back */
     PLA_fn_vBlendChildrenAnimations(_hDynamicWorld, _xFactor);
 }
-
-#endif /* RAYMAN2_HIGH_FRAMERATE */

@@ -8,8 +8,6 @@
  * (a recursion): each slot keeps a small stack of open zones.
  *=========================================================================*/
 
-#if defined(USE_PROFILER)
-
 #include "PRF.h"
 #include "tracy/TracyC.h"
 
@@ -129,5 +127,3 @@ void PRF_fn_vSetIndependantVariable(unsigned long i, long lValue)
     if (i < PRF_C_lMaxNbIndependantVariable && PRF_g_a_szIndependantVariableName[i])
         ___tracy_emit_plot(PRF_g_a_szIndependantVariableName[i], (double)lValue);
 }
-
-#endif /* USE_PROFILER */

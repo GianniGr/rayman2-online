@@ -2,11 +2,7 @@
 #error You should define M_DEFINE_PROCEDURE accordingly before including this file !
 #endif
 
-#if defined(_AI_EXCLUDE_NEVER_USED_)
-	#define NU_M_DEFINE_PROCEDURE(a,b,english,c,d,e,f)
-#else
 	#define NU_M_DEFINE_PROCEDURE		M_DEFINE_PROCEDURE
-#endif
 
 M_DEFINE_PROCEDURE(eProc_SetHitPoints					    ,"ACT_FixePointsDeVie"					,"ACT_SetHitPoints"                         ,"Proc_SetHitPoints"					,fn_p_stHitPointsProcedure,USE_PERSO_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
 M_DEFINE_PROCEDURE(eProc_SetHitPointsInit					,"ACT_FixePointsDeVieInit"				,"ACT_SetHitPointsInit"                     ,"Proc_SetHitPointsInit"				,fn_p_stHitPointsProcedure,USE_PERSO_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
@@ -65,30 +61,15 @@ M_DEFINE_PROCEDURE(eProc_SetFogBlend					    ,"LUM_BrouillardFixeBlend"				,"FOG
 NU_M_DEFINE_PROCEDURE(eProc_RestoreFog						    ,"LUM_RestaurerBrouillard"				,"FOG_RestoreFog"                           ,"FOG_Proc_RestoreFog"					,fn_p_stFogProcedure,USE_NO_PARAM,   NOT_ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_SaveFog						    ,"LUM_SauverBrouillard"					,"FOG_SaveFog"                              ,"FOG_Proc_SaveFog"						,fn_p_stFogProcedure,USE_NO_PARAM,   NOT_ULTRA_ABLE  )
 
-#ifndef D_THROW_MGT
 NU_M_DEFINE_PROCEDURE(eProc_Magnet_ActiveMagnet			    ,"Magnet_ON"							,"MAGNET_ON"                                ,"Procedure_Magnet_ActiveMagnet"		,MGT_fn_p_stActiveMagnet,	USE_NO_PARAM,			  ULTRA_ABLE  )
 M_DEFINE_PROCEDURE(eProc_Magnet_DeactiveMagnet		    ,"Magnet_OFF"							,"MAGNET_OFF"                               ,"Procedure_Magnet_DeactiveMagnet"		,MGT_fn_p_stDeactiveMagnet,	USE_NO_PARAM,			  ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_Magnet_SetStrength			    ,"Magnet_SetStrength"					,"MAGNET_SetStrength"                       ,"Procedure_Magnet_SetStrength"			,MGT_fn_p_stSetParam,		USE_REAL_PARAM,			  ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_Magnet_SetFar				    ,"Magnet_SetFar"						,"MAGNET_SetFar"                            ,"Procedure_Magnet_SetFar"				,MGT_fn_p_stSetParam,		USE_REAL_PARAM,			  ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_Magnet_SetNear				    ,"Magnet_SetNear"						,"MAGNET_SetNear"                           ,"Procedure_Magnet_SetNear"				,MGT_fn_p_stSetParam,		USE_REAL_PARAM,			  ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_Magnet_SetDuration			    ,"Magnet_SetDuration"					,"MAGNET_SetDuration"                       ,"Procedure_Magnet_SetDuration"			,MGT_fn_p_stSetParam,		USE_CONSTANT_PARAM,		  ULTRA_ABLE  )
-#else
-NU_M_DEFINE_PROCEDURE(eProc_Magnet_ActiveMagnet			    ,"Magnet_ON"							,"MAGNET_ON"                                ,"Procedure_Magnet_ActiveMagnet"	    ,fn_p_stDummy,	USE_NO_PARAM,			  ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_Magnet_DeactiveMagnet		    ,"Magnet_OFF"							,"MAGNET_OFF"                               ,"Procedure_Magnet_DeactiveMagnet"		,fn_p_stDummy,	USE_NO_PARAM,			  ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_Magnet_SetStrength			    ,"Magnet_SetStrength"					,"MAGNET_SetStrength"                       ,"Procedure_Magnet_SetStrength"			,fn_p_stDummy,		USE_REAL_PARAM,			  ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_Magnet_SetFar				    ,"Magnet_SetFar"						,"MAGNET_SetFar"                            ,"Procedure_Magnet_SetFar"				,fn_p_stDummy,		USE_REAL_PARAM,			  ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_Magnet_SetNear				    ,"Magnet_SetNear"						,"MAGNET_SetNear"                           ,"Procedure_Magnet_SetNear"				,fn_p_stDummy,		USE_REAL_PARAM,			  ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_Magnet_SetDuration			    ,"Magnet_SetDuration"					,"MAGNET_SetDuration"                       ,"Procedure_Magnet_SetDuration"			,fn_p_stDummy,		USE_CONSTANT_PARAM,		  ULTRA_ABLE  )
-#endif
-
-#ifndef D_THROW_PRT
 
 NU_M_DEFINE_PROCEDURE(eProc_FootPath_AddFootPrint			,"FootPath_AddFootPrint"				,"FootPath_AddFootPrint"                    ,"Proc_FootPath_AddFootPrint"			,fn_p_st_FootPath_AddFootPrint	,USE_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_FootPath_Clear					,"FootPath_Clear"						,"FootPath_Clear"                           ,"Proc_FootPath_Clear"					,fn_p_st_FootPath_Clear			,USE_NO_PARAM,		  NOT_ULTRA_ABLE  )
-#else
-NU_M_DEFINE_PROCEDURE(eProc_FootPath_AddFootPrint			,"FootPath_AddFootPrint"				,"FootPath_AddFootPrint"                    ,"Proc_FootPath_AddFootPrint"			,fn_p_stDummy					,USE_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_FootPath_Clear					,"FootPath_Clear"						,"FootPath_Clear"                           ,"Proc_FootPath_Clear"					,fn_p_stDummy					,USE_NO_PARAM,		  NOT_ULTRA_ABLE  )
-#endif
 
 M_DEFINE_PROCEDURE(eProc_SinEffect_SetFreq				    ,"Effect_SetSinusFreq"					,"EFFECT_SetSinusFreq"               ,"Proc_SinusEffect_SetFreq"				,fn_p_st_SinusEffect_SetFreq	,USE_2_CONSTANTS_PARAM,  NOT_ULTRA_ABLE  )
 M_DEFINE_PROCEDURE(eProc_SinEffect_SetAmplitude			    ,"Effect_SetSinusAmplitude"				,"EFFECT_SetSinusAmplitude"          ,"Proc_SinusEffect_SetAmplitude"	        ,fn_p_st_SinusEffect_SetAmplitude, USE_VECTOR_PARAM,		  NOT_ULTRA_ABLE  )
@@ -141,11 +122,6 @@ M_DEFINE_PROCEDURE(eProc_ChangeCurrentObjectTable           ,"ChangeTableObjetCo
 NU_M_DEFINE_PROCEDURE(eProc_BuildObjectTableFromTableAndString ,"ModifieTableCouranteAvecTableEtTexte"      ,"BuildObjectTableFromTableAndString"   ,"Proc_BuildObjectTableFromTableAndString"        ,fn_p_stBuildObjectTableFromTableAndStringProcedure, USE_OBJECTTABLE_PARAM USE_STRING_PARAM,   NOT_ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_BuildObjectTableFromFormattedString,"ModifieTableCouranteAvecTexteFormate"      ,"BuildObjectTableFromFormattedString"  ,"Proc_BuildObjectTableFromFormattedString"        ,fn_p_stBuildObjectTableFromTableAndStringProcedure, USE_STRING_PARAM USE_REAL_PARAM USE_CONSTANT_PARAM USE_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
 
-#ifdef D_USE_LIPSYNC
-M_DEFINE_PROCEDURE(eProc_StartSpeech			            ,"Parle"                                ,"StartSpeech"                              ,"Proc_StartSpeech"			      ,fn_p_stLipsSynchroProcedure,USE_LIPSYNCHRO_PARAM,   NOT_ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_StopSpeech				        ,"ArreteDeParler"				        ,"StopSpeech"                               ,"Proc_StopSpeech"			      ,fn_p_stLipsSynchroProcedure,USE_NO_PARAM,   NOT_ULTRA_ABLE  )
-#endif
-
 M_DEFINE_PROCEDURE(eProc_TakeModuleControl                  ,"ControlerModule"				        ,"MOD_TakeModuleControl"                    ,"Proc_TakeModuleControl"		      ,fn_p_stModuleControlProcedure,USE_MODULE_PARAM,   NOT_ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_TakeManyModulesControl		    ,"ControlerPlusieursModules"		    ,"MOD_TakeManyModulesControl"               ,"Proc_TakeManyModulesControl"		      ,fn_p_stModuleControlProcedure,USE_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
 M_DEFINE_PROCEDURE(eProc_ReleaseModuleControl	            ,"LibererModule"				        ,"MOD_ReleaseModuleControl"                 ,"Proc_ReleaseModuleControl"	      ,fn_p_stModuleControlProcedure,USE_MODULE_PARAM,   NOT_ULTRA_ABLE  )
@@ -184,8 +160,6 @@ NU_M_DEFINE_PROCEDURE(eProc_DefaultDisplay                  ,"AfficheDefaut"    
 M_DEFINE_PROCEDURE(eProc_DisplayVignette                    ,"VIG_AfficheVignette"                  ,"VIG_DisplayVignette"                      ,"Proc_DisplayVignette"         ,fn_p_stMenuAndVignetteProcedure, USE_STRING_PARAM,  ULTRA_ABLE   )
 M_DEFINE_PROCEDURE(eProc_DeleteVignette                     ,"VIG_SupprimeVignette"                 ,"VIG_DeleteVignette"                       ,"Proc_DeleteVignette"          ,fn_p_stMenuAndVignetteProcedure, USE_NO_PARAM,  ULTRA_ABLE   )
 
-#ifndef D_THROW_PRT
-
 NU_M_DEFINE_PROCEDURE(eProc_PRT_SetGeneratorOn              ,"PRT_DeclencheGenerateur"              ,"PRT_SetParticleGeneratorOn"                   ,"Proc_SetParticleGeneratorOn",fn_p_stParticleGeneratorProcedure,USE_NO_PARAM,   ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_PRT_SetGeneratorOff             ,"PRT_ArreteGenerateur"                 ,"PRT_SetParticleGeneratorOff"                  ,"Proc_SetParticleGeneratorOff",fn_p_stParticleGeneratorProcedure,USE_NO_PARAM,   ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_PRT_SetGenerator                ,"PRT_InstalleGenerateur"               ,"PRT_SetParticleGenerator"                     ,"Proc_SetParticleGenerator",fn_p_stParticleGeneratorProcedure,USE_PARTICLEGENERATOR_PARAM,   ULTRA_ABLE  )
@@ -201,22 +175,6 @@ NU_M_DEFINE_PROCEDURE(eProc_PRT_SetNumberProbabilist        ,"PRT_GenereNombrePr
 NU_M_DEFINE_PROCEDURE(eProc_PRT_SetInfiniteLifeTime         ,"PRT_TempsDeVieInfini"                 ,"PRT_SetInfiniteLifeTime"                      ,"Proc_SetInfiniteLifeTime",fn_p_stParticleGeneratorProcedure,USE_NO_PARAM,   ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_PRT_SetConstantLifeTime         ,"PRT_TempsDeVieConstant"               ,"PRT_SetConstantLifeTime"                      ,"Proc_SetConstantLifeTime",fn_p_stParticleGeneratorProcedure,USE_REAL_PARAM,   ULTRA_ABLE  )
 NU_M_DEFINE_PROCEDURE(eProc_PRT_SetPobabilistLifeTime       ,"PRT_TempsDeVieProbabiliste"           ,"PRT_SetProbabilistLifeTime"                   ,"Proc_SetProbabilistLifeTime",fn_p_stParticleGeneratorProcedure,USE_REAL_PARAM USE_REAL_PARAM,   ULTRA_ABLE  )
-
-#else
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetGeneratorOn              ,"PRT_DeclencheGenerateur"              ,"PRT_SetParticleGeneratorOn"                   ,"Proc_SetParticleGeneratorOn",fn_p_stDummy,USE_NO_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetGeneratorOff             ,"PRT_ArreteGenerateur"                 ,"PRT_SetParticleGeneratorOff"                  ,"Proc_SetParticleGeneratorOff",fn_p_stDummy,USE_NO_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetGenerator                ,"PRT_InstalleGenerateur"               ,"PRT_SetParticleGenerator"                     ,"Proc_SetParticleGenerator",fn_p_stDummy,USE_PARTICLEGENERATOR_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetModeNone                 ,"PRT_PasDeGeneration"                  ,"PRT_SetGenerationModeNone"                    ,"Proc_SetGenerationModeNone",fn_p_stDummy,USE_NO_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetModeContinuous           ,"PRT_GenerationContinue"               ,"PRT_SetGenerationModeContinuous"              ,"Proc_SetGenerationModeContinuous",fn_p_stDummy,USE_NO_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetModeCrenel               ,"PRT_GenerationEnCreneau"              ,"PRT_SetGenerationModeCrenel"                  ,"Proc_SetGenerationModeCrenel",fn_p_stDummy,USE_CONSTANT_PARAM USE_CONSTANT_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetModeProbability          ,"PRT_GenerationProbabiliste"           ,"PRT_SetGenerationModeProbability"             ,"Proc_SetGenerationModeProbability",fn_p_stDummy,USE_REAL_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetNumberConstant           ,"PRT_GenereNombreConstant"             ,"PRT_SetGenerationNbConstant"                  ,"Proc_SetGenerationNbConstant",fn_p_stDummy,USE_CONSTANT_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetNumberProbabilist        ,"PRT_GenereNombreProbabiliste"         ,"PRT_SetGenerationNbProbabilist"               ,"Proc_SetGenerationNbProbabilist",fn_p_stDummy,USE_2_CONSTANTS_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetInfiniteLifeTime         ,"PRT_TempsDeVieInfini"                 ,"PRT_SetInfiniteLifeTime"                      ,"Proc_SetInfiniteLifeTime",fn_p_stDummy,USE_NO_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetConstantLifeTime         ,"PRT_TempsDeVieConstant"               ,"PRT_SetConstantLifeTime"                      ,"Proc_SetConstantLifeTime",fn_p_stDummy,USE_REAL_PARAM,   ULTRA_ABLE  )
-NU_M_DEFINE_PROCEDURE(eProc_PRT_SetPobabilistLifeTime       ,"PRT_TempsDeVieProbabiliste"           ,"PRT_SetProbabilistLifeTime"                   ,"Proc_SetProbabilistLifeTime",fn_p_stDummy,USE_REAL_PARAM USE_REAL_PARAM,   ULTRA_ABLE  )
-
-#endif
 
 M_DEFINE_PROCEDURE(eProc_Turn                               ,"ACT_TourneVitesse"                    ,"ACT_Turn"                                 ,"Proc_Turn"			,fn_p_stTurnProcedure		 ,USE_REAL_PARAM			,  ULTRA_ABLE  )
 M_DEFINE_PROCEDURE(eProc_Turn2                              ,"ACT_TourneAngle"                      ,"ACT_Turn2"                                ,"Proc_Turn2"					,fn_p_stTurnProcedure		 ,USE_REAL_PARAM			,  ULTRA_ABLE  )
@@ -253,14 +211,8 @@ M_DEFINE_PROCEDURE(eProc_JffTxt_Affiche				,"JFFTXT_Affiche"					,"JFFTXT_Affich
 M_DEFINE_PROCEDURE(eProc_JffTxt_Extend				,"JFFTXT_Extend"					,"JFFTXT_Extend",                    "Proc_JffTxt_Extend"						,fn_p_stJFFTXTProcedure, USE_CONSTANT_PARAM USE_CONSTANT_PARAM USE_REAL_PARAM,   NOT_ULTRA_ABLE  )
 M_DEFINE_PROCEDURE(eProc_JffTxt_Modify				,"JFFTXT_Modify"					,"JFFTXT_Modify",                    "Proc_JffTxt_Modify"						,fn_p_stJFFTXTProcedure, USE_CONSTANT_PARAM USE_CONSTANT_PARAM USE_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
 
-#if defined(U64) || defined(NITRO)
-
-NU_M_DEFINE_PROCEDURE(eProc_FadeIn							    ,"FadeIn"                               ,"FADE_FadeIn"                              ,"Proc_FadeIn"							,fn_p_stFadeProcedure				,USE_NO_PARAM								 ,  ULTRA_ABLE   )
-NU_M_DEFINE_PROCEDURE(eProc_FadeOut						    ,"FadeOut"                              ,"FADE_FadeOut"                             ,"Proc_FadeOut"							,fn_p_stFadeProcedure				,USE_NO_PARAM								 ,  ULTRA_ABLE   )
-#else
 NU_M_DEFINE_PROCEDURE(eProc_FadeIn							    ,"FadeIn"                               ,"FADE_FadeIn"                              ,"Proc_FadeIn"							,fn_p_stDummy,	USE_NO_PARAM								 ,  ULTRA_ABLE   )
 NU_M_DEFINE_PROCEDURE(eProc_FadeOut						    ,"FadeOut"                              ,"FADE_FadeOut"                             ,"Proc_FadeOut"							,fn_p_stDummy,	USE_NO_PARAM								 ,  ULTRA_ABLE   )
-#endif U64
 
 M_DEFINE_PROCEDURE(AI_PC_C_SetActualizeClockHookGate ,"" ,"" ,"" ,AI_fn_p_stSetPcEngineFlags ,USE_CONSTANT_PARAM ,  NOT_ULTRA_ABLE   )
 M_DEFINE_PROCEDURE(AI_PC_C_SetCheat2Enable ,"" ,"" ,"" ,AI_fn_p_stSetPcEngineFlags ,USE_CONSTANT_PARAM ,  NOT_ULTRA_ABLE   )

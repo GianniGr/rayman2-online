@@ -1,7 +1,6 @@
 #ifndef RAYMAN2_PRT_PRTENV_H
 #define RAYMAN2_PRT_PRTENV_H
 
-#include "MTH/MTH_types.h"
 #include "MTH/MTH3D.h"
 
 #define PRT_C_ulAlignedBoxEnv 0x00000000

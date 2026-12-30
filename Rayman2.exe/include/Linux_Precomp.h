@@ -11,3 +11,11 @@
  ****************************************/
 
 #include "cpa_std.h"
+
+/* the Win32 headers' macros, which files take without an include of their own */
+#ifndef max
+#define max(a,b)            (((a) > (b)) ? (a) : (b))
+#endif
+#ifndef min
+#define min(a,b)            (((a) < (b)) ? (a) : (b))
+#endif

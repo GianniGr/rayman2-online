@@ -7,15 +7,14 @@
                 fn_h_LoadSound)
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
 #define D_MSSound_StructureDefine
 
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "SND/SND.h"
-#include "GAM/MSSound.h"
+#include "GAM/Actions/MSSound.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* tdstMSSound, retail layout (0x08 bytes) */
@@ -52,5 +51,3 @@ void GAM_fn_vWideCheckSound(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, stRollOff.rDistSatur);
     GAM_M_vWideCheckValue(p_stN, p_stE, stRollOff.rDistBackGround);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

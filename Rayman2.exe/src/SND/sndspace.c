@@ -1,4 +1,7 @@
 #include "SND/SND.h"
+#include "SND/sndvect.h"
+#include "SND/sndspace.h"
+#include "SND/Specif/PC_Sndspace.h"
 #include "SND/sndreal.h"
 #include "SND/snderr.h"
 
@@ -24,7 +27,7 @@ void SND_CALL SND_fn_vSetDistanceForVolume(SndReal dist_satur, SndReal dist_back
     rBack = dist_back;
     if (rBack < dist_satur)
     {
-        rBack = 0x7fffffff;
+        rBack = C_ROLLOFFPARAM_INFINITE;
         g_rDistBackGround = rBack;
     }
     if (rBack >= rFade)
@@ -144,74 +147,70 @@ void SND_CALL SND_fn_vSetDopplerFactor(SndReal factor)
         g_lSoundSpeed = 0;
 }
 
-/* 0x00459EF0 */
-SndReal __stdcall SND_fn_rGetDopplerFactor(void)
-{
-    if (g_lSoundSpeed != 0)
-        return SND_fn_rDivRealRealSnd(M_IntToRealSnd(CELERITE_SON),
-                                      M_IntToRealSnd(g_lSoundSpeed));
-    return 0;
-}
-
 /* 0x00459F10 */
 unsigned char SND_CALL SND_fn_ucPositionToPan(SndVector *src, SndVector *mic,
                                                SndVector *mic_nor, SndVector *mic_tan)
 {
-    SndReal s, n;
-    SndVector diro;
-    long pp;
+	SndReal s,n;
+	SndVector diro;
+	long pp;
 
-    (void)mic_nor;
+	snd_assert((mic_nor->x!=0)||(mic_nor->y!=0)||(mic_nor->z!=0));
+	snd_assert((mic_tan->x!=0)||(mic_tan->y!=0)||(mic_tan->z!=0));
 
-    diro.x = src->x - mic->x;
-    diro.y = src->y - mic->y;
-    diro.z = src->z - mic->z;
+	diro.x=src->x-mic->x;
+	diro.y=src->y-mic->y;
+	diro.z=src->z-mic->z;
 
-    n = SND_fn_rPseudoNormeVectorSnd(&diro);
-    s = SND_fn_rPseudoScalaireNormeVectorSnd(&diro, mic_tan);
+	n=SND_fn_rPseudoNormeVectorSnd(&diro);
 
-    if (2 * n / 256 == 0)
-        return C_SOUNDPAN_MEDIAN;
-    if (s <= -n)
-        return C_SOUNDPAN_LEFT;
-    if (s >= n)
-        return C_SOUNDPAN_RIGHT;
-    pp = C_SOUNDPAN_MEDIAN
-         + (s / 256) * (C_SOUNDPAN_RIGHT - C_SOUNDPAN_LEFT) / (2 * n / 256);
+		s=SND_fn_rPseudoScalaireNormeVectorSnd(&diro,mic_tan);
 
-    if (pp < C_SOUNDPAN_LEFT) pp = C_SOUNDPAN_LEFT;
-    if (pp > C_SOUNDPAN_RIGHT) pp = C_SOUNDPAN_RIGHT;
+		if (2*n/256==0)
+				return C_SOUNDPAN_MEDIAN;
+		if (s<=-n)
+				return C_SOUNDPAN_LEFT;
+		if (s>=n)
+				return C_SOUNDPAN_RIGHT;
 
-    return (unsigned char)pp;
+		pp=C_SOUNDPAN_MEDIAN+(s/256)*(C_SOUNDPAN_RIGHT-C_SOUNDPAN_LEFT)/(2*n/256);
+
+		if (pp<C_SOUNDPAN_LEFT) pp=C_SOUNDPAN_LEFT;
+		if (pp>C_SOUNDPAN_RIGHT) pp=C_SOUNDPAN_RIGHT;
+
+		return (unsigned char)pp;
 }
 
 /* 0x00459FD0 */
 unsigned char SND_CALL SND_fn_ucPositionToDolby(SndVector *src, SndVector *mic,
                                                  SndVector *mic_nor)
 {
-    SndReal s, n;
-    SndVector diro;
-    long pp;
+	SndReal s,n;
+	SndVector diro;
+	long pp;
 
-    diro.x = src->x - mic->x;
-    diro.y = src->y - mic->y;
-    diro.z = src->z - mic->z;
+	snd_assert((mic_nor->x!=0)||(mic_nor->y!=0)||(mic_nor->z!=0));
 
-    n = SND_fn_rPseudoNormeVectorSnd(&diro);
-    s = SND_fn_rPseudoScalaireNormeVectorSnd(&diro, mic_nor);
+	diro.x=src->x-mic->x;
+	diro.y=src->y-mic->y;
+	diro.z=src->z-mic->z;
 
-    if (2 * n / 256 == 0)
-        return (C_SOUNDSPACE_FRONT + C_SOUNDSPACE_BACK) / 2;
+	n=SND_fn_rPseudoNormeVectorSnd(&diro);
 
-    if (s <= -n)
-        return C_SOUNDSPACE_BACK;
-    if (s >= n)
-        return C_SOUNDSPACE_FRONT;
-    pp = (C_SOUNDSPACE_FRONT + C_SOUNDSPACE_BACK) / 2
-         + (s / 256) * (C_SOUNDSPACE_FRONT - C_SOUNDSPACE_BACK) / (2 * n / 256);
+		s=SND_fn_rPseudoScalaireNormeVectorSnd(&diro,mic_nor);
 
-    if (pp < C_SOUNDSPACE_FRONT) pp = C_SOUNDSPACE_FRONT;
-    if (pp > C_SOUNDSPACE_BACK) pp = C_SOUNDSPACE_BACK;
+		if (2*n/256==0)
+			return (C_SOUNDSPACE_FRONT+C_SOUNDSPACE_BACK)/2;
 
-    return (unsigned char)pp;
+		if (s<=-n)
+				return C_SOUNDSPACE_BACK;
+		if (s>=n)
+				return C_SOUNDSPACE_FRONT;
+
+		pp=(C_SOUNDSPACE_FRONT+C_SOUNDSPACE_BACK)/2+(s/256)*(C_SOUNDSPACE_FRONT-C_SOUNDSPACE_BACK)/(2*n/256);
+
+		if (pp<C_SOUNDSPACE_FRONT) pp=C_SOUNDSPACE_FRONT;
+		if (pp>C_SOUNDSPACE_BACK) pp=C_SOUNDSPACE_BACK;
+
+		return (unsigned char)pp;
 }

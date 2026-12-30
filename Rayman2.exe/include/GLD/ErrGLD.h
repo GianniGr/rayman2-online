@@ -1,12 +1,8 @@
 #ifndef __GLD_ERRGLD_H__
 #define __GLD_ERRGLD_H__
 
-#define __FATAL_ERR_GLD__
-#define __WARNING1_ERR_GLD__
-
 typedef enum e_uwGLDErrNumber_{
 	E_uwGLDFatalErr,
-#ifdef __FATAL_ERR_GLD__
 
     E_uwGLD_CD_DDCreateFailed,
     E_uwGLD_CD_DDQueryInterfaceFailed,
@@ -75,22 +71,13 @@ typedef enum e_uwGLDErrNumber_{
     E_uwGLD_RRFP_ReloadBitmapFailed,
     E_uwGLD_RRFP_DDLockFailed,
     E_uwGLD_RRFP_DDRestoreSurfFailed,
-#endif
 	E_uwGLDStartOfWarning,
-#ifdef __WARNING1_ERR_GLD__
 
     E_uwGLD_CLD_EraseSurfaceFailed,
 
     E_uwGLD_CD_InitTimerLibFailed,
 
     E_uwGLDWarningCanNotFree,
-#endif
-#ifdef __WARNING2_ERR_GLD__
-
-#endif
-#ifdef __WARNING3_ERR_GLD__
-
-#endif
 	E_uwGLDErrNumber
 } e_uwGLDErrNumber;
 

@@ -1,0 +1,19 @@
+#ifndef IPT_SPECIF_PC_KWAN_H
+#define IPT_SPECIF_PC_KWAN_H
+
+unsigned char IPT_fn_bIsKeyWordValid_JoystickTrueNormValue(IPT_tdxHandleToKeyWordElement _hKeyWordElement);
+
+unsigned char IPT_fn_bIsKeyWordValid_JoystickCorrectedNormValue(IPT_tdxHandleToKeyWordElement _hKeyWordElement);
+
+unsigned char IPT_fn_bIsKeyWordValid_MouseAxePosition(IPT_tdxHandleToKeyWordElement _hKeyWordElement);
+
+unsigned char IPT_fn_bIsKeyWordValid_MouseJustPressed(IPT_tdxHandleToKeyWordElement _hKeyWordElement);
+
+unsigned char IPT_fn_bIsKeyWordValid_MouseJustReleased(IPT_tdxHandleToKeyWordElement _hKeyWordElement);
+
+unsigned char IPT_fn_bIsKeyWordValid_MousePressed(IPT_tdxHandleToKeyWordElement _hKeyWordElement);
+
+/* 0x509E60 */
+extern unsigned long IPT_g_ulAnyDeviceInputFlag;
+
+#endif

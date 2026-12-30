@@ -1,8 +1,13 @@
 #ifndef __GEO_GEOSPRIT_H
 #define __GEO_GEOSPRIT_H
 
-#include "ACP/ACP_types.h"
-#include "GMT/GMT_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "HDL/GmtHandl.h"
+#include "MEC/hMecMatC.h"
+#include "GMT/GmtProto.h"
+#include "GMT/GmtStruc.h"
+#include "GMT/GmtFunct.h"
 
 #define GEO_C_lSpriteDrawMode2DScaled  1
 #define GEO_C_lSpriteDrawMode2DRotativ 2

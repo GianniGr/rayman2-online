@@ -1,7 +1,5 @@
 #pragma once
 
-#include "cpa_expt.h"
-
 enum Synchro {
 	C_AutoSynchro=0,
 	C_1FrameSynchro,
@@ -12,4 +10,4 @@ enum Synchro {
 	C_NoSynchro=0xFF
 };
 
-extern CPA_EXPORT void GLD_vSetFrameSynchro(char * szOnOff,char * szNbTrame,char * szPctLowLimit);
+extern void GLD_vSetFrameSynchro(char * szOnOff,char * szNbTrame,char * szPctLowLimit);

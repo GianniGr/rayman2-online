@@ -1,18 +1,13 @@
 #if !defined(__AIPROTO_H__)
 #define __AIPROTO_H__
 
-#include "AI/AI_types.h"
+#include "AI.h"
 
-#if defined(__cplusplus)
-extern "C"
-{
-#endif
+#define _WP_D_DEFINE_WAYPOINTS_
+#include "AI/WP_Func.h"
+#undef _WP_D_DEFINE_WAYPOINTS_
 
 #include "GAM/InitEnum.h"
-
-#if defined(ACTIVE_EDITOR)
-extern void fn_vForceEditor();
-#endif
 
 void fn_vTestUnusedComport();
 
@@ -57,36 +52,20 @@ unsigned long fn_ulGetSizeOfMindWithAIModel(AI_tdxHandleToMind p_stMind);
 
 void AI_fn_vInsertDsgVarInSAI(AI_tdxHandleToMind p_stMind);
 
-#if !defined(PRESS_DEMO)
-#if !defined(U64) && !defined(NITRO)
 void fn_vInitDesignerVariablesWithProtectKeyInModel(AI_tdxHandleToMind p_stMind);
 void fn_vInitDesignerVariablesWithComputedDatas(AI_tdxHandleToMind p_stMind);
-#ifdef PTC_SYSTEM_ACTIVED
-	void fn_vInitDesignerVariablesWithChecksumInModel(struct tdstEngineObject_ *p_stObject, AI_tdxHandleToMind p_stMind);
-	void fn_vInitDesignerVariablesWithCode(struct tdstEngineObject_ *p_stObject, AI_tdxHandleToMind p_stMind);
-#endif
-#endif
-#endif
 
 void fn_vReinitAIComport(AI_tdxHandleToMind p_stMind);
-void ReinitDesignerVariables(AI_tdxHandleToMind p_stMind);
+/* 0x0047D9C0 */
+void __cdecl fn_vReInitAllDynamicActors(void);
 
 #define AI_C_ActionMalloc  0
 #define AI_C_ActionRealloc 1
 #define AI_C_ActionFree    2
 
 #undef EXTERN
-#undef extern
-#if !defined(__DeclareGlobalVariableAIProto_h__)
 #define EXTERN extern
-#else
-#define EXTERN
-#endif
 
 EXTERN unsigned char AI_g_ucMemoryBlockUsed;
-
-#if defined(__cplusplus)
-}
-#endif
 
 #endif

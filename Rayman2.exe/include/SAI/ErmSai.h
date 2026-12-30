@@ -40,14 +40,9 @@
  } \
 }
 
-#define __FATAL_ERR_INPUT__
-#define __INFORMATION_ERR_INPUT__
-#define __WARNING_ERR_INPUT__
-
 enum e_uwSAIErrNumber
 {
  E_uwSAIFatalErr,
- #if defined(__FATAL_ERR_INPUT__)
 
  E_uwSAIFatalErrorNotAFatalError,
  E_uwSAIInformationErrorIsNotAInformationError,
@@ -56,22 +51,35 @@ enum e_uwSAIErrNumber
  E_uwSAI_SaveTableAndCurrentValue,
  E_uwSAI_ArrayCantChangeSize,
  E_uwSAI_InvalidSaveMode,
- #endif
 
  E_uwSAIStartOfWarning,
 
- #if defined(__WARNING_ERR_INPUT__)
  E_uwSAI_SaveCurrentAndInitOther,
  E_uwSAI_SaveDynamicPointer,
  E_uwSAI_LoadDynamicPointer,
- #endif
 
  E_uwSAIStartOfInformationWarning,
 
- #if defined(__INFORMATION_ERR_INPUT__)
- #endif
-
 	E_uwSAIErrNumber
 };
+
+#undef EXTERN
+#undef LOCAL
+#if !defined(D_SAI_Input_VariableDefine)
+#define EXTERN extern
+#define LOCAL
+#else
+#define EXTERN
+#define LOCAL
+#endif
+
+EXTERN unsigned char g_ucSAIModuleId
+#if defined(D_SAI_Input_VariableDefine)
+= C_ucModuleNotInitialized
+#endif
+;
+
+#undef EXTERN
+#undef LOCAL
 
 #endif

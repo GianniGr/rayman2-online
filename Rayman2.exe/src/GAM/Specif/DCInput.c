@@ -15,19 +15,17 @@
   tree pairs gets an entry action that is never pressed.
  =======================================================================================
  */
-#ifdef RAYMAN2_DREAMCAST_LEVELS
 
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "AI/AI_types.h"
+#include "AI.h"
 #include "AI/AI_Struc.h"
-#include "GAM/GAM_globals.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/ObjType.h"
-#include "HIE/HIE_types.h"
+#include "SPO.h"
 #include "IPT/IPT.h"
 #include "IPT/IPT_Str.h"
 #include "GAM/Specif/DCLoad.h"
@@ -35,14 +33,8 @@
 #include "GAM/Specif/DCConv.h"
 #include "GAM/Specif/DCInput.h"
 
-extern unsigned long GAM_PC_g_ulNbFixObject;
 extern IPT_tdstInput IPT_g_hInputStructure;
-#if defined(WIN64)
-/* the fix's objects' addresses: integers as wide as a pointer (docs/DEVIATIONS.md 76) */
-extern unsigned __int64 GAM_PC_g_a_ulFixObject[21];
-#else /* WIN64 */
-extern unsigned long GAM_PC_g_a_ulFixObject[21];
-#endif /* WIN64 */
+#include "MMG/Specif/PC_SNAReloc.h"
 
 #define C_lDCMaxModels      512
 #define C_lDCMaxPairs       1024
@@ -111,14 +103,14 @@ static const char *fn_szDCModelName(tdObjectType otModel)
 
 static void fn_vDCNoteCharacter(struct tdstEngineObject_ *p_stPerso, tdstDCModel *a_stModel, long *p_lNbModels)
 {
-    AI_tdstBrain *p_stBrain;
+    struct tdstBrain_ *p_stBrain;
     AI_tdstAIModel *p_stAIModel;
     const char *szName;
     long lModel;
 
     if (p_stPerso == NULL || p_stPerso->h_StandardGame == NULL || p_stPerso->h_Brain == NULL)
         return;
-    p_stBrain = (AI_tdstBrain *)p_stPerso->h_Brain;
+    p_stBrain = (struct tdstBrain_ *)p_stPerso->h_Brain;
     if (p_stBrain->p_stMind == NULL || p_stBrain->p_stMind->p_stAIModel == NULL)
         return;
     p_stAIModel = p_stBrain->p_stMind->p_stAIModel;
@@ -160,8 +152,8 @@ static void fn_vDCNoteModels(tdstDCModel *a_stModel, long *p_lNbModels)
     *p_lNbModels = 0;
     fn_vDCNoteHierarchy(gp_stDynamicWorld, a_stModel, p_lNbModels, 0);
     fn_vDCNoteHierarchy(gp_stInactiveDynamicWorld, a_stModel, p_lNbModels, 0);
-    for (ulFix = 0; ulFix < GAM_PC_g_ulNbFixObject && ulFix < 21; ulFix++)
-        fn_vDCNoteCharacter((struct tdstEngineObject_ *)(size_t)GAM_PC_g_a_ulFixObject[ulFix], a_stModel, p_lNbModels);
+    for (ulFix = 0; ulFix < SNA_g_stFixInfo.ulNbFixObject && ulFix < sizeof(SNA_g_stFixInfo.a_ulFixObject) / sizeof(SNA_g_stFixInfo.a_ulFixObject[0]); ulFix++)
+        fn_vDCNoteCharacter((struct tdstEngineObject_ *)(size_t)SNA_g_stFixInfo.a_ulFixObject[ulFix], a_stModel, p_lNbModels);
 }
 
 void fn_vDCInputNotePCModels(void)
@@ -191,7 +183,7 @@ static void fn_vDCVote(void *hDCEntry, void *hPCEntry)
 }
 
 /* The nodes of a tree up to its end (depth 0), 0 when it has none or is too long */
-static long fn_lDCTreeLength(const AI_tdstNodeInterpret *p_stTree)
+static long fn_lDCTreeLength(const tdstNodeInterpret *p_stTree)
 {
     long lNode;
 
@@ -207,7 +199,7 @@ static long fn_lDCTreeLength(const AI_tdstNodeInterpret *p_stTree)
 
 /* Two nodes in the same place of a tree: type, depth and, for keywords .. meta-actions, the
    number agree (a button's entry action is what the map looks for) */
-static unsigned char fn_bDCSameNode(const AI_tdstNodeInterpret *p_stDC, const AI_tdstNodeInterpret *p_stPC)
+static unsigned char fn_bDCSameNode(const tdstNodeInterpret *p_stDC, const tdstNodeInterpret *p_stPC)
 {
     return p_stDC->eType == p_stPC->eType && p_stDC->ucDepth == p_stPC->ucDepth
            && (p_stDC->eType > C_ucDCNodeLastId || memcmp(&p_stDC->uId, &p_stPC->uId, sizeof(p_stDC->uId)) == 0);
@@ -216,7 +208,7 @@ static unsigned char fn_bDCSameNode(const AI_tdstNodeInterpret *p_stDC, const AI
 /* Two trees aligned node by node (the longest common subsequence: the console's trees can
    hold rows the PC's do not, and the other way round). Returns the number of aligned nodes;
    with bVote the button nodes aligned with each other vote. */
-static long fn_lDCAlignTrees(const AI_tdstNodeInterpret *p_stDC, long lNbDC, const AI_tdstNodeInterpret *p_stPC,
+static long fn_lDCAlignTrees(const tdstNodeInterpret *p_stDC, long lNbDC, const tdstNodeInterpret *p_stPC,
                              long lNbPC, unsigned char bVote)
 {
     unsigned short *d_uwLength;
@@ -269,14 +261,14 @@ static long fn_lDCAlignTrees(const AI_tdstNodeInterpret *p_stDC, long lNbDC, con
 /* The trees of an AI model (rules and schedules of both scripts), in their order */
 typedef struct tdstDCTree_
 {
-    const AI_tdstNodeInterpret *p_stNodes;
+    const tdstNodeInterpret *p_stNodes;
     long lNbNodes;
     unsigned char bButton;
 } tdstDCTree;
 
-static void fn_vDCAddTree(const AI_tdstTreeInterpret *p_stTree, tdstDCTree *a_stTree, long *p_lNbTrees, long lMax)
+static void fn_vDCAddTree(const tdstTreeInterpret *p_stTree, tdstDCTree *a_stTree, long *p_lNbTrees, long lMax)
 {
-    const AI_tdstNodeInterpret *p_stNodes = p_stTree != NULL ? p_stTree->p_stNodeInterpret : NULL;
+    const tdstNodeInterpret *p_stNodes = p_stTree != NULL ? p_stTree->p_stNodeInterpret : NULL;
     long lNode;
 
     if (p_stNodes == NULL || *p_lNbTrees >= lMax)
@@ -292,9 +284,9 @@ static void fn_vDCAddTree(const AI_tdstTreeInterpret *p_stTree, tdstDCTree *a_st
     (*p_lNbTrees)++;
 }
 
-static void fn_vDCScriptTrees(const AI_tdstScriptAI *p_stScript, tdstDCTree *a_stTree, long *p_lNbTrees, long lMax)
+static void fn_vDCScriptTrees(const tdstScriptAI *p_stScript, tdstDCTree *a_stTree, long *p_lNbTrees, long lMax)
 {
-    const AI_tdstComport *p_stComport;
+    const tdstComport *p_stComport;
     unsigned long ulComport;
     long lRule;
 
@@ -302,7 +294,7 @@ static void fn_vDCScriptTrees(const AI_tdstScriptAI *p_stScript, tdstDCTree *a_s
         return;
     for (ulComport = 0; ulComport < p_stScript->ulNbComport; ulComport++)
     {
-        p_stComport = (const AI_tdstComport *)p_stScript->p_stComport + ulComport;
+        p_stComport = (const tdstComport *)p_stScript->p_stComport + ulComport;
         for (lRule = 0; p_stComport->p_stRules != NULL && lRule < p_stComport->ucNbRules; lRule++)
             fn_vDCAddTree(&p_stComport->p_stRules[lRule], a_stTree, p_lNbTrees, lMax);
         fn_vDCAddTree(p_stComport->p_stSchedule, a_stTree, p_lNbTrees, lMax);
@@ -472,7 +464,7 @@ void fn_vDCInputMapButtons(void)
     unsigned long ulNbRanges;
     unsigned long ulRange;
     unsigned long ulNode;
-    AI_tdstNodeInterpret *p_stNode;
+    tdstNodeInterpret *p_stNode;
     unsigned char *p_ucInput;
     unsigned char *p_ucDCArray = NULL;
     unsigned long ulNbDCEntries = 0;
@@ -521,7 +513,7 @@ void fn_vDCInputMapButtons(void)
     {
         if (d_stRange[ulRange].ulKind != eVisitNodes)
             continue;
-        p_stNode = (AI_tdstNodeInterpret *)fn_p_ucDCAddress(d_stRange[ulRange].ulNew);
+        p_stNode = (tdstNodeInterpret *)fn_p_ucDCAddress(d_stRange[ulRange].ulNew);
         for (ulNode = 0; p_stNode != NULL && ulNode < d_stRange[ulRange].ulCount; ulNode++, p_stNode++)
         {
             if (p_stNode->eType != C_ucDCNodeButton)
@@ -580,5 +572,3 @@ void fn_vDCInputKeysToAxes(void)
     fn_vDCKeysToAxis(gs_a_hDCAxisEntry[C_lDCAxisX], gs_a_hDCAxisEntry[C_lDCKeyLeft], gs_a_hDCAxisEntry[C_lDCKeyRight]);
     fn_vDCKeysToAxis(gs_a_hDCAxisEntry[C_lDCAxisY], gs_a_hDCAxisEntry[C_lDCKeyUp], gs_a_hDCAxisEntry[C_lDCKeyDown]);
 }
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */

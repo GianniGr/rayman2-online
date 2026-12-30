@@ -1,46 +1,41 @@
 #pragma once
 
-#include "ACP/ACP_types.h"
-#include "MTH/MTH_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "MTH/MTH3D.h"
 
 struct GLD_tdstViewportAttributes_;
 
 /* 0x0042CA40 */
-void GLI_PC_vTransformPointsByObject(long lCount, float *p_xSrc, float *p_xDst, void *p_stObj);
-
 struct MTH3D_tdstVector_;
 
-void GLI_vDraw2DSprite(struct GLD_tdstViewportAttributes_ *p_stVpt,
-                       MTH_tdxReal xXPointA,
-                       MTH_tdxReal xXPointB,
-                       MTH_tdxReal xYPointA,
-                       MTH_tdxReal xYPointB,
-                       ACP_tdxHandleOfMaterial hMaterial);
-
-int GLI_vDrawWorldPlanarSprite(struct MTH3D_tdstVector_ *pPosition,
+int GLI_vDrawWorldPlanarSprite(MTH3D_tdstVector *pPosition,
                                void *pVisualMaterial,
-                               float fscaleX,
-                               float fscaleY,
-                               struct GLD_tdstViewportAttributes_ *_p_stViewport,
+                               MTH_tdxReal fscaleX,
+                               MTH_tdxReal fscaleY,
+                               GLD_tdstViewportAttributes *_p_stViewport,
                                unsigned long AnimTime);
-int GLI_vDrawWorldOrthoPlanarSprite(struct MTH3D_tdstVector_ *pPosition,
+int GLI_vDrawWorldOrthoPlanarSprite(MTH3D_tdstVector *pPosition,
                                     void *pVisualMaterial,
-                                    float fscaleX,
-                                    float fscaleY,
-                                    struct GLD_tdstViewportAttributes_ *_p_stViewport,
+                                    MTH_tdxReal fscaleX,
+                                    MTH_tdxReal fscaleY,
+                                    GLD_tdstViewportAttributes *_p_stViewport,
                                     unsigned long AnimTime,
-                                    struct MTH3D_tdstVector_ *p_stV1,
-                                    struct MTH3D_tdstVector_ *p_stV2,
+                                    MTH3D_tdstVector *p_stV1,
+                                    MTH3D_tdstVector *p_stV2,
                                     int FollowZ);
 
 /* 0x00429820 */
-void GLI_vDisplayFrame(struct MTH3D_tdstVector_ *pPosition,
-                       struct MTH3D_tdstVector_ *pDirection,
-                       float Transparency,
-                       struct GLD_tdstViewportAttributes_ *_p_stViewport);
+void GLI_vDisplayFrame(MTH3D_tdstVector *pPosition,
+                       MTH3D_tdstVector *pDirection,
+                       MTH_tdxReal Transparency,
+                       GLD_tdstViewportAttributes *_p_stViewport);
 
-/* 0x0042A1E0 */
-void GLI_vDisplayWorldTriangle(struct GLD_tdstViewportAttributes_ *p_stViewport,
-                               float c[3][3],
-                               float uvs[3][2],
-                               void *pVisualMaterial);
+/* 0x00429890 */
+int __cdecl GLI_vDrawWorldSprite(
+    MTH3D_tdstVector                  *pPosition,
+    void                              *pVisualMaterial,
+    MTH_tdxReal                        fscaleX,
+    MTH_tdxReal                        fscaleY,
+    GLD_tdstViewportAttributes        *_p_stViewport,
+    unsigned long                      AnimTime);

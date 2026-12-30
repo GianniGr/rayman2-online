@@ -9,13 +9,12 @@
   super-object); the PC's image holds the waypoint itself.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
 #define _WP_D_WAYPOINT_FRIEND_
 
-#include "AI/AI_types.h"
+#include "AI.h"
 #include "AI/WPWayPt.h"
 #include "GAM/Specif/WideLoad.h"
 
@@ -58,5 +57,3 @@ void WP_fn_vWideCheckWayPoint(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, m_xRadius);
     GAM_M_vWideCheckPointer(p_stN, p_stE, m_hSuperObject, eWideKindSuperObject);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

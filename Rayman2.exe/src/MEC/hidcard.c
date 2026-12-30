@@ -1,7 +1,8 @@
-#include "DNM/DNM_types.h"
+#include "MEC.h"
+#include "MEC/hIdCard.h"
 #include "MEC/mbase.h"
 
-DNM_tdeMechanicsID __cdecl DNM_fn_eIdentityCardGetType(void *_hCurrent)
+DNM_tdeMechanicsID DNM_fn_eIdentityCardGetType(DNM_tdxHandleToMecIdentityCard _hCurrent)
 {
 
   return DNM_M_eBaseIdCardGetIdentity((DNM_tdstMecBaseIdCard*)(_hCurrent));

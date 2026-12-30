@@ -8,8 +8,6 @@
 #ifndef __U_TYPES_H__
 #define __U_TYPES_H__
 
-#if defined(LINUX)
-
 /*----------------------------------------------------------------------------
  * The widths and layouts of 32-bit Windows (ILP32: the level data and the
  * driver interface see the same sizes). API structures and handles of
@@ -65,7 +63,5 @@ typedef struct tagPOINT
     LONG x;
     LONG y;
 } POINT;
-
-#endif /* LINUX */
 
 #endif /*__U_TYPES_H__*/

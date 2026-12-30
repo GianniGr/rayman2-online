@@ -1,6 +1,6 @@
 #pragma once
 
-#include "MTH/MTH_types.h"
+#include "MTH/MTH3D.h"
 
 typedef struct GLI_tdst2DVertex_
 {

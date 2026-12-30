@@ -1,61 +1,22 @@
 #include "GAM/PlayAnim.h"
 #include "GAM/STRUCTUR/State.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/Actions/StdGame.h"
-#include "GAM/GAM_globals.h"
+#include "GAM/Micros.h"
 #include "GAM/ObjsTbls.h"
-#include "TMP/TmpMem.h"
+#include "TMP/Tmp_Ext.h"
 
-#define fn_p_GetEventsAddress(p_stAnim, ulFrame, hTable) \
-    ((tdstEvent *(__cdecl *)(tdstAnim3d *, unsigned long, tdxHandleToObjectsTablesList)) \
-        fn_hGetNextAlwaysActiveCharNode)((p_stAnim), (ulFrame), (hTable))
-
-static __inline void fn_v3dDataAllocateEventActivation(MS_tdxHandleTo3dData h_3dData, unsigned long ulNumber)
-{
-    h_3dData->d_ucEventActivation = (unsigned char *)TMP_M_p_Malloc(sizeof(unsigned char) * ulNumber);
-}
-
-static __inline void fn_v3dDataSetNextEvent(MS_tdxHandleTo3dData h_3dData, unsigned char ucNextEvent)
-{
-    h_3dData->ucNextEvent = ucNextEvent;
-}
+#include "GAM/Actions/3dData.h"
 
 #include "GAM/PlayAnim/PlayEvts.h"
+#include "GAM/PlayAnim/Specif/PC_Playevts.h"
 
 #include "GAM/STRUCTUR/Anim_s.h"
-
-static __inline unsigned char fn_uc3dDataGetNextEvent(MS_tdxHandleTo3dData h_3dData)
-{
-	return(h_3dData->ucNextEvent);
-}
-static __inline void fn_v3dDataAddNextEvent(MS_tdxHandleTo3dData h_3dData,char _cNextEvent)
-{
-	h_3dData->ucNextEvent = (unsigned char)((long)(h_3dData->ucNextEvent)+(long)_cNextEvent);
-}
-static __inline void fn_v3dDataFreeEventActivation(MS_tdxHandleTo3dData h_3dData)
-{
-	if (h_3dData->d_ucEventActivation)
-		TMP_M_Free(h_3dData->d_ucEventActivation );
-}
-static __inline unsigned char fn_uc3dDataGetEventActivationByIndex(MS_tdxHandleTo3dData h_3dData,unsigned long ulIndex)
-{
-	return(h_3dData->d_ucEventActivation[ulIndex]);
-}
-static __inline void fn_v3dDataAddEventActivationByIndex(MS_tdxHandleTo3dData h_3dData,unsigned long ulIndex,char _cValue)
-{
-	h_3dData->d_ucEventActivation[ulIndex] = (unsigned char)((long)(h_3dData->d_ucEventActivation[ulIndex])+(long)_cValue);
-}
-
-void *GAM_fn_p_xGetEventOfEvent(tdstEvent *_p_stEvent);
-unsigned char GAM_fn_ucGetPeriodOfEvent(tdstEvent *_p_stEvent);
-void __cdecl fn_vPlayEvent(tdstEvent *p_stEvent, unsigned char ucMode, HIE_tdstSuperObject *p_stSuperObject);
 
 #include "SND/SND.h"
 #include "SND/sound3D.h"
 
-#include "GAM/Actions/3dData.h"
-
-void fn_vInitAllEvents(HIE_tdstSuperObject *p_stSuperObject, unsigned short uwFirstFrame)
+void fn_vInitAllEvents(HIE_tdxHandleToSuperObject p_stSuperObject, unsigned short uwFirstFrame)
 {
     MS_tdxHandleTo3dData h_3dData;
     tdxHandleToState h_State;
@@ -93,7 +54,7 @@ void fn_vInitAllEvents(HIE_tdstSuperObject *p_stSuperObject, unsigned short uwFi
     }
 }
 
-void fn_vDesInitAllEvents(HIE_tdstSuperObject *p_stSuperObject,tdxHandleToState hNextState,int bStopEvents)
+void fn_vDesInitAllEvents(HIE_tdxHandleToSuperObject p_stSuperObject,tdxHandleToState hNextState,BOOL bStopEvents)
 {
 	MS_tdxHandleTo3dData h_3dData;
 	tdxHandleToState h_State;
@@ -154,7 +115,7 @@ void fn_vDesInitAllEvents(HIE_tdstSuperObject *p_stSuperObject,tdxHandleToState 
 										if (GAM_fn_ucGetFirstCallOfEvent(p_stNextEvent) == C_ucNeverPlay)
 										{
 
-											if (GAM_fn_p_xGetEventOfEvent(p_stNextEvent) == GAM_fn_p_xGetEventOfEvent(p_stEvent))
+											if (GAM_fn_p_xGetEventOfEvent(p_stEvent) == GAM_fn_p_xGetEventOfEvent(p_stNextEvent))
 											{
 												bNeverPlayFound = TRUE;
 												break;
@@ -207,7 +168,7 @@ void fn_vDesInitAllEvents(HIE_tdstSuperObject *p_stSuperObject,tdxHandleToState 
 	fn_v3dDataFreeEventActivation(h_3dData);
 }
 
-void fn_vPlayEventsSinceLastOneNoLoop( HIE_tdstSuperObject *p_stSuperObject )
+void fn_vPlayEventsSinceLastOneNoLoop( HIE_tdxHandleToSuperObject p_stSuperObject )
 {
 	MS_tdxHandleTo3dData h_3dData;
 	tdxHandleToState h_State;
@@ -271,7 +232,7 @@ void fn_vPlayEventsSinceLastOneNoLoop( HIE_tdstSuperObject *p_stSuperObject )
 	}
 }
 
-void fn_vPlayLastEventsBeforeRestart( HIE_tdstSuperObject *p_stSuperObject )
+void fn_vPlayLastEventsBeforeRestart( HIE_tdxHandleToSuperObject p_stSuperObject )
 {
 	MS_tdxHandleTo3dData h_3dData;
 	tdxHandleToState h_State;
@@ -337,17 +298,15 @@ void fn_vPlayLastEventsBeforeRestart( HIE_tdstSuperObject *p_stSuperObject )
 	}
 }
 
-static __inline HIE_tdstSuperObject *fn_hGetSuperObjectInChannel(CHN_tdxHandleToChannelArray hChannelArray, unsigned short uwChannelNumber);
-
-void __cdecl fn_vPlayEvent( tdstEvent * p_stEvent, unsigned char ucMode ,HIE_tdstSuperObject *p_stSuperObject)
+void __cdecl fn_vPlayEvent( tdstEvent * p_stEvent, unsigned char ucMode ,HIE_tdxHandleToSuperObject p_stSuperObject)
 {
-    SND_tduRefEvt SoundEvt;
+	SND_tduRefEvt SoundEvt;
 
 	switch( GAM_fn_ucGetTypeOfEvent(p_stEvent) )
 	{
 	case C_ucSOUND_EVENT :
-		SoundEvt.pstPtr=GAM_fn_p_xGetEventOfEvent(p_stEvent);
-		SND_fn_lSendRequestSound((SND_tdxHandle)p_stSuperObject,GAM_g_lSoundObjectTypeAnim,SoundEvt,0,NULL);
+		SoundEvt.pstPtr=(SND_tdstBlockEvent*)GAM_fn_p_xGetEventOfEvent(p_stEvent);
+		SND_fn_lSendRequestSound((SND_tdxHandle)p_stSuperObject,g_lSoundObjectTypeAnim,SoundEvt,0,NULL);
 		break;
 
 	case C_ucGENERATE_EVENT :
@@ -357,12 +316,14 @@ void __cdecl fn_vPlayEvent( tdstEvent * p_stEvent, unsigned char ucMode ,HIE_tds
 		{
 			long lEvent;
 			unsigned char ucTypeOfEvent;
-			HIE_tdstSuperObject *hSupObjTakenObject;
 
-			lEvent=(long)GAM_fn_p_xGetEventOfEvent(p_stEvent);
+			HIE_tdxHandleToSuperObject hSupObjTakenObject;
+
+			lEvent=(long)(intptr_t)GAM_fn_p_xGetEventOfEvent(p_stEvent);
 			ucTypeOfEvent=(unsigned char)(lEvent&0xff);
 
 			if ( (ucTypeOfEvent >= C_ucEvent_User0) && (ucTypeOfEvent <= C_ucEvent_User7) )
+
 			{
 				MTH3D_tdstVector stPosition;
 
@@ -393,11 +354,12 @@ void __cdecl fn_vPlayEvent( tdstEvent * p_stEvent, unsigned char ucMode ,HIE_tds
 	default :
 		break;
 	}
+
 }
 
-unsigned short __cdecl fn_uwGetNbEngineFrameSinceLastMechEvent(HIE_tdstSuperObject *p_stSuperObject)
+unsigned short __cdecl fn_uwGetNbEngineFrameSinceLastMechEvent(HIE_tdxHandleToSuperObject p_stSuperObject)
 {
-    return M_GetMSHandle(p_stSuperObject, 3dData)->uwNbEngineFrameSinceLastMechEvent;
+	return fn_uw3dDataGetNbEngineFrameSinceLastMechEvent(M_GetMSHandle(p_stSuperObject,3dData));
 }
 
 unsigned char GAM_fn_ucGetTypeOfEvent(tdstEvent *_p_stEvent)
@@ -422,8 +384,7 @@ unsigned char GAM_fn_ucGetPeriodOfEvent(tdstEvent *_p_stEvent)
 {
     return _p_stEvent->p_stfEventInTBL->ucPeriod;
 }
-#include "GLI/GLD.h"
-#include "FIL/File.h"
+#include "GLI/PixFmt.h"
 #include "FIL/FIL_Pub.h"
 
 /* 0x004A71A0 */
@@ -452,9 +413,4 @@ void __cdecl fn_vGetAndSaveSnapShotOfScreenAsBMP(void)
         FIL_fn_vSaveBMPInFile(szFileName, p_ucBuffer, ulWidth, ulHeight, 3, 3);
         free(p_ucBuffer);
     }
-}
-
-static __inline HIE_tdstSuperObject *fn_hGetSuperObjectInChannel(CHN_tdxHandleToChannelArray hChannelArray, unsigned short uwChannelNumber)
-{
-	return (hChannelArray) ? hChannelArray[uwChannelNumber].hSupObject : NULL;
 }

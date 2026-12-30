@@ -1,5 +1,5 @@
 #include "COL/CollGOUt.h"
-#include "GEO/GEO_types.h"
+#include "GEO.h"
 
 ACP_tdxBool __cdecl COL_fn_bGetSurfaceInGeometricObject(ACP_tdxHandleOfObject _hGeometricObject)
 {

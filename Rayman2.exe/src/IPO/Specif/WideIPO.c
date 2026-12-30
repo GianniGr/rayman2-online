@@ -12,15 +12,15 @@
   have no pointer); they are checked with the RLI.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "GEO/GEO_types.h"
+#include "GEO.h"
 #include "GLI/VisuS_st.h"
 #include "PO/POStruc.h"
 #include "IPO/IPOStruc.h"
 #include "GAM/Specif/WideLoad.h"
+#include "ISI/Specif/PC_Func.h"
 
 /* IPO_tdstInstanciatedPhysicalObject, retail layout (0x08 bytes) */
 #define C_ulInstanciatedPhysicalObjectPhysicalObject   0x00
@@ -48,23 +48,9 @@ static ACP_tdxIndex fn_xReadIndex(SNA_tdxWideAddress xAddress)
     return (ACP_tdxIndex)SNA_fn_uwWideReadWord(xAddress);
 }
 
-/* the number of points of a visual set's LOD object, 0 without one */
-static ACP_tdxIndex fn_xNbPointsOfLOD(GEO_tdstVisualSet *_hVisualSet, ACP_tdxIndex _xLOD)
-{
-    if (_hVisualSet == NULL || _xLOD >= _hVisualSet->xNbLodDefinitions
-        || _hVisualSet->d_p_stLodDefinitions == NULL || _hVisualSet->d_p_stLodDefinitions[_xLOD] == NULL)
-        return 0;
-    return _hVisualSet->d_p_stLodDefinitions[_xLOD]->xNbPoints;
-}
-
-/* the colours of one LOD: xNbVertices of them, and up to xNbRead read from the image. The
-   draw (GLI_xSendObjectToViewportWithLights) reads one colour per point of the LOD's object,
-   and some retail RLIs have fewer colours than their object has points: the x86 image is then
-   read past the colours, into the bytes that follow them. The copy takes those bytes too, read
-   at the same addresses (0 past the end of the block), so the draw stays inside the copy and
-   sees the bytes the x86 build sees. */
-static ISI_tdstColor *fn_d_stLoadVertexColor(SNA_tdxWideAddress xColor, ACP_tdxIndex xNbVertices,
-                                             ACP_tdxIndex xNbRead)
+/* the colours of one LOD: xNbVertices of them. Some retail RLIs have fewer than their object has
+   points: the draw completes them (GLI/VisuaSet.c) */
+static ISI_tdstColor *fn_d_stLoadVertexColor(SNA_tdxWideAddress xColor, ACP_tdxIndex xNbVertices)
 {
     ISI_tdstColor *d_stColor;
     ACP_tdxIndex xVertex;
@@ -75,13 +61,11 @@ static ISI_tdstColor *fn_d_stLoadVertexColor(SNA_tdxWideAddress xColor, ACP_tdxI
     d_stColor = (ISI_tdstColor *)SNA_fn_p_vWideFind(xColor, eWideKindVertexColor);
     if (d_stColor != NULL)
         return d_stColor;
-    if (xNbRead < xNbVertices)
-        xNbRead = xNbVertices;
-    d_stColor = (ISI_tdstColor *)SNA_fn_p_vWideAlloc(xColor, (unsigned long)xNbRead * sizeof(ISI_tdstColor));
+    d_stColor = (ISI_tdstColor *)SNA_fn_p_vWideAlloc(xColor, (unsigned long)xNbVertices * sizeof(ISI_tdstColor));
     if (d_stColor == NULL)
         return NULL;
     SNA_fn_bWideRemember(xColor, eWideKindVertexColor, d_stColor);
-    for (xVertex = 0; xVertex < xNbRead; xVertex++)
+    for (xVertex = 0; xVertex < xNbVertices; xVertex++)
     {
         xOne = xColor + C_ulSizeofColor * (unsigned long)xVertex;
         d_stColor[xVertex].xRed = (ISI_tdxColorComp)SNA_fn_uwWideReadWord(xOne + C_ulColorRed);
@@ -92,9 +76,8 @@ static ISI_tdstColor *fn_d_stLoadVertexColor(SNA_tdxWideAddress xColor, ACP_tdxI
     return d_stColor;
 }
 
-/* the LOD entries of an RLI: xNbLOD of them, each LOD's colours for the visual set it lights */
-static ISI_tdstLODRLI *fn_d_stLoadLODRLI(SNA_tdxWideAddress xLODRLI, ACP_tdxIndex xNbLOD,
-                                         GEO_tdstVisualSet *_hVisualSet)
+/* the LOD entries of an RLI: xNbLOD of them */
+static ISI_tdstLODRLI *fn_d_stLoadLODRLI(SNA_tdxWideAddress xLODRLI, ACP_tdxIndex xNbLOD)
 {
     ISI_tdstLODRLI *d_stLODRLI;
     ACP_tdxIndex xLOD;
@@ -114,28 +97,26 @@ static ISI_tdstLODRLI *fn_d_stLoadLODRLI(SNA_tdxWideAddress xLODRLI, ACP_tdxInde
         xOne = xLODRLI + C_ulSizeofLODRLI * (unsigned long)xLOD;
         d_stLODRLI[xLOD].xNbVertices = fn_xReadIndex(xOne + C_ulLODRLINbVertices);
         d_stLODRLI[xLOD].d_stVertexColor =
-            fn_d_stLoadVertexColor(SNA_fn_xWideReadPointer(xOne + C_ulLODRLIVertexColor), d_stLODRLI[xLOD].xNbVertices,
-                                   fn_xNbPointsOfLOD(_hVisualSet, xLOD));
+            fn_d_stLoadVertexColor(SNA_fn_xWideReadPointer(xOne + C_ulLODRLIVertexColor), d_stLODRLI[xLOD].xNbVertices);
     }
     return d_stLODRLI;
 }
 
-/* _hVisualSet: the visual set the RLI lights (NULL if unknown) */
-ACP_tdxHandleToRadiosity fn_h_LoadRLI(SNA_tdxWideAddress _xRLI, GEO_tdstVisualSet *_hVisualSet)
+ISI_tdstRLI *fn_h_LoadRLI(SNA_tdxWideAddress _xRLI)
 {
-    ACP_tdxHandleToRadiosity hRLI;
+    ISI_tdstRLI *hRLI;
 
     if (_xRLI == 0)
         return NULL;
-    hRLI = (ACP_tdxHandleToRadiosity)SNA_fn_p_vWideFind(_xRLI, eWideKindRLI);
+    hRLI = (ISI_tdstRLI *)SNA_fn_p_vWideFind(_xRLI, eWideKindRLI);
     if (hRLI != NULL)
         return hRLI;
-    hRLI = (ACP_tdxHandleToRadiosity)SNA_fn_p_vWideAlloc(_xRLI, sizeof(ISI_tdstRLI));
+    hRLI = (ISI_tdstRLI *)SNA_fn_p_vWideAlloc(_xRLI, sizeof(ISI_tdstRLI));
     if (hRLI == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xRLI, eWideKindRLI, hRLI);
     hRLI->xNbLOD = fn_xReadIndex(_xRLI + C_ulRLINbLOD);
-    hRLI->d_stLODRLI = fn_d_stLoadLODRLI(SNA_fn_xWideReadPointer(_xRLI + C_ulRLILODRLI), hRLI->xNbLOD, _hVisualSet);
+    hRLI->d_stLODRLI = fn_d_stLoadLODRLI(SNA_fn_xWideReadPointer(_xRLI + C_ulRLILODRLI), hRLI->xNbLOD);
     return hRLI;
 }
 
@@ -157,8 +138,7 @@ IPO_tdxHandleToInstanciatedPhysicalObject fn_h_LoadInstanciatedPhysicalObject(SN
     hIPO->hPhysicalObject = fn_h_LoadPhysicalObject(
         SNA_fn_xWideReadPointer(_xInstanciatedPhysicalObject + C_ulInstanciatedPhysicalObjectPhysicalObject));
     hIPO->hReceivedLightIntensity = fn_h_LoadRLI(
-        SNA_fn_xWideReadPointer(_xInstanciatedPhysicalObject + C_ulInstanciatedPhysicalObjectRLI),
-        hIPO->hPhysicalObject != NULL ? hIPO->hPhysicalObject->_hVisualSet : NULL);
+        SNA_fn_xWideReadPointer(_xInstanciatedPhysicalObject + C_ulInstanciatedPhysicalObjectRLI));
     return hIPO;
 }
 
@@ -201,5 +181,3 @@ void ISI_fn_vWideCheckRLI(void *_p_vNative, void *_p_vEngine)
                                    "d_stVertexColor[]");
     }
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

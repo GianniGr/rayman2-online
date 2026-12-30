@@ -1,24 +1,7 @@
 #ifndef SND_SNDHARD_H
 #define SND_SNDHARD_H
 
-typedef union _tduBlockResource tduBlockResource;
-typedef struct _tdstSndBankHeader tdstSndBankHeader;
-typedef struct _tdstSndBankHead tdstSndBankHead;
-typedef struct _tdstSampleMemory        tdstSampleMemory;
-typedef struct _tdstSampleStreaming     tdstSampleStreaming;
-typedef union _tduDataSample tduDataSample;
-typedef struct _tdstTypeSampleDisk tdstTypeSampleDisk;
-typedef struct _tdstTypeSampleMem tdstTypeSampleMem;
-
-typedef enum {
-	SAMPLE_INVALID,
-	SAMPLE_PCM,
-	SAMPLE_MPEG,
-	SAMPLE_AIFF,
-	SAMPLE_ADPCM,
-	SAMPLE_ADPCM_TOCONVERT,
-	SAMPLE_FOR_ALIGNEMENT=0x13245678
-} tdeTypeZip;
+#include "SND/sndtype.h"
 
 struct _tdstTypeSampleDisk {
 	SndBool			bPitchable;
@@ -70,6 +53,15 @@ struct _tdstTypeSampleMem {
 	unsigned short	uwNbChannels;
 	tdeTypeZip		eZip;
 };
+
+typedef enum _tdeBankState
+{
+        BANK_NOT_LOADED,
+        BANK_LOADED,
+        BANK_LOADING,
+        BANK_WAITING,
+        BANK_TO_BE_LOADED
+} tdeBankState;
 
 struct _tdstSndBankHeader
 {

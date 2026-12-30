@@ -1,14 +1,13 @@
 #include <string.h>
-#include "AI/AI_types.h"
+#include "AI.h"
 #include "AI/AI_Struc.h"
 #include "AI/AI_Erm.h"
 #include "AI/List.h"
 #include "ERM/CpaError.h"
 #include "MTH/MTH_flt.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/PlayAnim.h"
 #include "GAM/Actions/3dData.h"
-#include "AI/Brain.h"
 #include "GAM/PhysiCol.h"
 #include "GAM/ZdxStuff.h"
 
@@ -347,16 +346,18 @@ HIE_tdxHandleToSuperObject fn_p_stGetPersoInList(tdstList *p_List, unsigned char
 }
 
 /* 0x00483930 */
-struct AI_tdstNodeInterpret_ * fn_p_stListSelect(tdstList * p_List, char b_cInverse, struct AI_tdstNodeInterpret_ *p_stTree)
+struct tdstNodeInterpret_ * fn_p_stListSelect(tdstList * p_List, char b_cInverse, struct tdstNodeInterpret_ *p_stTree)
 {
     HIE_tdxHandleToSuperObject *p_p_stPerso;
     tdstList stWorkList;
     char b_cCondResult;
-    struct AI_tdstNodeInterpret_ * p_stTreeSv = p_stTree;
-    AI_tdstGetSetParam stParam;
+    struct tdstNodeInterpret_ * p_stTreeSv = p_stTree;
+    tdstGetSetParam stParam;
 
     M_InitScanList(p_List, p_p_stPerso);
     M_ClearList (&stWorkList);
+    /* FIX(BUGS.md#44): left to chance, and copied to the list below */
+    stWorkList.ucMaxSize = p_List->ucMaxSize;
     while (M_EndingCondScanList(p_List, p_p_stPerso)){
 
 		M_EvalOneParameter(*p_p_stPerso,p_stTree,p_stTreeSv,&stParam);
@@ -373,7 +374,7 @@ struct AI_tdstNodeInterpret_ * fn_p_stListSelect(tdstList * p_List, char b_cInve
 }
 
 /* 0x004839D0 */
-struct AI_tdstNodeInterpret_ * fn_p_stListSort (tdstList * p_List, unsigned char ucWantedNbElt, char b_cIncrease, struct AI_tdstNodeInterpret_ *p_stTree)
+struct tdstNodeInterpret_ * fn_p_stListSort (tdstList * p_List, unsigned char ucWantedNbElt, char b_cIncrease, struct tdstNodeInterpret_ *p_stTree)
 {
     HIE_tdxHandleToSuperObject *p_p_stPerso;
     HIE_tdxHandleToSuperObject p_stPerso;
@@ -382,8 +383,8 @@ struct AI_tdstNodeInterpret_ * fn_p_stListSort (tdstList * p_List, unsigned char
     MTH_tdxReal *p_xCriteraResult;
     MTH_tdxReal xValue;
     unsigned char ucId = 0;
-    struct AI_tdstNodeInterpret_ * p_stTreeSv = p_stTree;
-    AI_tdstGetSetParam stParam;
+    struct tdstNodeInterpret_ * p_stTreeSv = p_stTree;
+    tdstGetSetParam stParam;
 
     M_InitScanList(p_List, p_p_stPerso);
     p_xCriteraResult = a_xCriteraResult;

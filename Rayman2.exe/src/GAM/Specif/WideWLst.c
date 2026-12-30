@@ -7,15 +7,14 @@
                 GAM/Specif/u_LdWLst.c, fn_h_LoadCharacterWay)
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
+#include "AI/WP_Handl.h"
 #define D_MSWay_StructureDefine
 
-#include "GAM/GAM_types.h"
-#include "AI/WP_Handl.h"
-#include "GAM/MSWay.h"
+#include "GAM.h"
+#include "GAM/Actions/MSWay.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* tdstMSWay, retail layout (0x0C bytes) */
@@ -55,5 +54,3 @@ void GAM_fn_vWideCheckWay(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, m_lIndex);
     GAM_M_vWideCheckValue(p_stN, p_stE, m_bIsCircular);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

@@ -7,12 +7,6 @@ unsigned char __cdecl fn_ucGetLinkingTypeInTransition(tdxHandleToTransition h_Tr
     return (h_Transition->ucLinkingType);
 }
 
-void __cdecl fn_vSetLinkingTypeInTransition(tdxHandleToTransition h_Transition,
-                                            unsigned char ucLinkingType)
-{
-    h_Transition->ucLinkingType = ucLinkingType;
-}
-
 tdxHandleToState __cdecl fn_hGetStateToGoInTransition(tdxHandleToTransition h_Transition)
 {
     return (h_Transition->h_StateToGo);
@@ -29,9 +23,9 @@ signed char __cdecl fn_scGetSpeedInState(tdxHandleToState h_State)
 }
 
 /* 0x00419990 */
-void *__cdecl fn_hGetStateMechanicsIdCard(tdxHandleToState h_State)
+DNM_tdxHandleToMecIdentityCard __cdecl fn_hGetStateMechanicsIdCard(tdxHandleToState h_State)
 {
-    return h_State->h_LinkedMechanicsIdCard;
+ return(h_State->h_LinkedMechanicsIdCard);
 }
 
 /* 0x004199A0 */

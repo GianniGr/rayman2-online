@@ -1,12 +1,5 @@
 #include "SND/SND.h"
-
-/* 0x0045B290 */
-SndReal SND_CALL SND_fn_rNormeVectorSnd(SndVector *v)
-{
-    return (v->x >> 8) * (v->x >> 8)
-         + (v->y >> 8) * (v->y >> 8)
-         + (v->z >> 8) * (v->z >> 8);
-}
+#include "SND/sndvect.h"
 
 /* 0x0045B2C0 */
 SndReal calcul_pseudo_d(SndReal a, SndReal b)
@@ -48,14 +41,3 @@ SndReal SND_CALL SND_fn_rPseudoScalaireNormeVectorSnd(SndVector *v1, SndVector *
           + SND_fn_rMulRealRealQuickSnd(v1->z, v2->z));
 }
 
-/* 0x0045B3B0 */
-void SND_CALL SND_fn_vProduitVectorSnd(SndVector *v1, SndVector *v2, SndVector *v)
-{
-    SndReal lA;
-
-    lA = SND_fn_rMulRealRealSnd(v1->z, v2->y);
-    v->x = SND_fn_rMulRealRealSnd(v1->y, v2->z) - lA;
-    lA = SND_fn_rMulRealRealSnd(v1->x, v2->z);
-    v->y = SND_fn_rMulRealRealSnd(v1->z, v2->x) - lA;
-    v->z = SND_fn_rMulRealRealSnd(v1->x, v2->y) - SND_fn_rMulRealRealSnd(v1->y, v2->x);
-}

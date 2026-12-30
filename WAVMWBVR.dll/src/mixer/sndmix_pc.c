@@ -2,9 +2,8 @@
 //////////////////////////////////////////////////////////////
 //	SNDMIX_PC.C  (WAVMWBVR.dll)
 //////////////////////////////////////////////////////////////
-//	C branch of the sample driver's mixer: the 21 entry points
-//	of sndmix_pc.h, beside the MMX asm (mix1..mix5*.asm), which
-//	is built instead under OPTIMIZED_FOR_MMX_WITH_ASM.
+//	The sample driver's mixer: the 21 entry points of
+//	sndmix_pc.h, the C form of the retail driver's MMX asm.
 //////////////////////////////////////////////////////////////
 */
 /* Each function computes what its asm counterpart computes, buffer for buffer and byte for byte, quirks
@@ -21,7 +20,6 @@
  * sndwave.c's longs (role names of sndmix_pc.h). */
 #include "SNDinc.h"
 
-#if !defined(OPTIMIZED_FOR_MMX_WITH_ASM)
 
 #include "sndres.h"
 #include "sndwave.h"
@@ -48,14 +46,10 @@ static char		gs_a_cReverbSend[SND_pc_C_lReverbSendSize];
 static long		gs_lReverbSendCursor = 0x40;
 static char		gs_a_cEchoRing[SND_pc_C_lRingSize];
 static char		gs_a_cSweptCombRing[SND_pc_C_lRingSize];
-static char		gs_a_cVoiceEchoRing[SND_pc_C_lRingSize];
 /* + 8: with a delay that is not a multiple of 16 the asm writes one qword at 0x8000 before it wraps */
 static char		gs_a_cVoiceCombRing[SND_pc_C_lRingSize + 8];
-static long		gs_a_lVoiceEchoIndex[4];
-static long		gs_a_lVoiceEchoSideIndex[2];
 static long		gs_a_lVoiceCombIndex[2];	/* written by vMixMono16Comb, read only by vApplySweptComb */
 static long		gs_a_lVoiceCombDelay[4];
-static char		gs_a_cFirHistory[0x1000];
 
 /*---- lane arithmetic (the MMX operations the asm uses, one 16-bit lane at a time) */
 /* low 16 bits of a register value, as the lane a punpcklwd broadcast takes */
@@ -293,52 +287,6 @@ void SND_pc_fn_vMixReverbFir32(char *pBuffer,short *pwCoefs,long lLength,long lU
 		pDst += 8;
 		lSrc += 8;
 	} while (--ulNb);
-}
-
-void SND_pc_fn_vMixFirHistory(char *pSrc,char *pDst,short *pwCoefs,long lNbFrames,long lLength)
-{
-	unsigned long ulNb, a_ulSum[4];
-	const char *pIn, *p;
-	char *pOut;
-	long lTap, j;
-	short a_wOut[4];
-
-	/* the asm walks a pointer: the copy of pSrc's first lNbFrames frames behind the history, then pSrc
-	 * itself once lNbFrames frames are out; taps reach lNbFrames frames back */
-	memcpy(gs_a_cFirHistory + 4 * lNbFrames,pSrc,4 * lNbFrames);
-	pIn = gs_a_cFirHistory + 4 * lNbFrames;
-	ulNb = (unsigned long)lLength >> 3;
-	if (!ulNb)
-		return;
-	pOut = pDst;
-	do
-	{
-		if ((unsigned long)(pOut - pDst) >> 1 == (unsigned long)(2 * lNbFrames))
-			pIn = pSrc + 4 * lNbFrames;
-		a_ulSum[0] = a_ulSum[1] = a_ulSum[2] = a_ulSum[3] = 0;
-		/* 4 taps per step, from lNbFrames frames back up to the current frame (L, R of this frame and of
-		 * the next) */
-		for (lTap = 0; 2 * lTap - 2 * lNbFrames != 0; lTap += 4)
-		{
-			p = pIn + 4 * lTap - 4 * lNbFrames;
-			for (j = 0; j < 4; j++)
-			{
-				a_ulSum[0] += (unsigned long)((long)fn_wRead(p + 4 * j) * pwCoefs[lTap + j]);
-				a_ulSum[1] += (unsigned long)((long)fn_wRead(p + 4 * j + 2) * pwCoefs[lTap + j]);
-				a_ulSum[2] += (unsigned long)((long)fn_wRead(p + 4 * j + 4) * pwCoefs[lTap + j]);
-				a_ulSum[3] += (unsigned long)((long)fn_wRead(p + 4 * j + 6) * pwCoefs[lTap + j]);
-			}
-		}
-		for (j = 0; j < 4; j++)
-			a_wOut[j] = SND_pc_M_wLow((a_ulSum[j] & 0xFFFFFFFFUL) >> 16);	/* psrad 16: bits 16..31 */
-		fn_vWrite(pOut,fn_wAddSat(fn_wRead(pOut),a_wOut[0]));
-		fn_vWrite(pOut + 2,fn_wAddSat(fn_wRead(pOut + 2),a_wOut[1]));
-		fn_vWrite(pOut + 4,fn_wAddSat(fn_wRead(pOut + 4),a_wOut[2]));
-		fn_vWrite(pOut + 6,fn_wAddSat(fn_wRead(pOut + 6),a_wOut[3]));
-		pOut += 8;
-		pIn += 8;
-	} while (--ulNb);
-	memcpy(gs_a_cFirHistory,pSrc + lLength - 4 * lNbFrames,4 * lNbFrames);
 }
 
 /*---- post-mix effects */
@@ -672,86 +620,6 @@ void SND_pc_fn_vMixMono16DoubleRate(struct _SND_pc_tdstSampleVoice *pVoice,char 
 	pVoice->ulPos = (unsigned long)lPos << 8;
 }
 
-/* nearest sample, lanes in reversed order (the asm shifts each sample in from the bottom), so the frames of
- * a block come out last first; lanes 0, 2 and 1, 3 take the two words of each gain */
-void SND_pc_fn_vMixMono16StepSwapPan(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long bSide,long bAdd)
-{
-	short wGainLo, wGainHi, wGainLo2, wGainHi2;
-	short a_wD[4], a_wA[4], a_wB[4], a_wLo[4], a_wHi[4];
-	unsigned long ulNb, ulPos;
-	long lEnd, k;
-	const short *pData = (const short *)pVoice->pvData;
-	short *pDst;
-
-	fn_vSplitGain(((unsigned long)pVoice->lVol * pVoice->lPan << 1) & 0xFFFFFFFFUL,&wGainLo,&wGainHi);
-	fn_vSplitGain(((unsigned long)pVoice->lVol * (0x80 - pVoice->lPan) << 1) & 0xFFFFFFFFUL,&wGainLo2,&wGainHi2);
-	ulNb = (unsigned long)lLength >> 4;
-	ulPos = pVoice->ulPos;
-	lEnd = (long)pVoice->ulEnd;
-	pDst = bSide ? (short *)SND_pc_g_a_wSideBuffer : (short *)pBuffer;
-	do
-	{
-		if (bSide == 1)
-		{
-			/* side path: one end test per block, a wrap restarts at ulLoop and skips the block */
-			if ((long)ulPos >= lEnd)
-			{
-				if (!pVoice->bResLoop)
-				{
-					fn_vStopVoice(pVoice);
-					return;
-				}
-				ulPos = pVoice->ulLoop;
-				continue;
-			}
-			for (k = 3; k >= 0; k--)
-			{
-				a_wD[k] = pData[(ulPos & 0xFFFFFFFFUL) >> 8];
-				ulPos += pVoice->lInc;
-			}
-		}
-		else
-		{
-			/* the end is tested before each fetch; a wrap goes on at pos - ulEnd + ulLoop */
-			for (k = 3; k >= 0; k--)
-			{
-				if ((long)ulPos >= lEnd)
-				{
-					ulPos -= lEnd;
-					if (!pVoice->bResLoop)
-					{
-						fn_vStopVoice(pVoice);
-						return;
-					}
-					ulPos += pVoice->ulLoop;
-				}
-				a_wD[k] = pData[(ulPos & 0xFFFFFFFFUL) >> 8];
-				ulPos += pVoice->lInc;
-			}
-		}
-		for (k = 0; k < 4; k++)
-		{
-			a_wA[k] = (short)(fn_wMulHigh(a_wD[k],(k & 1) ? wGainHi : wGainLo) << 1);
-			a_wB[k] = (short)(fn_wMulHigh(a_wD[k],(k & 1) ? wGainHi2 : wGainLo2) << 1);
-		}
-		a_wLo[0] = a_wA[0]; a_wLo[1] = a_wB[0]; a_wLo[2] = a_wA[1]; a_wLo[3] = a_wB[1];
-		a_wHi[0] = a_wA[2]; a_wHi[1] = a_wB[2]; a_wHi[2] = a_wA[3]; a_wHi[3] = a_wB[3];
-		if (bSide == 1)
-		{
-			/* the side path stores the two halves the other way round */
-			fn_vPut4(pDst,a_wHi,bAdd);
-			fn_vPut4(pDst + 4,a_wLo,bAdd);
-		}
-		else
-		{
-			fn_vPut4(pDst,a_wLo,bAdd);
-			fn_vPut4(pDst + 4,a_wHi,bAdd);
-		}
-		pDst += 8;
-	} while (--ulNb);
-	pVoice->ulPos = ulPos;
-}
-
 void SND_pc_fn_vMixMono16Step(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long bSide,long bAdd)
 {
 	short wGainL, wGainR;
@@ -823,119 +691,6 @@ static void fn_vScaleReversed(SND_pc_tdstSampleVoice *pVoice,const short *pwD,sh
 	}
 	pwLo[0] = a_wA[0]; pwLo[1] = a_wB[0]; pwLo[2] = a_wA[1]; pwLo[3] = a_wB[1];
 	pwHi[0] = a_wA[2]; pwHi[1] = a_wB[2]; pwHi[2] = a_wA[3]; pwHi[3] = a_wB[3];
-}
-
-static long fn_lEchoTap(long lIndex)
-{
-	return lIndex < 0x4000 ? lIndex + 0x4000 : lIndex - 0x4000;
-}
-
-void SND_pc_fn_vMixMono16Echo(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long lSlot,long lUnused)
-{
-	short a_wD[4], a_wLo[4], a_wHi[4];
-	unsigned long ulPos;
-	long lIndex, lTap, k;
-	short *pDst = (short *)pBuffer;
-
-	SND_pc_g_lEchoLoopCount = (long)((unsigned long)lLength >> 4);
-	lIndex = gs_a_lVoiceEchoIndex[lSlot];
-	ulPos = pVoice->ulPos;
-	for (;;)
-	{
-		fn_vFetchReversed(pVoice,&ulPos,a_wD);
-		fn_vScaleReversed(pVoice,a_wD,a_wLo,a_wHi);
-		if ((long)ulPos >= (long)pVoice->ulEnd)
-		{
-			/* the block is not written, the output still advances */
-			if (!pVoice->bResLoop)
-			{
-				fn_vStopVoice(pVoice);
-				break;
-			}
-			ulPos = pVoice->ulLoop;
-		}
-		else
-		{
-			for (k = 0; k < 4; k++)
-				fn_vWrite(gs_a_cVoiceEchoRing + lIndex + 2 * k,a_wLo[k]);
-			lTap = fn_lEchoTap(lIndex);
-			lIndex += 8;
-			for (k = 0; k < 4; k++)
-				pDst[k] = fn_wAddSat(fn_wAddSat(a_wLo[k],fn_wRead(gs_a_cVoiceEchoRing + lTap + 2 * k)),pDst[k]);
-			for (k = 0; k < 4; k++)
-				fn_vWrite(gs_a_cVoiceEchoRing + lIndex + 2 * k,a_wHi[k]);
-			lTap = fn_lEchoTap(lIndex);
-			for (k = 0; k < 4; k++)
-				pDst[4 + k] = fn_wAddSat(fn_wAddSat(a_wHi[k],fn_wRead(gs_a_cVoiceEchoRing + lTap + 2 * k)),pDst[4 + k]);
-			lIndex += 8;
-			if (lIndex >= 0x8000)
-				lIndex = 0;
-		}
-		pDst += 8;
-		if (--SND_pc_g_lEchoLoopCount == 0)
-		{
-			pVoice->ulPos = ulPos;
-			break;
-		}
-	}
-	gs_a_lVoiceEchoIndex[lSlot] = lIndex;
-}
-
-void SND_pc_fn_vMixMono16EchoSide(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long lSlot,long lUnused)
-{
-	short a_wD[4], a_wLo[4], a_wHi[4];
-	unsigned long ulPos;
-	long lIndex, lTap, k;
-	short wY;
-	/* output into the echo ring, from its start, not into pBuffer */
-	short *pDst = (short *)gs_a_cEchoRing;
-
-	SND_pc_g_lEchoLoopCount = (long)((unsigned long)lLength >> 4);
-	lIndex = gs_a_lVoiceEchoSideIndex[lSlot];
-	/* the asm loads ulPos, then reuses the register for lSlot * 4: the fetch starts there */
-	ulPos = (unsigned long)lSlot << 2;
-	for (;;)
-	{
-		fn_vFetchReversed(pVoice,&ulPos,a_wD);
-		fn_vScaleReversed(pVoice,a_wD,a_wLo,a_wHi);
-		if ((long)ulPos >= (long)pVoice->ulEnd)
-		{
-			if (!pVoice->bResLoop)
-			{
-				fn_vStopVoice(pVoice);
-				break;
-			}
-			ulPos = pVoice->ulLoop;
-		}
-		else
-		{
-			lTap = fn_lEchoTap(lIndex);
-			for (k = 0; k < 4; k++)
-			{
-				wY = fn_wAddSat(a_wLo[k],fn_wRead(gs_a_cVoiceEchoRing + lTap + 2 * k));
-				fn_vWrite(gs_a_cVoiceEchoRing + lIndex + 2 * k,(short)(wY >> 1));
-				pDst[k] = fn_wAddSat(wY,pDst[k]);
-			}
-			lIndex += 8;
-			lTap = fn_lEchoTap(lIndex);
-			for (k = 0; k < 4; k++)
-			{
-				wY = fn_wAddSat(a_wHi[k],fn_wRead(gs_a_cVoiceEchoRing + lTap + 2 * k));
-				fn_vWrite(gs_a_cVoiceEchoRing + lIndex + 2 * k,(short)(wY >> 1));
-				pDst[4 + k] = fn_wAddSat(wY,pDst[4 + k]);
-			}
-			lIndex += 8;
-			if (lIndex >= 0x8000)
-				lIndex = 0;
-		}
-		pDst += 8;
-		if (--SND_pc_g_lEchoLoopCount == 0)
-		{
-			pVoice->ulPos = ulPos;
-			break;
-		}
-	}
-	gs_a_lVoiceEchoSideIndex[lSlot] = lIndex;
 }
 
 /* comb ring value: (y/2 + y) / 2, saturated */
@@ -1239,4 +994,3 @@ void SND_pc_fn_vMixStereo16Step(struct _SND_pc_tdstSampleVoice *pVoice,char *pBu
 	pVoice->ulPos = ulPos;
 }
 
-#endif /* OPTIMIZED_FOR_MMX_WITH_ASM */

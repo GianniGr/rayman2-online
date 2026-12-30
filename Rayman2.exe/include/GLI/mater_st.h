@@ -1,21 +1,28 @@
 #ifndef GLI_MATERIAL_ST_H
 #define GLI_MATERIAL_ST_H
 
-#include "MTH/MTH_types.h"
-#include "GEO/GEO_types.h"
-#include "PRT/PRT_types.h"
-#include "GLI/GLI_types.h"
+#include "MTH/MTH3D.h"
+#include "GEO.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "MTH/MTH2D.h"
+#include "HDL/GmtHandl.h"
+#include "MEC/hMecMatC.h"
+#include "GMT/GmtProto.h"
+#include "GMT/GmtStruc.h"
+#include "GMT/GmtFunct.h"
+#include "POS.h"
+#include "PRT/PrtSrc.h"
+#include "PRT/PrtSyst.h"
+#include "PRT/PointPrt.h"
+#include "PRT/SegmtPrt.h"
+#include "PRT/SprtPrt.h"
+#include "GLI.h"
+#include "GLI/Specif/PC_Material.h"
 
-typedef struct GLI_tdstAnimatedTextureNode
+typedef struct GLI_tdstMaterial_
 {
-    struct GLI_tdstTexture_ *p_stTexture;
-    MTH_tdxReal xDisplayTime;
-    struct GLI_tdstAnimatedTextureNode *p_stNextDisplayNode;
-} GLI_tdstAnimatedTextureNode;
-
-struct GLI_tdstMaterial_
-{
-    unsigned long ulMaterialType;
+    unsigned long xMaterialType;
     GEO_tdstColor stAmbient;
     GEO_tdstColor stDiffuse;
     GEO_tdstColor stSpecular;
@@ -33,6 +40,6 @@ struct GLI_tdstMaterial_
     long lNumberOfDisplayNode;
     MTH_tdxReal xActualDisplayTimeSinceStartOfLastTexture;
     ACP_tdxBool xIsLocked;
-};
+} GLI_tdstMaterial;
 
 #endif

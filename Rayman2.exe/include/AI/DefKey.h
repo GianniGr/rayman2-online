@@ -20,9 +20,7 @@ M_DEFINE_KEYWORD(eKeyWord_MainActor    ,"ActeurPrincipal"  ,"MainActor"       ,"
 
 M_DEFINE_KEYWORD(eKeyWord_Nobody       ,"Personne"         ,"Nobody"          ,"Nobody"          ,fn_p_stNobodyKeyWord,USE_NO_PARAM,USE_PERSO_PARAM)
 
-#if	!defined(U64) && !defined(NITRO)
 M_DEFINE_KEYWORD(eKeyWord_NoSuperObject,"SansSuperObjet"   ,"NoSuperObject"   ,"NoSuperObject"   ,fn_p_stNoSuperObjectKeyWord,USE_NO_PARAM,USE_SUPEROBJECT_PARAM)
-#endif
 
 M_DEFINE_KEYWORD(eKeyWord_Nowhere      ,"Nullepart"        ,"Nowhere"         ,"Nowhere"         ,fn_p_stNowhereKeyWord,USE_NO_PARAM,USE_WAYPOINT_PARAM)
 M_DEFINE_KEYWORD(eKeyWord_EmptyText    ,"TexteVide"        ,"EmptyText"       ,"EmptyText"       ,fn_p_stEmptyTextKeyWord,USE_NO_PARAM,USE_TEXT_PARAM)
@@ -31,20 +29,6 @@ M_DEFINE_KEYWORD(eKeyWord_CapsNull     ,"CapaZero"         ,"CapaNull"       ,"C
 M_DEFINE_KEYWORD(eKeyWord_NoGraph      ,"SansGraph"        ,"NoGraph"        ,"NoGraph"        ,fn_p_stNoGraphKeyWord, USE_NO_PARAM, USE_GRAPH_PARAM)
 
 M_DEFINE_KEYWORD(eKeyWord_NoAction     ,"SansAction"       ,"NoAction"        ,"NoAction"        ,fn_p_stNoActionKeyWord,USE_NO_PARAM,USE_ACTION_PARAM)
-#if defined(ACTIVE_EDITOR)
-M_DEFINE_KEYWORD(eKeyWord_NoComport    ,"SansComportement" ,"NoComport"       ,"NoComport"       ,fn_p_stMiscKeyWord,USE_NO_PARAM,"")
-M_DEFINE_KEYWORD(eKeyWord_Schedule     ,"EmploiTemps"      ,"Schedule"        ,"Schedule"        ,fn_p_stMiscKeyWord,USE_NO_PARAM,USE_NO_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_InterruptRule,"RegleInterruption","InterruptRule"   ,"InterruptRule"   ,fn_p_stMiscKeyWord,USE_NO_PARAM,USE_NO_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_Vector       ,"Vecteur"          ,"Vector"          ,"Vector"          ,fn_p_stMiscKeyWord,USE_3_REALS_PARAM,USE_VECTOR_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_ConstVector  ,"VecteurConstant"  ,"ConstantVector"  ,"ConstantVector"  ,fn_p_stMiscKeyWord,USE_3_REALS_PARAM,USE_VECTOR_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_Endif        ,"FinSi"            ,"Endif"           ,"Endif"           ,fn_p_stMiscKeyWord,USE_NO_PARAM,USE_NO_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_Macro        ,"Macro"            ,"Macro"           ,"Macro"           ,fn_p_stMiscKeyWord,USE_NO_PARAM,USE_NO_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_True         ,"Vrai"			   ,"True"            ,"True"            ,fn_p_stMiscKeyWord,USE_NO_PARAM,USE_NO_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_False        ,"Faux"			   ,"False"           ,"False"           ,fn_p_stMiscKeyWord,USE_NO_PARAM,USE_NO_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_StopEngine   ,"BloquantMoteur"   ,"StopEngine"      ,"StopEngine"      ,fn_p_stMiscKeyWord,USE_NO_PARAM,USE_NO_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_StopRule     ,"BloquantRegle"    ,"StopRule"        ,"StopRule"        ,fn_p_stMiscKeyWord,USE_NO_PARAM,USE_NO_PARAM)
-M_DEFINE_KEYWORD(eKeyWord_NonStop      ,"NonBloquant"      ,"NonStop"         ,"NonStop"         ,fn_p_stMiscKeyWord,USE_NO_PARAM,USE_NO_PARAM)
-#endif
 
 #if defined(M_DEFINE_KEYWORD)
 #undef M_DEFINE_KEYWORD

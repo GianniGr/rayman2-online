@@ -2,12 +2,11 @@
  ----------------------------------------------------------------------------------------
   GliVKvf.h : the Vulkan 1.3 renderer driver.
 
-  A driver module beside the Direct3D 6 and OpenGL ones, with the same entry points
-  (GLI_DRV_*, bound by name by GLI_fnl_InitDll), in the OpenGL driver's form: it compiles the
-  Direct3D 6 driver's device-independent files (clip pipeline, render states, texture formats
-  and costs, common functions and data) and supplies the device layer they call: device
-  creation and reset, flips, clears, texture download and the four device calls of
-  GliDX6vf_State.h (GLI_DRV_M_*, the branch of the driver modules: GLI_fn_v*).
+  Linked into the exe, in the OpenGL driver's form; its entry points are in the table
+  GLI_g_stDriverVK (GLI/Specif/GLI_Drivers.h). GliShared/ has what the drivers share (clip
+  pipeline, render states, texture formats and costs, common functions and data); this folder
+  is the device layer: device creation and reset, flips, clears, texture download and the
+  device calls of GliDX6vf_State.h (GLI_DRV_M_*).
   The window comes from SDL (GAM/sdl_main.c), its surface and the Vulkan functions too
   (SDL_Vulkan_*: no loader library).
  ----------------------------------------------------------------------------------------
@@ -22,11 +21,14 @@
 
 #include "GliDX6vf/GliDX6vf.h"
 #include "GliDX6vf/GliDX6vf_State.h"
-#include "GLI/devinfo.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
+#include "GLI/Specif/PC_DevInfo.h"
+#include "GLI/hwdrv_st.h"
+#include "GLI/Init_Gli.h"
+#include "GLI/GLD.h"
+#include "GLI/Texture.h"
+#include "GLI/Specif/PC_Texture.h"
+#include "GLI/Specif/PC_DisplayMode.h"
+#include "GLD/Specif/DevVpt.h"
 
 /* ---- Vulkan functions --------------------------------------------------------------- */
 /* The functions the driver calls, looked up from SDL's vkGetInstanceProcAddr (instance level)
@@ -41,7 +43,6 @@ extern "C" {
     GLI_M_VKF(EnumeratePhysicalDevices)                 \
     GLI_M_VKF(GetPhysicalDeviceProperties)              \
     GLI_M_VKF(GetPhysicalDeviceFeatures2)               \
-    GLI_M_VKF(GetPhysicalDeviceProperties2)             \
     GLI_M_VKF(GetPhysicalDeviceQueueFamilyProperties)   \
     GLI_M_VKF(GetPhysicalDeviceMemoryProperties)        \
     GLI_M_VKF(GetPhysicalDeviceFormatProperties)        \
@@ -112,6 +113,7 @@ extern "C" {
     GLI_M_VKF(CmdPushConstants)                         \
     GLI_M_VKF(CmdSetViewport)                           \
     GLI_M_VKF(CmdSetScissor)                            \
+    GLI_M_VKF(CmdSetCullMode)                           \
     GLI_M_VKF(CmdSetDepthTestEnable)                    \
     GLI_M_VKF(CmdSetDepthWriteEnable)                   \
     GLI_M_VKF(CmdSetDepthCompareOp)                     \
@@ -121,25 +123,14 @@ extern "C" {
     GLI_M_VKF(CmdClearAttachments)                      \
     GLI_M_VKF(CmdCopyBufferToImage)                     \
     GLI_M_VKF(CmdCopyImage)                             \
+    GLI_M_VKF(CmdCopyImageToBuffer)                     \
     GLI_M_VKF(CmdBlitImage)                             \
     GLI_M_VKF(CmdCopyBuffer)                            \
-    GLI_M_VKF(GetBufferDeviceAddress)                   \
     GLI_M_VKF(CreateQueryPool)                          \
     GLI_M_VKF(DestroyQueryPool)                         \
     GLI_M_VKF(GetQueryPoolResults)                      \
     GLI_M_VKF(CmdResetQueryPool)                        \
     GLI_M_VKF(CmdWriteTimestamp2)
-
-/* the acceleration structure functions, looked up where the device has ray queries
-   (GLI_g_bVKRayQuery) */
-#define GLI_M_VKRAYFUNCTIONS                            \
-    GLI_M_VKF(GetAccelerationStructureBuildSizesKHR)    \
-    GLI_M_VKF(CreateAccelerationStructureKHR)           \
-    GLI_M_VKF(DestroyAccelerationStructureKHR)          \
-    GLI_M_VKF(CmdBuildAccelerationStructuresKHR)        \
-    GLI_M_VKF(CmdCopyAccelerationStructureKHR)          \
-    GLI_M_VKF(CmdWriteAccelerationStructuresPropertiesKHR) \
-    GLI_M_VKF(GetAccelerationStructureDeviceAddressKHR)
 
 #define GLI_M_VKF(Name) PFN_vk##Name p_fn_##Name;
 typedef struct GLI_tdstVKFunctions_
@@ -148,7 +139,6 @@ typedef struct GLI_tdstVKFunctions_
     GLI_M_VKGLOBALFUNCTIONS
     GLI_M_VKINSTANCEFUNCTIONS
     GLI_M_VKDEVICEFUNCTIONS
-    GLI_M_VKRAYFUNCTIONS
     PFN_vkWaitForPresentKHR p_fn_WaitForPresentKHR;    /* NULL: the device has no VK_KHR_present_wait */
 } GLI_tdstVKFunctions;
 #undef GLI_M_VKF
@@ -162,17 +152,15 @@ extern GLI_tdstVKFunctions GLI_g_stVK;
 #define C_lVKNbAddressModes     4       /* U wrap / clamp x V wrap / clamp */
 /* the texture filter's anisotropy: 1 (the original's), 2, 4, 8, 16 (the engine's quality
    setting GLD_PC_C_lQualityAnisotropy, Rayman2.exe GLI/GLD.h) */
-#define C_lVKQualityAnisotropy  0
-#define C_lVKQualityRenderScale 1       /* % of the window the frame is drawn at */
-#define C_lVKQualityAntiAliasing 2      /* samples per pixel */
-#define C_lVKQualityToneMap     3       /* 1: floating-point target and tone map */
-#define C_lVKQualityPixelLighting 4     /* 1: the resident elements lit per pixel */
-#define C_lVKQualityShadows     5       /* 1: their per-pixel lights shadowed by ray queries */
-#define C_lVKQualityAmbientOcclusion 7  /* 1: their per-pixel lit colour darkened by ray-traced occlusion */
-#define C_lVKQualityGlobalIllumination 8 /* 1: their per-pixel lit colour plus one ray-traced bounce */
-#define C_lVKQualityBloom       10      /* 1: with the tone map, what is drawn above white glows */
 #define C_lVKNbAnisotropies     5
 #define C_lVKNbSamplers         (C_lVKNbAddressModes * C_lVKNbAnisotropies)
+
+/* what it shows, for GliModern/ */
+#define C_lVKSurfaceOther       0
+#define C_lVKSurfaceGlows       1       /* triangles with it give light: a beam, a flame */
+#define C_lVKSurfaceMetal       2
+#define C_lVKSurfaceWet         3       /* wet stone, ice, running water */
+#define C_lVKSurfaceWater       4       /* water that stands or flows along */
 
 typedef struct GLI_tdstVKTexture_
 {
@@ -184,12 +172,14 @@ typedef struct GLI_tdstVKTexture_
     long            bAlphaFormat;       /* the pixel format the engine chose has alpha bits */
     long            bColorKey;          /* key pixels carry alpha 0 (colour key, format without alpha) */
     long            bMipMaps;           /* mip levels uploaded */
-    float           a4_xMean[4];        /* the mean colour (RGB, 0..1) of its smallest level, what a ray
-                                           meeting it bounces (VKL4c) */
+    long            lSlot;              /* its place among the textures (GliModern/'s array), -1: none */
+    float           a3_xMean[3];        /* the mean of its colours times their alpha, 0 to 1 (GliModern/: what a glowing one lights) */
+    long            lSurface;           /* C_lVKSurface* */
+    unsigned long   ulSerial;           /* another one for each image made, 0: none (a handle may come back) */
 } GLI_tdstVKTexture;
 
 /* ---- Device (vk_dev.c) ------------------------------------------------------------- */
-extern void            *GLI_g_p_stSDLWindow;    /* the SDL window the swapchain presents to */
+extern void            *GLI_VK_g_p_stSDLWindow;    /* the SDL window the swapchain presents to */
 extern VkInstance       GLI_g_hVKInstance;
 extern VkPhysicalDevice GLI_g_hVKPhysicalDevice;
 extern VkDevice         GLI_g_hVKDevice;
@@ -198,35 +188,32 @@ extern VkSurfaceKHR     GLI_g_hVKSurface;       /* of the SDL window */
 extern unsigned long    GLI_g_ulVKQueueFamily;
 extern VkPhysicalDeviceProperties GLI_g_stVKDeviceProperties;
 extern long             GLI_g_lVKNbAnisotropies; /* anisotropies the device filters with (1: none) */
-extern char             GLI_g_szVKDeviceName[256]; /* ubi.ini GLI_Device (GLI_DRV_fnl_EnumModes) */
+extern char             GLI_g_szVKDeviceName[256]; /* ubi.ini GLI_Device (GLI_VK_DRV_fnl_EnumModes) */
 
 long __cdecl GLI_fn_bLoadVKInstance(void);
-long __cdecl GLI_fn_lGetVKDeviceCount(void);
-long __cdecl GLI_fn_bGetVKDevice(long lIndex, VkPhysicalDeviceProperties *p_stProperties);
+long __cdecl GLI_fn_bHasUsableVKDevice(void);
 long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd);
-long __cdecl GLI_fn_bSetFullscreenMode(long lWidth, long lHeight);
-void __cdecl GLI_fn_vPrepareFullscreenShow(long lWidth, long lHeight);
 void __cdecl GLI_fn_vDestroyVKDevice(void);
 long __cdecl GLI_fn_lFindVKMemoryType(unsigned long ulTypeBits, VkMemoryPropertyFlags ulFlags);
 long __cdecl GLI_fn_bCreateVKBuffer(VkDeviceSize ulSize, VkBufferUsageFlags ulUsage, VkBuffer *p_hBuffer,
                                     VkDeviceMemory *p_hMemory, void **p_p_vMapped);
-void __cdecl GLI_fn_vSwapBuffers(long bSynchro);
+void __cdecl GLI_VK_fn_vSwapBuffers(long bSynchro);
 
 /* ---- Rendering (vk_draw.c) --------------------------------------------------------- */
-long __cdecl GLI_fn_bInitRenderer(void);
-void __cdecl GLI_fn_vCloseRenderer(void);
+long __cdecl GLI_VK_fn_bInitRenderer(void);
+void __cdecl GLI_VK_fn_vCloseRenderer(void);
 long __cdecl GLI_fn_bCreateSwapchain(void);
-void __cdecl GLI_fn_vResetRenderStates(void);
-void __cdecl GLI_fn_vSetViewport(long lScreenWidth, long lScreenHeight);
-void __cdecl GLI_fn_vClearBuffers(long bZBuffer, long bColor, unsigned long ulColor);
-void __cdecl GLI_fn_vDrawBitmap(const unsigned int *p_ulRGBA, long lWidth, long lHeight,
+void __cdecl GLI_VK_fn_vResetRenderStates(void);
+void __cdecl GLI_VK_fn_vSetViewport(long lScreenWidth, long lScreenHeight);
+/* p_fn_vDraw's one draw (GLI_DrawBlackPolygons) kept until the frame's rendering starts */
+void __cdecl GLI_VK_fn_vKeepBars(void (*p_fn_vDraw)(void));
+void __cdecl GLI_VK_fn_vClearBuffers(long bZBuffer, long bColor, unsigned long ulColor);
+void __cdecl GLI_VK_fn_vDrawBitmap(const unsigned int *p_ulRGBA, long lWidth, long lHeight,
                                 long lLeft, long lTop, long lRight, long lBottom);
-#if defined(RAYMAN2_PERFORMANCE)
-/* the bitmap last drawn by GLI_fn_vDrawBitmap drawn again with some of its rows replaced */
-long __cdecl GLI_fn_bDrawBitmapRows(const unsigned int *p_ulRows, long lWidth, long lHeight,
+/* the bitmap last drawn by GLI_VK_fn_vDrawBitmap drawn again with some of its rows replaced */
+long __cdecl GLI_VK_fn_bDrawBitmapRows(const unsigned int *p_ulRows, long lWidth, long lHeight,
                                     long lFirstRow, long lNbRows,
                                     long lLeft, long lTop, long lRight, long lBottom);
-#endif /* RAYMAN2_PERFORMANCE */
 /* the frame recorded so far, to the GPU and finished, the frame staying open (before the
    textures it draws with are freed) */
 void __cdecl GLI_fn_vFinishRecordedWork(void);
@@ -239,9 +226,58 @@ void __cdecl GLI_fn_vFreeTextureSets(GLI_tdstVKTexture *p_stTexture);
 long __cdecl GLI_fn_bCreateTextureImage(GLI_tdstVKTexture *p_stTexture, long lWidth, long lHeight, long lLevels);
 void __cdecl GLI_fn_vDestroyTextureImage(GLI_tdstVKTexture *p_stTexture);
 
+/* ---- The modern renderer's hand-over (GliModern/, vk_draw.c) ------------------------ */
+/* the driver's frame as the picture drawn into it needs it */
+typedef struct GLI_tdstVKHandOver_
+{
+    VkCommandBuffer       hCommands;
+    VkExtent2D            stExtent;       /* of the target, at the render scale */
+    VkRect2D              stClipWindow;   /* the world's part of it */
+    VkViewport            stViewport;     /* the driver's (half a pixel, the render scale) */
+    float                 xScreenWidth, xScreenHeight;    /* the pixels the engine projects to */
+    VkImage               hTargetImage;   /* the target without samples, a colour attachment, copied from; drawn so far where bClear is 0 */
+    VkImageView           hColorView;     /* the target, multisampled where eSamples says so; a colour attachment */
+    long                  lFrame;         /* the frame in flight, below C_lVKNbFrames */
+    long                  lFirstSampler;  /* this frame's samplers: C_lVKNbAddressModes from here (GLI_fn_hGetVKSampler) */
+    VkFormat              eColorFormat, eDepthFormat;
+    VkSampleCountFlagBits eSamples;
+    long                  bClear;         /* nothing drawn yet: the whole target is to be cleared to a4_xClearColor */
+    float                 a4_xClearColor[4];
+} GLI_tdstVKHandOver;
+extern long GLI_g_bVKModern;                        /* the device has what the modern renderer needs (vk_dev.c) */
+extern void (*GLI_g_p_fn_vVKModernClose)(void);     /* called before the device closes, idle; NULL: nothing to drop */
+extern long GLI_g_bVKWithheld;
+/* the engine's draws taken and left out, until 0 or the next present */
+void __cdecl GLI_VK_fn_vWithholdDraws(long bWithhold);
+/* p_fn_bDraw draws the world into the frame's target inside the clip window (left, right, top, bottom
+   in the screen's pixels), outside the driver's rendering, which goes on after it.
+   Returns 0 when it left the target as it was */
+void __cdecl GLI_VK_fn_vHandOver(const float *a4_xClipWindow, long (*p_fn_bDraw)(const GLI_tdstVKHandOver *p_stFrame));
+/* what is known of the frame before it opens (size, formats, samples), to make things for it early; 0: nothing yet */
+long __cdecl GLI_VK_fn_bGetTarget(GLI_tdstVKHandOver *p_stFrame);
+
+#define C_lVKNbTextureSlots     1026    /* the engine's 0x400, the white and the bitmap textures */
+VkSampler __cdecl GLI_fn_hGetVKSampler(long lSampler);
+long __cdecl GLI_fn_bCreateVKImage(VkFormat eFormat, VkImageUsageFlags ulUsage, VkImageAspectFlags ulAspect,
+                                   long lWidth, long lHeight, long lNbLevels, long lNbSamples,
+                                   VkImage *p_hImage, VkDeviceMemory *p_hMemory, VkImageView *p_hView);
+void __cdecl GLI_fn_vVKImageBarrier(VkCommandBuffer hCommands, VkImage hImage, VkImageAspectFlags ulAspect,
+                                    VkImageLayout eOld, VkImageLayout eNew,
+                                    VkPipelineStageFlags2 ulSrcStage, VkAccessFlags2 ulSrcAccess,
+                                    VkPipelineStageFlags2 ulDstStage, VkAccessFlags2 ulDstAccess);
+/* where a resident element's vertices and indices (16 bits) are; 0: it is none */
+typedef struct GLI_tdstVKElement_
+{
+    VkBuffer        hBuffer;
+    VkDeviceSize    ulVertexOffset, ulIndexOffset;
+    uint32_t        ulNbVertices, ulNbIndices;
+} GLI_tdstVKElement;
+long __cdecl GLI_VK_fn_bGetElement(GLI_tdxHandleToHwElement hElement, GLI_tdstVKElement *p_stPlace);
+
 /* ---- Textures (vk_tex.c) ----------------------------------------------------------- */
 /* Uploads: a texture's levels go through a staging buffer, copied by one command buffer that
-   is sent (and waited for) when the staging buffer is full and at GLI_fn_vFlushTextureUploads.
+   is sent when the staging buffer is full and at GLI_fn_vFlushTextureUploads, and waited for
+   only before the next copies are recorded.
    Begin, then each level (the texels written where it points: lWidth x lHeight RGBA8), then
    end; the texture is sampled only after the flush. */
 long __cdecl GLI_fn_bBeginTextureUpload(GLI_tdstVKTexture *p_stTexture, long lNbLevels);
@@ -254,69 +290,53 @@ void __cdecl GLI_fn_vCloseTextureUploads(void);
 void * __cdecl GLI_fn_p_vBufferUpload(VkBuffer hBuffer, VkDeviceSize ulOffset, VkDeviceSize ulBytes);
 
 /* ---- Hardware branch (vk_hw.c) ----------------------------------------------------- */
-/* the device has buffer device addresses enabled (the 64-bit targets, for ray tracing) */
-extern long GLI_g_bVKBufferAddress;
-/* the device has acceleration structures and ray queries enabled (the 64-bit targets, where
-   the device offers them: the ray tracing steps) */
-extern long GLI_g_bVKRayQuery;
-/* the device's alignment of an acceleration structure build's scratch memory */
-extern VkDeviceSize GLI_g_ulVKScratchAlign;
 /* the resident elements' summary to the log when elements were made since the last one */
-void __cdecl GLI_fn_vReportHwElements(void);
+void __cdecl GLI_VK_fn_vReportHwElements(void);
 unsigned char *__cdecl GLI_fn_p_ucAllocHwData(VkDeviceSize ulBytes, uint32_t *p_ulOffset);
 /* hEndBuffer, ulEndVertexOffset: a morph's end element (VK_NULL_HANDLE: not a morph), its ratio
-   in the draw data (GLI_DRV_xSendElementMorphTriangles) */
-long __cdecl GLI_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOffset, VkDeviceSize ulIndexOffset,
+   in the draw data (GLI_VK_DRV_xSendElementMorphTriangles) */
+long __cdecl GLI_VK_fn_bDrawHwElement(VkBuffer hBuffer, VkDeviceSize ulVertexOffset, VkDeviceSize ulIndexOffset,
                                    VkBuffer hEndBuffer, VkDeviceSize ulEndVertexOffset, uint32_t ulNbIndices, uint32_t ulDataOffset, long lCull, const float *a4_xClipWindow);
-/* the drawn actors' shadow map, where the shadows are not ray traced: the frame's view
-   (GLI_tdstHwCamera.stShadow; all 0: none), and a drawn actor's element drawn into it */
-void __cdecl GLI_fn_vSetShadowView(const float *a16_xShadow);
-/* the moving lights with a shadow cube (the camera's: GLI_C_lHwNbPointShadows of world position
-   and far radius, far 0: none; their near radius), and a drawn element that may shadow them */
-void __cdecl GLI_fn_vSetPointShadows(const float *a_xLights, const float *a_xNear);
-void __cdecl GLI_fn_vDrawHwPointCaster(VkBuffer hBuffer, VkDeviceSize ulVertexOffset, VkDeviceSize ulIndexOffset,
-                                       VkBuffer hEndBuffer, VkDeviceSize ulEndVertexOffset,
-                                       uint32_t ulNbIndices, uint32_t ulDataOffset, const float *a16_xObject,
-                                       const float *a4_xSphere);
-void __cdecl GLI_fn_vDrawHwCaster(VkBuffer hBuffer, VkDeviceSize ulVertexOffset, VkDeviceSize ulIndexOffset,
-                                  VkBuffer hEndBuffer, VkDeviceSize ulEndVertexOffset, uint32_t ulNbIndices, uint32_t ulDataOffset, const float *a16_xObject,
-                                  const float *a4_xSphere);
-/* the device states draw the element opaque (no blending, no alpha test, no colour key): it
-   casts in the scene's top-level structure, which has no hit shader to see through a texture */
-long __cdecl GLI_fn_bHwStatesOpaque(void);
-/* the rays of this frame's per-pixel draws: C_lHwRayShadows, C_lHwRayAmbient, C_lHwRayBounce
-   (the per-draw record's v_Params.w) */
-#define C_lHwRayShadows         1
-#define C_lHwRayAmbient         2
-#define C_lHwRayBounce          4
-long __cdecl GLI_fn_lHwRays(void);
-/* the mean colour of the bound texture (white without one) */
-void __cdecl GLI_fn_vHwTextureMean(float *a4_xMean);
-/* a frame's shadow ray counts per object and light (rays, stopped: 0x10000 pairs), done and
-   visible to the host: added to the pairs' classes, then cleared */
-void __cdecl GLI_fn_vHwCountLightStops(uint32_t *a2_ulCount);
-/* a resident element's vertex: GLI_C_ulHwVertexBytes (GliGL3vf/GLI_HwShared.h) */
+/* a resident element's vertex: GLI_C_ulHwVertexBytes (GliDX6vf/GLI_HwShared.h) */
 extern long GLI_g_bVKClipDistance;
 extern long GLI_g_bVKVertexStores;
 /* the lighting check's counts (R2_VK_LIGHTCHECK) to the log since the last report */
 void __cdecl GLI_fn_vReportHwCheck(void);
 /* every resident element's memory freed (the device closes) */
-void __cdecl GLI_fn_vCloseHwElements(void);
-/* frames in flight (vk_draw.c), each with its scene structure (vk_hw.c) */
+void __cdecl GLI_VK_fn_vCloseHwElements(void);
+/* frames in flight (vk_draw.c) */
 #define C_lVKNbFrames           2
-#if defined(WIDE_POINTERS)
-/* the top-level structure of the hardware draws recorded since the last submission, built
-   by the command buffer returned (sent before the frame's own; VK_NULL_HANDLE: none, the
-   device has no ray queries); lFrame: the frame in flight, done with its last submission */
-VkCommandBuffer __cdecl GLI_fn_hRecordHwScene(long lFrame);
-/* the top-level structure of frame lFrame, done with its last submission, made (larger when
-   its last submission had more instances than it holds; *p_bMade 1 when made now);
-   VK_NULL_HANDLE: none */
-VkAccelerationStructureKHR __cdecl GLI_fn_hPrepareHwScene(long lFrame, long *p_bMade);
-#endif /* WIDE_POINTERS */
 
-#ifdef __cplusplus
-}
-#endif /* __cplusplus */
+/* ---- Entry points (GLI_g_stDriverVK, vk_drv.c) and what the shared files call ---- */
+void __cdecl GLI_VK_DRV_xInitDriver(void *hWnd, unsigned long ulWidth, unsigned long ulHeight, unsigned long ulBpp);
+long __cdecl GLI_VK_DRV_fnl_EnumModes(char *szDriverName, char *szDeviceName);
+int __cdecl GLI_VK_DRV_bLockDevice(void **pp_vVirtualScreen, long *p_lPitch);
+int __cdecl GLI_VK_DRV_bUnlockDevice(void);
+void __cdecl GLI_VK_DRV_vPrepareForGliFullScreen(void *hWnd);
+int __cdecl GLI_VK_DRV_bBeginScene(void);
+int __cdecl GLI_VK_DRV_bEndScene(void);
+void __cdecl GLI_VK_DRV_vFlipDevice(void);
+void __cdecl GLI_VK_DRV_vFlipDeviceWithSyncro(void);
+void __cdecl GLI_VK_DRV_vClearDevice(int bZBuffer, int bColorBuffer, unsigned long ulColor);
+void __cdecl GLI_VK_DRV_vWrite16bBitmapToBackBuffer(void *p_vSourceBuffer, long lWidth, long lHeight, long lLeft, long lTop, long lRight, long lBottom);
+void __cdecl GLI_VK_DRV_vDownLoadTextures(long bRestore, long lTextureMode, int bReloading);
+void __cdecl GLI_VK_DRV_vUnLoadTextures(void);
+GLI_tdxHandleToHwElement __cdecl GLI_VK_DRV_xLoadElementIndexedTriangles(const GLI_tdstHwElementDesc *p_stElement);
+void __cdecl GLI_VK_DRV_vFreeElement(GLI_tdxHandleToHwElement hElement);
+void __cdecl GLI_VK_DRV_vSetMaterial(long lIndex, const GLI_tdstHwMaterial *p_stMaterial);
+void __cdecl GLI_VK_DRV_vFreeMaterials(void);
+void __cdecl GLI_VK_DRV_vSetCamera(const GLI_tdstHwCamera *p_stCamera);
+void __cdecl GLI_VK_DRV_vSetLights(long lNbLights, const GLI_tdstHwLight *d_stLight);
+void __cdecl GLI_VK_DRV_vSetObjectMatrix(const GLI_tdstHwObject *p_stObject);
+void __cdecl GLI_VK_DRV_vSetObjectLights(long lNbLights, const GLI_tdstHwObjectLight *d_stLight);
+long __cdecl GLI_VK_DRV_xSendElementIndexedTriangles(GLI_tdxHandleToHwElement hElement, long lMaterial, const GLI_tdstHwDraw *p_stDraw);
+long __cdecl GLI_VK_DRV_xSendElementMorphTriangles(GLI_tdxHandleToHwElement hStart, GLI_tdxHandleToHwElement hEnd,
+                                                    float xRatio, long lMaterial, const GLI_tdstHwDraw *p_stDraw);
+int __cdecl GLI_VK_CreateOrResetDevice(HWND hwnd, LONG width, LONG height, LONG bpp);
+int __cdecl GLI_VK_ReleaseDeviceObjects(int releaseDirectDraw);
+void __cdecl GLI_VK_fn_vSetRenderState(DWORD ulState, DWORD ulValue);
+void __cdecl GLI_VK_fn_vSetTextureStageState(DWORD ulStage, DWORD ulType, DWORD ulValue);
+void __cdecl GLI_VK_fn_vSetTexture(DWORD ulStage, void *p_vTexture);
+void __cdecl GLI_VK_fn_vDrawPrimitive(DWORD ulType, DWORD ulVertexType, void *p_vVertices, DWORD ulCount, DWORD ulFlags);
 
 #endif /* GLIVKVF_H */

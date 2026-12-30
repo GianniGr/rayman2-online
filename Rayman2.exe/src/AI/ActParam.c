@@ -1,88 +1,76 @@
 #include "AI/ActParam.h"
-#include "GAM/GAM_types.h"
-#include "AI/Brain.h"
+#include "GAM.h"
 #include "AI/AI_Struc.h"
+#include "AI/ActTable.h"
 
-#define M_ActionParamN(p_stInt, ucN) \
-    (((AI_tduGetSetParam *)AI_M_ActionTableParam((p_stInt), \
-        AI_M_ActionTableCurrentEntry(p_stInt)))[(ucN)])
+#define M_ActionParam(n) M_ActionTableParam((n),M_ActionTableCurrentEntry(n))
+
+#define M_InternalSetActionParam(p_SuperObjPerso, ucN, Value, AccesMacro) \
+  tdstIntelligence *p_stIntellOrReflex = M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj((p_SuperObjPerso))); \
+	AccesMacro(&M_ActionParam(p_stIntellOrReflex).a_uParam[(ucN)]) = (Value);
+
+#define M_SetActionParam(p_SuperObjPerso, ucN, Value, AccesMacro) M_InternalSetActionParam(p_SuperObjPerso, ucN, Value, AccesMacro);
+
+#define M_InternalGetActionParam(p_SuperObjPerso, ucN, AccesMacro) \
+  tdstIntelligence *p_stIntellOrReflex = M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj((p_SuperObjPerso))); \
+return(AccesMacro(&M_ActionParam(p_stIntellOrReflex).a_uParam[(ucN)]));
+
+#define M_GetActionParam(p_SuperObjPerso, ucN, DefaultReturnValue, AccesMacro) M_InternalGetActionParam(p_SuperObjPerso, ucN, AccesMacro);
 
 /* 0x00487DC0 */
 void __cdecl fn_vSetActionParamxValue(unsigned char ucN,
-                                      HIE_tdstSuperObject *p_SuperObjPerso, float xValue)
+                                      HIE_tdxHandleToSuperObject p_SuperObjPerso, MTH_tdxReal xValue)
 {
-    AI_tdstIntelligence *p_stIntellOrReflex =
-        M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
-
-    M_ActionParamN(p_stIntellOrReflex, ucN).xValue = xValue;
+  M_SetActionParam(p_SuperObjPerso, ucN, xValue, M_tduGetSetParam_xValue);
 }
 
 /* 0x00487E10 */
 MTH_tdxReal __cdecl fn_xGetActionParamxValue(unsigned char ucN,
-                                             HIE_tdstSuperObject *p_SuperObjPerso)
+                                             HIE_tdxHandleToSuperObject p_SuperObjPerso)
 {
-    AI_tdstIntelligence *p_stIntellOrReflex =
-        M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
-
-    return M_tduGetSetParam_xValue(&M_ActionParamN(p_stIntellOrReflex, ucN));
+  M_GetActionParam(p_SuperObjPerso, ucN, MTH_M_xLongToReal(0), M_tduGetSetParam_xValue);
 }
 
 /* 0x00487E60 */
 long __cdecl fn_lGetActionParamlValue(unsigned char ucN,
-                                      HIE_tdstSuperObject *p_SuperObjPerso)
+                                      HIE_tdxHandleToSuperObject p_SuperObjPerso)
 {
-    AI_tdstIntelligence *p_stIntellOrReflex =
-        M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
-
-    return M_tduGetSetParam_lValue(&M_ActionParamN(p_stIntellOrReflex, ucN));
+  M_GetActionParam(p_SuperObjPerso, ucN, 0, M_tduGetSetParam_lValue);
 }
 
 /* 0x00487EA0 */
 void __cdecl fn_vSetActionParamlValue(unsigned char ucN,
-                                      HIE_tdstSuperObject *p_SuperObjPerso, long lValue)
+                                      HIE_tdxHandleToSuperObject p_SuperObjPerso, long lValue)
 {
-    AI_tdstIntelligence *p_stIntellOrReflex =
-        M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
-
-    M_tduGetSetParam_lValue(&M_ActionParamN(p_stIntellOrReflex, ucN)) = lValue;
+  M_SetActionParam(p_SuperObjPerso, ucN, lValue, M_tduGetSetParam_lValue);
 }
 
 /* 0x00487EF0 */
 void __cdecl fn_vSetActionParamp_stVertex(unsigned char ucN,
-                                          HIE_tdstSuperObject *p_SuperObjPerso,
+                                          HIE_tdxHandleToSuperObject p_SuperObjPerso,
                                           MTH3D_tdstVector *p_stVertex)
 {
-    AI_tdstIntelligence *p_stIntellOrReflex =
-        M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
-
-    MTH3D_M_vCopyVector(&M_tduGetSetParam_stVertexValue(&M_ActionParamN(p_stIntellOrReflex, ucN)), p_stVertex);
+    tdstIntelligence *p_stIntellOrReflex = M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
+    MTH3D_M_vCopyVector( &M_tduGetSetParam_stVertexValue(&M_ActionParam(p_stIntellOrReflex).a_uParam[ucN]), p_stVertex );
 }
 
 /* 0x00487F80 */
 MTH3D_tdstVector *__cdecl fn_p_stGetActionParamp_stVertex(unsigned char ucN,
-                                                          HIE_tdstSuperObject *p_SuperObjPerso)
+                                                          HIE_tdxHandleToSuperObject p_SuperObjPerso)
 {
-    AI_tdstIntelligence *p_stIntellOrReflex =
-        M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
-
-    return (MTH3D_tdstVector *)&M_ActionParamN(p_stIntellOrReflex, ucN);
+  tdstIntelligence *p_stIntellOrReflex = M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
+    return(&M_tduGetSetParam_stVertexValue(&M_ActionParam(p_stIntellOrReflex).a_uParam[ucN]) );
 }
 
 void __cdecl fn_vSetActionParamStateValue(unsigned char ucN,
-                                          HIE_tdstSuperObject *p_SuperObjPerso,
+                                          HIE_tdxHandleToSuperObject p_SuperObjPerso,
                                           struct tdstState_ *hState)
 {
-    AI_tdstIntelligence *p_stIntellOrReflex =
-        M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
-
-    M_tduGetSetParam_HandleToState(&M_ActionParamN(p_stIntellOrReflex, ucN)) = hState;
+  M_SetActionParam(p_SuperObjPerso, ucN, hState, M_tduGetSetParam_HandleToState);
 }
 
 struct tdstState_ *__cdecl fn_xGetActionParamStateValue(unsigned char ucN,
-                                                       HIE_tdstSuperObject *p_SuperObjPerso)
+                                                       HIE_tdxHandleToSuperObject p_SuperObjPerso)
 {
-    AI_tdstIntelligence *p_stIntellOrReflex =
-        M_GetIntellOrReflex(AI_M_stGetMindOfSuperObj(p_SuperObjPerso));
-
-    return (struct tdstState_ *)M_ActionParamN(p_stIntellOrReflex, ucN).p_stEngObjValue;
+  M_GetActionParam(p_SuperObjPerso, ucN, NULL, M_tduGetSetParam_HandleToState);
 }

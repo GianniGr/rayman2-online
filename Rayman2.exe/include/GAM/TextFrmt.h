@@ -1,18 +1,10 @@
 #ifndef __TEXTFRMT_H__
 #define __TEXTFRMT_H__
 
-#ifdef WIN32
-#include <windows.h>
-#endif
-#include "acp_base.h"
-#include "MTH/MTH_types.h"
-#include "SPO/HieHand.h"
-#include "GAM/GAMHandl.h"
+#pragma once
 
-#if defined(__cplusplus)
-extern "C"
-{
-#endif
+#include "GAM/Header.h"
+#include "cpa_std.h"
 
 typedef struct stTfmtStatus_
 {
@@ -72,9 +64,5 @@ void TFMT_vInitScapingTable ( MTH_tdxReal xValue ) ;
 void TFMT_vUpdateSpacingTable ( char *szText ) ;
 void TFMT_vInitScaleTable ( MTH_tdxReal xValue ) ;
 void TFMT_vUpdateScaleTable ( char *szText ) ;
-
-#if defined(__cplusplus)
-}
-#endif
 
 #endif

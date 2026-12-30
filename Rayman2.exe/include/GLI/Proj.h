@@ -1,20 +1,26 @@
-#pragma once
+#ifndef GLI_PROJ_H
+#define GLI_PROJ_H
+#include "GLI/Specif/PC_BigGlobals.h"
 
-/* 0x0042c8a0 */
-void __cdecl GLI_xSerialProjection(void *p_stCam,
-                                    long  lNbOfVertex,
-                                    float *p_stSource,
-                                    float *p_stDest);
+struct GLI_tdstAligned2DVector_;
+struct GLI_tdstAligned3DVector_;
+struct GLI_tdstCamera_;
 
-/* 0x0042c7d0 */
-void __cdecl GLI_xSerialProjectionNoTrans(void  *p_stCam,
-                                           long   lNbOfVertex,
-                                           float *p_stSource,
-                                           float *p_stDest);
+extern void
+GLI_xSerialProjectionNoTrans  (	struct GLI_tdstCamera_ *p_stCam ,
+								long lNbOfVertex ,
+								struct GLI_tdstAligned3DVector_ *p_stSource ,
+								struct GLI_tdstAligned2DVector_ *p_stDest );
 
-/* 0x00422940 */
-void __cdecl GLI_vGet3DVertexFromScreenPos(void  *p_stVpt,
-                                            MTH3D_tdstVector *p_stPos3D,
-                                            float  xRatioX,
-                                            float  xRatioY,
-                                            float  xSize);
+extern void
+GLI_xSerialProjection ( struct GLI_tdstCamera_ *p_stCam ,
+                        long lNbOfVertex ,
+                        struct GLI_tdstAligned3DVector_  *p_stSource ,
+                        struct GLI_tdstAligned2DVector_  *p_stDest ) ;
+
+/* 0x0042CA00 */
+struct GLI_tdstInternalGlobalValuesFor3dEngine_;
+struct POS_stCompletePosition;
+struct MTH3D_tdstVector_;
+
+#endif

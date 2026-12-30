@@ -1,33 +1,35 @@
 # Rayman2.exe architecture
 
-How the PC `Rayman2.exe` is put together, and how this decompilation rebuilds it. Exported verbatim
-to the public repository (`docs/architecture.md`), so it names no private paths or reference material.
+How the engine is put together: the original engine structure of the PC game, and what this fork puts
+in place of its Windows, DirectX and sound DLL parts. Where the fork departs from the original is listed
+in [DEVIATIONS.md](DEVIATIONS.md).
 
-Source paths in sections 1-4 are relative to `Rayman2.exe/src/`. Hex numbers next to a function
-are its retail address.
+Source paths in sections 1-4 are relative to `Rayman2.exe/src/`. Hex numbers in code comments
+are the address of the function or global in the retail exe.
 
 ## 1. Module map
 
 The engine is split into modules named by a three-letter prefix. Each directory under `src/` is one
-module, and its functions and globals carry the prefix (`fn_vEngine`, `MMG_fn_vInit`). Names
-with a `pc_` infix are code that exists only in the PC build (window, threads, copy protection).
-"Functions" counts the functions written so far (`Rayman2.exe/status.json`).
+module, and its functions and globals carry the prefix (`fn_vEngine`, `MMG_fn_vInit`). Code that
+depends on the system sits in a module's `Specif/` folder: names with `PC_` come from the original PC
+version, `GAM/Specif/PC_System.c` and `LNX_System.c` hold what Windows and Linux do differently.
+"Functions" is the number in the original PC game.
 
 | Module | Owns | Main entry points | Functions |
 |---|---|---|---|
-| GAM | Game engine: WinMain, window, engine thread, engine modes, level loading, per-object update, the object "mini-structures" (`GAM/Actions/`: Brain, Dynam, 3dData, StdGame, CollSet, MSSound, ...), animation player (`GAM/PlayAnim/`) | `GAM_pc_fn_WinMain`, `fn_uiEngineMainLoop`, `fn_vEngine`, `fn_vInitLevelLoop` | 760 |
+| GAM | Game engine: start, window, engine modes, level loading, per-object update, the object "mini-structures" (`GAM/Actions/`: Brain, Dynam, 3dData, StdGame, CollSet, MSSound, ...), animation player (`GAM/PlayAnim/`) | `GAM_PC_fn_WinMain`, `fn_uiEngineMainLoop`, `fn_vEngine`, `fn_vInitLevelLoop` | 760 |
 | AI | Script AI: tree interpreter (`Intell.c`), conditions, operators, functions, procedures, fields, camera behaviour (`CAM_*.c`), waypoints and graphs (`WParc.c`, `WPgraphe.c`) | `fn_bDoIntelligencePerso` (via `fn_vMakeCharacterThink`) | 703 |
-| SND | Sound system and the ~110 entry points exported to the sound DLLs | `SND_fn_iInitSound`, `SND_fn_vSynchroSound` | 557 |
-| GLI | Graphics interface: renderer DLL loading, device and viewport layer (`GLD.c`), cameras, materials, textures, matrix stack, lights, CD file loader | `GLI_xInitGli`, `GLD_bFlipDeviceWithSynchro`, `GLI_xSendListToViewport` | 347 |
+| SND | Sound system; its sample and ADPCM drivers are the modules WAVMWBVR and APMmxBVR | `SND_fn_iInitSound`, `SND_fn_vSynchroSound` | 557 |
+| GLI | Graphics interface: the renderer drivers and their choice, device and viewport layer (`GLD_*`), cameras, materials, textures, matrix stack, lights, CD file loader | `GLI_xInitGli`, `GLD_bFlipDeviceWithSynchro`, `GLI_xSendListToViewport` | 347 |
 | MEC | Mechanics: base, camera, collision and platform mechanics | `MEC_p_stDynamicsBaseMechanics` | 118 |
-| MMG | Memory manager (channels, blocks, pools), SNA file reader and relocation (`SNA.c`, `SNA_reloc.c`), PC copy protection (`MMG_init.c`, `pc_protect.c`) | `MMG_fn_vInit`, `Mmg_fn_vFirstInitMmgModule`, `SNA_pc_vLoadAndRelocate` | 91 |
+| MMG | Memory manager (channels, blocks, pools), SNA file reader and relocation (`PC_SNA.c`, `PC_SNAReloc.c`), start of the memory manager (`PC_Init.c`) | `MMG_fn_vInit`, `Mmg_fn_vFirstInitMmgModule`, `SNA_fn_bReadAllMemoryBlocks` | 91 |
 | IPT | Input: entry elements, keyword analysis, history, save | `IPT_fn_vReadInput`, `fn_vEngineReadInput` | 86 |
 | GEO | Geometric objects and elements | `GEO_fn_vMorphAddInMainLoop` | 81 |
 | SAI | Save-and-init: registers values and restores them at fixed moments (new game, level loaded, save loaded) | `SAI_fn_vFirstInit`, `SAI_fn_bInitAllWhen` | 69 |
 | HIE | Super-object hierarchy, global matrices, matrix stack, hierarchy draw and picking | `HIE_fn_vPushMatrix`, `HIE_fn_vInvalidateAllGlobalMatrices` | 68 |
 | AGO | HUD gauges and 2D overlays | `AGO_vInit`, `AGO_vDisplayGAUGES` | 52 |
-| INO | Low-level input devices (DirectInput) | `INO_fn_wReadAllDevices` | 45 |
-| FIL | Files: data directories, concatenated files | `FUN_00492770` (data directory) | 42 |
+| INO | Low-level input devices (keyboard, mouse and gamepads through SDL, `sdl_ino.c`) | `INO_fn_wReadAllDevices` | 45 |
+| FIL | Files: data directories, concatenated files | `fn_szGetLevelsDataPath` | 42 |
 | MGT | Magnets | `MGT_fn_vTreatMagnets` | 39 |
 | COL | Collision between geometric objects, octrees | `COL_fn_bDetectCollisionStaticGeomObjWithStaticGeomObj` | 34 |
 | POS | Position matrices | `POS_fn_vSetIdentityMatrix`, `POS_fn_vGetTranslationVector` | 30 |
@@ -45,15 +47,14 @@ with a `pc_` infix are code that exists only in the PC build (window, threads, c
 | PO, IPO, PCS, PIC, SPO | Small modules: physical objects, their instances, physical collide sets, picking, superimposed objects | | 0-2 each |
 | ALW | Storage of the "always" objects (`g_stAlways`) | | 0 |
 
-`src/main.c` is the exe entry point. `src/standalone/` holds generated storage for globals that
-have no other owner yet.
+The program entry point is in `src/GAM/Specif/` (`PC_System.c`, `LNX_System.c`).
 
 **Dependency shape.** GAM sits on top and calls into nearly every module. Below it are three
 chains:
 - **Objects:** GAM → AI (thinking) and MEC/DNM (mechanics) → COL, INT, GEO for collision → POS
   and MTH.
-- **Rendering:** GAM → SCT (sectors) and HIE (hierarchy) → GLI → the renderer DLL that
-  `GLI_xInitGli` drives through function pointers.
+- **Rendering:** GAM → SCT (sectors) and HIE (hierarchy) → GLI → the renderer driver (OpenGL or
+  Vulkan), a table of entry points in `GLI/Specif/GLI_Drivers.c`.
 - **Loading:** GAM → MMG's SNA reader → the memory manager.
 
 MTH, POS, ERM and MMG form the bottom layer that most modules include. SND depends only on ERM
@@ -62,109 +63,82 @@ and MMG. It talks to the rest of the game through its exports and through
 
 ## 2. Boot path
 
-**Two threads.** `WinMain` in `src/main.c` only forwards to `GAM_pc_fn_WinMain`
-(`GAM/pc_winmain.c`, 0x00401D40). That thread owns the window and the message loop. The engine
-runs in a second thread.
+**One thread.** The original ran the window in one thread and the engine in a second one. Here both
+run in the main thread, as on the consoles; only the sound mixer has a thread of its own.
+`GAM/Specif/PC_System.c` or `LNX_System.c` calls `GAM_PC_fn_WinMain` (`GAM/sdl_main.c`).
 
-**`GAM_pc_fn_WinMain` in order:**
-1. Build `<Windows dir>\UbiSoft\ubi.ini`, creating the directory, and a default file
-   (`[Rayman2] Choose = 1`) when it is missing.
-2. Allow one instance only: return if `hPrevInstance` is set, or if the mutex `RAYMAN2EXE`
-   already exists.
-3. `GAM_pc_fn_bInitDisplayAndSync`: probe the display bit depth and create the Win32
-   synchronisation objects (draw semaphore and engine events).
-4. Store the instance handle and main thread id, copy the command line, `SetErrorMode`.
-5. `MMG_fn_vInit(1)`: seed the LCG random pool from `QueryPerformanceCounter`, allocate the
-   memory-manager table, and resolve the protection's private imports
-   (`MMG_pc_fn_vResolveModuleApi`).
-6. `fn_vInitEngineWhenInitApplication` (`GAM/GAM_init.c`, 0x00401000): error channels,
-   `Mmg_fn_vFirstInitMmgModule(10)`, `GMT_fn_vInitFor3DOS`, then `FUN_00403690`, which:
-   - reads `Ubi.ini` (`FUN_00405a30`: GLI DLL, driver, device, mode, texture memory, particle rate);
-   - loads the GLI renderer DLL (`FUN_00405850` → `GLI_fnl_InitDll`; on failure a message box and
-     exit);
-   - sets the engine mode to `E_EM_ModeStartingProgram`;
-   - initialises input (`IPT_fn_vFirstInitInput`), random tables (`RND_fn_vFirstInitRandom`),
-     SAI (`SAI_fn_vFirstInit`), and the AI and game memory (`fn_vFirstInitAIMemory`,
-     `fn_vFirstInitGameMemory`).
-7. `GAM_fn_bCreateMainWindow`: register class `Rayman2` with `GAM_fn_WndProc`, create the window,
-   title "Rayman II", then `fn_bCreateMainDisplayScreen`.
-8. Turn the screensaver off, `GAM_pc_fn_vCreateEngineThread` (`CreateThread` on
-   `GAM_pc_fn_ulEngineThreadProc` → `fn_uiEngineMainLoop`), then spin on
-   `GAM_pc_fn_ulGetQuitFlag` until the engine thread sets that flag.
-9. The message loop (`GetMessageA`, with `FUN_00402580` as the pre-translate hook), then shutdown:
-   `GAM_pc_fn_vKillEngineThreadAfterExit`, restore the screensaver, `FUN_00401b20`,
-   `GAM_pc_fn_vFreeMmgTableAndHelperDll`.
+**`GAM_PC_fn_WinMain` in order:**
+1. Find the game folder (`GAM_fn_bSetGameFolder`) and open the log file.
+2. Find the user's `ubi.ini` (`GAM/GAM_userdir.c`), a copy of the game folder's on the first start.
+3. Allow one instance only (`GAM_fn_bIsSecondGame`), start SDL video, probe the display.
+4. `MMG_fn_vInit(1)`: the memory manager's table.
+5. `GAM_PC_fn_vInitModulesWhenInitApplication` (`GAM/GameITF.c`): error channels,
+   `Mmg_fn_vFirstInitMmgModule(10)`, `GMT_fn_vInitFor3DOS`, then `fn_vInitEngineWhenInitApplication`
+   (`GAM/Initeng.c`), which reads `ubi.ini` (`GAM_fn_vReadUbiIniFileForGame`), binds the renderer
+   driver, and initialises input (`IPT_fn_vFirstInitInput`), random tables, SAI, and the AI and game
+   memory (`fn_vFirstInitAIMemory`, `fn_vFirstInitGameMemory`).
+6. `GAM_fn_bCreateMainWindow`: the SDL window, then the display device and viewport on it
+   (`fn_bCreateMainDisplayScreen`).
+7. `fn_uiEngineMainLoop` (section 3) until the game ends, then release the display and leave.
 
-**First engine init.** The engine thread starts in mode `E_EM_ModeStartingProgram`, so the first
-`fn_vChooseTheGoodInit` (`GAM/GAM_engine.c`) calls `fn_vFirstInitEngine`. In order, that
+A step that fails shows its reason in a message box, writes it to the log, and ends the program with
+an exit code of its own (`GAM/GAM_errlog.h`).
+
+**First engine init.** The engine starts in mode `EM_ModeStartingProgram`, so the first
+`fn_vChooseTheGoodInit` (`GAM/Engine.c`) calls `fn_vFirstInitEngine` (`GAM/Initeng.c`). In order, that
 function:
-- sets the texture file to `\world\levels\fix.ptx`;
 - initialises the math tables (`MTH_fn_vInit`) and the engine clock;
-- creates the 3D device (`GLI_xInitGli` calls the DLL's `xInitDriver` with the window handle and
-  display mode) and the game viewports (`GAM_fn_vCreateGameDeviceAndViewPorts`);
-- initialises sound (`SND_fn_vSetSoftDirectory`, `SND_fn_iInitSound`, `SND_fn_bInitDataLoadSnd`),
-  then animation sound and micros;
-- loads the fix data (`GAM_pc_fn_vLoadFixStreams`, section 4) and the game options;
-- creates the animation heaps (`PLA_fn_vCreateAndInitHeaps`) and the matrix stack.
+- starts the renderer driver (`GLI_xInitGli`) and creates the game viewports
+  (`GAM_fn_vCreateGameDeviceAndViewPorts`), loading screens and fonts;
+- initialises sound (`SND_fn_vSetSoftDirectory`, `SND_fn_iInitSound`, `SND_fn_bInitDataLoadSnd`);
+- loads the fix data (`fn_vLoadFix`, section 4);
+- creates the animation heaps (`PLA_fn_vCreateAndInitHeaps`), the shadows and the matrix stack.
 
-The mode then becomes `E_EM_ModeEnterGame`. `fn_vInitGameLoop` takes the next level name if one
+The mode then becomes `EM_ModeEnterGame`. `fn_vInitGameLoop` takes the next level name if one
 is set, else the first level name, and calls `fn_vInitLevelLoop`, which loads it (section 4).
 
-**Copy protection.** The checks live in MMG, SNA and a few AI functions. Several of these
-functions open with a gate on `SNA_g_lProtectionGate`: when it is set, they only record two code
-addresses and return. `tools/crack.py` reproduces the GOG crack on our layout. Its tables list
-each change with its reason:
-
-| Where | What the original does | What the crack changes |
-|---|---|---|
-| `MMG_pc_fn_vResolveModuleApi`, `MMG_pc_fn_vInitProcessEnumeration`, `MMG_pc_fn_vResolveAllImports`, `MMG_pc_fn_vLoadAllModuleHandles` (`MMG/MMG_init.c`) | Resolve private imports by walking module export tables (PSAPI or Toolhelp) | Entry becomes `ret` |
-| `FUN_00448e30` (`MMG/MMG_init.c`) | CD check | Stores `'.'` in `g_cCDROM` (CD drive = current directory) and returns |
-| SNA file I/O (`SNA_pc_vInitStream`, `SNA_pc_bOpenFile`, `SNA_pc_ulSeek`, the raw readers, `SNA_pc_fn_bReadFile`, ...) | Every Win32 file call goes through a 15-byte stub written into an LCG-picked slot of a code pool, called, then overwritten with random bytes | Direct import calls |
-| `SNA_pc_vVerifyCdLevelsFile` (`MMG/SNA_reloc.c`) | Opens `<CD>:\<data>\LEVELS0.DAT` at fix load and stores six check values from its header | Path without the drive letter, direct calls |
-| `SNA_pc_bOpenEmbeddedSna`, `SNA_pc_fn_hOpenFileAtSinusOffset` | Find a level's relocation tables inside `LEVELS0.DAT` (section 4) | Direct calls |
-| `MMG_pc_fn_vFillTamperApiTable` (`MMG/pc_protect.c`) | Fills the API table used by the level-load tamper block | Points it at the crack's fake CD file system |
-| `fn_p_stMiscProtectProcedure` (`AI/Procedure.c`), `fn_p_stComputeXor`, `AI_pc_fn_p_stComputeNotU` (`AI/Function.c`) | AI integrity probes that hash the running exe image into script variables | Read the crack's untouched copy of the image (`.extra`) instead |
-| `GAM_pc_fn_WinMain`, `FUN_00405a30`, `GLI_pc_fn_vReadIniString`, `GLI_pc_fn_vWriteIniString` | `ubi.ini` in the Windows directory | `.\Ubi.ini` (current directory) |
-| `GAM_fn_WndProc` | `WM_USER` → `GAM_pc_fn_vDispatchWmUser` | That call is NOPed |
-
-The C source is the uncracked original. The crack is applied after linking, to a copy of the exe.
-A few crack runs that are not needed to boot are not translated yet; `tools/crack.py` lists them.
+**Copy protection.** None is left: no private import resolver, CD check, call stubs, or program code
+run out of level data (DEVIATIONS rows 2 to 6). Only the decoding of the level files stays, because
+the data needs it.
 
 ## 3. Main loop
 
-**Thread loop.** `fn_uiEngineMainLoop` (`GAM/pc_winmain.c`, 0x00401210) is the body of the
-engine thread:
+**Outer loop.** `fn_uiEngineMainLoop` (`GAM/GameITF.c`):
 
 ```
-while (!end of game) {                      FUN_00401100
-    GAM_pc_fn_vChooseTheGoodInit();         init for the current engine mode
-    while (!end of step)                    FUN_00401130
-        FUN_00401160();                     one frame (pause handshake + fn_vOneTrame)
-    GAM_pc_fn_vChooseTheGoodDesInit();      de-init for the current engine mode
+while (!end of game) {                             GAM_PC_fn_bExitEventOrEndOfGame
+    GAM_PC_fn_vChooseTheGoodInit();                init for the current engine mode
+    while (!end of step)                           GAM_PC_fn_bExitEventOrEndOfOneStep
+        GAM_PC_fn_vOneTrameWithPauseHandshake();   window events, pause, one frame
+    GAM_PC_fn_vChooseTheGoodDesInit();             de-init for the current engine mode
 }
-GAM_pc_fn_vEngineThreadExit();              never returns
 ```
 
-`FUN_00401160` first checks the engine events. When the window thread has paused the engine
-(for example on focus loss), it signals `ISPAUSEDEVT`, calls `fn_vSetEngineInPaused`, blocks until
-the frame or exit event fires, then calls `fn_vResetEngineFromPaused`. After that it runs one
-frame.
+`GAM_PC_fn_vOneTrameWithPauseHandshake` (`GAM/sdl_main.c`) first handles the window events. When the
+window has lost the focus it calls `fn_vSetEngineInPaused`, waits for window events only until the
+engine may run or has to exit, then calls `fn_vResetEngineFromPaused`. After that it runs one frame.
 
-**One frame.** `fn_vOneTrame` (0x004049E0) calls four function pointers in order:
+**One frame.** `fn_vOneTrame` (`GAM/Engine.c`) calls four function pointers in order:
 
 | Slot | Set to | Does |
 |---|---|---|
 | `p_fn_vNetEngine` | empty | network hook (unused) |
 | `p_fn_vEngine` | `fn_vEngine` | update and draw |
 | `p_fn_vDisplayAll` | `fn_vDisplayAll` | send to the screen |
-| `p_fn_vReadInput` | `fn_vEngineReadInput` | input for the next frame |
+| `p_fn_vReadInput` | `fn_vEngineReadInput` | input for the next step |
 
 `fn_vChooseTheGoodInit` installs `fn_vEngine` and `fn_vDisplayAll` when it enters a game
 or a level. Until then they are empty stubs.
 
-**`fn_vEngine`** (`GAM/GAM_GameEng.c`, 0x0040ADA0):
+**Fixed step.** With High FPS on, the game logic runs in steps of 1/60 s and the picture at the
+display's rate. `GAM_fn_ulComputeStepsToDo` says how many steps the elapsed time asks for;
+`GAM_g_ucEnginePass` tells `fn_vEngine` whether a pass is a step, a draw or both. A draw between two
+steps shows blended positions (`HIE_fn_bBeginBlend`, `PLA_fn_vBlendAnimations`), which the logic never
+sees. With High FPS off every displayed frame is one step, as in the original.
+
+**`fn_vEngine`** (`GAM/GameEng.c`):
 1. **Sound:** `SND_fn_vSynchroSound`.
-2. **World update**, skipped while the engine is paused:
+2. **World update**, in a step only, and skipped while the engine is paused:
    - `HIE_fn_vInvalidateAllGlobalMatrices`, main-character swap, `fn_vUpdateDynamicHierarchy`,
      `fn_vKillAllAlwaysInNonActiveSectors`;
    - magnets (`MGT_fn_vTreatMagnets`);
@@ -182,20 +156,20 @@ or a level. Until then they are empty stubs.
      The actor's custom bits can switch off AI, mechanics or animation, or switch them off only
      when the actor is too far from the main character.
    - Cameras (`CAM_fn_vCameraManagement`) and cycling textures.
-3. **Frame sync:** wait on the draw semaphore, flip (`GLD_bFlipDeviceWithSynchro`), advance the
-   engine clock (`fn_vActualizeEngineClock`), clear the viewport.
-4. **Render:** `GLI_pc_fn_vBeginScene`, `GLD_bRequestWriteToViewport`, morphs
+3. **Frame sync:** flip (`GLD_bFlipDeviceWithSynchro`), advance the engine clock
+   (`fn_vActualizeEngineClock`), clear the viewport.
+4. **Render:** `GLI_PC_fn_vBeginScene`, `GLD_bRequestWriteToViewport`, morphs
    (`GEO_fn_vMorphAddInMainLoop`), then from the active camera's sector
-   `SCT_fn_vSendSectorWhereIAmToViewportWithMirror`. Last comes the mirror effect
-   (`GLI_pc_fn_vDisplayMagicMirror`) or the shadow quad (`GLI_pc_fn_bSubmitAngleQuad`).
+   `SCT_fn_vSendSectorWhereIAmToViewportWithMirror`. Last comes the menu background
+   (`GLI_fn_vDisplayMenuBackground`) or the sky (`fn_bDisplaySky`).
 
 **`fn_vDisplayAll`**: `GLI_xSendListToViewport`, `GLD_bWriteToViewportFinished`, the fix
-viewport overlay (`fn_vDisplayFix`), release of the draw semaphore, `GLI_pc_fn_vEndScene`.
+viewport overlay (`fn_vDisplayFix`), `GLI_PC_fn_vEndScene`.
 
-**`fn_vEngineReadInput`** (`IPT/IPT_Anal.c`): in normal input mode, `IPT_fn_vReadInput` (reads
+**`fn_vEngineReadInput`** (`GAM/Input.c`): in normal input mode, `IPT_fn_vReadInput` (reads
 all devices through INO), then `fn_vAnalyse3DOSSpecialInputActions`.
 
-**Engine modes** (`GAM_g_stEngineStructure.eEngineMode`, enum in `GAM_types.h`). The
+**Engine modes** (`g_stEngineStructure.eEngineMode`, `GAM/STRUCTUR/Engmode.h`). The
 init/de-init pair around each run of frames moves between them:
 
 | Mode | Init (`fn_vChooseTheGoodInit`) | De-init (`fn_vChooseTheGoodDesInit`) |
@@ -210,136 +184,93 @@ init/de-init pair around each run of frames moves between them:
 | 9 Playing | (frames run) | |
 
 A level change is therefore one ChangeLevel de-init followed by one EnterLevel init. The pause
-is not a mode. It is the event handshake above, together with `fn_bIsEngineInPause`, which makes
+is not a mode. It is the handshake above, together with `fn_bIsEngineInPause`, which makes
 `fn_vEngine` skip the world update.
 
 ## 4. Data and memory
 
-**Files.** Paths are built from the data directory (`FUN_00492770`):
+**Files.** Paths are built from the level folder (`fn_szGetLevelsDataPath`):
 
 | File | Holds | Loaded by |
 |---|---|---|
-| `Fix.sna`, `Fix.gpt`, `Fix.ptx`, `Fix.snd` | Data shared by all levels | `GAM_pc_fn_vLoadFixStreams` (`GAM/GAM_engine.c`) |
-| `<lvl>\<lvl>.sna` | The level's memory blocks | `SNA_pc_vLoadAndRelocate` |
-| `<lvl>\<lvl>.gpt` | Global pointers: engine structure, object types, always-models, animation stacks, main character | `fn_vInitLevelLoop` through `SNA_pc_vOpenGptFile` / `SNA_pc_ulReadAndRelocateLong` |
-| `<lvl>\<lvl>.ptx` | Textures | `FUN_00423610` sets it as the texture file; read during `FUN_00421820` (table kind 3) |
-| `<lvl>\<lvl>.snd` | Sound event fix-ups | `SNA_pc_vOpenSndFile`, `SNA_pc_vReadAndRelocateSnd` |
-| `.rtb` `.rtp` `.rts` `.rtt` `.rtl` | Relocation tables for the `.sna`, `.gpt`, `.snd` and `.ptx` loads (table kinds 0-3) and kind 4 | `SNA_pc_pReadGptTable` |
-| `LEVELS0.DAT` | The levels' relocation tables, and the CD check header | `SNA_pc_bOpenEmbeddedSna`, `SNA_pc_vVerifyCdLevelsFile` |
+| `Fix.sna`, `Fix.gpt`, `Fix.ptx`, `Fix.snd` | Data shared by all levels | `fn_vLoadFix` (`GAM/Initeng.c`) |
+| `<lvl>\<lvl>.sna` | The level's memory blocks | `SNA_fn_bReadAllMemoryBlocks`, or `SNA_fn_bWideLoadFile` |
+| `<lvl>\<lvl>.gpt` | Global pointers: engine structure, object types, always-models, animation stacks, main character | `SNA_fn_xReadOpenGlobalPointersFile`, `SNA_fn_vReadPointerFromGlobalPointersFile` |
+| `<lvl>\<lvl>.ptx` | Textures | `SNA_fn_xReadOpenGlobalTextureFile` |
+| `<lvl>\<lvl>.snd` | Sound event fix-ups | `SNA_fn_xReadOpenSoundTableFile`, `SNA_fn_vReadAndUpdateSoundPointers` |
+| `.rtb` `.rtp` `.rts` `.rtt` | Relocation tables for the `.sna`, `.gpt`, `.snd` and `.ptx` loads | `SNA_fn_pLoadRelocationTable` |
+| `LEVELS0.DAT` | The levels' relocation tables | `SNA_fn_bGetHandleToRelocationTableInBigFile` |
 
-**SNA stream.** `SNA_fn_ulFRead` (`MMG/SNA.c`, 0x00450D90) reads every one of these files.
+**SNA stream.** `SNA_fn_ulFRead` (`MMG/Specif/PC_SNA.c`) reads every one of these files.
 Encoded streams are XORed with a Park-Miller keystream (multiplier 16807, modulus 2^31-1). For a
-`.sna` file the 4-byte header is the seed, `0x6AB5CC79`. The reader keeps a running checksum of
-the data.
+`.sna` file the 4-byte header is the seed, `0x6AB5CC79`.
 
 **Relocation.** A snapshot file stores memory blocks with the pointers they held when the file
 was written.
-- `SNA_pc_vLoadAndRelocate` (`MMG/SNA_reloc.c`) reads each block that the static load lists
-  select into the MMG block with the same module and block number. It records the shift between
+- `SNA_fn_bReadAllMemoryBlocks` (`MMG/Specif/PC_SNAReloc.c`) reads each block that the static load
+  lists select into the MMG block with the same module and block number. It records the shift between
   the block's old base (stored in the file) and its new one. Blocks the lists do not select are
   skipped.
 - The block's relocation table then gives the pointer slots inside it. Each slot is an offset
   plus the target block's module and block number, and the target block's shift is added to the
   pointer.
-- `.gpt` reads work slot by slot: `SNA_pc_ulReadAndRelocateLong` reads one dword and adds the
-  shift if the current slot covers it.
+- `.gpt` reads work slot by slot: `SNA_fn_vReadPointerFromGlobalPointersFile` reads one value and adds
+  the shift if the current slot covers it.
 - Fix tables are loose files next to `Fix.sna`. A level's tables are found in `LEVELS0.DAT`, at
-  an offset computed from the table selector (`SNA_pc_fn_hOpenFileAtSinusOffset`). The selector
-  starts as the level's index in the level-name table. Between loads
-  the table selector is rekeyed (`gam_drm_rekey_reloc_table` in `GAM/GAM_levelload.c`).
-- If the stream checksum differs from the table header, one table state word is flipped.
-  Protection actors later detect the flip, which shows "CD missing" in the game.
+  an offset computed from the level's number (`SNA_fn_hGetOffSetInBigFileWithSinusHeader`).
 
-**Level load order** (`fn_vInitLevelLoop`, `GAM/GAM_levelload.c`, 0x00403730):
-1. `.ptx` textures.
-2. `.sna` blocks.
-3. `.gpt`, which provides:
+**Wide loaders.** The files hold 32-bit pointers and the structures of a 32-bit program, so a 64-bit
+build can't use the blocks in place. Built with `RAYMAN2_WIDE_LEVELS` (always on 64-bit, an option on
+32-bit), the engine reads the file's structures (`MMG/SNA_wide.c`) and builds its own from them, one
+`Wide*.c` file per kind of structure in the module that owns it. The same path reads the levels of the
+Dreamcast version.
+
+**Level load order** (`fn_vInitLevelLoop`, `GAM/Initeng.c`):
+1. `.sna` blocks.
+2. `.gpt`, which provides:
    - the fix-object links and always-models;
    - the object-type lists;
-   - the whole `GAM_g_stEngineStructure`, keeping mode, level names and timer;
+   - the whole `g_stEngineStructure`, keeping mode, level names and timer;
    - the main character and the animation stacks.
+3. Textures (`GLI_vEndofGeometricLoad`).
 4. `.snd`.
 5. Object init (`fn_vInitAllObjectsWhenMapJustLoaded`) and cameras (`CAM_fn_vInitCameras`).
 6. Saved game, if any (`fn_bLoadLevelSaveGameAfterLoadLevel`, then `SAI_fn_bInitAllWhen`).
 7. Map music, dynamics table (`InitArrayOfDynamicFunction`), input reset, `AGO_vInit`.
-8. The language from `Ubi.ini`.
 
 **Memory manager (MMG).**
-- **Channels:** `Mmg_fn_vFirstInitMmgModule(10)` allocates the channel tables with
-  `GlobalAlloc` and creates the global lock `g_csMmg`. Every allocation names a channel, and
+- **Channels:** `Mmg_fn_vFirstInitMmgModule(10)` allocates the channel tables and
+  creates the lock. Every allocation names a channel, and
   `Mmg_fn_ucGiveChannelId` hands one out per thread.
 - **Blocks:** each module registers blocks (`Mmg_fn_v_InitMmg`, `g_a_p_stMmgModuleBlocksInfo`),
   and `Mmg_fn_v_SetModeAlloc` chooses which block the next allocations come from.
-- **Allocator families** (`MMG/MMG_pool_alloc.c`): `fn_p_vStaAlloc`/`fn_vStaFree` (static, inside
+- **Allocator families** (`MMG/CpaMmg.c`): `fn_p_vStaAlloc`/`fn_vStaFree` (static, inside
   a block), `fn_p_vDynAlloc`/`fn_vDynFree` (dynamic) and `fn_p_vGenAlloc`/`fn_vGenFree` (general
-  heap). Each has a `Realloc` in `MMG/MMG_alloc.c`. Blocks carry an overflow guard word.
+  heap). Blocks carry an overflow guard word.
 - **Fix and level memory:** SAI sets up separate fix and level static memory
-  (`SAI_fn_vInitFixMemory`, `SAI_fn_vInitLevelMemory` in `SAI/SAI_main.c`).
+  (`SAI_fn_vInitFixMemory`, `SAI_fn_vInitLevelMemory`).
 
-## 5. Toolchain and link
+## 5. Renderers, sound, and the build
 
-**Compiler.** Retail was built with MSVC 5.0 SP3 (`cl` 11.00.7022) and LINK 5.10, generating x87
-floating-point code. Every TU gets `/O2 /Gy /Dinline=__inline /DRAYMAN2_STANDALONE`, plus the TU's
-own flags from `Rayman2.exe/tu.json`: for example `/G6` (Pentium Pro scheduling) or `/MD` (several
-SND files). One TU, `SND/sndreal.c`, was compiled with a Visual C++ 6.0 compiler (`vc6-8168` in
-`tu.json`). Retail compiled each TU once with one flag set, so a file whose functions need
-different flags is really several retail TUs and gets split.
+**Renderers.** GLI fills vertex lists and render states and hands them to a driver. The drivers are
+`GLI_DRV_*` tables (`GLI_tdstDriver`, `GLI/Specif/GLI_Drivers.h`): OpenGL 3.3, and Vulkan when it is
+built in (`USE_GLI_VK`). `ubi.ini` names the one to start with; it can be changed while the game runs, in Port Options
+(`GAM_PC_fn_bReplaceMainWindow` makes a window for the new driver).
 
-**Layout.** `/Gy` puts every function in its own COMDAT, and the linker places them in object
-order. The link order in `tu.json` therefore decides the address of every function. It does not
-equal retail's yet, so each function is compared on its own (section 6). `/OPT:NOREF` keeps every
-function. `/OPT:ICF` folds identical bodies the way retail did, which is why several functions share
-one address (empty stubs, trivial getters).
+**Sound.** SND asks two drivers for its samples and streams: the mixer in `WAVMWBVR.dll/` and the
+music and voice decoder in `APMmxBVR.dll/`. The folders are named after the original's DLLs; here
+both are linked into the program and play through SDL. A thread of the decoder's reads the next piece of
+the music in advance (`sdl_sndahead.c`), so that the engine does not wait for the disk when the music goes on.
 
-**Libraries.** The C runtime is imported from `MSVCRT.dll` only (`/NODEFAULTLIB:libc.lib`,
-`msvcrt.lib`). Objects built without `/MD` reach it through linker thunks (`jmp [__imp__ftol]`).
-`DINPUT.LIB` and `DXGUID.LIB` (the DirectX 5 era versions) come from Visual C++ 6.0, because VC5
-ships neither.
+**Build.** `CMakeLists.txt` describes the targets, `Rayman2.exe/sources.cmake` lists the sources by
+module, `CMakePresets.json` holds the usual configurations; [BUILDING.md](../BUILDING.md) says how to
+use them. Every compiler warning is an error.
 
-**Exports.** The exe exports ~110 sound-system entry points (`Rayman2.exe/exports.txt`). The
-sound plugin DLLs fetch them from the exe with `GetProcAddress`.
+**Arithmetic.** The original was compiled for the x87 and keeps some intermediate results wider than
+`float`. Where the game depends on that, the C computes in `double` and rounds where the original
+stored (`MTH/MTH_def.h`, DEVIATIONS "Arithmetic"). `LDR/Specif/u_script.h` likewise gives other systems
+the Microsoft C runtime's `rand`, `sprintf` and `qsort`.
 
-**Resources.** `.rsrc` is taken from the GOG exe at build time. It holds the icons and GOG's
-DPI-aware manifest; without the manifest Windows stretches the window. The modern build links with
-`/MANIFEST:NO`, since the linker's default manifest would otherwise replace it.
-
-**Source file names.** Retail embedded the original build's file names (`__FILE__`) in a few memory
-logging calls. Those TUs set them with `#line N "name"`. Otherwise the exe would contain the path it
-was built in, and builds would differ between machines.
-
-**The GOG exe.** It is the original image with a crack applied on top. Its `.extra` section keeps
-an untouched copy of the original `.text`, and the byte runs where `.text` and `.extra` differ are
-the crack's edits. `.extra2` holds the crack's virtual CD file table. The tools rebuild the original
-image from the GOG exe and compare our build against it. `tools/crack.py` reproduces each crack
-run at the owning function in our layout (entry `ret`, call NOPs, offset patches, or the cracked
-body transplanted into a `.crack` section) and produces a runnable copy.
-
-## 6. Status and method
-
-**Goal.** C source that rebuilds a byte-identical `Rayman2.exe` with the retail toolchain.
-
-**Verdicts** (`Rayman2.exe/status.json`, one row per function: retail address, size, source file):
-
-| Verdict | Meaning |
-|---|---|
-| EXACT | Our compiled bytes equal retail's, with relocated operands (call targets, global addresses) masked |
-| MISMATCH | The function is written, but its bytes are not yet identical to retail's |
-
-Relocated operands are masked because the global layout does not match yet. Once it does, the exe
-as a whole is compared.
-
-**Conventions.**
-- A `/* 0x00XXXXXX */` comment gives the retail address of the function or global next to it.
-- Retail bugs are kept. Fixing them is work for a fork, because a fix changes bytes.
-- Globals are real storage and callees are C symbols. No code uses a raw retail address.
-
-**Working on a function.**
-```
-python tools/byte_match.py NAME --asm          # diff it, side by side
-python tools/byte_match.py NAME --flags G6     # try other TU flags
-python tools/build.py && python tools/check.py # whole exe: regressions and new matches
-```
-Typical causes of a MISMATCH that can be fixed from C: statement shape (whole-struct copy against
-field-by-field copy, loop form), branch order, the type or signedness of a field, a cached pointer
-against a re-read global, and the compiler flags of the TU. Register allocation can also change when
-the declarations above the function in the same TU change.
+**Checking that the game is unchanged.** Built with `RAYMAN2_REGRESS`, the program plays a scenario by
+itself and writes a hash of the game state for every frame; `tools/regress.py` runs the scenarios and
+all levels and compares two such records.

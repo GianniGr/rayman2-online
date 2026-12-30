@@ -6,8 +6,8 @@
  */
 #include "GliGL3vf/GliGL3vf.h"
 #include "PRF.h"
-#include "GLI/GLI_types.h"
-#include "GliGL3vf/GLI_TexConvert.h"
+#include "GLI.h"
+#include "GliDX6vf/GLI_TexConvert.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -18,11 +18,11 @@
                 texture in the selected format, its mip levels, then Load into the device)
  ----------------------------------------------------------------------------------------
  */
-__declspec(dllexport) void __cdecl
-GLI_DRV_vDownLoadTextures(LONG bRestore, LONG lTextureMode, LONG bReloading)
+void __cdecl
+GLI_GL3_DRV_vDownLoadTextures(long bRestore, long lTextureMode, int bReloading)
 {
-    tdstGliCaps *p_stCaps = (tdstGliCaps *)GLI_g_GliCaps;
-    unsigned long ulProgressStep = *(unsigned long *)GLI_g_NumberOfTextureToCreate / 10;
+    tdstGliCaps *p_stCaps = &GLI_g_stCaps;
+    unsigned long ulProgressStep = (unsigned long)GLI_gs_lNumberOfTextureToCreate / 10;
     unsigned long ulProgressNext = ulProgressStep;
     long bUseMipMap = (p_stCaps->ulTextureCaps & E_TEX_SupportMipMap) != 0;
     long lSlot;
@@ -30,9 +30,7 @@ GLI_DRV_vDownLoadTextures(LONG bRestore, LONG lTextureMode, LONG bReloading)
     (void)bRestore;
     (void)lTextureMode;     /* where the Direct3D 6 driver puts its surfaces */
 
-#if defined(RAYMAN2_PERFORMANCE)
     GLI_fn_vFlushDraws(1);  /* the loads below bind textures */
-#endif /* RAYMAN2_PERFORMANCE */
     PRF_fn_vStartChrono(PRF_C_ulFctDrvTexture, PRF_C_pvMisc);
 
     for ( lSlot = 0 ; lSlot < C_lNbSlots ; lSlot++ )
@@ -44,17 +42,17 @@ GLI_DRV_vDownLoadTextures(LONG bRestore, LONG lTextureMode, LONG bReloading)
         long lWidth, lHeight, lLevels, lLevel;
         unsigned char *p_ucColorTable = NULL;
 
-        if ( GLI_g_TextureMemoryChannels[lSlot] == C_ulSlotEmpty )
+        if ( GLI_gs_aDEFTableOfTextureMemoryChannels[lSlot] == C_ulSlotEmpty )
         {
             continue;
         }
-        p_ucTexture = ((unsigned char **)GLI_g_TextureAlreadyRead)[lSlot];
+        p_ucTexture = (unsigned char *)GLI_gs_aDEFTableOfTextureAlreadyRead[lSlot];
         if ( p_ucTexture == NULL )
         {
             continue;
         }
 
-        GLI_g_LoadTextureInTexelField(p_ucTexture, GLI_g_ConvertBufferMipMapping, bReloading);
+        GLI_xLoadTextureInTexelField((struct GLI_tdstTexture_ *)p_ucTexture, GLI_gs_p_ConvertBufferMipMapping, bReloading);
 
         GLI_vSelectPixelFormatForTexture(M_TexUL(p_ucTexture, C_lTexCaps), &stFormat);
         lWidth = M_TexUW(p_ucTexture, C_lTexWidth);
@@ -98,21 +96,21 @@ GLI_DRV_vDownLoadTextures(LONG bRestore, LONG lTextureMode, LONG bReloading)
         {
             if ( p_ucColorTable != NULL )
             {
-                GLI_g_DivideBitmapSurfaceBy2Palette(GLI_g_ConvertBufferMipMapping, p_ucColorTable, lHeight, lWidth);
+                GLI_vDivideBitmapSurfaceBy2Palette(GLI_gs_p_ConvertBufferMipMapping, p_ucColorTable, lHeight, lWidth);
             }
             else if ( M_TexUL(p_ucTexture, C_lTexCaps) & C_ulTexNZTexture )
             {
-                GLI_g_DivideBitmapSurfaceBy2NonZero(GLI_g_ConvertBufferMipMapping, GLI_g_ConvertBufferMipMapping,
+                GLI_vDivideBitmapSurfaceBy2NonZero(GLI_gs_p_ConvertBufferMipMapping, GLI_gs_p_ConvertBufferMipMapping,
                                                     lHeight, lWidth, M_TexUL(p_ucTexture, C_lTexChromaKey));
             }
             else
             {
-                GLI_g_DivideBitmapSurfaceBy2(GLI_g_ConvertBufferMipMapping, GLI_g_ConvertBufferMipMapping,
+                GLI_vDivideBitmapSurfaceBy2(GLI_gs_p_ConvertBufferMipMapping, GLI_gs_p_ConvertBufferMipMapping,
                                              lHeight, lWidth);
             }
             lWidth = lWidth > 1 ? lWidth >> 1 : 1;
             lHeight = lHeight > 1 ? lHeight >> 1 : 1;
-            GLI_fn_vConvertTextureLevel((const unsigned int *)GLI_g_ConvertBufferMipMapping, d_ulPixels,
+            GLI_fn_vConvertTextureLevel((const unsigned int *)GLI_gs_p_ConvertBufferMipMapping, d_ulPixels,
                                         lWidth, lHeight, &stFormat, p_ucTexture);
             GLI_g_stGL.p_fn_TexImage2D(GL_TEXTURE_2D, lLevel, GL_RGBA8, lWidth, lHeight, 0, GL_RGBA,
                                        GL_UNSIGNED_BYTE, d_ulPixels);
@@ -124,35 +122,29 @@ GLI_DRV_vDownLoadTextures(LONG bRestore, LONG lTextureMode, LONG bReloading)
 
         if ( (unsigned long)lSlot >= ulProgressNext )
         {
-            GLI_g_AddToProgressBar(1);
+            VIG_fn_vAddToProgressBar(1);
             ulProgressNext += ulProgressStep;
         }
     }
     PRF_fn_vStopChrono(PRF_C_ulFctDrvTexture, PRF_C_pvMisc);
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vUnLoadTextures(void)
+void __cdecl GLI_GL3_DRV_vUnLoadTextures(void)
 {
     long lSlot;
 
-#if defined(RAYMAN2_PERFORMANCE)
     GLI_fn_vFlushDraws(1);
-#endif /* RAYMAN2_PERFORMANCE */
-    GLI_fn_vSetTexture(0, NULL);
-    if ( GLI_g_TextureMemoryChannels == NULL || GLI_g_TextureAlreadyRead == NULL )
-    {
-        return;
-    }
+    GLI_GL3_fn_vSetTexture(0, NULL);
     for ( lSlot = 0 ; lSlot < C_lNbSlots ; lSlot++ )
     {
         unsigned char *p_ucTexture;
         GLI_tdstGLTexture *p_stGLTexture;
 
-        if ( GLI_g_TextureMemoryChannels[lSlot] == C_ulSlotEmpty )
+        if ( GLI_gs_aDEFTableOfTextureMemoryChannels[lSlot] == C_ulSlotEmpty )
         {
             continue;
         }
-        p_ucTexture = ((unsigned char **)GLI_g_TextureAlreadyRead)[lSlot];
+        p_ucTexture = (unsigned char *)GLI_gs_aDEFTableOfTextureAlreadyRead[lSlot];
         if ( p_ucTexture == NULL || M_TexI(p_ucTexture, C_lTexAvailable) == 0 )
         {
             continue;

@@ -2,11 +2,11 @@
    GAM/Specif/DCLoad.c uses, on the C runtime, so the check links without the engine. Every
    allocation of the Dreamcast data is the game module's dynamic memory, which on the PC is the
    C runtime's heap as well. The files are read with the level data files' calls of
-   MMG/SNA_pc.h (Win32 with MSVC 5.0, MMG/SNA_file.c with gcc). */
+   MMG/SNA_pc.h (MMG/SNA_file.c). */
 #include <stdlib.h>
 
 #include "SND/snddef.h"     /* the platform's headers, as in the engine */
-#include "MMG/MMG_alloc.h"
+#include "MMG/Specif/PC_CpaMmg.h"
 
 unsigned char g_ucGameModuleId;
 

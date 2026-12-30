@@ -1,7 +1,6 @@
 #include <stddef.h>
 #include <string.h>
 #include "SND/sndres.h"
-#include "SND/sndparam_pc.h"
 #include "SND/sndtheme.h"
 
 typedef struct active_theme_ active_theme;
@@ -28,25 +27,24 @@ struct active_theme_{
 	tduRefRes	uAskedThemeRes;
 	tduRefRes	uGoingToThemeRes;
 	tdstThemePart	*pTransitingPart;
-	void		*pfnFctCallback;
+	SND_td_pfn_vSoundCallback	pfnFctCallback;
 	SND_tdxHandle		lParCallback;
 	SndBool		*pbValid;
 
-	struct SoundParam_	*pstParam;
+	struct _SoundParam	*pstParam;
 	long		lSizeParam;
 };
 
 static SndBool		g_bWorkingTheme=FALSE;
 
 #include "SND/sndmem.h"
-#include "SND/sndmem.h"
 
 static active_theme	g_stTheme;
 
 #include "SND/sndplay.h"
-void raj_soundparam_theme(active_theme* theme, struct SoundParam_* par);
-extern long SND_pc_g_lSoundFixedValue;		/* 0x004B74A4 */
-extern unsigned long SND_PC_g_ulSoundFixedValueUsed;		/* 0x004A2438 */
+void raj_soundparam_theme(active_theme* theme, SoundParam* par);
+#include "SNX/errSnd.h"
+#include "SND/Specif/PC_Sound3d.h"
 
 #include "SND/sndldbin.h"
 
@@ -92,10 +90,10 @@ SndBool	raj_next_part(active_theme *theme)
 		}
 		else
 		{
-			hPart=SNDLST2_M_StaticGetFirstElement(&(pstBlock->uRes.stTheme));
+			theme->hNextPart=SNDLST2_M_StaticGetFirstElement(&(pstBlock->uRes.stTheme));
 			theme->lNextPartIndice=0;
-			theme->hNextPart=hPart;
 		}
+		theme->uNextRes=theme->hNextPart->uRes;
 	}
 	else
 	{
@@ -150,13 +148,13 @@ SndBool	raj_next_part(active_theme *theme)
 						break;
 				}
 			}
-			goto check_loop_start;
 		}
-		theme->hNextPart=SNDLST2_M_StaticGetNextElement(theme->hNextPart);
+		else
+		{
+			theme->hNextPart=SNDLST2_M_StaticGetNextElement(theme->hNextPart);
+			theme->uNextRes=theme->hNextPart->uRes;
+		}
 	}
-	theme->uNextRes=theme->hNextPart->uRes;
-
-check_loop_start:
 
 	if (theme->hNextPart->bLoopStart && !theme->hLoopingPart)
 	{
@@ -199,7 +197,7 @@ SndBool change_theme(active_theme *theme,tduRefRes new_theme)
 	theme->pc_lNbThemeLoops=0;
 
 	theme->lNextPartIndice=0;
-	theme->hNextPart=SNDLST2_M_StaticGetFirstElement(&(new_theme.pstPtr->uRes.stTheme));
+	theme->hNextPart=SNDLST2_M_StaticGetFirstElement(&new_theme.pstPtr->uRes.stTheme);
 	pNextRes=&theme->hNextPart->uRes;
 	if ((eTransition==TRANSITION_OUTRO)
 	    && (theme->uCurrentThemeRes.pstPtr->uRes.stTheme.pstPartOutro!=NULL))
@@ -224,7 +222,7 @@ SndBool change_theme(active_theme *theme,tduRefRes new_theme)
 void start_new_theme(active_theme *theme,tduRefRes theme_res)
 {
     tdstTypeThemeMem     *pstThemeRes;
-    hThemePart           hFirst;
+    pstThemeRes=&(theme_res.pstPtr->uRes.stTheme);
 
     theme->uCurrentThemeRes=theme_res;
     theme->bTransiting=FALSE;
@@ -232,8 +230,7 @@ void start_new_theme(active_theme *theme,tduRefRes theme_res)
     theme->pc_bOutro=FALSE;
     theme->bTransAsked=FALSE;
 
-	pstThemeRes=&(theme_res.pstPtr->uRes.stTheme);
-	if (!pstThemeRes->ulNbParts)
+	if (!theme_res.pstPtr->uRes.stTheme.ulNbParts)
 	{
 		theme->hCurrentPart=NULL;
         g_bWorkingTheme=FALSE;
@@ -246,23 +243,22 @@ void start_new_theme(active_theme *theme,tduRefRes theme_res)
 
 	theme->pc_lNbThemeLoops=0;
 	theme->lCurrentPartIndice=0;
-	hFirst=SNDLST2_M_StaticGetFirstElement(pstThemeRes);
+	theme->hCurrentPart=SNDLST2_M_StaticGetFirstElement(&theme_res.pstPtr->uRes.stTheme);
 	theme->lNextPartIndice=0;
-	theme->hCurrentPart=hFirst;
-	theme->hNextPart=hFirst;
-	theme->uNextRes=hFirst->uRes;
+	theme->hNextPart=theme->hCurrentPart;
+	theme->uNextRes=theme->hCurrentPart->uRes;
 
-	if (hFirst->bLoopStart)
+	if (theme->hCurrentPart->bLoopStart)
 	{
-		theme->hLoopingPart=hFirst;
-		theme->lLoopingPartIndice=0;
-		theme->lNbLoopLeft=hFirst->lNbLoops;
+		theme->hLoopingPart=theme->hCurrentPart;
+		theme->lLoopingPartIndice=theme->lCurrentPartIndice;
+		theme->lNbLoopLeft=theme->hLoopingPart->lNbLoops;
 	}
 
     raj_next_part(theme);
 }
 
-static void SND_CALL fn_Transition(SND_tdxHandle par)
+void SND_CALL fn_Transition(SND_tdxHandle par)
 {
 	active_theme *theme=(active_theme*)par;
 	tduRefRes	NextRes;
@@ -280,36 +276,13 @@ static void SND_CALL fn_Transition(SND_tdxHandle par)
 		if (theme->pbValid!=NULL)
 			theme->pbValid=FALSE;
 		if (theme->pfnFctCallback!=NULL)
-			(*((SND_td_pfn_vSoundCallback)theme->pfnFctCallback))(theme->lParCallback);
+			(*(theme->pfnFctCallback))(theme->lParCallback);
 	}
 	else
 	{
 		NextRes=SND_fn_tduGetLowestResourceSnd(theme->uNextRes,theme->pstParam,TRUE);
 		SND_fn_bSetNextTransitionSnd(theme->lVoice,NextRes);
 	}
-}
-
-SndBool SND_fn_bGetThemePosition(tduRefRes *current_theme,long* id_part,long* id_loop)
-{
-	if (g_stTheme.bActive == FALSE)
-	{
-		return FALSE;
-	}
-	*current_theme = g_stTheme.uCurrentThemeRes;
-	*id_part = g_stTheme.lCurrentPartIndice;
-	*id_loop = g_stTheme.lNbLoopLeft;
-	return TRUE;
-}
-
-SndBool SND_fn_bGetAskedTheme(tduRefRes *asked_theme,SndBool *transiting)
-{
-	if (g_stTheme.bActive == FALSE || g_stTheme.lAskedThemeValid == 0)
-	{
-		return FALSE;
-	}
-	*asked_theme = g_stTheme.uAskedThemeRes;
-	*transiting = g_stTheme.bTransiting;
-	return TRUE;
 }
 
 void SND_fn_vInitTheme(void)
@@ -368,7 +341,7 @@ SndBool SND_fn_bLoadResBinaryTheme(tdstBlockResourceDisk *_pBRDisk,tdstBlockReso
     return TRUE;
 }
 
-void raj_soundparam_theme(active_theme* theme,struct SoundParam_* par)
+void raj_soundparam_theme(active_theme* theme,SoundParam* par)
 {
 	int size;
 
@@ -401,36 +374,37 @@ void raj_soundparam_theme(active_theme* theme,struct SoundParam_* par)
 }
 
 /* 0x00459950 */
-SND_tdxHandle SND_fn_lPlayTheme(long canal,tduRefRes theme_res,struct SoundParam_* par,long prio,SND_td_pfn_vSoundCallback fn_callback,SND_tdxHandle par_callback,SndBool* valid)
+SND_tdxHandle SND_fn_lPlayTheme(long canal,tduRefRes theme_res,SoundParam* par,long prio,SND_td_pfn_vSoundCallback fn_callback,SND_tdxHandle par_callback,SndBool* valid)
 {
-	struct SoundParam_	*pstSoundPar;
+	tdstTypeThemeMem   *pstThemeRes;
+	SoundParam		*pstSoundPar;
 	active_theme		*theme=&g_stTheme;
 	tduRefRes		FirstRes,NextRes;
-	struct SoundParam_	stSoundPar;
+    SoundParam		stSoundPar;
 
 	raj_soundparam_theme(theme,par);
 
-	if ((theme->bActive) && (theme_res.pstPtr==theme->uCurrentThemeRes.pstPtr) && !theme->bTransiting)
+	if (((theme->bActive) && (theme_res.pstPtr==theme->uCurrentThemeRes.pstPtr) && !theme->bTransiting)
+	    || (theme->bTransiting && (theme->uGoingToThemeRes.pstPtr!=NULL)))
 	{
-		goto L_return_theme;	/* 0x00459B3A */
+		return (SND_tdxHandle)theme;
 	}
-	if (theme->bTransiting && (theme->uGoingToThemeRes.pstPtr!=NULL))
-		goto L_return_theme;
 
 	g_bWorkingTheme=TRUE;
 
 	pstSoundPar=&stSoundPar;
 	memcpy(pstSoundPar,par,SND_M_lGetSizeOfSoundParam(par));
+	pstThemeRes=&(theme_res.pstPtr->uRes.stTheme);
 
 	if (theme->bActive)
 	{/* 0x004599CD */
 		if (change_theme(theme,theme_res))
 		{
 			NextRes=SND_fn_tduGetLowestResourceSnd(theme->uNextRes,theme->pstParam,TRUE);
-			if (!SND_PC_g_ulSoundFixedValueUsed)
+			if (!g_bFadeOutUsed)
 			{
-				SND_PC_g_ulSoundFixedValueUsed=1;
-				SND_fn_bDoTransitionWithFadeSnd2(theme->lVoice,NextRes,SND_pc_g_lSoundFixedValue);
+				g_bFadeOutUsed=1;
+				SND_fn_bDoTransitionWithFadeSnd2(theme->lVoice,NextRes,g_xFadeOutDuration);
 			}
 			else
 				SND_fn_bDoTransitionWithFadeSnd(theme->lVoice,NextRes);
@@ -445,8 +419,8 @@ SND_tdxHandle SND_fn_lPlayTheme(long canal,tduRefRes theme_res,struct SoundParam
 	{
 		start_new_theme(theme,theme_res);
 
-		theme->pfnFctCallback=(void *)fn_callback;
 		theme->pbValid=valid;
+		theme->pfnFctCallback=fn_callback;
 		theme->lParCallback=par_callback;
 
 		pstSoundPar->ucVol=(unsigned char)(((long)pstSoundPar->ucVol*theme_res.pstPtr->ucVolume)>>7);
@@ -472,18 +446,16 @@ SND_tdxHandle SND_fn_lPlayTheme(long canal,tduRefRes theme_res,struct SoundParam
 	g_bWorkingTheme=FALSE;
 
 	if (theme->bActive)
-	{
-L_return_theme:
 		return (SND_tdxHandle)theme;
-	}
-	return C_PLAY_FAILED;
+	else
+		return C_PLAY_FAILED;
 }
 
-SndBool SND_CALL SND_fn_bSetParamTheme(SND_tdxHandle canal,struct SoundParam_* par)
+SndBool SND_CALL SND_fn_bSetParamTheme(SND_tdxHandle canal,SoundParam* par)
 {
-	struct SoundParam_ *pstSoundPar;
+    SoundParam *pstSoundPar;
 	active_theme *pTheme;
-	struct SoundParam_ stSoundPar;
+    SoundParam stSoundPar;
 
 	pTheme=(active_theme*)canal;
 
@@ -494,9 +466,9 @@ SndBool SND_CALL SND_fn_bSetParamTheme(SND_tdxHandle canal,struct SoundParam_* p
 
 	pstSoundPar->ucVol=(unsigned char)(((long)pstSoundPar->ucVol*pTheme->uCurrentThemeRes.pstPtr->ucVolume)>>7);
 
-	SND_fn_bSetParamTransitionSnd(pTheme->lVoice,pstSoundPar);
+    SND_fn_bSetParamTransitionSnd(pTheme->lVoice,pstSoundPar);
 
-	return pTheme->bActive;
+    return pTheme->bActive;
 }
 
 /* 0x00459BC0 */
@@ -526,7 +498,7 @@ void SND_CALL SND_fn_vStopTheme(SND_tdxHandle canal)
 		SND_fn_vStopTransitionSnd(pTheme->lVoice);
 
 	if (pTheme->pfnFctCallback)
-		(*((SND_td_pfn_vSoundCallback)pTheme->pfnFctCallback))(pTheme->lParCallback);
+		(*pTheme->pfnFctCallback)(pTheme->lParCallback);
 
 	pTheme->bActive=FALSE;
 	pTheme->bTransiting=FALSE;

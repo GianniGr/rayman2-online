@@ -1,11 +1,15 @@
 #include <math.h>
-#include "MTH/MTH_def.h" /* target selection (MTH_C_DEV) before the fenced forms */
-#include "MTH/MTH_fopt.h"
-#include "MTH/MTH_globals.h"
+#include "acp_base.h"
+#include "MTH/MTH_def.h"
+#include "MTH/MTH_flt.h"
 
 unsigned long MTH_g_a2048_fInvSquareRootTable[2048];   /* 0x0050BB60 */
 unsigned long MTH_g_a2048_fSquareRootTable[1024*2];    /* 0x0050DB80 */
 unsigned long MTH_g_a1024_fInverse[1024];              /* 0x0050FBA0 */
+double MTH_gs_dDecal;
+
+/* 0x4B72D8 */
+unsigned char MTH_g_bTablesInitialised = 0;
 
 /* 0x004445E0 */
 void MTH_PC_vBuildSquareRootTable(void)
@@ -23,11 +27,14 @@ void MTH_PC_vBuildSquareRootTable(void)
 /* 0x00444660 */
 void MTH_PC_vBuildInverseTable(void)
 {
-    float xTmp;
-    int   i;
+    long  i;
+    float xValue;
+    float xInverse;
+
     for (i = 0; i < 1024; i++) {
-        xTmp = 1.0f / (i * (1.0f / 1024.0f) - -1.0f);
-        MTH_g_a1024_fInverse[i] = MTH_M_ulInterpretFloatAsLong(xTmp) & 0x7FFFFF;
+        xValue = i / 1024.0f;
+        xInverse = 1.0f / (xValue + 1.0f);
+        MTH_g_a1024_fInverse[i] = MTH_M_ulInterpretFloatAsLong(xInverse) & 0x7FFFFF;
     }
     MTH_g_a1024_fInverse[0] = 0x800000;
 }

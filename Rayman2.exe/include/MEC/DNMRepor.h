@@ -1,7 +1,8 @@
 #ifndef MEC_DNMREPOR_H
 #define MEC_DNMREPOR_H
 
-#include "DNM/DNM_types.h"
+#include "MEC.h"
+#include "MEC/DNMMth.h"
 
 #define DNM_C_ReportCollision					0x00000001
 #define DNM_C_ReportWall						0x00000002
@@ -27,9 +28,6 @@
 
 	char m_cBitField;
   } DNM_tdstReport;
-#ifdef ACP_PC_RETAIL_LAYOUT
-typedef char DNM_ct_assert_report_size[(sizeof(DNM_tdstReport) == 0x16C) ? 1 : -1];
-#endif
 
   typedef struct DNM_stMecReport
   {

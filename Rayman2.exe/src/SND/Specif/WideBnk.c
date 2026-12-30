@@ -31,8 +31,6 @@
 #include "SND/sndfile.h"
 #include "SND/Specif/WideBnk.h"
 
-#if defined(RAYMAN2_WIDE_LEVELS)
-
 /* the layout the files were written at: 4-byte pointers and longs */
 #define SND_M_bWideRetailLayout()   (sizeof(void *) == 4 && sizeof(long) == 4)
 
@@ -648,5 +646,3 @@ SndBool SND_fn_bWideBankConvert(unsigned char *_p_ucRetail, tdstSndBankHead *_p_
     }
     return TRUE;
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

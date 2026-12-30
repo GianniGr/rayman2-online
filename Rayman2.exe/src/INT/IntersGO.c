@@ -1,47 +1,31 @@
+#include "COL/COL.h"
 #include "INT/IntersGO.h"
-#include "COL/COL_types.h"
-#include "GMT/GMT_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "HDL/GmtHandl.h"
+#include "MEC/hMecMatC.h"
+#include "MEC/DNMMth.h"
+#include "GMT/GmtProto.h"
+#include "GMT/GmtStruc.h"
+#include "GMT/GmtFunct.h"
 #include "MTH/MTH_flt.h"
-#include "MTH/MTH_xNeg.h"
 #include "MTH/MTH3D.h"
-#include "INT/Inters.h"
+#include "COL/Inters.h"
 #include "COL/Box.h"
 #include "COL/CollGOCo.h"
-#include "POS/POS_types.h"
-#include "GLI/GLI_types.h"
+#include "POS.h"
+#include "GLI.h"
 #include "GEO/Element.h"
 #include <string.h>
 
-ACP_tdxBool INT_fn_bIntersectSegmentWithTriangle(MTH3D_tdstVector *p_stVertexA, MTH3D_tdstVector *p_stVectAB,
-                                                 MTH3D_tdstVector *p_stVertex1, MTH3D_tdstVector *p_stVertex2,
-                                                 MTH3D_tdstVector *p_stVertex3, MTH3D_tdstVector *p_stNormal,
-                                                 MTH_tdxReal xDPlan, MTH_tdxReal *p_xT,
-                                                 MTH3D_tdstVector *p_stHit);                  /* 0x00491250 */
-ACP_tdxBool INT_fn_bGetInclusionPointInCone(MTH3D_tdstVector *p_stPoint, MTH3D_tdstVector *p_stTopPoint,
-                                            MTH3D_tdstVector *p_stBasePoint, MTH_tdxReal xBaseRadius);  /* 0x00492250 */
-
-void COL_fn_vExploreOctreeWithSegment(COL_tdpstOctree      p_stOctree,
-                                      MTH3D_tdstVector    *p_stVertexA,
-                                      MTH3D_tdstVector    *p_stVectAB,
-                                      COL_tdpstOctreeNode *d_pstSelectedNode,
-                                      MTH_tdxReal         *d_xSelectedT,
-                                      ACP_tdxIndex        *p_xNumberOfSelectedNodes);
-
-ACP_tdxBool INT_fn_bIntersectSegmentWithBox(MTH3D_tdstVector *p_stVertex1,
-                                            MTH3D_tdstVector *p_stVertex2,
-                                            MTH3D_tdstVector *p_stVect12,
-                                            MTH3D_tdstVector *p_stMinPoint,
-                                            MTH3D_tdstVector *p_stMaxPoint,
-                                            MTH_tdxReal      *p_xT,
-                                            MTH3D_tdstVector *p_stHit,
-                                            MTH3D_tdstVector *p_stNormal);
+#include "COL/OctreeGO.h"
 
 /* 0x004B9C44 */
 unsigned long g_xMask = 0;
 
 void INT_fn_vViewAndAddFaceElementInList ( ACP_tdxIndex xNbMaxElements,
                                            ACP_tdxIndex *p_xNbElements,
-                                           GLI_tdstDataOfElement *d_stDataOfElement,
+                                           struct GLI_tdstDataOfElement_ *d_stDataOfElement,
                                            MTH3D_tdstVector *p_stVertexA,
                                            ACP_tdxBool bBack,
                                            MTH3D_tdstVector *p_stHit,
@@ -61,7 +45,7 @@ void INT_fn_vViewAndAddFaceElementInList ( ACP_tdxIndex xNbMaxElements,
       if ( xFaceIndex < xNbMaxElements )
       {
 
-        memcpy ( &(d_stDataOfElement[xFaceIndex]), &(d_stDataOfElement[xFaceIndex-1]), sizeof ( GLI_tdstDataOfElement ) );
+        memcpy ( &(d_stDataOfElement[xFaceIndex]), &(d_stDataOfElement[xFaceIndex-1]), sizeof ( struct GLI_tdstDataOfElement_ ) );
       }
       xFaceIndex--;
     }
@@ -85,7 +69,7 @@ ACP_tdxBool INT_fn_bIntersectSegmentWithFaceOfGeometricObject ( MTH3D_tdstVector
                                                                 GEO_tdstGeometricObject *p_stGeomObj,
                                                                 ACP_tdxIndex xNbMaxElements,
                                                                 ACP_tdxIndex *p_xNbElements,
-                                                                GLI_tdstDataOfElement *d_stDataOfElement )
+                                                                struct GLI_tdstDataOfElement_ *d_stDataOfElement )
 {
 	ACP_tdxIndex                      xElementIndex;
 	COL_tdxFaceIndex                  * p_xListIndex;
@@ -778,10 +762,7 @@ ACP_tdxBool INT_fn_bGetInclusionPointInGeometricObject ( MTH3D_tdstVector *p_stP
   return FALSE;
 }
 
-void COL_fn_vMinMaxBox2VerticesBox ( COL_tda8st8VerticesBox a8_stBoxDest,
-                                     MTH3D_tdstVector *p_stMinPoint,
-                                     MTH3D_tdstVector *p_stMaxPoint );
-
+/* 0x00492430 */
 ACP_tdxBool INT_fn_bDetectIntersectGeomObjWithGeomObj ( GEO_tdstGeometricObject *p_stGeomObj1,
                                                         POS_tdstCompletePosition *_p_stMatrix1,
                                                         GEO_tdstGeometricObject *p_stGeomObj2,

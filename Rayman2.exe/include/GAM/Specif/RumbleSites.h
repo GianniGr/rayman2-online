@@ -2,7 +2,7 @@
  =======================================================================================
   Name        : RumbleSites.h
   Description : Gamepad rumble: where the Dreamcast scripts call the vibration request, at
-                the PC's places (RAYMAN2_RUMBLE, GAM/Specif/Rumble.c; included there only)
+                the PC's places (GAM/Specif/Rumble.c; included there only)
 
   Generated from the Dreamcast data and a dump of the PC trees (numbers and model names
   only). Per patch: the model, the script (intelligence, reflex or macro), behaviour or

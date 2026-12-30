@@ -1,14 +1,8 @@
 #pragma once
 
-#define __FATAL_ERR_GAME__
-#define __INFORMATION_ERR_GAME__
-#define __WARNING_ERR_GAME__
-
 enum e_uwGameErrNumber
 {
  E_uwGameFatalErr,
-
- #if defined(__FATAL_ERR_GAME__)
 
  E_uwGameFatalErrorNotAFatalError,
  E_uwGameInformationErrorIsNotAInformationError,
@@ -67,11 +61,8 @@ enum e_uwGameErrNumber
  E_uwGameDynamScriptCallBackBadParameter,
 
  E_uwGameUnCoherentSubMap,
-#endif
 
  E_uwGameStartOfWarning,
-
- #if defined(__WARNING_ERR_GAME__)
 
  E_uwGameChangeEngineModeOldMode,
 
@@ -95,11 +86,8 @@ enum e_uwGameErrNumber
  E_uwGamePLA_BadInitialState,
 
  E_uwGameDebugDynamicAllocation,
-#endif
 
  E_uwGameStartOfInformationWarning,
-
- #if defined(__INFORMATION_ERR_GAME__)
 
  E_uwGameInitInputKeyboard,
  E_uwGameInitInputJoystick,
@@ -121,9 +109,7 @@ enum e_uwGameErrNumber
  E_uwGameCurrentSectorInOwnGraphicList,
  E_uwGameSectorTwiceInGraphicList,
 
-  #endif
-
 	E_uwGameErrNumber
 };
 
-typedef int _ErrGame_check[(E_uwGameMiniStructObjectNull == 0x0E && E_uwGameStartOfWarning == 0x30) ? 1 : -1];
+extern unsigned char g_ucGameModuleId;

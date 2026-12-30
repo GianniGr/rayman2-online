@@ -3,7 +3,7 @@
 
 #include <math.h>
 #include <stdio.h>
-#include "MTH/MTH_types.h"
+#include "MTH/MTH3D.h"
 #include "MTH/MTH_flt.h"
 
 typedef struct MTH2D_tdstVector_

@@ -2,7 +2,6 @@
 #define SND_SNDSEQ_H
 
 #include "SND/sndres.h"
-#include "SND/sndparam_pc.h"
 
 SndBool		SND_CALL	SND_fn_bSetParamSeq(SND_tdxHandle voice,SoundParam *par);
 
@@ -17,5 +16,6 @@ void		SND_CALL	SND_fn_vPauseSeq(SND_tdxHandle voice);
 void		SND_CALL	SND_fn_vResumeSeq(SND_tdxHandle voice);
 
 void		SND_CALL	SND_fn_vStopSeq(SND_tdxHandle voice);
+SndReal		SND_CALL	SND_fn_rGetPosSeq(SND_tdxHandle voice);
 
 #endif

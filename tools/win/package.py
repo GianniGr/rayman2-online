@@ -1,11 +1,10 @@
-"""Windows release zip of an SDL3 + OpenGL 3.3 build.
+"""Windows release zip of an SDL3 build with the OpenGL and Vulkan renderers (R2_GLI_VK=ON).
 
   python tools/win/package.py VERSION BUILD_DIR [--out dist] [--config Release]
 
-BUILD_DIR is a Windows SDL build with the OpenGL 3.3 module (R2_USE_SDL, R2_GLI_GL3), x86
-(-A Win32) or x64 (-A x64, R2_WIDE_LEVELS); the exe's PE header tells which. Writes
+BUILD_DIR is a Windows build, x86 (-A Win32) or x64 (-A x64); the exe's PE header tells which. Writes
 OUT/rayman2-pc-sdl-vVERSION-win32.zip or -win64.zip with Rayman2.exe, SDL3.dll,
-DLL/GliGL3vf.dll, recomplauncher.json (RecompLauncher reads it at the top) and README.txt
+recomplauncher.json (RecompLauncher reads it at the top) and README.txt
 (tools/win/README.txt, CRLF), and prints each file's SHA-256 for the release notes.
 """
 import argparse, hashlib, os, struct, sys, zipfile
@@ -14,11 +13,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 KINDS = {
     0x014C: dict(tag="win32", bits="32-bit (x86)", redist="x86 (32-bit)",
-                 renderer="Delete that file to go back to the install's renderer;\n"
-                          "GLI_DllFile=GliDX6 uses the built-in Direct3D 6 renderer."),
+                 renderer="The install's own renderers (Direct3D 6, Glide)\n"
+                          "are not used any more."),
     0x8664: dict(tag="win64", bits="64-bit (x64)", redist="x64 (64-bit)",
-                 renderer="It is the 64-bit build's only renderer\n"
-                          "(the install's renderers are 32-bit), and its sound drivers are built in."),
+                 renderer="The install's own renderers (Direct3D 6, Glide)\n"
+                          "are not used."),
 }
 
 
@@ -41,14 +40,13 @@ def main():
     rel = os.path.join(a.build, a.config)
     files = [("Rayman2.exe", os.path.join(rel, "Rayman2.exe")),
              ("SDL3.dll", os.path.join(rel, "SDL3.dll")),
-             ("DLL/GliGL3vf.dll", os.path.join(rel, "DLL", "GliGL3vf.dll")),
              ("recomplauncher.json", os.path.join(ROOT, "recomplauncher.json"))]
     for name, path in files:
         if not os.path.isfile(path):
             sys.exit("package.py: %s not found (build first)" % path)
     m = machine(files[0][1])
-    if m not in KINDS or machine(files[2][1]) != m or machine(files[1][1]) != m:
-        sys.exit("package.py: Rayman2.exe, SDL3.dll and GliGL3vf.dll must be all x86 or all x64")
+    if m not in KINDS or machine(files[1][1]) != m:
+        sys.exit("package.py: Rayman2.exe and SDL3.dll must be both x86 or both x64")
     kind = KINDS[m]
     text = open(os.path.join(ROOT, "tools", "win", "README.txt"), encoding="utf-8").read()
     text = text.format(version="v" + a.version, **kind).replace("\r\n", "\n").replace("\n", "\r\n")

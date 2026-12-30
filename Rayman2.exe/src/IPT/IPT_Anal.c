@@ -1,12 +1,10 @@
-#define IPT_ANAL_DEFINES_PREDICATES
 #include "IPT/IPT.h"
-#include "GAM/GAM_types.h"
+#include "IPT/Specif/PC_Kwan.h"
+#include "IPT/IPT_Anal.h"
+#include "IPT/Specif/PC_Anal.h"
+#include "IPT/IPT_Hist.h"
+#include "GAM.h"
 #include "ERM/CpaError.h"
-
-IPT_tdstEntryElement   *IPT_g_hEngineMonitoredEntry;  /* 0x005002C0 */
-IPT_tdstEntryElement   *IPT_g_h_ActualEntryInput;     /* 0x00509E34 */
-IPT_tdstKeyWordElement *IPT_g_hNextParameter;         /* 0x00509E38 */
-int                     IPT_PC_g_bMouseEnabled;       /* 0x004B9C68 */
 
 #include "INO/INO.h"
 
@@ -15,17 +13,13 @@ int                     IPT_PC_g_bMouseEnabled;       /* 0x004B9C68 */
 #include <stdio.h>
 #include <stdlib.h>
 #include "GLI/GLD.h"
-#include "FIL/File.h"
-
-long __cdecl IPT_fn_bIsJustValidated(IPT_tdstEntryElement *_hEntryElement);
+#include "FIL/FIL_Pub.h"
 
 #include "GAM/STRUCTUR/Engmode.h"
-#if defined(USE_SDL)
+#include <limits.h>
 #include "IPT/Specif/sdl_ipt.h"
-#endif /* USE_SDL */
 
-long __cdecl IPT_fn_bIsValidated(IPT_tdstEntryElement *_hEntryElement);
-long __cdecl IPT_fn_bIsInvalidated(IPT_tdstEntryElement *_hEntryElement);
+unsigned char __cdecl IPT_fn_bIsEntryActionValid(IPT_tdxHandleToEntryElement _hEntryElement);
 
 void __cdecl IPT_fn_vReadInput(void)
 {
@@ -67,104 +61,56 @@ void __cdecl IPT_fn_vReadInput(void)
             {
                 ucIsActionValid = IPT_fn_bIsEntryActionValid(hEntryElement);
 
-                if (ucIsActionValid == IPT_C_TRUE && (unsigned char)IPT_fn_bIsValidated(hEntryElement))
+                if (ucIsActionValid == IPT_C_TRUE && IPT_fn_bIsValidated(hEntryElement))
                 {
                     lState = hEntryElement->lState + 1;
-                    if (lState > 0x7fffffffL)
-                        lState = 0x7fffffffL;
+                    if (lState > LONG_MAX)
+                        lState = LONG_MAX;
                     hEntryElement->lState = lState;
                 }
-                else if (ucIsActionValid == IPT_C_FALSE && (unsigned char)IPT_fn_bIsInvalidated(hEntryElement))
+                else if (ucIsActionValid == IPT_C_FALSE && IPT_fn_bIsInvalidated(hEntryElement))
                 {
                     lState = hEntryElement->lState - 1;
-#if defined(LINUX)
                     /* the 4-byte minimum (long has 8 bytes on x86_64 Linux: 0x80000000L is positive there) */
                     if (lState < -0x7fffffffL - 1)
                         lState = -0x7fffffffL - 1;
-#else /* LINUX */
-                    if (lState < (long)0x80000000L)
-                        lState = (long)0x80000000L;
-#endif /* LINUX */
                     hEntryElement->lState = lState;
                 }
-                else if (ucIsActionValid == IPT_C_FALSE && (unsigned char)IPT_fn_bIsValidated(hEntryElement))
+                else if (ucIsActionValid == IPT_C_FALSE && IPT_fn_bIsValidated(hEntryElement))
                     hEntryElement->lState = -1;
-                else if (ucIsActionValid == IPT_C_TRUE && (unsigned char)IPT_fn_bIsInvalidated(hEntryElement))
+                else if (ucIsActionValid == IPT_C_TRUE && IPT_fn_bIsInvalidated(hEntryElement))
                     hEntryElement->lState = 1;
             }
         }
     }
-#if defined(USE_SDL)
     IPT_fn_vPollPadBindWait();
-#endif /* USE_SDL */
 }
 
-long __cdecl IPT_fn_bIsJustValidated(IPT_tdstEntryElement *_hEntryElement)
+/* 0x0042E850 */
+unsigned char __cdecl IPT_fn_bIsJustValidated(IPT_tdxHandleToEntryElement _hEntryElement)
 {
-    if (_hEntryElement != NULL && _hEntryElement->lState == 1)
-        return IPT_C_TRUE;
-    return IPT_C_FALSE;
+    return(((_hEntryElement != NULL) && (_hEntryElement->lState == 1)) ? IPT_C_TRUE : IPT_C_FALSE);
 }
 
-long __cdecl IPT_fn_bIsValidated(IPT_tdstEntryElement *_hEntryElement)
+unsigned char __cdecl IPT_fn_bIsValidated(IPT_tdxHandleToEntryElement _hEntryElement)
 {
-    if (_hEntryElement != NULL && _hEntryElement->lState > 0)
-        return IPT_C_TRUE;
-    return IPT_C_FALSE;
+    return (((_hEntryElement != NULL) && (_hEntryElement->lState > 0)) ? IPT_C_TRUE : IPT_C_FALSE);
 }
 
-long __cdecl IPT_fn_bIsJustInvalidated(IPT_tdstEntryElement *_hEntryElement)
+unsigned char __cdecl IPT_fn_bIsJustInvalidated(IPT_tdxHandleToEntryElement _hEntryElement)
 {
-    if (_hEntryElement != NULL && _hEntryElement->lState == -1)
-        return IPT_C_TRUE;
-    return IPT_C_FALSE;
+    return (((_hEntryElement != NULL) && (_hEntryElement->lState == -1)) ? IPT_C_TRUE : IPT_C_FALSE);
 }
 
-long __cdecl IPT_fn_bIsInvalidated(IPT_tdstEntryElement *_hEntryElement)
+unsigned char __cdecl IPT_fn_bIsInvalidated(IPT_tdxHandleToEntryElement _hEntryElement)
 {
-
-    if (_hEntryElement != NULL && _hEntryElement->lState >= 0)
-        return IPT_C_FALSE;
-    return IPT_C_TRUE;
+    return (((_hEntryElement == NULL) || (_hEntryElement->lState < 0)) ? IPT_C_TRUE : IPT_C_FALSE);
 }
 
-float __cdecl IPT_fn_lGetAnalogicValue(IPT_tdstEntryElement *_hEntryElement)
+float __cdecl IPT_fn_lGetAnalogicValue(IPT_tdxHandleToEntryElement _hEntryElement)
 {
 
     if (_hEntryElement != NULL)
         return _hEntryElement->xAnalogicValue;
-    return IPT_g_xDefaultAnalogicValue;
-}
-
-/* 0x0042EAC0 */
-unsigned char __cdecl IPT_fn_bIsEntryActionValid(IPT_tdstEntryElement *_hEntryElement)
-{
-    unsigned char ucIsValid = IPT_C_FALSE;
-
-    IPT_g_h_ActualEntryInput = _hEntryElement;
-    _hEntryElement->xAnalogicValue = 0.0f;
-
-    IPT_g_hNextParameter = _hEntryElement->d_stKeyWordElementArray;
-
-    if (IPT_g_hNextParameter != NULL)
-        ucIsValid = IPT_fn_bIsKeyWordValid(IPT_g_hNextParameter);
-    return ucIsValid;
-}
-
-unsigned char __cdecl IPT_fn_bIsKeyWordValid(IPT_tdstKeyWordElement *hKeyWordElement)
-{
-
-    unsigned char ucReturn = IPT_C_FALSE;
-    IPT_tdfn_bIsKeyWordValid *p_fn_bFunction;
-
-    if ((p_fn_bFunction = IPT_p_fn_bIsKeyWordValid[(hKeyWordElement->u_ElementUnion.swKeyWord)&0x00ff]) != NULL)
-        ucReturn = p_fn_bFunction(hKeyWordElement);
-    else
-    {
-
-        Erm_fn_ClearLastError(0);
-        Erm_fn_v_UpdateLastError(0x0E, (unsigned char)g_ucIPTModuleId,
-                                0, 0x0C, -1, 0xFF, 0xFF, 0);
-    }
-    return ucReturn;
+    return MTH_C_ZERO;
 }

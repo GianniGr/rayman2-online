@@ -11,11 +11,10 @@
   the card itself, its identity first (DNM_fn_eIdentityCardGetType), which names the type.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "DNM/DNM_types.h"
+#include "MEC.h"
 #include "MEC/mbase.h"
 #include "MEC/MCAMIC.h"
 #include "GAM/Specif/WideLoad.h"
@@ -170,5 +169,3 @@ void DNM_fn_vWideCheckMecMatCharacteristics(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, m_xSlide);
     GAM_M_vWideCheckValue(p_stN, p_stE, m_xRebound);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

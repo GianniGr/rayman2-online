@@ -1,20 +1,19 @@
-#include "GAM/GAM_types.h"
-#include "MTH/MTH_types.h"
+#include "GAM.h"
+#include "MTH/MTH3D.h"
 #include "MTH/MTH_flt.h"
 #include "GAM/InitEnum.h"
 #include "ERM/CpaError.h"
 #include "GAM/ErrGame.h"
 #include "GAM/Macros.h"
 #include "GAM/ZeMem.h"
-#include "GAM/AnimFx.h"
+#include "GAM/Actions/AnimFx.h"
 
 /* 0x00415430 */
 unsigned long __cdecl fn_ulAnimEffectSizeOf(void)
 {
-    return sizeof(struct tdstAnimEffect_);
+ return(sizeof(struct tdstAnimEffect_));
 }
 
-MS_tdxHandleToAnimEffect __cdecl fn_h_AnimEffectRealAlloc(void);
 void __cdecl fn_vAnimEffectInitValueSAI(MS_tdxHandleToAnimEffect h_AnimEffect);
 
 /* 0x00415440 */
@@ -37,14 +36,15 @@ void __cdecl fn_vAnimEffectSetShiftPlus(MS_tdxHandleToAnimEffect h_AnimEffect, M
 /* 0x004154C0 */
 MS_tdxHandleToAnimEffect __cdecl fn_h_AnimEffectRealAlloc(void)
 {
-    MS_tdxHandleToAnimEffect h_AnimEffect;
-    MTH3D_tdstVector stVector = { MTH_C_ZERO, MTH_C_ZERO, MTH_C_ZERO };
+ MS_tdxHandleToAnimEffect h_AnimEffect;
+ MTH3D_tdstVector stVector = { MTH_C_ZERO, MTH_C_ZERO, MTH_C_ZERO };
 
-    h_AnimEffect = (MS_tdxHandleToAnimEffect)M_p_GameMallocInHLM(fn_ulAnimEffectSizeOf());
-    fn_vAnimEffectSetShiftPhase(h_AnimEffect, stVector);
-    fn_vAnimEffectSetShiftMax(h_AnimEffect, stVector);
-    fn_vAnimEffectSetShiftPlus(h_AnimEffect, stVector);
-    return h_AnimEffect;
+ h_AnimEffect = (MS_tdxHandleToAnimEffect)M_p_GameMallocInHLM(fn_ulAnimEffectSizeOf());
+ fn_vAnimEffectSetShiftPhase(h_AnimEffect, stVector);
+ fn_vAnimEffectSetShiftMax(h_AnimEffect, stVector);
+ fn_vAnimEffectSetShiftPlus(h_AnimEffect, stVector);
+
+ return(h_AnimEffect);
 }
 
 /* 0x403290 */

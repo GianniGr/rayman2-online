@@ -2,11 +2,7 @@
 #error You should define M_DEFINE_CONDITION accordingly before including this file !
 #endif
 
-#if defined(_AI_EXCLUDE_NEVER_USED_)
-	#define NU_M_DEFINE_CONDITION(a,b,english,c,d,e,f)
-#else
 	#define NU_M_DEFINE_CONDITION		M_DEFINE_CONDITION
-#endif
 
 M_DEFINE_CONDITION(eCond_Et		    							,"Et"   		,"And"      ,"Cond_And"					,fn_p_stBooleanCondition,USE_2_BOOLEANS_PARAM,  NOT_ULTRA_ABLE  )
 M_DEFINE_CONDITION(eCond_Ou										,"Ou"			,"Or"       ,"Cond_Or"					,fn_p_stBooleanCondition,USE_2_BOOLEANS_PARAM,  NOT_ULTRA_ABLE  )
@@ -73,10 +69,6 @@ M_DEFINE_CONDITION(eCond_IsValidWayPoint						,"Reseau_WayPointValide"	,"NET_IsV
 NU_M_DEFINE_CONDITION(eCond_IsValidGMT							,"GMTValide"				,"GMT_IsValidGMT"       ,"Cond_IsValidGMT"		,fn_p_stValidityCondition,USE_GMT_PARAM		,  NOT_ULTRA_ABLE  )
 NU_M_DEFINE_CONDITION(eCond_IsValidAction						,"ActionValide"				,"ACT_IsValidAction"    ,"Cond_IsValidAction"   ,fn_p_stValidityCondition,USE_ACTION_PARAM	,  NOT_ULTRA_ABLE  )
 M_DEFINE_CONDITION(eCond_IsValidText							,"TexteValide"				,"TEXT_IsValidText"     ,"Cond_IsValidText"   ,fn_p_stValidityCondition,USE_TEXT_PARAM	,  NOT_ULTRA_ABLE  )
-
-#ifdef D_USE_LIPSYNC
-NU_M_DEFINE_CONDITION(eCond_IsSpeechOver						,"DiscoursTermine"			,"SPEEK_IsSpeechOver"    ,"Cond_IsSpeechOver"	,fn_p_stLipsSynchroCondition,USE_NO_PARAM,  ULTRA_ABLE  )
-#endif
 
 M_DEFINE_CONDITION(eCond_SeePerso								,"VoitPerso"				,"ACT_SeePerso"         ,"Cond_SeePerso"		,fn_p_stSectorCondition,USE_PERSO_PARAM,  ULTRA_ABLE  )
 

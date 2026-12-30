@@ -1,17 +1,10 @@
 #ifndef __MMG_ERRMMG_H__
 #define __MMG_ERRMMG_H__
 
-#define D_CheckSystemForBlockWithoutFree
-
-#define __FATAL_ERR_MMG__
-#define __FATAL_DEBUG_ERR_MMG__
-#define __WARNING1_ERR_MMG__
-#define __WARNING2_ERR_MMG__
-#define __WARNING3_ERR_MMG__
+#include "ERM/CpaError.h"
 
 typedef enum e_uwMmgErrNumber_{
 	E_uwMmgFatalErr,
-#ifdef __FATAL_ERR_MMG__
 
 	E_uwMmgPbInvalidMallocInfo,
 	E_uwMmgPbAlignmentBlock,
@@ -35,29 +28,18 @@ typedef enum e_uwMmgErrNumber_{
 	E_uwMmgPbInFirstInitMmgModule,
 	E_uwMmgPbInInitMmg,
 	E_uwMmgPbInInitBlock,
-#endif
-#ifdef __FATAL_DEBUG_ERR_MMG__
 
 	E_uwMmgPbCanNotInitMmg,
 	E_uwMmgPbCanNotUseDynMode,
 	E_uwMmgPbBagMode,
-#endif
-#ifdef D_CheckSystemForBlockWithoutFree
 
 	E_uwMmgPbAlignmentAllocationRequested,
 	E_uwMmgPbOverFlowBeforeOnTheRemainTag,
 	E_uwMmgPbNoAvailableFunctionForBlockWithoutFree,
 
-#endif
 	E_uwMmgStartOfWarning,
-#ifdef __WARNING1_ERR_MMG__
-
-#endif
-#ifdef __WARNING2_ERR_MMG__
 
 	E_uwMmgPbDynamicFree,
-#endif
-#ifdef __WARNING3_ERR_MMG__
 
 	E_uwMmgPbAllocateBlock,
 	E_uwMmgPbDynAllacateMemory,
@@ -72,8 +54,20 @@ typedef enum e_uwMmgErrNumber_{
 	E_uwMmgPbDftChannelCannotBeFree,
 	E_uwMmgPbInvalChannel,
 	E_uwMmgInvalidGroup,
-#endif
 	E_uwMmgErrNumber
 } e_uwMmgErrNumber;
+
+#undef __ERRMMG_EXTERN
+#ifndef __DeclareGlobalVariableErrMmg_h__
+#define __ERRMMG_EXTERN extern
+#else
+#define __ERRMMG_EXTERN
+#endif
+
+__ERRMMG_EXTERN unsigned char g_ucMmgModuleId
+#if defined(__DeclareGlobalVariableErrMmg_h__)
+= C_ucModuleNotInitialized
+#endif
+;
 
 #endif

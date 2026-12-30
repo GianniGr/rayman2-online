@@ -1,71 +1,40 @@
-#ifdef WIN32
-#include <windows.h>
-#endif
+#include "acp_base.h"
+#include "cpa_std.h"
 #include <stdint.h>
 
-#include "MMG/MMG_globals.h"
-#include "MMG/MMG_module.h"
-#include "MMG/MMG_alloc.h"
 #include "ERM/CpaError.h"
+
+#define __DeclareGlobalVariableErrMmg_h__
+#include "MMG/ErrMmg.h"
+#undef __DeclareGlobalVariableErrMmg_h__
+
+#define __DeclareGlobalVariableInCpaMmg_h__
+#include "MMG/CpaMmg.h"
+#undef __DeclareGlobalVariableInCpaMmg_h__
+
 #include "MMG/PrivMmg.h"
 
-#define C_SizeOfOverflowCheckKey            4
+#include "SND/snddef.h"
+/* System memory of the MMG blocks from the C runtime (docs/PLAN.md Phase 5, step 3) */
+#include <stdlib.h>
+#define CPA_MALLOC(size)	malloc(size)
+#define CPA_FREE(ptr)		free(ptr)
 
-#include "MMG/ErrMmg.h"
-#define Mmg_g_ucModuleId                    g_ucMmgModuleId
-#define g_ucMmgModuleId                     Mmg_g_ucModuleId
+void * fn_p_vDynAlloc			(unsigned long ulSize, unsigned char ucChannel);
+void fn_vDynFree				(void *p_vMemBlock, unsigned char ucChannel);
+void * fn_p_vDynRealloc			(void *p_vMemBlock, unsigned long ulSize, unsigned char ucChannel);
+void * fn_p_vStaAlloc			(unsigned long ulSize, unsigned char ucChannel);
+void fn_vStaFree				(void *p_vMemBlock, unsigned char ucChannel);
+void * fn_p_vStaRealloc			(void *p_vMemBlock, unsigned long ulSize, unsigned char ucChannel);
+void fn_vSortMallocInfoTable	(tdstMallocInfo * p_stMyMallocInfo, unsigned long ulSizeTable);
 
 #include <string.h>
-#include <stdint.h>
 
-#include "MMG/MMG_alloc.h"
-#include "MMG/MMG_globals.h"
-#include "ERM/CpaError.h"
-#include "MMG/CpaMmg.h"
-#include "MMG/PrivMmg.h"
-
-/* 0x516148 */
-uint8_t MMG_g_ucActiveMode;
-uint8_t MMG_g_bAllocDisabled;
+#include "TMP/TmpMem.h"
+unsigned char TMP_g_ucMemoryBlock;
 TypeCriticalSection g_csMmg;   /* 0x50B0C0 */
 
-#define MMG_POOL_GUARD_DWORD 0xe123456eu
-
-#define MMG_g_ucErrorContext  g_ucMmgModuleId   /* 0x004A11C4 */
-
-#define MMG_g_pHeapRouteTable (g_p_d_stCurrentModeInfo)
-
-/* 0x516148 */
-typedef struct MMG_tdstPoolMeta {
-    uintptr_t ulConfig;
-    uintptr_t ulEnd;
-    uintptr_t ulFreeHead;
-    uintptr_t ulCurrentEnd;
-} MMG_tdstPoolMeta;
-
-#include <string.h>
-#include <stdint.h>
-
-#include "MMG/MMG_globals.h"
-#include "MMG/MMG_alloc.h"
-#include "ERM/CpaError.h"
-#include "MMG/CpaMmg.h"
-#include "MMG/PrivMmg.h"
-
-#define Mmg_g_ucModuleId g_ucMmgModuleId
-
-#define g_d_stCurrentModeInfo ((tdstCurrentModeInfo *)g_p_d_stCurrentModeInfo)  /* 0x50b1e8 */
-
-#include <string.h>
-
-#include "MMG/MMG_globals.h"
-#include "MMG/MMG_module.h"
-#include "MMG/MMG_pubaccess.h"
-#include "MMG/MMG_alloc.h"
-#include "ERM/CpaError.h"
-#include "MMG/CpaMmg.h"
-#include "MMG/PrivMmg.h"
-
+/* 0x0050B0C0 */
 void __cdecl Mmg_fn_vTestMallocIntegrityAt(void *p_vMemBlock)
 {
     (void)p_vMemBlock;
@@ -75,34 +44,31 @@ void __cdecl Mmg_fn_cCheckAlignmentValidity(void)
 {
 }
 
-/* 0x00404540 */
-void __cdecl Mmg_fn_vWriteOverflowCheckKey(void *pDst)
-{
-    char *p_cTarget = (char *)pDst;
-    char *p_cScan;
-    char *p_cSource;
-    unsigned long ulOverflowCheckKey = MMG_POOL_GUARD_DWORD;
+/* 0x4423B0 */
+void Mmg_fn_vWriteOverflowCheckKey (char * p_cTarget){
+		char * p_cScan;
+		char * p_cSource;
+		unsigned long ulOverflowCheckKey = C_ulOverflowCheckKey;
 
-    for (p_cScan = p_cTarget, p_cSource = (char *)(&ulOverflowCheckKey);
-         p_cScan < p_cTarget + sizeof(uint32_t);
-         p_cScan++, p_cSource++) {
-        *p_cScan = *p_cSource;
-    }
+		for (p_cScan = p_cTarget, p_cSource = (char*) (&ulOverflowCheckKey);
+				p_cScan < p_cTarget+sizeof (C_TypeOfOverflowCheckKeyForBlockWithoutFree);
+				p_cScan++, p_cSource++){
+			*p_cScan = *p_cSource;
+		}
 }
 
-char __cdecl Mmg_fn_b_cIsItEqualToOverflowCheckKey(const void *pGuard)
-{
-    char *p_cTarget = (char *)pGuard;
-    char *p_cScan;
-    char *p_cSource;
-    unsigned long ulOverflowCheckKey = MMG_POOL_GUARD_DWORD;
+/* 0x4423E0 */
+char Mmg_fn_b_cIsItEqualToOverflowCheckKey (char * p_cTarget){
+		char * p_cScan;
+		char * p_cSource;
+		unsigned long ulOverflowCheckKey = C_ulOverflowCheckKey;
 
-    for (p_cScan = p_cTarget, p_cSource = (char *)(&ulOverflowCheckKey);
-         p_cScan < p_cTarget + sizeof(uint32_t);
-         p_cScan++, p_cSource++) {
-        if (*p_cScan != *p_cSource) break;
-    }
-    return (p_cScan == p_cTarget + sizeof(uint32_t));
+		for (p_cScan = p_cTarget, p_cSource = (char*) (&ulOverflowCheckKey);
+				p_cScan < p_cTarget+sizeof (C_TypeOfOverflowCheckKeyForBlockWithoutFree);
+				p_cScan++, p_cSource++){
+			if (*p_cScan != *p_cSource) break;
+		}
+		return ((char) (p_cScan == p_cTarget+sizeof (C_TypeOfOverflowCheckKeyForBlockWithoutFree)));
 }
 
 /* 0x00442420 */
@@ -111,104 +77,104 @@ void Mmg_fn_vInitSpecificBlock (unsigned char _ucBlockId, unsigned char _ucModul
                                 unsigned long _ulMaxNbStaticMalloc, unsigned char _ucAlignment,
                                 unsigned char _ucMode)
 {
-    struct tdstBlockInfoPriv_ *p_stMyBlockInfo = _p_stMyBlocksInfo+_ucBlockId;
-    char          *p_cBegin;
-    unitAlloc      ulI; /* an address: the allocation unit's size (pointer-sized on the 64-bit targets) */
-    unitAlloc     *p_uaPtr;
-    unsigned char  ucAlignment;
 
-    (void)_ucModuleId; (void)_ulMaxNbStaticMalloc;
+        char * p_cBegin;
+        unitAlloc ulI; /* an address: the allocation unit's size (pointer-sized on the 64-bit targets) */
+        unitAlloc * p_uaPtr;
+		struct tdstBlockInfoPriv_ *p_stMyBlockInfo = _p_stMyBlocksInfo+_ucBlockId;
+		unsigned char ucAlignment;
+		char * szErrTxt = NULL;
 
-    if (!(_ucMode & C_BlockWithoutFreeFlag))
-    {
-        ucAlignment = C_uwAllocSize;
-    }
-    else
-    {
-        ucAlignment = _ucAlignment;
+		if (!(_ucMode & C_BlockWithoutFreeFlag)){
+			ucAlignment = C_uwAllocSize;
+		}
+		else {
+			ucAlignment = _ucAlignment;
+			Mmg_M_BigBoundSize (_ulSize, ucAlignment);
+			_ulSize+=sizeof(tdstInformationHeaderOfBolckWithoutFree);
+		}
 
-        Mmg_M_BigBoundSize(_ulSize, ucAlignment);
-        _ulSize += sizeof(tdstInformationHeaderOfBolckWithoutFree);
-    }
+		Mmg_M_BigBoundSize (_ulSize, ucAlignment);
 
-    Mmg_M_BigBoundSize(_ulSize, ucAlignment);
+        p_cBegin = (char *)CPA_MALLOC(_ulSize);
 
-    p_cBegin = (char *)CPA_MALLOC(_ulSize);
+        ulI = (unitAlloc) p_cBegin;
 
-    ulI = (unitAlloc)p_cBegin;
-    Mmg_M_BigBoundSize(ulI, ucAlignment);
-    if (p_cBegin != (char *)ulI)
-    {
+        Mmg_M_BigBoundSize (ulI, ucAlignment);
 
-        Erm_M_UpdateLastError(Mmg, C_ucErmDefaultChannel, E_uwMmgPbAlignmentBlock, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, NULL);
-    }
+        if (p_cBegin != (char *) ulI){
 
-    if (p_cBegin == NULL)
-    {
-
-        Erm_M_UpdateLastError(Mmg, C_ucErmDefaultChannel, E_uwMmgPbAllocateBlock, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, NULL);
-    }
-    else
-    {
-        p_stMyBlockInfo->p_cBeginBlock = p_cBegin;
-        p_stMyBlockInfo->p_cEndBlock   = p_cBegin + _ulSize - 1;
-
-        if (!(_ucMode & C_BlockWithoutFreeFlag))
-        {
-            p_stMyBlockInfo->p_cFirstFree = p_cBegin;
-            p_stMyBlockInfo->p_cMaxMem    = p_cBegin;
-
-            p_uaPtr      = (unitAlloc *)p_cBegin;
-            *p_uaPtr     = (unitAlloc)(_ulSize >> C_uwShiftAllocSize);
-            *(p_uaPtr+1) = (unitAlloc)0;
-
-            if (_ucMode & C_FillTheBlockWithCleanKeyFlag)
-            {
-                for (p_uaPtr = ((unitAlloc *)p_cBegin) + C_ucFreeHeaderSize,
-                         _ulSize -= (unsigned long)(ucAlignment << 1);
-                     _ulSize > 0;
-                     _ulSize -= ucAlignment, p_uaPtr++)
-                    *p_uaPtr = C_uaCleanKey;
-            }
+			Mmg_M_UpdateLastError (E_uwMmgPbAlignmentBlock, szErrTxt);
         }
-        else
-        {
+
+        if (p_cBegin  == NULL){
+
+				Mmg_M_UpdateLastError (E_uwMmgPbAllocateBlock, NULL);
+
+        }
+		else{
+
+			p_stMyBlockInfo->p_cBeginBlock = p_cBegin;
+
+			p_stMyBlockInfo->p_cEndBlock = p_cBegin + _ulSize - 1;
+			if (!(_ucMode & C_BlockWithoutFreeFlag)){
+				p_stMyBlockInfo->p_cFirstFree = p_cBegin;
+				p_stMyBlockInfo->p_cMaxMem = p_cBegin;
+
+				p_uaPtr = (unitAlloc *) p_cBegin ;
+				*p_uaPtr = (unitAlloc) (_ulSize >> C_uwShiftAllocSize );
+				*(p_uaPtr+1) = (unitAlloc) 0;
+
+				if (_ucMode & C_FillTheBlockWithCleanKeyFlag){
+					for (p_uaPtr = ((unitAlloc*) (p_cBegin)) +C_ucFreeHeaderSize , _ulSize -= (ucAlignment<<1); _ulSize > 0; _ulSize= _ulSize - ucAlignment,p_uaPtr++) {
+							*p_uaPtr = C_uaCleanKey;
+					}
+				}
+
+			}
+
+			else{
 
             unitAlloc lTemporaryValue; /* an address: the allocation unit's size (pointer-sized on the 64-bit targets) */
-            tdstInformationHeaderOfBolckWithoutFree *p_stInfoBlockHeader;
 
-            p_stMyBlockInfo->p_cMaxMem = p_cBegin + sizeof(tdstInformationHeaderOfBolckWithoutFree);
+				tdstInformationHeaderOfBolckWithoutFree *p_stInfoBlockHeader;
+				p_stMyBlockInfo->p_cMaxMem = p_cBegin+sizeof(tdstInformationHeaderOfBolckWithoutFree);
             lTemporaryValue = (unitAlloc)p_stMyBlockInfo->p_cMaxMem;
-            Mmg_M_BigBoundSize(lTemporaryValue, ucAlignment);
-            p_stMyBlockInfo->p_cMaxMem = (char *)lTemporaryValue;
-            p_stMyBlockInfo->p_cMaxMem -= 1;
+				Mmg_M_BigBoundSize (lTemporaryValue, ucAlignment);
+				p_stMyBlockInfo->p_cMaxMem = (char*)lTemporaryValue;
 
-            p_stMyBlockInfo->p_cFirstFree = C_FirstFreeValueForBlockWithoutFree;
+				p_stMyBlockInfo->p_cMaxMem-=1;
 
-            if (_ucMode & C_FillTheBlockWithCleanKeyFlag)
-            {
-                for (p_cBegin = p_stMyBlockInfo->p_cMaxMem + 1;
-                     p_cBegin <= p_stMyBlockInfo->p_cEndBlock; p_cBegin++)
-                    *p_cBegin = (char)C_uaCleanKeyForBlockWithoutFree;
-            }
+				p_stMyBlockInfo->p_cFirstFree = C_FirstFreeValueForBlockWithoutFree;
 
-            p_stInfoBlockHeader =
-                (tdstInformationHeaderOfBolckWithoutFree *)p_stMyBlockInfo->p_cBeginBlock;
+				if (_ucMode & C_FillTheBlockWithCleanKeyFlag){
+					for (p_cBegin = p_stMyBlockInfo->p_cMaxMem+1; p_cBegin <= p_stMyBlockInfo->p_cEndBlock; p_cBegin++){
+							*p_cBegin = (char)C_uaCleanKeyForBlockWithoutFree;
+					}
+				}
 
-            ulI = sizeof(tdstInformationHeaderOfBolckWithoutFree);
-            Mmg_M_BigBoundSize(ulI, ucAlignment);
-            p_stInfoBlockHeader->ucBoundededHeaderSize = (unsigned char)ulI;
-            p_stInfoBlockHeader->ucAlignment           = ucAlignment;
-            p_stInfoBlockHeader->ucMode                = _ucMode;
+				p_stInfoBlockHeader = (tdstInformationHeaderOfBolckWithoutFree*) p_stMyBlockInfo->p_cBeginBlock;
 
-            if ((unsigned long)(p_stMyBlockInfo->p_cEndBlock - p_stMyBlockInfo->p_cMaxMem) >= C_SizeOfOverflowCheckKey)
-                Mmg_fn_vWriteOverflowCheckKey(p_stMyBlockInfo->p_cMaxMem + 1);
-        }
-    }
+				ulI = sizeof(tdstInformationHeaderOfBolckWithoutFree);
+				Mmg_M_BigBoundSize (ulI, ucAlignment);
+				p_stInfoBlockHeader->ucBoundededHeaderSize = (unsigned char) ulI;
+
+				p_stInfoBlockHeader->ucAlignment = ucAlignment;
+				p_stInfoBlockHeader->ucMode = _ucMode;
+
+				if ((p_stMyBlockInfo->p_cEndBlock - p_stMyBlockInfo->p_cMaxMem)>= (long)sizeof (C_TypeOfOverflowCheckKeyForBlockWithoutFree)){
+					Mmg_fn_vWriteOverflowCheckKey(p_stMyBlockInfo->p_cMaxMem+1);
+				}
+
+			}
+
+		}
+
 }
 
 /* 0x004425d0 */
 void Mmg_fn_vFreeBlock (unsigned char ucBlockId, unsigned char ucModuleId, struct tdstBlockInfoPriv_ *p_stMyBlocksInfo){
+
         char * p_cBegin;
         unitAlloc * p_uaPtr;
 		struct tdstBlockInfoPriv_ *p_stMyBlockInfo = p_stMyBlocksInfo+ucBlockId;
@@ -224,6 +190,7 @@ void Mmg_fn_vFreeBlock (unsigned char ucBlockId, unsigned char ucModuleId, struc
 
 			p_stMyBlockInfo->p_cFirstFree = p_cBegin;
 			p_stMyBlockInfo->p_cMaxMem = p_cBegin-1;
+
 		}
 		else
 		{
@@ -239,125 +206,133 @@ void Mmg_fn_vFreeBlock (unsigned char ucBlockId, unsigned char ucModuleId, struc
 			}
 
 			if ((p_stInfoBlockHeader->ucMode & C_Check_OverflowFlag) &&
-				(p_stMyBlockInfo->p_cEndBlock - p_stMyBlockInfo->p_cMaxMem)>= sizeof (C_TypeOfOverflowCheckKeyForBlockWithoutFree)){
+				(p_stMyBlockInfo->p_cEndBlock - p_stMyBlockInfo->p_cMaxMem)>= (long)sizeof (C_TypeOfOverflowCheckKeyForBlockWithoutFree)){
 				Mmg_fn_vWriteOverflowCheckKey(p_stMyBlockInfo->p_cMaxMem+1);
 			}
+
 		}
+
 }
 
 /* 0x00442650 */
-void Mmg_fn_vDeleteBlock (unsigned char ucBlockId, unsigned char ucModuleId, struct tdstBlockInfoPriv_ *p_stMyBlocksInfo)
-{
-    struct tdstBlockInfoPriv_ *p_stMyBlockInfo = p_stMyBlocksInfo+ucBlockId;
+void Mmg_fn_vDeleteBlock (unsigned char ucBlockId, unsigned char ucModuleId, struct tdstBlockInfoPriv_ *p_stMyBlocksInfo){
 
-    (void)ucModuleId;
+		struct tdstBlockInfoPriv_ *p_stMyBlockInfo = p_stMyBlocksInfo+ucBlockId;
 
-    CPA_FREE(p_stMyBlockInfo->p_cBeginBlock);
-    p_stMyBlockInfo->p_cBeginBlock = (char *)C_p_cBlockNotValidKey;
+		CPA_FREE (p_stMyBlockInfo->p_cBeginBlock);
+
+		p_stMyBlockInfo->p_cBeginBlock = C_p_cBlockNotValidKey;
+
 }
 
-void *__cdecl fn_p_vDynAlloc(uint32_t ulSize, unsigned char ucChannel)
-{
-    uint32_t ulDwordCount;
-    uint32_t *pAlloc;
-    uint32_t *pAligned;
+void * fn_p_vDynAlloc (unsigned long ulSize, unsigned char ucChannel){
 
-    if (ulSize == 0) {
-        return NULL;
-    }
+        unitAlloc *p_uaMalloc;
 
-    Mmg_MEnterCriticalSection();
+        /* the address, whole (unsigned long has 4 bytes on Windows x64) */
+        unitAlloc ulMalloc;
 
-    if ((ulSize & 3u) != 0) {
-        ulSize = (ulSize & 0xfffffffcu) + 4u;
-    }
+        if (ulSize == 0){
 
-    ulDwordCount = (ulSize >> 2) + 1u;
-    pAlloc = (uint32_t *)CPA_MALLOC(ulDwordCount * 4u);
-    pAligned = pAlloc;
-    if (((uintptr_t)pAlloc & 3u) != 0) {
-        pAligned = (uint32_t *)((((uintptr_t)pAlloc) & ~(uintptr_t)3u) + 4u);
-    }
+                return NULL;
+        }
 
-    if (pAlloc != pAligned) {
-        Erm_M_UpdateLastError(Mmg, C_ucErmDefaultChannel, E_uwMmgPbDynAllacationAlignment, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, NULL);
-    }
+		Mmg_MEnterCriticalSection();
 
-    if (pAlloc == NULL) {
-        Erm_M_UpdateLastError(Mmg, C_ucErmDefaultChannel, E_uwMmgPbDynAllacateMemory, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, NULL);
-        Mmg_MLeaveCriticalSection();
-        return NULL;
-    }
+        Mmg_M_BigBoundSize (ulSize, C_uwAllocSize);
+        ulSize >>= C_uwShiftAllocSize;
+        ulSize += (C_ucMallocHeaderSize + C_ucMallocFooterSize);
 
-    *pAlloc = ulDwordCount;
-    Mmg_MLeaveCriticalSection();
-    return pAlloc + 1;
+        p_uaMalloc = (unitAlloc *) CPA_MALLOC (ulSize<<C_uwShiftAllocSize);
+        ulMalloc = (unitAlloc) p_uaMalloc;
+
+        Mmg_M_BigBoundSize (ulMalloc, C_uwAllocSize);
+        if (p_uaMalloc != (unitAlloc *) ulMalloc){
+			Mmg_M_UpdateLastErrorWithCurrentModeInfo (E_uwMmgPbDynAllacationAlignment, NULL, ucChannel);
+        }
+
+        if (p_uaMalloc == NULL){
+			Mmg_M_UpdateLastErrorWithCurrentModeInfo (E_uwMmgPbDynAllacateMemory, NULL, ucChannel);
+				Mmg_MLeaveCriticalSection();
+                return (NULL);
+        }
+
+        *p_uaMalloc = (unitAlloc)ulSize;
+
+		Mmg_MLeaveCriticalSection();
+        return ( (void *) (p_uaMalloc + C_ucMallocHeaderSize) );
+
 }
 
-void __cdecl fn_vDynFree(void *pUser, unsigned char ucChannel)
-{
-    Mmg_MEnterCriticalSection();
-    CPA_FREE((uint8_t *)pUser - 4);
-    Mmg_MLeaveCriticalSection();
+void fn_vDynFree (void *p_vMemBlock, unsigned char ucChannel){
+
+		Mmg_MEnterCriticalSection();
+
+		{
+
+			CPA_FREE (((unitAlloc *)p_vMemBlock) - C_ucMallocHeaderSize);
+
+		}
+		Mmg_MLeaveCriticalSection();
+
 }
 
 /* 0x00442770 */
 void *__cdecl fn_p_vDynRealloc(void *p_vMemBlock, unsigned long ulSize, unsigned char ucChannel)
 {
-    unitAlloc *p_uaTmp;
-    unitAlloc *p_uaSizeMalloc;
-    long           lDiffSize;
+        unitAlloc *p_uaTmp, *p_uaSizeMalloc;
+        long lDiffSize;
 
-    Mmg_MEnterCriticalSection();
+		Mmg_MEnterCriticalSection();
 
-    if (ulSize == 0) {
+		{
+			if (ulSize == 0){
 
-        fn_vDynFree(p_vMemBlock, ucChannel);
-        Mmg_MLeaveCriticalSection();
-        return ((void *)0);
-    }
+					fn_vDynFree (p_vMemBlock, ucChannel);
+					Mmg_MLeaveCriticalSection();
+					return ((void * )0);
+			}
 
-    if (ulSize & (unsigned long)(C_uwAllocSize - 1)) {
-        ulSize = (ulSize & (~((unsigned long)(C_uwAllocSize - 1)))) + C_uwAllocSize;
-    }
-    ulSize >>= C_uwShiftAllocSize;
-    ulSize += (C_ucMallocHeaderSize + C_ucMallocFooterSize);
+			Mmg_M_BigBoundSize (ulSize, C_uwAllocSize);
+			ulSize >>= C_uwShiftAllocSize;
+			ulSize += (C_ucMallocHeaderSize + C_ucMallocFooterSize);
 
-    p_uaSizeMalloc = ((unitAlloc *)p_vMemBlock) - C_ucMallocHeaderSize;
-    lDiffSize = (long)(*p_uaSizeMalloc - ulSize);
+			p_uaSizeMalloc = ((unitAlloc *) p_vMemBlock) - C_ucMallocHeaderSize;
+			lDiffSize = (long)(*p_uaSizeMalloc - ulSize);
 
-    if (lDiffSize == 0) {
+			if (lDiffSize == 0){
 
-        Mmg_MLeaveCriticalSection();
-        return (p_vMemBlock);
-    }
-    else if (lDiffSize > 0) {
+					Mmg_MLeaveCriticalSection();
+					return (p_vMemBlock);
+			}
+			else if (lDiffSize >0){
 
-        ulSize -= (C_ucMallocHeaderSize + C_ucMallocFooterSize);
-        ulSize <<= C_uwShiftAllocSize;
+					ulSize -= (C_ucMallocHeaderSize + C_ucMallocFooterSize);
+					ulSize <<= C_uwShiftAllocSize;
 
-        p_uaTmp = (unitAlloc *)fn_p_vDynAlloc((ulSize - (C_ucMallocHeaderSize + C_ucMallocFooterSize)) << C_uwShiftAllocSize, ucChannel);
+					p_uaTmp = (unitAlloc *) fn_p_vDynAlloc ((ulSize -(C_ucMallocHeaderSize + C_ucMallocFooterSize))<<C_uwShiftAllocSize, ucChannel);
 
-        memcpy((void *)p_uaTmp, p_vMemBlock, ((unsigned long)((*p_uaSizeMalloc - (unsigned long)lDiffSize - C_ucMallocFooterSize - C_ucMallocHeaderSize))) << C_uwShiftAllocSize);
+					memcpy ((void *) p_uaTmp, p_vMemBlock, ((unsigned long)((*p_uaSizeMalloc - (unsigned long)lDiffSize - C_ucMallocFooterSize - C_ucMallocHeaderSize)))<< C_uwShiftAllocSize);
 
-        fn_vDynFree(p_vMemBlock, ucChannel);
+					fn_vDynFree (p_vMemBlock, ucChannel);
 
-        Mmg_MLeaveCriticalSection();
-        return ((void *)p_uaTmp);
-    }
-    else {
+					Mmg_MLeaveCriticalSection();
+					return ((void *) p_uaTmp);
+			}
+			else {
 
-        lDiffSize = -lDiffSize;
+					lDiffSize = -lDiffSize;
 
-        p_uaTmp = (unitAlloc *)fn_p_vDynAlloc((ulSize - (C_ucMallocHeaderSize + C_ucMallocFooterSize)) << C_uwShiftAllocSize, ucChannel);
+					p_uaTmp = (unitAlloc *) fn_p_vDynAlloc ((ulSize -(C_ucMallocHeaderSize + C_ucMallocFooterSize))<<C_uwShiftAllocSize, ucChannel);
 
-        memcpy((void *)p_uaTmp, p_vMemBlock, (*p_uaSizeMalloc - C_ucMallocFooterSize - C_ucMallocHeaderSize) << C_uwShiftAllocSize);
+					memcpy ((void *) p_uaTmp, p_vMemBlock, (*p_uaSizeMalloc - C_ucMallocFooterSize - C_ucMallocHeaderSize)<< C_uwShiftAllocSize);
 
-        fn_vDynFree(p_vMemBlock, ucChannel);
+					fn_vDynFree (p_vMemBlock, ucChannel);
 
-        Mmg_MLeaveCriticalSection();
-        return ((void *)p_uaTmp);
-    }
+					Mmg_MLeaveCriticalSection();
+					return ((void *) p_uaTmp);
+			}
+		}
 }
 
 #ifndef M_CheckPointer
@@ -367,155 +342,156 @@ void *__cdecl fn_p_vDynRealloc(void *p_vMemBlock, unsigned long ulSize, unsigned
 /* 0x00442850 */
 void *__cdecl fn_p_vStaAlloc (unsigned long ulSize, unsigned char ucChannel){
 
-        tdstBlockInfoPriv * p_stMyBlockInfo = (tdstBlockInfoPriv *) ((tdstCurrentModeInfo *) g_p_d_stCurrentModeInfo)[ucChannel].p_vTdstBlockInfoOrTdstDynInfo;
+		tdstBlockInfoPriv * p_stMyBlockInfo = (tdstBlockInfoPriv *) g_d_stCurrentModeInfo[ucChannel].p_vTdstBlockInfoOrTdstDynInfo;
 
         if (ulSize == 0){
+
                 return NULL;
         }
 
-        Mmg_MEnterCriticalSection();
+		Mmg_MEnterCriticalSection();
 
-        M_CheckPointer(p_stMyBlockInfo);
+		M_CheckPointer(p_stMyBlockInfo);
 
-        if (p_stMyBlockInfo->p_cFirstFree != C_FirstFreeValueForBlockWithoutFree){
-                unitAlloc *p_uaMyFreeSpace;
-                unitAlloc *p_uaBeforeMyFreeSpace;
-                unsigned char b_ucFound = C_ucFalse;
+		if (p_stMyBlockInfo->p_cFirstFree != C_FirstFreeValueForBlockWithoutFree){
+			unitAlloc *p_uaMyFreeSpace;
+			unitAlloc *p_uaBeforeMyFreeSpace;
+			unsigned char b_ucFound = C_ucFalse;
 
-                Mmg_M_BigBoundSize (ulSize, C_uwAllocSize);
-                ulSize >>= C_uwShiftAllocSize;
-                ulSize += (C_ucMallocHeaderSize + C_ucMallocFooterSize);
+			Mmg_M_BigBoundSize (ulSize, C_uwAllocSize);
+			ulSize >>= C_uwShiftAllocSize;
+			ulSize += (C_ucMallocHeaderSize + C_ucMallocFooterSize);
 
-                p_uaMyFreeSpace = (unitAlloc *) p_stMyBlockInfo->p_cFirstFree;
-                p_uaBeforeMyFreeSpace = p_uaMyFreeSpace;
+			p_uaMyFreeSpace = (unitAlloc *) p_stMyBlockInfo->p_cFirstFree;
+			p_uaBeforeMyFreeSpace = p_uaMyFreeSpace;
 
-                while ((p_uaMyFreeSpace != (unitAlloc *) 0 ) && !b_ucFound){
-                          if ((*p_uaMyFreeSpace)>=(unitAlloc) ulSize){
-                                  b_ucFound = C_ucTrue;
-                          }
-                          else {
-                                p_uaBeforeMyFreeSpace = p_uaMyFreeSpace;
-                                p_uaMyFreeSpace = (unitAlloc *) *(p_uaMyFreeSpace+1);
-                          }
-                }
-                if (b_ucFound){
+			while ((p_uaMyFreeSpace != (unitAlloc *) 0 ) && !b_ucFound){
+					  if ((*p_uaMyFreeSpace)>=(unitAlloc) ulSize){
+							  b_ucFound = C_ucTrue;
+					  }
+					  else {
+							p_uaBeforeMyFreeSpace = p_uaMyFreeSpace;
+							p_uaMyFreeSpace = (unitAlloc *) *(p_uaMyFreeSpace+1);
+					  }
+			}
+			if (b_ucFound){
 
-                        *p_uaMyFreeSpace -= ((unitAlloc) ulSize);
+				*p_uaMyFreeSpace -= ((unitAlloc) ulSize);
 
-                        if (*p_uaMyFreeSpace < (unitAlloc) C_ucFreeHeaderSize)
-                        {
+				if (*p_uaMyFreeSpace < (unitAlloc) C_ucFreeHeaderSize)
+				{
 
-                                ulSize += (*p_uaMyFreeSpace);
+					ulSize += (*p_uaMyFreeSpace);
 
-                                if (p_uaMyFreeSpace == p_uaBeforeMyFreeSpace){
-                                        p_stMyBlockInfo->p_cFirstFree = (char *) *(p_uaMyFreeSpace + 1);
-                                }
-                                else {
+					if (p_uaMyFreeSpace == p_uaBeforeMyFreeSpace){
+						p_stMyBlockInfo->p_cFirstFree = (char *) *(p_uaMyFreeSpace + 1);
+					}
+					else {
 
-                                        *(p_uaBeforeMyFreeSpace + 1) = *(p_uaMyFreeSpace + 1);
-                                }
-                        }
-                        else {
-                                *(p_uaMyFreeSpace+ulSize)= *p_uaMyFreeSpace;
+						*(p_uaBeforeMyFreeSpace + 1) = *(p_uaMyFreeSpace + 1);
+					}
+				}
+				else {
+					*(p_uaMyFreeSpace+ulSize)= *p_uaMyFreeSpace;
 
-                                *(p_uaMyFreeSpace+ulSize+1)= *(p_uaMyFreeSpace+1);
+					*(p_uaMyFreeSpace+ulSize+1)= *(p_uaMyFreeSpace+1);
 
-                                if (p_uaMyFreeSpace == (unitAlloc *) p_stMyBlockInfo->p_cFirstFree)
-                                {
-                                        p_stMyBlockInfo->p_cFirstFree = (char *) (p_uaMyFreeSpace+ulSize);
-                                }
-                                else {
+					if (p_uaMyFreeSpace == (unitAlloc *) p_stMyBlockInfo->p_cFirstFree)
+					{
+						p_stMyBlockInfo->p_cFirstFree = (char *) (p_uaMyFreeSpace+ulSize);
+					}
+					else {
 
-                                        *(p_uaBeforeMyFreeSpace + 1) = (unitAlloc) (p_uaMyFreeSpace + ulSize);
-                                }
-                        }
+						*(p_uaBeforeMyFreeSpace + 1) = (unitAlloc) (p_uaMyFreeSpace + ulSize);
+					}
+				}
 
-                        *p_uaMyFreeSpace = (unitAlloc)ulSize;
+				*p_uaMyFreeSpace = (unitAlloc)ulSize;
 
-                        if ((char *)(p_uaMyFreeSpace+ *p_uaMyFreeSpace) -1 >=p_stMyBlockInfo->p_cMaxMem)
-                        {
+				if ((char *)(p_uaMyFreeSpace+ *p_uaMyFreeSpace) -1 >=p_stMyBlockInfo->p_cMaxMem)
+				{
 
-                                p_stMyBlockInfo->p_cMaxMem=(char *)(p_uaMyFreeSpace+ *p_uaMyFreeSpace)-1;
-                        }
+					p_stMyBlockInfo->p_cMaxMem=(char *)(p_uaMyFreeSpace+ *p_uaMyFreeSpace)-1;
 
-                        Mmg_MLeaveCriticalSection();
-                        return ( (void *) (p_uaMyFreeSpace + C_ucMallocHeaderSize) );
-                }
-                else{
+				}
 
-                        Erm_M_UpdateLastError(Mmg, C_ucErmDefaultChannel, E_uwMmgPbBLockFull, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, NULL);
-                        Mmg_MLeaveCriticalSection();
-                        return (NULL);
-                }
+				Mmg_MLeaveCriticalSection();
+				return ( (void *) (p_uaMyFreeSpace + C_ucMallocHeaderSize) );
+			}
+			else{
 
-        }
-        else{
+				Mmg_M_UpdateLastErrorWithCurrentModeInfo (E_uwMmgPbBLockFull, NULL, ucChannel);
+
+				Mmg_MLeaveCriticalSection();
+				return (NULL);
+			}
+
+		}
+		else{
                 unitAlloc ulI; /* an address: the allocation unit's size (pointer-sized on the 64-bit targets) */
-                tdstInformationHeaderOfBolckWithoutFree *p_stInfoHeaderBolck =
-                        (tdstInformationHeaderOfBolckWithoutFree *) p_stMyBlockInfo->p_cBeginBlock;
+			tdstInformationHeaderOfBolckWithoutFree *p_stInfoHeaderBolck =
+				(tdstInformationHeaderOfBolckWithoutFree *) p_stMyBlockInfo->p_cBeginBlock;
 
-                Mmg_M_BigBoundSize (ulSize, p_stInfoHeaderBolck->ucAlignment);
+			Mmg_M_BigBoundSize (ulSize, p_stInfoHeaderBolck->ucAlignment);
 
-                ulI = p_stMyBlockInfo->p_cEndBlock-p_stMyBlockInfo->p_cMaxMem;
-                if (ulSize > ulI) {
+			ulI = p_stMyBlockInfo->p_cEndBlock-p_stMyBlockInfo->p_cMaxMem;
+			if (ulSize > ulI) {
+				Mmg_M_UpdateLastErrorWithCurrentModeInfo (E_uwMmgPbBLockFull, NULL, ucChannel);
+				Mmg_MLeaveCriticalSection();
+				return (NULL);
+			}
 
-                        Erm_M_UpdateLastError(Mmg, C_ucErmDefaultChannel, E_uwMmgPbBLockFull, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, NULL);
-                        Mmg_MLeaveCriticalSection();
-                        return (NULL);
-                }
+			if ((p_stInfoHeaderBolck->ucMode & C_Check_OverflowFlag) &&
+				(ulI >= (long)sizeof (C_TypeOfOverflowCheckKeyForBlockWithoutFree)) &&
+				(!Mmg_fn_b_cIsItEqualToOverflowCheckKey(p_stMyBlockInfo->p_cMaxMem+1)) ) {
+				Mmg_M_UpdateLastErrorWithCurrentModeInfo (E_uwMmgPbOverFlowBeforeOnTheRemainTag, NULL, ucChannel);
+			}
 
-                if ((p_stInfoHeaderBolck->ucMode & C_Check_OverflowFlag) &&
-                        (ulI >= sizeof (C_TypeOfOverflowCheckKeyForBlockWithoutFree)) &&
-                        (!Mmg_fn_b_cIsItEqualToOverflowCheckKey(p_stMyBlockInfo->p_cMaxMem+1)) ) {
+			if (p_stInfoHeaderBolck->ucMode & C_FillTheBlockWithCleanKeyFlag){
+				char * p_cTmp;
+				for (p_cTmp = p_stMyBlockInfo->p_cMaxMem+1;
+						(p_cTmp <= p_stMyBlockInfo->p_cMaxMem+sizeof(C_TypeOfOverflowCheckKeyForBlockWithoutFree)) &&
+							(p_cTmp <= p_stMyBlockInfo->p_cEndBlock);
+						p_cTmp++){
+						*p_cTmp = (char)C_uaCleanKeyForBlockWithoutFree;
+				}
+			}
 
-                        Erm_M_UpdateLastError(Mmg, C_ucErmDefaultChannel, E_uwMmgPbOverFlowBeforeOnTheRemainTag, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, NULL);
-                }
+			if (p_stInfoHeaderBolck->ucMode & C_Check_AlignementFlag){
+				ulI = ulSize;
+				Mmg_M_BigBoundSize (ulSize, p_stInfoHeaderBolck->ucAlignment);
 
-                if (p_stInfoHeaderBolck->ucMode & C_FillTheBlockWithCleanKeyFlag){
-                        char * p_cTmp;
-                        for (p_cTmp = p_stMyBlockInfo->p_cMaxMem+1;
-                                        (p_cTmp <= p_stMyBlockInfo->p_cMaxMem+sizeof(C_TypeOfOverflowCheckKeyForBlockWithoutFree)) &&
-                                                (p_cTmp <= p_stMyBlockInfo->p_cEndBlock);
-                                        p_cTmp++){
-                                *p_cTmp = (char)C_uaCleanKeyForBlockWithoutFree;
-                        }
-                }
-
-                if (p_stInfoHeaderBolck->ucMode & C_Check_AlignementFlag){
-                        ulI = ulSize;
-                        Mmg_M_BigBoundSize (ulSize, p_stInfoHeaderBolck->ucAlignment);
-
-                        if (ulI != ulSize) {
-
-                                Erm_M_UpdateLastError(Mmg, C_ucErmDefaultChannel, E_uwMmgPbAlignmentAllocationRequested, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, NULL);
-                        }
-                }
+				if (ulI != ulSize) {
+					Mmg_M_UpdateLastErrorWithCurrentModeInfo (E_uwMmgPbAlignmentAllocationRequested, NULL, ucChannel);
+				}
+			}
 
                 ulI = (unitAlloc) p_stMyBlockInfo->p_cMaxMem + 1;
 
-                p_stMyBlockInfo->p_cMaxMem += ulSize;
+			p_stMyBlockInfo->p_cMaxMem += ulSize;
 
-                if ((p_stMyBlockInfo->p_cEndBlock - p_stMyBlockInfo->p_cMaxMem) >= sizeof(C_TypeOfOverflowCheckKeyForBlockWithoutFree)){
-                        Mmg_fn_vWriteOverflowCheckKey(p_stMyBlockInfo->p_cMaxMem+1);
-                }
-                Mmg_MLeaveCriticalSection();
-                return ((void*) ulI);
-        }
+			if ((p_stMyBlockInfo->p_cEndBlock - p_stMyBlockInfo->p_cMaxMem) >= (long)sizeof (C_TypeOfOverflowCheckKeyForBlockWithoutFree)){
+				Mmg_fn_vWriteOverflowCheckKey(p_stMyBlockInfo->p_cMaxMem+1);
+			}
+			Mmg_MLeaveCriticalSection();
+			return ((void*) ulI);
+
+		}
 
 }
 
 /* 0x00442A70 */
-void __cdecl fn_vStaFree (void *p_vMemBlock, uint32_t ulChannel){
-        tdstBlockInfoPriv * p_stMyBlockInfo = (tdstBlockInfoPriv *) ((tdstCurrentModeInfo *) g_p_d_stCurrentModeInfo)[(unsigned char)ulChannel].p_vTdstBlockInfoOrTdstDynInfo;
+void __cdecl fn_vStaFree (void *p_vMemBlock, unsigned char ucChannel){
+
+        tdstBlockInfoPriv * p_stMyBlockInfo = (tdstBlockInfoPriv *) g_d_stCurrentModeInfo[ucChannel].p_vTdstBlockInfoOrTdstDynInfo;
         unitAlloc * p_uaNextFree;
         unitAlloc * p_uaSizeMalloc;
         unitAlloc *p_uaAfterFreeSpace;
         unitAlloc *p_uaBeforeFreeSpace;
 
-        if (p_stMyBlockInfo->p_cFirstFree == C_FirstFreeValueForBlockWithoutFree){
-
-                Erm_M_UpdateLastError(Mmg, C_ucErmDefaultChannel, E_uwMmgPbNoAvailableFunctionForBlockWithoutFree, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, NULL);
-        }
+		if (p_stMyBlockInfo->p_cFirstFree == C_FirstFreeValueForBlockWithoutFree){
+			Mmg_M_UpdateLastError(E_uwMmgPbNoAvailableFunctionForBlockWithoutFree, NULL)
+		}
 
 #ifdef RAYMAN2_WIDE_LEVELS
         /* an object outside the block is not the block's: a native object of the wide levels
@@ -524,53 +500,57 @@ void __cdecl fn_vStaFree (void *p_vMemBlock, uint32_t ulChannel){
                 return;
 #endif /* RAYMAN2_WIDE_LEVELS */
 
-        Mmg_MEnterCriticalSection();
+		Mmg_MEnterCriticalSection();
 
-        p_uaBeforeFreeSpace = p_uaAfterFreeSpace = (unitAlloc *) p_stMyBlockInfo->p_cFirstFree;
-        while ((p_uaAfterFreeSpace != (unitAlloc *) 0 ) && (p_uaAfterFreeSpace < (unitAlloc *) p_vMemBlock) ){
-                p_uaBeforeFreeSpace = p_uaAfterFreeSpace;
-                p_uaAfterFreeSpace = (unitAlloc *) *(p_uaAfterFreeSpace+1);
-        }
+				p_uaBeforeFreeSpace = p_uaAfterFreeSpace = (unitAlloc *) p_stMyBlockInfo->p_cFirstFree;
+				while ((p_uaAfterFreeSpace != (unitAlloc *) 0 ) && (p_uaAfterFreeSpace < (unitAlloc *) p_vMemBlock) ){
+						p_uaBeforeFreeSpace = p_uaAfterFreeSpace;
+						p_uaAfterFreeSpace = (unitAlloc *) *(p_uaAfterFreeSpace+1);
+				}
 
-        p_uaNextFree = ((unitAlloc *) p_vMemBlock) - C_ucMallocHeaderSize + 1;
-        p_uaSizeMalloc = ((unitAlloc *) p_vMemBlock) - C_ucMallocHeaderSize;
+				p_uaNextFree = ((unitAlloc *) p_vMemBlock) - C_ucMallocHeaderSize + 1;
+				p_uaSizeMalloc = ((unitAlloc *) p_vMemBlock) - C_ucMallocHeaderSize;
 
-        if (p_uaBeforeFreeSpace == p_uaAfterFreeSpace) {
-                if ( (p_uaSizeMalloc + *p_uaSizeMalloc) == p_uaAfterFreeSpace ){
-                        *(p_uaNextFree-1) = *(p_uaNextFree-1) + *p_uaAfterFreeSpace;
-                        *p_uaNextFree = *(p_uaAfterFreeSpace + 1);
-                }
-                else{
-                        *p_uaNextFree = (unitAlloc) p_uaAfterFreeSpace;
-                }
+				if (p_uaBeforeFreeSpace == p_uaAfterFreeSpace) {
 
-                p_stMyBlockInfo->p_cFirstFree = (char *) (((unitAlloc *) p_vMemBlock) - C_ucMallocHeaderSize);
-        }
+						if ( (p_uaSizeMalloc + *p_uaSizeMalloc) == p_uaAfterFreeSpace ){
 
-        else {
+								*(p_uaNextFree-1) = *(p_uaNextFree-1) + *p_uaAfterFreeSpace;
+								*p_uaNextFree = *(p_uaAfterFreeSpace + 1);
+						}
+						else{
+								*p_uaNextFree = (unitAlloc) p_uaAfterFreeSpace;
+						}
 
-                if ( (p_uaSizeMalloc + *p_uaSizeMalloc) == p_uaAfterFreeSpace ){
-                        *(p_uaNextFree-1) = *(p_uaNextFree-1) + *p_uaAfterFreeSpace;
-                        *p_uaNextFree = *(p_uaAfterFreeSpace + 1);
-                }
-                else {
-                        *p_uaNextFree = *(p_uaBeforeFreeSpace +1);
-                }
+						p_stMyBlockInfo->p_cFirstFree = (char *) (((unitAlloc *) p_vMemBlock) - C_ucMallocHeaderSize);
+				}
 
-                if ( (p_uaBeforeFreeSpace  + *p_uaBeforeFreeSpace) == p_uaSizeMalloc ){
-                        *(p_uaBeforeFreeSpace) =*(p_uaBeforeFreeSpace) + *(p_uaNextFree-1);
-                        *(p_uaBeforeFreeSpace +1) = *p_uaNextFree;
-                }
-                else{
-                        *(p_uaBeforeFreeSpace +1) = (unitAlloc)(((unitAlloc*) p_vMemBlock) - C_ucMallocHeaderSize);
-                }
-        }
+				else {
 
-        Mmg_MLeaveCriticalSection();
+						if ( (p_uaSizeMalloc + *p_uaSizeMalloc) == p_uaAfterFreeSpace ){
+								*(p_uaNextFree-1) = *(p_uaNextFree-1) + *p_uaAfterFreeSpace;
+								*p_uaNextFree = *(p_uaAfterFreeSpace + 1);
+						}
+						else {
+								*p_uaNextFree = *(p_uaBeforeFreeSpace +1);
+						}
+
+						if ( (p_uaBeforeFreeSpace  + *p_uaBeforeFreeSpace) == p_uaSizeMalloc ){
+								*(p_uaBeforeFreeSpace) =*(p_uaBeforeFreeSpace) + *(p_uaNextFree-1);
+								*(p_uaBeforeFreeSpace +1) = *p_uaNextFree;
+						}
+						else{
+								*(p_uaBeforeFreeSpace +1) = (unitAlloc)(((unitAlloc*) p_vMemBlock) - C_ucMallocHeaderSize);
+						}
+				}
+
+		Mmg_MLeaveCriticalSection();
+
 }
 
 /* 0x00442b60 */
 void * fn_p_vStaRealloc (void *p_vMemBlock, unsigned long ulSize, unsigned char ucChannel){
+
         tdstBlockInfoPriv * p_stMyBlockInfo = (tdstBlockInfoPriv *) g_d_stCurrentModeInfo[ucChannel].p_vTdstBlockInfoOrTdstDynInfo;
         unitAlloc * p_uaTmp;
         unitAlloc * p_uaSizeMalloc;
@@ -578,11 +558,10 @@ void * fn_p_vStaRealloc (void *p_vMemBlock, unsigned long ulSize, unsigned char 
         unitAlloc *p_uaBeforeFreeSpace;
         unitAlloc *p_uaAfterFreeSpace;
         unitAlloc *p_uaAfterAfterFreeSpace;
-        unitAlloc uaBeforeFreeSize, uaAfterFreeSize;
+        unitAlloc uaBeforeFreeSize = 0, uaAfterFreeSize;
         long lDiffSize;
         unsigned char b_ucFound = C_ucFalse;
 
-        /* 0x442B84 */
         if (p_stMyBlockInfo->p_cFirstFree == C_FirstFreeValueForBlockWithoutFree){
             Mmg_M_UpdateLastError(E_uwMmgPbNoAvailableFunctionForBlockWithoutFree, NULL)
         }
@@ -591,361 +570,378 @@ void * fn_p_vStaRealloc (void *p_vMemBlock, unsigned long ulSize, unsigned char 
 
         {
 
-            if (ulSize == 0){
+                if (ulSize == 0){
 
-                    fn_vStaFree (p_vMemBlock, ucChannel);
-                    Mmg_MLeaveCriticalSection();
-                    return ((void * )0);
-            }
+                        fn_vStaFree (p_vMemBlock, ucChannel);
+                        Mmg_MLeaveCriticalSection();
+                        return ((void * )0);
+                }
 
-            Mmg_M_BigBoundSize (ulSize, C_uwAllocSize);
-            ulSize >>= C_uwShiftAllocSize;
-            ulSize += (C_ucMallocHeaderSize + C_ucMallocFooterSize);
+                Mmg_M_BigBoundSize (ulSize, C_uwAllocSize);
+                ulSize >>= C_uwShiftAllocSize;
+                ulSize += (C_ucMallocHeaderSize + C_ucMallocFooterSize);
 
-            p_uaSizeMalloc = ((unitAlloc *) p_vMemBlock) - C_ucMallocHeaderSize;
-            lDiffSize = (long)(*p_uaSizeMalloc - ulSize);
+                p_uaSizeMalloc = ((unitAlloc *) p_vMemBlock) - C_ucMallocHeaderSize;
+                lDiffSize = (long)(*p_uaSizeMalloc - ulSize);
 
-            p_uaBeforeBeforeFreeSpace = p_uaBeforeFreeSpace = (unitAlloc *) p_stMyBlockInfo->p_cFirstFree;
-            b_ucFound = C_ucFalse;
-            while ((p_uaBeforeFreeSpace != (unitAlloc *) 0 ) && (p_uaBeforeFreeSpace < p_uaSizeMalloc) && !b_ucFound ){
-                      if ((*p_uaBeforeFreeSpace)>=(unitAlloc) ulSize){
-                              b_ucFound = C_ucTrue;
-                      }
-                      else {
-                            p_uaBeforeBeforeFreeSpace = p_uaBeforeFreeSpace;
-                            p_uaBeforeFreeSpace = (unitAlloc *) *(p_uaBeforeFreeSpace+1);
-                      }
-            }
-            if (b_ucFound){
+                p_uaBeforeBeforeFreeSpace = p_uaBeforeFreeSpace = (unitAlloc *) p_stMyBlockInfo->p_cFirstFree;
+                b_ucFound = C_ucFalse;
+                while ((p_uaBeforeFreeSpace != (unitAlloc *) 0 ) && (p_uaBeforeFreeSpace < p_uaSizeMalloc) && !b_ucFound ){
+                          if ((*p_uaBeforeFreeSpace)>=(unitAlloc) ulSize){
+                                  b_ucFound = C_ucTrue;
+                          }
+                          else {
+                                p_uaBeforeBeforeFreeSpace = p_uaBeforeFreeSpace;
+                                p_uaBeforeFreeSpace = (unitAlloc *) *(p_uaBeforeFreeSpace+1);
+                          }
+                }
+                if (b_ucFound){
 
-                    ulSize -= (C_ucMallocHeaderSize + C_ucMallocFooterSize);
-                    ulSize <<= C_uwShiftAllocSize;
+                        ulSize -= (C_ucMallocHeaderSize + C_ucMallocFooterSize);
+                        ulSize <<= C_uwShiftAllocSize;
 
-                    p_uaTmp = (unitAlloc *) fn_p_vStaAlloc (ulSize, ucChannel);
+                        p_uaTmp = (unitAlloc *) fn_p_vStaAlloc (ulSize, ucChannel);
 
-                    memcpy ((void *) p_uaTmp, p_vMemBlock, ulSize);
+                        memcpy ((void *) p_uaTmp, p_vMemBlock, ulSize);
 
-                    fn_vStaFree (p_vMemBlock, ucChannel);
+                        fn_vStaFree (p_vMemBlock, ucChannel);
 
-                    p_uaSizeMalloc = p_uaTmp - C_ucMallocHeaderSize;
-                    if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem){
+                        p_uaSizeMalloc = p_uaTmp - C_ucMallocHeaderSize;
+                        if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem){
 
-                            p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
-                    }
+                                p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
 
-                    Mmg_MLeaveCriticalSection();
-                    return ((void *) p_uaTmp);
-            }
+                        }
 
-            p_uaBeforeBeforeFreeSpace = p_uaBeforeFreeSpace = p_uaAfterFreeSpace = (unitAlloc *) p_stMyBlockInfo->p_cFirstFree;
-            while ((p_uaAfterFreeSpace != (unitAlloc *) 0 ) && (p_uaAfterFreeSpace < (unitAlloc *) p_vMemBlock) ){
-                    p_uaBeforeBeforeFreeSpace = p_uaBeforeFreeSpace;
-                    p_uaBeforeFreeSpace = p_uaAfterFreeSpace;
-                    p_uaAfterFreeSpace = (unitAlloc *) *(p_uaAfterFreeSpace+1);
-            }
+                        Mmg_MLeaveCriticalSection();
+                        return ((void *) p_uaTmp);
 
-            if ((lDiffSize == 0) && ((p_uaBeforeFreeSpace != (unitAlloc *) 0) && (p_uaBeforeFreeSpace + *p_uaBeforeFreeSpace == p_uaSizeMalloc))){
+                }
 
-                    p_uaTmp = p_uaSizeMalloc + *p_uaSizeMalloc - *p_uaBeforeFreeSpace;
+                p_uaBeforeBeforeFreeSpace = p_uaBeforeFreeSpace = p_uaAfterFreeSpace = (unitAlloc *) p_stMyBlockInfo->p_cFirstFree;
+                while ((p_uaAfterFreeSpace != (unitAlloc *) 0 ) && (p_uaAfterFreeSpace < (unitAlloc *) p_vMemBlock) ){
+                        p_uaBeforeBeforeFreeSpace = p_uaBeforeFreeSpace;
+                        p_uaBeforeFreeSpace = p_uaAfterFreeSpace;
+                        p_uaAfterFreeSpace = (unitAlloc *) *(p_uaAfterFreeSpace+1);
+                }
 
-                    memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - (unsigned long)lDiffSize - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
-                    *(p_uaTmp+1) = (unitAlloc) p_uaAfterFreeSpace;
-                    *p_uaTmp = (unitAlloc) (((unitAlloc *)p_vMemBlock) - p_uaBeforeFreeSpace - C_ucMallocHeaderSize);
+                if ((lDiffSize == 0) && ((p_uaBeforeFreeSpace != (unitAlloc *) 0) && (p_uaBeforeFreeSpace + *p_uaBeforeFreeSpace == p_uaSizeMalloc))){
 
-                    p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
-                    p_uaSizeMalloc = p_uaBeforeFreeSpace;
+                        p_uaTmp = p_uaSizeMalloc + *p_uaSizeMalloc - *p_uaBeforeFreeSpace;
 
-                    if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
-                            p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
-                    }
-                    else {
-                            *(p_uaBeforeBeforeFreeSpace +1) = (unitAlloc) p_uaTmp;
-                    }
+                        memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - (unsigned long)lDiffSize - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
+                        *(p_uaTmp+1) = (unitAlloc) p_uaAfterFreeSpace;
+                        *p_uaTmp = (unitAlloc) (((unitAlloc *)p_vMemBlock) - p_uaBeforeFreeSpace - C_ucMallocHeaderSize);
 
-                    if ((p_uaTmp + *p_uaTmp)== p_uaAfterFreeSpace){
-                            *p_uaTmp = *p_uaTmp + *p_uaAfterFreeSpace;
-                            *(p_uaTmp+1) = *(p_uaAfterFreeSpace + 1);
-                    }
+                        p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
+                        p_uaSizeMalloc = p_uaBeforeFreeSpace;
 
-                    *p_uaSizeMalloc = (unitAlloc)ulSize;
-                    p_vMemBlock = (void *)(p_uaSizeMalloc + C_ucMallocHeaderSize);
+                        if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
+                                p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
+                        }
+                        else {
+                                *(p_uaBeforeBeforeFreeSpace +1) = (unitAlloc) p_uaTmp;
+                        }
 
-                    if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem){
+                        if ((p_uaTmp + *p_uaTmp)== p_uaAfterFreeSpace){
 
-                            p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
-                    }
+                                *p_uaTmp = *p_uaTmp + *p_uaAfterFreeSpace;
+                                *(p_uaTmp+1) = *(p_uaAfterFreeSpace + 1);
 
-                    Mmg_MLeaveCriticalSection();
-                    return (p_vMemBlock);
-            }
+                        }
 
-            else if (lDiffSize > 0){
+                        *p_uaSizeMalloc = (unitAlloc)ulSize;
+                        p_vMemBlock = (void *)(p_uaSizeMalloc + C_ucMallocHeaderSize);
 
-                    if ((p_uaBeforeFreeSpace != (unitAlloc *) 0) && (p_uaBeforeFreeSpace + *p_uaBeforeFreeSpace == p_uaSizeMalloc)){
+                        if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem){
 
-                            p_uaTmp = p_uaSizeMalloc + *p_uaSizeMalloc - lDiffSize - *p_uaBeforeFreeSpace;
+                                p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
 
-                            memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - (unsigned long)lDiffSize - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
-                            *(p_uaTmp+1) = (unitAlloc) p_uaAfterFreeSpace;
-                            *p_uaTmp = (unitAlloc)(((unitAlloc *)p_vMemBlock) - p_uaBeforeFreeSpace - C_ucMallocHeaderSize + lDiffSize);
+                        }
 
-                            p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
-                            p_uaSizeMalloc = p_uaBeforeFreeSpace;
-
-                            if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
-                                    p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
-                            }
-                            else {
-                                    *(p_uaBeforeBeforeFreeSpace +1) = (unitAlloc) p_uaTmp;
-                            }
-
-                            if ((p_uaTmp + *p_uaTmp)== p_uaAfterFreeSpace){
-                                    *p_uaTmp = *p_uaTmp + *p_uaAfterFreeSpace;
-                                    *(p_uaTmp+1) = *(p_uaAfterFreeSpace + 1);
-                            }
-                    }
-
-                    else if (p_uaSizeMalloc + *p_uaSizeMalloc == p_uaAfterFreeSpace ){
-
-                            p_uaTmp = p_uaSizeMalloc + *p_uaSizeMalloc - lDiffSize;
-
-                            *p_uaTmp = (unitAlloc)lDiffSize + *p_uaAfterFreeSpace;
-
-                            *(p_uaTmp+1) = *(p_uaAfterFreeSpace+1);
-
-                            if (p_uaAfterFreeSpace == p_uaBeforeFreeSpace ){
-                                    p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
-                            }
-                            else {
-                                    *(p_uaBeforeFreeSpace + 1)  = (unitAlloc) p_uaTmp;
-                            }
-                    }
-
-                    else if (lDiffSize >= (long)C_ucFreeHeaderSize){
-
-                            p_uaTmp = p_uaSizeMalloc + *p_uaSizeMalloc - lDiffSize;
-
-                            *p_uaTmp = (unitAlloc)lDiffSize;
-                            *(p_uaTmp+1) = (unitAlloc) p_uaAfterFreeSpace;
-
-                            if (p_uaBeforeFreeSpace == p_uaAfterFreeSpace){
-                                    p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
-                            }
-                            else {
-                                    *(p_uaBeforeFreeSpace + 1)  = (unitAlloc) p_uaTmp;
-                            }
-                    }
-                    else {
                         Mmg_MLeaveCriticalSection();
                         return (p_vMemBlock);
-                    }
+                }
 
-                    *p_uaSizeMalloc = (unitAlloc)ulSize;
-                    p_vMemBlock = (void *)(p_uaSizeMalloc + C_ucMallocHeaderSize);
+                else if (lDiffSize > 0){
 
-                    if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem){
+                        if ((p_uaBeforeFreeSpace != (unitAlloc *) 0) && (p_uaBeforeFreeSpace + *p_uaBeforeFreeSpace == p_uaSizeMalloc)){
 
-                            p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
-                    }
+                                p_uaTmp = p_uaSizeMalloc + *p_uaSizeMalloc - lDiffSize - *p_uaBeforeFreeSpace;
 
-                    Mmg_MLeaveCriticalSection();
-                    return (p_vMemBlock);
-            }
+                                memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - (unsigned long)lDiffSize - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
+                                *(p_uaTmp+1) = (unitAlloc) p_uaAfterFreeSpace;
+                                *p_uaTmp = (unitAlloc)(((unitAlloc *)p_vMemBlock) - p_uaBeforeFreeSpace - C_ucMallocHeaderSize + lDiffSize);
 
-            else if (lDiffSize < 0){
+                                p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
+                                p_uaSizeMalloc = p_uaBeforeFreeSpace;
 
-                    lDiffSize = -lDiffSize;
+                                if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
+                                        p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
+                                }
+                                else {
+                                        *(p_uaBeforeBeforeFreeSpace +1) = (unitAlloc) p_uaTmp;
+                                }
 
-                    if ( ( (p_uaBeforeFreeSpace +(*p_uaBeforeFreeSpace)) == p_uaSizeMalloc ) &&
-                             ((uaBeforeFreeSize = *p_uaBeforeFreeSpace) >= (unitAlloc)lDiffSize) )
-                    {
+                                if ((p_uaTmp + *p_uaTmp)== p_uaAfterFreeSpace){
 
-                            *p_uaBeforeFreeSpace -= ((unitAlloc) lDiffSize);
+                                        *p_uaTmp = *p_uaTmp + *p_uaAfterFreeSpace;
+                                        *(p_uaTmp+1) = *(p_uaAfterFreeSpace + 1);
 
-                            if (*p_uaBeforeFreeSpace < (unitAlloc) C_ucFreeHeaderSize)
-                            {
+                                }
+                        }
 
-                                    ulSize += (*p_uaBeforeFreeSpace);
-                                    lDiffSize = lDiffSize + (long)(*p_uaBeforeFreeSpace);
+                        else if (p_uaSizeMalloc + *p_uaSizeMalloc == p_uaAfterFreeSpace ){
 
-                                    if (p_uaBeforeFreeSpace == p_uaBeforeBeforeFreeSpace){
-                                            p_stMyBlockInfo->p_cFirstFree = (char *) p_uaAfterFreeSpace;
-                                    }
-                                    else {
+                                p_uaTmp = p_uaSizeMalloc + *p_uaSizeMalloc - lDiffSize;
 
-                                            *(p_uaBeforeBeforeFreeSpace + 1) = (unitAlloc) p_uaAfterFreeSpace;
-                                    }
+                                *p_uaTmp = (unitAlloc)lDiffSize + *p_uaAfterFreeSpace;
 
-                                    memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
+                                *(p_uaTmp+1) = *(p_uaAfterFreeSpace+1);
 
-                                    p_uaSizeMalloc = p_uaBeforeFreeSpace;
-                                    p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
-                            }
-                            else {
+                                if (p_uaAfterFreeSpace == p_uaBeforeFreeSpace ){
+                                        p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
+                                }
+                                else {
+                                        *(p_uaBeforeFreeSpace + 1)  = (unitAlloc) p_uaTmp;
+                                }
+                        }
 
-                                    p_uaTmp = p_uaBeforeFreeSpace + *p_uaSizeMalloc + lDiffSize;
+                        else if (lDiffSize >= (long)C_ucFreeHeaderSize){
 
-                                    memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
+                                p_uaTmp = p_uaSizeMalloc + *p_uaSizeMalloc - lDiffSize;
 
-                                    *p_uaTmp = (unitAlloc) (uaBeforeFreeSize - (unsigned long)lDiffSize);
-                                    *(p_uaTmp +1) = (unitAlloc) p_uaAfterFreeSpace;
+                                *p_uaTmp = (unitAlloc)lDiffSize;
+                                *(p_uaTmp+1) = (unitAlloc) p_uaAfterFreeSpace;
 
-                                    if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
-                                            p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
-                                    }
-                                    else {
-                                            *(p_uaBeforeBeforeFreeSpace +1) = (unitAlloc) p_uaTmp;
-                                    }
-
-                                    if ((p_uaTmp + *p_uaTmp)== p_uaAfterFreeSpace){
-                                            *p_uaTmp = *p_uaTmp + *p_uaAfterFreeSpace;
-                                            *(p_uaTmp+1) = *(p_uaAfterFreeSpace + 1);
-                                    }
-
-                                    p_uaSizeMalloc = p_uaBeforeFreeSpace;
-                                    p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
-                            }
-
-                            *p_uaSizeMalloc = (unitAlloc)ulSize;
-
-                            if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem)
-                            {
-
-                                    p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
-                            }
-
+                                if (p_uaBeforeFreeSpace == p_uaAfterFreeSpace){
+                                        p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
+                                }
+                                else {
+                                        *(p_uaBeforeFreeSpace + 1)  = (unitAlloc) p_uaTmp;
+                                }
+                        }
+                        else {
                             Mmg_MLeaveCriticalSection();
                             return (p_vMemBlock);
-                    }
+                        }
 
-                    else if ( ( p_uaSizeMalloc + *p_uaSizeMalloc == p_uaAfterFreeSpace) &&
-                                 ((p_uaBeforeFreeSpace +(*p_uaBeforeFreeSpace)) == p_uaSizeMalloc )&&
-                                 ((uaBeforeFreeSize + (uaAfterFreeSize = *p_uaAfterFreeSpace)) >= (unitAlloc) lDiffSize) )
-                    {
+                        *p_uaSizeMalloc = (unitAlloc)ulSize;
+                        p_vMemBlock = (void *)(p_uaSizeMalloc + C_ucMallocHeaderSize);
 
-                            p_uaAfterAfterFreeSpace = (unitAlloc *) (*(p_uaAfterFreeSpace+1));
+                        if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem){
 
-                            *p_uaBeforeFreeSpace = (unitAlloc) (uaBeforeFreeSize + uaAfterFreeSize - (unitAlloc)lDiffSize);
+                                p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
 
-                            if (*p_uaBeforeFreeSpace < (unitAlloc) C_ucFreeHeaderSize)
-                            {
+                        }
 
-                                    ulSize += (*p_uaBeforeFreeSpace);
-                                    lDiffSize = lDiffSize + (long)(*p_uaBeforeFreeSpace);
+                        Mmg_MLeaveCriticalSection();
+                        return (p_vMemBlock);
+                }
 
-                                    if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
-                                            p_stMyBlockInfo->p_cFirstFree = (char *) *(p_uaAfterFreeSpace+1);
-                                    }
-                                    else {
+                else if (lDiffSize < 0){
 
-                                            *(p_uaBeforeBeforeFreeSpace + 1) = *(p_uaAfterFreeSpace+1);
-                                    }
+                        lDiffSize = -lDiffSize;
 
-                                    memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
+                        if ( ( (p_uaBeforeFreeSpace +(*p_uaBeforeFreeSpace)) == p_uaSizeMalloc ) &&
+                                 ((uaBeforeFreeSize = *p_uaBeforeFreeSpace) >= (unitAlloc)lDiffSize) )
+                        {
 
-                                    p_uaSizeMalloc = p_uaBeforeFreeSpace;
-                                    p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
-                            }
+                                *p_uaBeforeFreeSpace -= ((unitAlloc) lDiffSize);
 
-                            else {
+                                if (*p_uaBeforeFreeSpace < (unitAlloc) C_ucFreeHeaderSize)
+                                {
 
-                                    p_uaTmp = p_uaBeforeFreeSpace + *p_uaSizeMalloc + lDiffSize;
+                                        ulSize += (*p_uaBeforeFreeSpace);
+                                        lDiffSize = lDiffSize + (long)(*p_uaBeforeFreeSpace);
 
-                                    memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
+                                        if (p_uaBeforeFreeSpace == p_uaBeforeBeforeFreeSpace){
+                                                p_stMyBlockInfo->p_cFirstFree = (char *) p_uaAfterFreeSpace;
+                                        }
+                                        else {
 
-                                    *p_uaTmp = (unitAlloc) (uaBeforeFreeSize + uaAfterFreeSize - (unitAlloc)lDiffSize);
-                                    *(p_uaTmp +1) = (unitAlloc) p_uaAfterAfterFreeSpace;
+                                                *(p_uaBeforeBeforeFreeSpace + 1) = (unitAlloc) p_uaAfterFreeSpace;
+                                        }
 
-                                    if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
-                                            p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
-                                    }
-                                    else {
-                                            *(p_uaBeforeBeforeFreeSpace +1) = (unitAlloc) p_uaTmp;
-                                    }
+                                        memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
 
-                                    p_uaSizeMalloc = p_uaBeforeFreeSpace;
-                                    p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
-                            }
+                                        p_uaSizeMalloc = p_uaBeforeFreeSpace;
+                                        p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
 
-                            *p_uaSizeMalloc = (unitAlloc)ulSize;
+                                }
+                                else {
 
-                            if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem)
-                            {
+                                        p_uaTmp = p_uaBeforeFreeSpace + *p_uaSizeMalloc + lDiffSize;
 
-                                    p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
-                            }
+                                        memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
 
-                            Mmg_MLeaveCriticalSection();
-                            return (p_vMemBlock);
-                    }
+                                        *p_uaTmp = (unitAlloc) (uaBeforeFreeSize - (unsigned long)lDiffSize);
+                                        *(p_uaTmp +1) = (unitAlloc) p_uaAfterFreeSpace;
 
-                    else if ( ( p_uaSizeMalloc + *p_uaSizeMalloc == p_uaAfterFreeSpace) &&
-                                 ((uaAfterFreeSize = *p_uaAfterFreeSpace) >= (unitAlloc) lDiffSize) )
-                    {
+                                        if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
+                                                p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
+                                        }
+                                        else {
+                                                *(p_uaBeforeBeforeFreeSpace +1) = (unitAlloc) p_uaTmp;
+                                        }
 
-                            *p_uaAfterFreeSpace -= ((unitAlloc) lDiffSize);
+                                        if ((p_uaTmp + *p_uaTmp)== p_uaAfterFreeSpace){
 
-                            if (*p_uaAfterFreeSpace < (unitAlloc) C_ucFreeHeaderSize)
-                            {
+                                                *p_uaTmp = *p_uaTmp + *p_uaAfterFreeSpace;
+                                                *(p_uaTmp+1) = *(p_uaAfterFreeSpace + 1);
+                                        }
 
-                                    ulSize += (*p_uaAfterFreeSpace);
-                                    lDiffSize = lDiffSize + (long)(*p_uaAfterFreeSpace);
+                                        p_uaSizeMalloc = p_uaBeforeFreeSpace;
+                                        p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
 
-                                    if (p_uaAfterFreeSpace == p_uaBeforeFreeSpace){
-                                            p_stMyBlockInfo->p_cFirstFree = (char *) *(p_uaAfterFreeSpace+1);
-                                    }
-                                    else {
+                                }
 
-                                            *(p_uaBeforeFreeSpace + 1) = *(p_uaAfterFreeSpace + 1);
-                                    }
-                            }
-                            else {
-                                    p_uaTmp = (unitAlloc *) *(p_uaAfterFreeSpace + 1);
-                                    *(p_uaAfterFreeSpace + lDiffSize) = *p_uaAfterFreeSpace;
-                                    *(p_uaAfterFreeSpace + lDiffSize + 1) = (unitAlloc) p_uaTmp;
+                                *p_uaSizeMalloc = (unitAlloc)ulSize;
 
-                                    if (p_uaBeforeFreeSpace == p_uaAfterFreeSpace){
-                                            p_stMyBlockInfo->p_cFirstFree = (char *) (p_uaAfterFreeSpace + lDiffSize);
-                                    }
-                                    else {
-                                            *(p_uaBeforeFreeSpace+1) = (unitAlloc) (p_uaAfterFreeSpace + lDiffSize);
-                                    }
-                            }
+                                if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem){
 
-                            *p_uaSizeMalloc = (unitAlloc)ulSize;
+                                        p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
 
-                            if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem)
-                            {
+                                }
 
-                                    p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
-                            }
+                                Mmg_MLeaveCriticalSection();
+                                return (p_vMemBlock);
+                        }
 
-                            Mmg_MLeaveCriticalSection();
-                            return (p_vMemBlock);
-                    }
+                else if ( ( p_uaSizeMalloc + *p_uaSizeMalloc == p_uaAfterFreeSpace) &&
+                             ((p_uaBeforeFreeSpace +(*p_uaBeforeFreeSpace)) == p_uaSizeMalloc )&&
+                             ((uaBeforeFreeSize + (uaAfterFreeSize = *p_uaAfterFreeSpace)) >= (unitAlloc) lDiffSize) )
+                {
 
-                    else{
-                            ulSize -= (C_ucMallocHeaderSize + C_ucMallocFooterSize);
-                            ulSize <<= C_uwShiftAllocSize;
+                        p_uaAfterAfterFreeSpace = (unitAlloc *) (*(p_uaAfterFreeSpace+1));
 
-                            p_uaTmp = (unitAlloc *) fn_p_vStaAlloc (ulSize, ucChannel);
+                        *p_uaBeforeFreeSpace = (unitAlloc) (uaBeforeFreeSize + uaAfterFreeSize - (unitAlloc)lDiffSize);
 
-                            if (p_uaTmp != NULL) {
-                                    memcpy ((void *) p_uaTmp, p_vMemBlock, (*p_uaSizeMalloc - C_ucMallocFooterSize - C_ucMallocHeaderSize)<< C_uwShiftAllocSize);
+                        if (*p_uaBeforeFreeSpace < (unitAlloc) C_ucFreeHeaderSize)
+                        {
 
-                                    fn_vStaFree (p_vMemBlock, ucChannel);
+                                ulSize += (*p_uaBeforeFreeSpace);
+                                lDiffSize = lDiffSize + (long)(*p_uaBeforeFreeSpace);
 
-                                    p_uaSizeMalloc = p_uaTmp - C_ucMallocHeaderSize;
-                                    if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem)
-                                    {
+                                if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
+                                        p_stMyBlockInfo->p_cFirstFree = (char *) *(p_uaAfterFreeSpace+1);
+                                }
+                                else {
 
-                                            p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
-                                    }
-                            }
+                                        *(p_uaBeforeBeforeFreeSpace + 1) = *(p_uaAfterFreeSpace+1);
+                                }
 
-                            Mmg_MLeaveCriticalSection();
-                            return ((void *) p_uaTmp);
-                    }
+                                memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
+
+                                p_uaSizeMalloc = p_uaBeforeFreeSpace;
+                                p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
+
+                        }
+
+                        else {
+
+                                p_uaTmp = p_uaBeforeFreeSpace + *p_uaSizeMalloc + lDiffSize;
+
+                                memmove (p_uaBeforeFreeSpace, p_uaSizeMalloc, (*p_uaSizeMalloc - C_ucMallocFooterSize)<< C_uwShiftAllocSize );
+
+                                *p_uaTmp = (unitAlloc) (uaBeforeFreeSize + uaAfterFreeSize - (unitAlloc)lDiffSize);
+                                *(p_uaTmp +1) = (unitAlloc) p_uaAfterAfterFreeSpace;
+
+                                if (p_uaBeforeBeforeFreeSpace == p_uaBeforeFreeSpace){
+                                        p_stMyBlockInfo->p_cFirstFree = (char *) p_uaTmp;
+                                }
+                                else {
+                                        *(p_uaBeforeBeforeFreeSpace +1) = (unitAlloc) p_uaTmp;
+                                }
+
+                                p_uaSizeMalloc = p_uaBeforeFreeSpace;
+                                p_vMemBlock = (void *) (p_uaBeforeFreeSpace + C_ucMallocHeaderSize);
+
+                        }
+
+                        *p_uaSizeMalloc = (unitAlloc)ulSize;
+
+                        if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem){
+
+                                p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
+
+                        }
+
+                        Mmg_MLeaveCriticalSection();
+                        return (p_vMemBlock);
+                }
+
+                else if ( ( p_uaSizeMalloc + *p_uaSizeMalloc == p_uaAfterFreeSpace) &&
+                             ((uaAfterFreeSize = *p_uaAfterFreeSpace) >= (unitAlloc) lDiffSize) )
+                {
+
+                        *p_uaAfterFreeSpace -= ((unitAlloc) lDiffSize);
+
+                        if (*p_uaAfterFreeSpace < (unitAlloc) C_ucFreeHeaderSize)
+                        {
+
+                                ulSize += (*p_uaAfterFreeSpace);
+                                lDiffSize = lDiffSize + (long)(*p_uaAfterFreeSpace);
+
+                                if (p_uaAfterFreeSpace == p_uaBeforeFreeSpace){
+                                        p_stMyBlockInfo->p_cFirstFree = (char *) *(p_uaAfterFreeSpace+1);
+                                }
+                                else {
+
+                                        *(p_uaBeforeFreeSpace + 1) = *(p_uaAfterFreeSpace + 1);
+                                }
+                        }
+                        else {
+
+                                p_uaTmp = (unitAlloc *) *(p_uaAfterFreeSpace + 1);
+                                *(p_uaAfterFreeSpace + lDiffSize) = *p_uaAfterFreeSpace;
+                                *(p_uaAfterFreeSpace + lDiffSize + 1) = (unitAlloc) p_uaTmp;
+
+                                if (p_uaBeforeFreeSpace == p_uaAfterFreeSpace){
+                                        p_stMyBlockInfo->p_cFirstFree = (char *) (p_uaAfterFreeSpace + lDiffSize);
+                                }
+                                else {
+                                        *(p_uaBeforeFreeSpace+1) = (unitAlloc) (p_uaAfterFreeSpace + lDiffSize);
+                                }
+                        }
+
+                        *p_uaSizeMalloc = (unitAlloc)ulSize;
+
+                        if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem)
+                        {
+
+                                p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
+
+                        }
+
+                        Mmg_MLeaveCriticalSection();
+                        return (p_vMemBlock);
+                }
+
+                else{
+
+                        ulSize -= (C_ucMallocHeaderSize + C_ucMallocFooterSize);
+                        ulSize <<= C_uwShiftAllocSize;
+
+                        p_uaTmp = (unitAlloc *) fn_p_vStaAlloc (ulSize, ucChannel);
+
+                        if (p_uaTmp != NULL) {
+                                memcpy ((void *) p_uaTmp, p_vMemBlock, (*p_uaSizeMalloc - C_ucMallocFooterSize - C_ucMallocHeaderSize)<< C_uwShiftAllocSize);
+
+                                fn_vStaFree (p_vMemBlock, ucChannel);
+
+                                p_uaSizeMalloc = p_uaTmp - C_ucMallocHeaderSize;
+                                if ((char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1>=p_stMyBlockInfo->p_cMaxMem)
+                                {
+
+                                        p_stMyBlockInfo->p_cMaxMem=(char*)(p_uaSizeMalloc + *p_uaSizeMalloc)-1;
+
+                                }
+                        }
+
+                        Mmg_MLeaveCriticalSection();
+                        return ((void *) p_uaTmp);
+                }
             }
 
             Mmg_MLeaveCriticalSection();
@@ -954,14 +950,21 @@ void * fn_p_vStaRealloc (void *p_vMemBlock, unsigned long ulSize, unsigned char 
 }
 
 void * fn_p_vGenAlloc (unsigned long ulSize, unsigned char ucChannel){
+
+#ifdef 	USE_PROFILER
+        MMG_fn_vRegisterMemoryAllocation  (ucChannel , ulSize);
+#endif
         if (Mmg_M_ucIsStaticMode(ucChannel))
 				{
-						return (fn_p_vStaAlloc (ulSize, ucChannel));
+
+					return (fn_p_vStaAlloc (ulSize, ucChannel));
 				}
         else
 				{
-						return (fn_p_vDynAlloc (ulSize, ucChannel));
+
+				return (fn_p_vDynAlloc (ulSize, ucChannel));
 				}
+
 }
 
 void fn_vGenFree (void *p_vMemBlock, unsigned char ucChannel){
@@ -974,7 +977,9 @@ void fn_vGenFree (void *p_vMemBlock, unsigned char ucChannel){
 /* 0x004431a0 */
 void *__cdecl fn_p_vGenRealloc(void *p_vMemBlock, unsigned long ulSize, unsigned char ucChannel)
 {
+
         if (Mmg_M_ucIsStaticMode(ucChannel))
+
                 return (fn_p_vStaRealloc (p_vMemBlock, ulSize, ucChannel));
         else
                 return (fn_p_vDynRealloc (p_vMemBlock, ulSize, ucChannel));
@@ -1004,85 +1009,87 @@ void Mmg_fn_vWhereIs (void * p_vPtr, unsigned short *p_uwModuleBlockId, void ** 
 /* 0x00443280 */
 void *__cdecl Mmg_fn_p_vGiveTheBeginingAddress(unsigned short uwModuleBlockId)
 {
-	unsigned char ucModuleId = uwModuleBlockId>>8;
-	unsigned char ucBlockId = uwModuleBlockId & 0xFF;
+	unsigned char ucModuleId = (unsigned char)(uwModuleBlockId>>8);
+	unsigned char ucBlockId = (unsigned char)(uwModuleBlockId & 0xFF);
 
-	return (((tdstBlockInfo *)g_a_p_stMmgModuleBlocksInfo[ucModuleId])[ucBlockId].p_cBeginBlock);
+	return ((g_a_p_stMmgModuleBlocksInfo[ucModuleId])[ucBlockId].p_cBeginBlock);
+
 }
 
 /* 0x004432B0 */
 unsigned char __cdecl Mmg_fn_ucGiveChannelId(unsigned long ulThreadId,
                                              unsigned char ucGroupId)
 {
+	unsigned char ucI= 1;
+	unsigned char b_ucFound = C_ucFalse;
+	tdstChannelInfo * p_stChannelInfo = g_stGeneralChannelInfo.d_stTabChannelInfo+1;
 
-    unsigned char    ucI = 1;
-    unsigned char    bFound = 0;
-    tdstChannelInfo *p_stChannelInfo = g_stGeneralChannelInfo.d_stTabChannelInfo + 1;
+	/* 0x004432B0 */
+	Mmg_MEnterCriticalSection();
 
-    Mmg_MEnterCriticalSection();
+	while((ucI < g_stGeneralChannelInfo.ucNbchannelUsed) &&
+		  (!b_ucFound) &&
+		  (p_stChannelInfo->ucGroupId == C_ucMmgDefaultGroup)) {
+		if ((p_stChannelInfo->ulThreadId == ulThreadId) && (p_stChannelInfo->ucGroupId == ucGroupId)) {
+			b_ucFound = C_ucTrue;
+		}
+		else {
+			 ucI++;
+			 p_stChannelInfo++;
+		}
+	}
 
-    while (ucI < g_stGeneralChannelInfo.ucNbchannelUsed &&
-           !bFound &&
-           p_stChannelInfo->ucGroupId == C_ucMmgDefaultGroup)
-    {
-        if ((p_stChannelInfo->ulThreadId == ulThreadId) &&
-            (p_stChannelInfo->ucGroupId == ucGroupId)) {
-            bFound = 0xFF;
-        } else {
-            ucI++;
-            p_stChannelInfo++;
-        }
-    }
+	if (b_ucFound) {
+		Mmg_MLeaveCriticalSection();
+		return ucI;
+	}
+	else {
 
-    if (!bFound) {
-        p_stChannelInfo->ulThreadId = ulThreadId;
-        p_stChannelInfo->ucGroupId  = ucGroupId;
-        if (ucI == g_stGeneralChannelInfo.ucNbchannelUsed) {
-            g_stGeneralChannelInfo.ucNbchannelUsed++;
-        }
-    }
+		p_stChannelInfo->ulThreadId = ulThreadId;
+		p_stChannelInfo->ucGroupId = ucGroupId;
 
-    Mmg_MLeaveCriticalSection();
-    return ucI;
+		if (ucI == g_stGeneralChannelInfo.ucNbchannelUsed)
+			g_stGeneralChannelInfo.ucNbchannelUsed++;
+		Mmg_MLeaveCriticalSection();
+		return (ucI);
+	}
 }
 
-void __cdecl Mmg_fn_vReleaseChannelId(unsigned char ucChannelId)
-{
-    g_stGeneralChannelInfo.d_stTabChannelInfo[ucChannelId].ucGroupId = C_ucMmgInvalidGroup;
+void Mmg_fn_vReleaseChannelId(unsigned char ucChannelId) {
+
+	tdstChannelInfo * p_stChannelInfo = g_stGeneralChannelInfo.d_stTabChannelInfo+ucChannelId;
+
+	p_stChannelInfo->ucGroupId = C_ucMmgInvalidGroup;
 }
 
 /* 0x00443360 */
-void __cdecl Mmg_fn_v_SetModeAlloc(uint8_t ucModuleId,
-                              uint8_t ucNewMode,
+void __cdecl Mmg_fn_v_SetModeAlloc(unsigned char ucModuleId,
+                              unsigned char ucNewMode,
                               unsigned char ucChannel)
 {
-    (((tdstCurrentModeInfo *)g_p_d_stCurrentModeInfo)[ucChannel]).ucMode = ucNewMode;
-    (((tdstCurrentModeInfo *)g_p_d_stCurrentModeInfo)[ucChannel]).ucModuleId = ucModuleId;
-    if (ucNewMode != 0xff) {
-        (((tdstCurrentModeInfo *)g_p_d_stCurrentModeInfo)[ucChannel]).p_vTdstBlockInfoOrTdstDynInfo =
-            (void *)(g_a_p_stMmgModuleBlocksInfo[ucModuleId] + ucNewMode);
+    (g_d_stCurrentModeInfo[ucChannel]).ucMode = (ucNewMode);
+    (g_d_stCurrentModeInfo[ucChannel]).ucModuleId = ucModuleId;
+    if ((ucNewMode) != E_ucDynamic){
+        (g_d_stCurrentModeInfo[ucChannel]).p_vTdstBlockInfoOrTdstDynInfo = (void *) (g_a_p_stMmgModuleBlocksInfo[ucModuleId]+ucNewMode);
     }
 }
 
 /* 0x004433C0 */
 void __cdecl Mmg_fn_vFirstInitMmgModule(unsigned char ucMaxNbChannel)
 {
-    unsigned char ucI;
+	unsigned char ucI;
 
-    g_p_d_stCurrentModeInfo =
-        (uint8_t *)CPA_MALLOC((unsigned long)ucMaxNbChannel * 8);
+	g_d_stCurrentModeInfo = (struct tdstCurrentModeInfo_ *) CPA_MALLOC (ucMaxNbChannel * sizeof (struct tdstCurrentModeInfo_));
 
-    g_stGeneralChannelInfo.d_stTabChannelInfo =
-        (struct tdstChannelInfo_ *)CPA_MALLOC(ucMaxNbChannel * sizeof (struct tdstChannelInfo_ ));
+	g_stGeneralChannelInfo.d_stTabChannelInfo = (struct tdstChannelInfo_ *) CPA_MALLOC (ucMaxNbChannel * sizeof (struct tdstChannelInfo_ ));
 
-    for (ucI = 0; ucI < C_ucNbOfMaxModule; ucI++) {
-        g_a_p_stMmgModuleBlocksInfo[ucI] = NULL;
-    }
+	g_stGeneralChannelInfo.ucMAxNbChannel = ucMaxNbChannel;
+	g_stGeneralChannelInfo.ucNbchannelUsed = 1;
 
-    g_stGeneralChannelInfo.ucMAxNbChannel = ucMaxNbChannel;
-    g_stGeneralChannelInfo.ucNbchannelUsed = 1;
-
-    Mmg_MCreateCriticalSection();
+	for (ucI=0; ucI<C_ucNbOfMaxModule; ucI++) {
+			g_a_p_stMmgModuleBlocksInfo[ucI] = NULL;
+	}
+	Mmg_MCreateCriticalSection();
 }
 
 /* 0x00443420 */
@@ -1096,8 +1103,8 @@ void __cdecl Mmg_fn_vStopMmgModule(void)
 
     Mmg_MDeleteCriticalSection();
 
-    CPA_FREE(g_p_d_stCurrentModeInfo);
-    g_p_d_stCurrentModeInfo = NULL;
+    CPA_FREE(g_d_stCurrentModeInfo);
+    g_d_stCurrentModeInfo = NULL;
 
     CPA_FREE(g_stGeneralChannelInfo.d_stTabChannelInfo);
     g_stGeneralChannelInfo.d_stTabChannelInfo = NULL;

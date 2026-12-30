@@ -11,17 +11,9 @@
  ----------------------------------------------------------------------------------------
  */
 #version 450
-#ifdef GLI_HW_SHADOW_MAP
-#extension GL_GOOGLE_include_directive : require
-#endif
 layout(location = 0) in vec4 v_Color;
 layout(location = 1) in vec2 v_UV;
 layout(location = 2) in float v_Fog;
-#ifdef GLI_HW_SHADOW_MAP
-/* a resident element's draw lit per point that receives the drawn actors' shadow */
-layout(location = 7) in vec3 v_Shadow;
-#include "GLI_HwShadow.glsl"
-#endif
 layout(set = 0, binding = 0) uniform sampler2D u_Texture;
 layout(push_constant) uniform GLI_tdstPush
 {
@@ -51,9 +43,6 @@ void main()
         else if (pc.u_AlphaOp == 4) c.a = t.a * v_Color.a;
     }
     if (pc.u_AlphaTest != 0 && c.a < pc.u_AlphaRef) discard;
-#ifdef GLI_HW_SHADOW_MAP
-    c.rgb *= GLI_fn_xShadowShade(v_Shadow);    /* the drawn actors' shadow (GLI_HwShadow.glsl) */
-#endif
     if (pc.u_Fog != 0) c.rgb = mix(pc.u_FogColor.rgb, c.rgb, v_Fog);
     o_Color = c;
 }

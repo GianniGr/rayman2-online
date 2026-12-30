@@ -5,10 +5,10 @@ struct HIE_tdstSuperObject_;
 
 /* 0x0040DB00 */
 extern void fn_vGetAllObjectsInZdd(
-                        struct HIE_tdstSuperObject_ *  ,
+                        HIE_tdxHandleToSuperObject ,
                         unsigned char  ,
                         unsigned char  ,
-                        struct HIE_tdstSuperObject_ * *  ,
+                        HIE_tdxHandleToSuperObject *  ,
                         unsigned short *  );
 
 #endif

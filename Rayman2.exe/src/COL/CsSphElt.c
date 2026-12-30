@@ -1,15 +1,16 @@
 #include <stddef.h>
+#include "MEC.h"
 #include "COL/CsSphElt.h"
 #include "COL/CsEltEdg.h"
 #include "COL/OctreeGO.h"
 #include "GEO/GeoObj.h"
-#include "INT/Inters.h"
-#include "POS/POS_types.h"
-#include "GEO/GEO_types.h"
-#include "GLI/geometric_helpers.h"
+#include "COL/Inters.h"
+#include "POS.h"
+#include "GEO.h"
+#include "COL/Box.h"
 #include "MTH/MTH_flt.h"
-#include "MTH/MTH_xNeg.h"
 #include "MTH/MTH3D.h"
+#include "PRF.h"
 
 #define COL_M_vSetBitOfLong(lValue, lBitNumber) ((lValue) |= (1 << (lBitNumber)))
 
@@ -47,21 +48,17 @@ COL_CT_ASSERT(cs_off_stateltidx, offsetof(COL_tdstGVForCollision, xStaticElement
 COL_CT_ASSERT(cs_off_cases, offsetof(COL_tdstGVForCollision, ulSelectedCollisionCases) == 0x018);
 #endif
 
-#define COL_C_lUsesAllElements 0xFFFFFFFF
+#define COL_C_lUsesAllElements ((long)0xFFFFFFFF)
 #define COL_M_bIsSetBitOfLong(lValue, lBitNumber) ((lValue) & (1 << (lBitNumber)))
 
 void __cdecl COL_fn_vEnlargeSphereIfNecessary(COL_tdstGVForCollision *p_stGV)
 {
-    MTH_tdxReal      xSqrDistance;
-    MTH_tdxReal      xDistance;
     MTH_tdxReal      xNewRadius;
-    MTH_tdxReal      xCoef;
     MTH3D_tdstVector stDeplacement;
 
     p_stGV->xSwapRadius = p_stGV->xDynamicRadius;
     MTH3D_M_vCopyVector(&p_stGV->stSwapDinST0Point, &p_stGV->stDinST0Point);
 
-#if defined(OPTIMIZED_FOR_PC_FLOATS_LIKE_X87)
     /* the retail compiler keeps the square length, the distance and the coefficient on the x87
      * stack (53 bits); the new radius and each component of the move round once, at their store
      * (MTH/MTH_def.h; docs/DEVIATIONS.md 83) */
@@ -96,29 +93,6 @@ void __cdecl COL_fn_vEnlargeSphereIfNecessary(COL_tdstGVForCollision *p_stGV)
 
         p_stGV->bUseEnlargeSphere = TRUE;
     }
-#else /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
-    xSqrDistance = MTH3D_M_xSqrVector(&p_stGV->stDinST01Vector);
-
-    /* 0x0049D0AC */
-    if (MTH_M_bLess(xSqrDistance, (MTH_tdxReal)0.001f))
-    {
-        p_stGV->bUseEnlargeSphere = FALSE;
-        return;
-    }
-
-    xDistance  = MTH_M_xSqrt(xSqrDistance);
-
-    xNewRadius = MTH_M_xDiv(MTH_M_xAdd(xDistance, MTH_M_xMul(p_stGV->xDynamicRadius, MTH_C_2)), MTH_C_2);
-
-    xCoef      = MTH_M_xDiv(MTH_M_xSub(xNewRadius, p_stGV->xDynamicRadius), xDistance);
-
-    MTH3D_M_vMulScalarVector(&stDeplacement, xCoef, &p_stGV->stDinST01Vector);
-    MTH3D_M_vAddVector(&p_stGV->stDinST0Point, &p_stGV->stDinST0Point, &stDeplacement);
-
-    p_stGV->xDynamicRadius = xNewRadius;
-
-    p_stGV->bUseEnlargeSphere = TRUE;
-#endif /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
 }
 
 void __cdecl COL_fn_vUseInitialSphere(COL_tdstGVForCollision *p_stGV)
@@ -164,10 +138,6 @@ ACP_tdxBool __cdecl
 COL_fn_bCollideStaticSphereWithStaticIndexedTriangle(COL_tdstGVForCollision *p_stGV,
                                                      ACP_tdxBool bFaceMapInsteadOfIndexedTriangle)
 {
-    GEO_tdstElementIndexedTriangles *p_stTri = p_stGV->p_stStaticElementIndexedTriangles;
-    GEO_tdstTripledIndex            *p_stFace =
-        p_stTri->d_stListOfFacesTripled + p_stGV->xStaticIndexedTriangleIndex;
-
     MTH3D_tdstVector *p_stVertex1;
     MTH3D_tdstVector *p_stVertex2;
     MTH3D_tdstVector *p_stVertex3;
@@ -177,10 +147,10 @@ COL_fn_bCollideStaticSphereWithStaticIndexedTriangle(COL_tdstGVForCollision *p_s
     MTH3D_tdstVector  stSegmentStartPoint;
     MTH3D_tdstVector  stSegmentVector;
 
-    p_stVertex1 = p_stGV->p_stStaticGeomObj->d_stListOfPoints + p_stFace->a3_xIndex[0];
-    p_stVertex2 = p_stGV->p_stStaticGeomObj->d_stListOfPoints + p_stFace->a3_xIndex[1];
-    p_stVertex3 = p_stGV->p_stStaticGeomObj->d_stListOfPoints + p_stFace->a3_xIndex[2];
-    p_stNormal  = &p_stTri->d_stListOfFacesNormals[p_stGV->xStaticIndexedTriangleIndex];
+    p_stVertex1 = p_stGV->p_stStaticGeomObj->d_stListOfPoints + (p_stGV->p_stStaticElementIndexedTriangles->d_stListOfFacesTripled + p_stGV->xStaticIndexedTriangleIndex)->a3_xIndex[0];
+    p_stVertex2 = p_stGV->p_stStaticGeomObj->d_stListOfPoints + (p_stGV->p_stStaticElementIndexedTriangles->d_stListOfFacesTripled + p_stGV->xStaticIndexedTriangleIndex)->a3_xIndex[1];
+    p_stVertex3 = p_stGV->p_stStaticGeomObj->d_stListOfPoints + (p_stGV->p_stStaticElementIndexedTriangles->d_stListOfFacesTripled + p_stGV->xStaticIndexedTriangleIndex)->a3_xIndex[2];
+    p_stNormal = &p_stGV->p_stStaticElementIndexedTriangles->d_stListOfFacesNormals[p_stGV->xStaticIndexedTriangleIndex];
 
     xDPlan = MTH_M_xNeg(MTH3D_M_xDotProductVector(p_stNormal, p_stVertex1));
 
@@ -212,7 +182,7 @@ COL_fn_bCollideStaticSphereWithStaticIndexedTriangle(COL_tdstGVForCollision *p_s
             MTH_tdxReal      xDistance;
             MTH3D_tdstVector stTempDistance;
             MTH3D_tdstVector stTempHit;
-            MTH3D_tdstVector stTempNormalOut;
+            MTH3D_tdstVector stTempNormal;
             MTH3D_tdstVector stEndPosition;
 
             MTH3D_M_vSubVector(&stT0AVector, p_stVertex1, &p_stGV->stDinST0Point);
@@ -233,11 +203,11 @@ COL_fn_bCollideStaticSphereWithStaticIndexedTriangle(COL_tdstGVForCollision *p_s
                 return FALSE;
 
             POS_fn_vMulMatrixVertex(&stTempHit, p_stGV->p_stStaticGeomObjMatrix, &stTempHit);
-            MTH3D_M_vMulMatrixVector(&stTempNormalOut, &p_stGV->p_stStaticGeomObjMatrix->stRotationMatrix, p_stNormal);
+            MTH3D_M_vMulMatrixVector(&stTempNormal, &p_stGV->p_stStaticGeomObjMatrix->stRotationMatrixPriv, p_stNormal);
             POS_fn_vMulMatrixVector(&stMovementVector, p_stGV->p_stStaticGeomObjMatrix, &stMovementVector);
             POS_fn_vMulMatrixVertex(&stEndPosition, p_stGV->p_stStaticGeomObjMatrix, &p_stGV->stDinST0Point);
 
-            COL_fn_vAddInStaticCollisionTable(MTH_C_MinusONE, &stTempDistance, &stTempHit, &stTempNormalOut,
+            COL_fn_vAddInStaticCollisionTable(MTH_C_MinusONE, &stTempDistance, &stTempHit, &stTempNormal,
                                               p_stGV->hDynamicMaterial, p_stGV->hStaticMaterial,
                                               COL_C_xSphereEntity, COL_C_xTriangleEntity,
                                               p_stGV->p_vParameter1, p_stGV->sParameter2,
@@ -259,17 +229,17 @@ COL_fn_bCollideStaticSphereWithStaticIndexedTriangle(COL_tdstGVForCollision *p_s
                                                       p_stNormal, xDPlan, xDotProduct, &xT, &stHit))
             {
                 MTH3D_tdstVector stTempHit;
-                MTH3D_tdstVector stTempNormalOut;
+                MTH3D_tdstVector stTempNormal;
                 MTH3D_tdstVector stTempDistance;
                 MTH3D_tdstVector stEndPosition;
 
-                POS_fn_vMulMatrixVertex(&stTempHit, p_stGV->p_stStaticGeomObjMatrix, &stHit);
-                MTH3D_M_vMulMatrixVector(&stTempNormalOut, &p_stGV->p_stStaticGeomObjMatrix->stRotationMatrix, p_stNormal);
+                POS_fn_vMulMatrixVertex ( &stTempHit, p_stGV->p_stStaticGeomObjMatrix, &(stHit) );
+                MTH3D_M_vMulMatrixVector(&stTempNormal, &p_stGV->p_stStaticGeomObjMatrix->stRotationMatrixPriv, p_stNormal);
                 MTH3D_M_vNullVector(&stTempDistance);
                 POS_fn_vMulMatrixVector(&stMovementVector, p_stGV->p_stStaticGeomObjMatrix, &stMovementVector);
                 POS_fn_vMulMatrixVertex(&stEndPosition, p_stGV->p_stStaticGeomObjMatrix, &p_stGV->stDinST0Point);
 
-                COL_fn_vAddInStaticCollisionTable(xT, &stTempDistance, &stTempHit, &stTempNormalOut,
+                COL_fn_vAddInStaticCollisionTable(xT, &stTempDistance, &stTempHit, &stTempNormal,
                                                   p_stGV->hDynamicMaterial, p_stGV->hStaticMaterial,
                                                   COL_C_xSphereEntity, COL_C_xTriangleEntity,
                                                   p_stGV->p_vParameter1, p_stGV->sParameter2,
@@ -279,7 +249,10 @@ COL_fn_bCollideStaticSphereWithStaticIndexedTriangle(COL_tdstGVForCollision *p_s
         }
         return TRUE;
     }
-    return FALSE;
+    else
+    {
+        return FALSE;
+    }
 }
 
 /* 0x00499A80 */
@@ -397,7 +370,7 @@ void __cdecl COL_fn_vCollideStaticSphereWithStaticSphere(COL_tdstGVForCollision 
                                               MTH_M_xDiv(p_stGV->xDynamicRadius, xRadiusSum));
                 POS_fn_vMulMatrixVertex(&stTempHit, p_stGV->p_stStaticGeomObjMatrix, &stHit);
 
-                MTH3D_M_vMulMatrixVector(&stTempNormal, &p_stGV->p_stStaticGeomObjMatrix->stRotationMatrix, &stNormal);
+                MTH3D_M_vMulMatrixVector(&stTempNormal, &p_stGV->p_stStaticGeomObjMatrix->stRotationMatrixPriv, &stNormal);
 
                 MTH3D_M_vNullVector(&stTempDistance);
 
@@ -443,73 +416,6 @@ void COL_fn_vCollideStaticElementSpheresWithStaticElementSpheres ( COL_tdstGVFor
       COL_fn_vCollideStaticSphereWithStaticSphere ( p_stGV );
     }
   }
-}
-
-/* 0x0049A7D0 */
-ACP_tdxBool COL_fn_bCollideStaticElementSpheresWithStaticBoundingVolumes( COL_tdstGVForCollision *p_stGV , long *_aDEF_lBitsFieldInCollision,
-                                                                          ACP_tdxBool _bPartialResult)
-{
-	ACP_tdxIndex				xIndexBox , xIndexSphere;
-	long						*p_lCurrentBitsField;
-	GEO_tdxHandleToParallelBox	hBox;
-	MTH3D_tdstVector			*p_stMinPointBox , *p_stMaxPointBox;
-	MTH3D_tdstVector			*p_stCenter , stFirstCenter ,
-								 stMinPointSphere , stMaxPointSphere ,
-								 stMinPointLocalSphere , stMaxPointLocalSphere ;
-	MTH_tdxReal					xRadius;
-	ACP_tdxBool					bResult;
-
-	bResult = FALSE;
-
-	p_stCenter = p_stGV->p_stDynamicGeomObj->d_stListOfPoints + p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ 0 ] . xCenterPoint;
-	POS_fn_vMulMatrixVertex ( & stFirstCenter , & p_stGV -> stD2ST0TransformMatrix , p_stCenter );
-
-	xRadius = MTH_M_xDiv ( p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ 0 ] . xRadius, p_stGV -> xStaticScale );
-
-	COL_fn_vComputeBoundingBoxOfSphere ( & stMinPointSphere , & stMaxPointSphere , & stFirstCenter , xRadius );
-
-	for ( xIndexSphere = 1 ; xIndexSphere < p_stGV -> p_stDynamicElementSpheres -> xNbSpheres ; xIndexSphere++ )
-	{
-
-		p_stCenter = p_stGV->p_stDynamicGeomObj->d_stListOfPoints + p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ xIndexSphere ] . xCenterPoint;
-		POS_fn_vMulMatrixVertex ( & stFirstCenter , & p_stGV -> stD2ST0TransformMatrix , p_stCenter );
-
-		xRadius = MTH_M_xDiv ( p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ xIndexSphere ] . xRadius, p_stGV -> xStaticScale );
-
-		COL_fn_vComputeBoundingBoxOfSphereAndBox ( & stMinPointSphere , & stMaxPointSphere , & stFirstCenter , xRadius ,
-                                                   & stMinPointSphere , & stMaxPointSphere );
-	}
-
-	for ( xIndexBox = 0 , hBox = p_stGV->p_stStaticGeomObj->d_stListOfParallelBoxes , p_lCurrentBitsField = _aDEF_lBitsFieldInCollision ;
-		  xIndexBox < p_stGV->p_stStaticGeomObj->xNbParallelBoxes ;
-		  xIndexBox++ , hBox++, p_lCurrentBitsField++ )
-	{
-		*p_lCurrentBitsField = 0;
-
-		p_stMinPointBox = & hBox -> stMinPoint ;
-		p_stMaxPointBox = & hBox -> stMaxPoint ;
-
-		if( COL_fn_bDetectCollisionBetweenTwoParallelBoxes( & stMaxPointSphere , & stMinPointSphere , p_stMaxPointBox , p_stMinPointBox ) )
-		{
-			for ( xIndexSphere = 0 ; xIndexSphere < p_stGV -> p_stDynamicElementSpheres -> xNbSpheres ; xIndexSphere++ )
-			{
-
-				p_stCenter = p_stGV->p_stDynamicGeomObj->d_stListOfPoints + p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ xIndexSphere ] . xCenterPoint;
-				POS_fn_vMulMatrixVertex ( & stFirstCenter , & p_stGV -> stD2ST0TransformMatrix , p_stCenter );
-
-				xRadius = MTH_M_xDiv ( p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ xIndexSphere ] . xRadius, p_stGV -> xStaticScale );
-
-				COL_fn_vComputeBoundingBoxOfSphere ( & stMinPointLocalSphere , & stMaxPointLocalSphere , & stFirstCenter , xRadius );
-				if( COL_fn_bDetectCollisionBetweenTwoParallelBoxes( & stMaxPointLocalSphere , & stMinPointLocalSphere , p_stMaxPointBox , p_stMinPointBox ) )
-				{
-					COL_M_vSetBitOfLong( *p_lCurrentBitsField, xIndexSphere );
-					bResult = TRUE;
-                    if (_bPartialResult)  return TRUE;
-				}
-			}
-		}
-	}
-	return bResult;
 }
 
 /* 0x0049A250 */
@@ -645,64 +551,126 @@ void COL_fn_vCollideStaticElementSpheresWithStaticOctree ( COL_tdstGVForCollisio
   }
 }
 
+ACP_tdxBool COL_fn_bCollideStaticElementSpheresWithStaticBoundingVolumes( COL_tdstGVForCollision *p_stGV , long *_aDEF_lBitsFieldInCollision, ACP_tdxBool _bPartialResult);
+
 void __cdecl
 COL_fn_vCollideStaticElementSpheresWithStaticElements(COL_tdstGVForCollision *p_stGV)
 {
-    long         a_DEF_lBitsFieldOfCollisionsWithBoundingBox[COL_C_xMaxStaticBoundingBoxes];
-    ACP_tdxIndex xIndexBox;
+	long			     		 a_DEF_lBitsFieldOfCollisionsWithBoundingBox[COL_C_xMaxStaticBoundingBoxes];
+	ACP_tdxIndex				 xIndexBox;
 
-    if (p_stGV->p_stStaticGeomObj->xNbParallelBoxes &&
-        !COL_fn_bCollideStaticElementSpheresWithStaticBoundingVolumes(
-            p_stGV, a_DEF_lBitsFieldOfCollisionsWithBoundingBox,
-            (ACP_tdxBool)(p_stGV->p_stOctree != NULL)))
-        return;
+	if (p_stGV->p_stStaticGeomObj->xNbParallelBoxes &&
+		! COL_fn_bCollideStaticElementSpheresWithStaticBoundingVolumes( p_stGV, a_DEF_lBitsFieldOfCollisionsWithBoundingBox ,
+		(ACP_tdxBool) (p_stGV-> p_stOctree != NULL) ) )
+		return;
 
-    if (p_stGV->p_stOctree == NULL)
-    {
-        for (p_stGV->xStaticElementIndex = 0;
-             p_stGV->xStaticElementIndex < p_stGV->p_stStaticGeomObj->xNbElements;
-             p_stGV->xStaticElementIndex++)
-        {
-            if (p_stGV->p_stStaticGeomObj->xNbParallelBoxes)
-            {
-                xIndexBox = GEO_xGetParallelBoxIndexOfElement(p_stGV->p_stStaticGeomObj, p_stGV->xStaticElementIndex);
-                p_stGV->lBitsFieldOfIndexedSpheresInCollision =
-                    (xIndexBox == GEO_C_xNoParallelBox) ? COL_C_lUsesAllElements
-                                                        : a_DEF_lBitsFieldOfCollisionsWithBoundingBox[xIndexBox];
-                if (p_stGV->lBitsFieldOfIndexedSpheresInCollision == 0)
-                    continue;
-            }
-            else
-            {
-                p_stGV->lBitsFieldOfIndexedSpheresInCollision = COL_C_lUsesAllElements;
-            }
+	PRF_fn_vSetIndependantVariable( PRF_C_ulIdpCollComputed, 1 );
 
-            switch (p_stGV->p_stStaticGeomObj->d_xListOfElementsTypes[p_stGV->xStaticElementIndex])
-            {
-            case GEO_C_xElementIndexedTriangles:
-                if (p_stGV->ulSelectedCollisionCases & COL_C_ulDynamicSphWithStaticITr)
-                {
-                    p_stGV->p_stStaticElementIndexedTriangles =
-                        (GEO_tdstElementIndexedTriangles *)(p_stGV->p_stStaticGeomObj->d_stListOfElements[p_stGV->xStaticElementIndex]);
-                    COL_fn_vCollideStaticElementSpheresWithStaticElementIndexedTriangles(p_stGV);
-                }
-                break;
-            case GEO_C_xElementSpheres:
-                if (p_stGV->ulSelectedCollisionCases & COL_C_ulDynamicSphWithStaticSph)
-                {
-                    p_stGV->p_stStaticElementSpheres =
-                        (GEO_tdstElementSpheres *)(p_stGV->p_stStaticGeomObj->d_stListOfElements[p_stGV->xStaticElementIndex]);
-                    COL_fn_vCollideStaticElementSpheresWithStaticElementSpheres(p_stGV);
-                }
-                break;
-            }
-        }
-    }
-    else
-    {
-        if (p_stGV->ulSelectedCollisionCases & COL_C_ulDynamicSphWithStaticElt)
-        {
-            COL_fn_vCollideStaticElementSpheresWithStaticOctree(p_stGV);
-        }
-    }
+	if ( p_stGV->p_stOctree == NULL )
+	{
+
+		for ( p_stGV->xStaticElementIndex = 0 ; p_stGV->xStaticElementIndex < p_stGV->p_stStaticGeomObj->xNbElements ; p_stGV->xStaticElementIndex++ )
+		{
+			if (p_stGV->p_stStaticGeomObj->xNbParallelBoxes)
+			{
+				xIndexBox = GEO_xGetParallelBoxIndexOfElement( p_stGV->p_stStaticGeomObj, p_stGV->xStaticElementIndex );
+				p_stGV->lBitsFieldOfIndexedSpheresInCollision = (xIndexBox == GEO_C_xNoParallelBox) ? COL_C_lUsesAllElements
+					: a_DEF_lBitsFieldOfCollisionsWithBoundingBox[ xIndexBox ];
+				if (p_stGV->lBitsFieldOfIndexedSpheresInCollision == 0)  continue;
+			}
+			else p_stGV->lBitsFieldOfIndexedSpheresInCollision = COL_C_lUsesAllElements;
+
+			switch ( p_stGV->p_stStaticGeomObj->d_xListOfElementsTypes[p_stGV->xStaticElementIndex] )
+			{
+			case GEO_C_xElementIndexedTriangles :
+				if ( p_stGV->ulSelectedCollisionCases & COL_C_ulDynamicSphWithStaticITr )
+				{
+					p_stGV->p_stStaticElementIndexedTriangles = (GEO_tdstElementIndexedTriangles *)(p_stGV->p_stStaticGeomObj->d_stListOfElements[p_stGV->xStaticElementIndex]);
+					COL_fn_vCollideStaticElementSpheresWithStaticElementIndexedTriangles ( p_stGV );
+				}
+				break;
+			case GEO_C_xElementSpheres :
+				if ( p_stGV->ulSelectedCollisionCases & COL_C_ulDynamicSphWithStaticSph )
+				{
+					p_stGV->p_stStaticElementSpheres = (GEO_tdstElementSpheres *)(p_stGV->p_stStaticGeomObj->d_stListOfElements[p_stGV->xStaticElementIndex]);
+					COL_fn_vCollideStaticElementSpheresWithStaticElementSpheres ( p_stGV );
+				}
+				break;
+			}
+		}
+	}
+	else
+	{
+		if ( p_stGV->ulSelectedCollisionCases & COL_C_ulDynamicSphWithStaticElt )
+		{
+			COL_fn_vCollideStaticElementSpheresWithStaticOctree ( p_stGV );
+		}
+	}
+}
+
+/* 0x0049A7D0 */
+ACP_tdxBool COL_fn_bCollideStaticElementSpheresWithStaticBoundingVolumes( COL_tdstGVForCollision *p_stGV , long *_aDEF_lBitsFieldInCollision,
+                                                                          ACP_tdxBool _bPartialResult)
+{
+	ACP_tdxIndex				xIndexBox , xIndexSphere;
+	long						*p_lCurrentBitsField;
+	GEO_tdxHandleToParallelBox	hBox;
+	MTH3D_tdstVector			*p_stMinPointBox , *p_stMaxPointBox;
+	MTH3D_tdstVector			*p_stCenter , stFirstCenter ,
+								 stMinPointSphere , stMaxPointSphere ,
+								 stMinPointLocalSphere , stMaxPointLocalSphere ;
+	MTH_tdxReal					xRadius;
+	ACP_tdxBool					bResult;
+
+	bResult = FALSE;
+
+	p_stCenter = p_stGV->p_stDynamicGeomObj->d_stListOfPoints + p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ 0 ] . xCenterPoint;
+	POS_fn_vMulMatrixVertex ( & stFirstCenter , & p_stGV -> stD2ST0TransformMatrix , p_stCenter );
+
+	xRadius = MTH_M_xDiv ( p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ 0 ] . xRadius, p_stGV -> xStaticScale );
+
+	COL_fn_vComputeBoundingBoxOfSphere ( & stMinPointSphere , & stMaxPointSphere , & stFirstCenter , xRadius );
+
+	for ( xIndexSphere = 1 ; xIndexSphere < p_stGV -> p_stDynamicElementSpheres -> xNbSpheres ; xIndexSphere++ )
+	{
+
+		p_stCenter = p_stGV->p_stDynamicGeomObj->d_stListOfPoints + p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ xIndexSphere ] . xCenterPoint;
+		POS_fn_vMulMatrixVertex ( & stFirstCenter , & p_stGV -> stD2ST0TransformMatrix , p_stCenter );
+
+		xRadius = MTH_M_xDiv ( p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ xIndexSphere ] . xRadius, p_stGV -> xStaticScale );
+
+		COL_fn_vComputeBoundingBoxOfSphereAndBox ( & stMinPointSphere , & stMaxPointSphere , & stFirstCenter , xRadius ,
+                                                   & stMinPointSphere , & stMaxPointSphere );
+	}
+
+	for ( xIndexBox = 0 , hBox = p_stGV->p_stStaticGeomObj->d_stListOfParallelBoxes , p_lCurrentBitsField = _aDEF_lBitsFieldInCollision ;
+		  xIndexBox < p_stGV->p_stStaticGeomObj->xNbParallelBoxes ;
+		  xIndexBox++ , hBox++, p_lCurrentBitsField++ )
+	{
+		*p_lCurrentBitsField = 0;
+
+		p_stMinPointBox = & hBox -> stMinPoint ;
+		p_stMaxPointBox = & hBox -> stMaxPoint ;
+
+		if( COL_fn_bDetectCollisionBetweenTwoParallelBoxes( & stMaxPointSphere , & stMinPointSphere , p_stMaxPointBox , p_stMinPointBox ) )
+		{
+			for ( xIndexSphere = 0 ; xIndexSphere < p_stGV -> p_stDynamicElementSpheres -> xNbSpheres ; xIndexSphere++ )
+			{
+
+				p_stCenter = p_stGV->p_stDynamicGeomObj->d_stListOfPoints + p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ xIndexSphere ] . xCenterPoint;
+				POS_fn_vMulMatrixVertex ( & stFirstCenter , & p_stGV -> stD2ST0TransformMatrix , p_stCenter );
+
+				xRadius = MTH_M_xDiv ( p_stGV -> p_stDynamicElementSpheres -> d_stListOfSpheres [ xIndexSphere ] . xRadius, p_stGV -> xStaticScale );
+
+				COL_fn_vComputeBoundingBoxOfSphere ( & stMinPointLocalSphere , & stMaxPointLocalSphere , & stFirstCenter , xRadius );
+				if( COL_fn_bDetectCollisionBetweenTwoParallelBoxes( & stMaxPointLocalSphere , & stMinPointLocalSphere , p_stMaxPointBox , p_stMinPointBox ) )
+				{
+					COL_M_vSetBitOfLong( *p_lCurrentBitsField, xIndexSphere );
+					bResult = TRUE;
+                    if (_bPartialResult)  return TRUE;
+				}
+			}
+		}
+	}
+	return bResult;
 }

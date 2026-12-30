@@ -2,12 +2,8 @@
 #define __MecMatCharacteristics_TYPES__
 
 #include "acp_base.h"
-#include "MTH/MTH_types.h"
+#include "MTH/MTH3D.h"
 #include "MEC/hMecMatC.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 typedef struct DNM_stMecMatCharacteristics
 {
@@ -31,9 +27,5 @@ void DNM_fn_vMecMatCharacteristicsInitDefault(DNM_tdstMecMatCharacteristics *_p_
 
 #define C_SectionMecMatCharacteristicsDescription "MecMatCharacteristics"
 #define C_EntryMecMatCharacteristicsChamp         "Champ"
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

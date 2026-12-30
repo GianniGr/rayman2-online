@@ -1,3 +1,4 @@
+#include "acp_base.h"
 #include <stddef.h>
 #include "GAM/ObjType.h"
 
@@ -7,6 +8,10 @@ void fn_vFirstInitObjectTypeStructure(void)
     LST2_M_DynamicInitAnchor(&g_stObjectTypes.hFamilyType);
     LST2_M_DynamicInitAnchor(&g_stObjectTypes.hModelType);
     LST2_M_DynamicInitAnchor(&g_stObjectTypes.hPersonalType);
+}
+
+void fn_vLastDesinitObjectTypeStructure(void)
+{
 }
 
 /* 0x00407B00 */

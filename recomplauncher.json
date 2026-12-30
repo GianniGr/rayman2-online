@@ -24,7 +24,7 @@
     {
       "id": "highfps",
       "label": "High FPS",
-      "group": "Port Options",
+      "group": "Display",
       "help": "Smooth motion at any refresh rate, the game logic kept at its own speed. Off: the original's timing, one step per displayed frame.",
       "choices": [
         { "label": "On", "set": { "Rayman2/HighFrameRate": "1" } },
@@ -33,21 +33,9 @@
       "defaults": { "Rayman2/HighFrameRate": "1" }
     },
     {
-      "id": "interpolation",
-      "label": "Interpolation",
-      "group": "Port Options",
-      "help": "Frames between two game steps show the motion blended. Off: each step as it is.",
-      "choices": [
-        { "label": "On", "set": { "Rayman2/Interpolation": "1" } },
-        { "label": "Off", "set": { "Rayman2/Interpolation": "0" } }
-      ],
-      "defaults": { "Rayman2/Interpolation": "1" },
-      "when": { "Rayman2/HighFrameRate": "1" }
-    },
-    {
       "id": "vsync",
       "label": "VSync",
-      "group": "Port Options",
+      "group": "Display",
       "help": "Waits for the display's refresh: no tearing.",
       "choices": [
         { "label": "On", "set": { "Rayman2/VSync": "1" } },
@@ -59,7 +47,7 @@
     {
       "id": "framelimit",
       "label": "FPS Limit",
-      "group": "Port Options",
+      "group": "Display",
       "choices": [
         { "label": "Unlimited", "set": { "Rayman2/FrameLimit": "0" } },
         { "label": "30", "set": { "Rayman2/FrameLimit": "30" } },
@@ -72,15 +60,130 @@
       "when": { "Rayman2/HighFrameRate": "1" }
     },
     {
+      "id": "interpolation",
+      "label": "Interpolation",
+      "group": "Display",
+      "help": "Frames between two game steps show the motion blended. Off: each step as it is.",
+      "choices": [
+        { "label": "On", "set": { "Rayman2/Interpolation": "1" } },
+        { "label": "Off", "set": { "Rayman2/Interpolation": "0" } }
+      ],
+      "defaults": { "Rayman2/Interpolation": "1" },
+      "when": { "Rayman2/HighFrameRate": "1" }
+    },
+    {
       "id": "widescreen",
       "label": "Widescreen",
-      "group": "Port Options",
+      "group": "Display",
       "help": "A wider view on wide displays, menus and HUD kept at 4:3. Off: the original's 4:3 view stretched.",
       "choices": [
         { "label": "On", "set": { "Rayman2/Widescreen": "1" } },
         { "label": "Off", "set": { "Rayman2/Widescreen": "0" } }
       ],
       "defaults": { "Rayman2/Widescreen": "1" }
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Graphics",
+      "help": "Vulkan needs a graphics card and driver with Vulkan 1.3; it adds anti-aliasing, render scale and texture filtering.",
+      "choices": [
+        { "label": "OpenGL 3.3", "set": { "Rayman2/GLI_DllFile": "GliGL3", "Rayman2/GLI_Dll": "OpenGL3" } },
+        { "label": "Vulkan 1.3", "set": { "Rayman2/GLI_DllFile": "GliVK", "Rayman2/GLI_Dll": "Vulkan" } }
+      ],
+      "defaults": { "Rayman2/GLI_DllFile": "GliGL3", "Rayman2/GLI_Dll": "OpenGL3" }
+    },
+    {
+      "id": "modern",
+      "label": "Modern Graphics",
+      "group": "Modern Graphics",
+      "help": "A new renderer in the making: light at every pixel, shadows, glows. 64-bit version with Vulkan only.",
+      "choices": [
+        { "label": "On", "set": { "Rayman2/ModernGraphics": "1" } },
+        { "label": "Off", "set": { "Rayman2/ModernGraphics": "0" } }
+      ],
+      "defaults": { "Rayman2/ModernGraphics": "0" },
+      "when": { "Rayman2/GLI_DllFile": "GliVK" }
+    },
+    {
+      "id": "modernshadows",
+      "label": "Shadows",
+      "group": "Modern Graphics",
+      "help": "The characters throw shadows in the shape of their body. With Modern Graphics only.",
+      "choices": [
+        { "label": "On", "set": { "Rayman2/ModernShadows": "1" } },
+        { "label": "Off", "set": { "Rayman2/ModernShadows": "0" } }
+      ],
+      "defaults": { "Rayman2/ModernShadows": "1" },
+      "when": { "Rayman2/ModernGraphics": "1" }
+    },
+    {
+      "id": "modernglows",
+      "label": "Glow Light",
+      "group": "Modern Graphics",
+      "help": "What glows, such as lums, sparks and fire, lights its surroundings. With Modern Graphics only.",
+      "choices": [
+        { "label": "On", "set": { "Rayman2/ModernGlows": "1" } },
+        { "label": "Off", "set": { "Rayman2/ModernGlows": "0" } }
+      ],
+      "defaults": { "Rayman2/ModernGlows": "1" },
+      "when": { "Rayman2/ModernGraphics": "1" }
+    },
+    {
+      "id": "modernbloom",
+      "label": "Bloom",
+      "group": "Modern Graphics",
+      "help": "A soft halo around what is very bright. With Modern Graphics only.",
+      "choices": [
+        { "label": "On", "set": { "Rayman2/ModernBloom": "1" } },
+        { "label": "Off", "set": { "Rayman2/ModernBloom": "0" } }
+      ],
+      "defaults": { "Rayman2/ModernBloom": "1" },
+      "when": { "Rayman2/ModernGraphics": "1" }
+    },
+    {
+      "id": "anisotropy",
+      "label": "Texture Filtering",
+      "group": "Graphics",
+      "help": "Anisotropic filtering: sharper textures on floors and walls seen at an angle. Vulkan only.",
+      "choices": [
+        { "label": "Original", "set": { "Rayman2/Anisotropy": "1" } },
+        { "label": "2x", "set": { "Rayman2/Anisotropy": "2" } },
+        { "label": "4x", "set": { "Rayman2/Anisotropy": "4" } },
+        { "label": "8x", "set": { "Rayman2/Anisotropy": "8" } },
+        { "label": "16x", "set": { "Rayman2/Anisotropy": "16" } }
+      ],
+      "defaults": { "Rayman2/Anisotropy": "1" },
+      "when": { "Rayman2/GLI_DllFile": "GliVK" }
+    },
+    {
+      "id": "renderscale",
+      "label": "Render Scale",
+      "group": "Graphics",
+      "help": "The size the picture is drawn at before it is fitted to the window: above 100% smoother, below 100% faster. Vulkan only.",
+      "choices": [
+        { "label": "50%", "set": { "Rayman2/RenderScale": "50" } },
+        { "label": "75%", "set": { "Rayman2/RenderScale": "75" } },
+        { "label": "100%", "set": { "Rayman2/RenderScale": "100" } },
+        { "label": "150%", "set": { "Rayman2/RenderScale": "150" } },
+        { "label": "200%", "set": { "Rayman2/RenderScale": "200" } }
+      ],
+      "defaults": { "Rayman2/RenderScale": "100" },
+      "when": { "Rayman2/GLI_DllFile": "GliVK" }
+    },
+    {
+      "id": "antialiasing",
+      "label": "Anti-Aliasing",
+      "group": "Graphics",
+      "help": "Smooth edges (MSAA). Vulkan only.",
+      "choices": [
+        { "label": "Off", "set": { "Rayman2/AntiAliasing": "1" } },
+        { "label": "2x", "set": { "Rayman2/AntiAliasing": "2" } },
+        { "label": "4x", "set": { "Rayman2/AntiAliasing": "4" } },
+        { "label": "8x", "set": { "Rayman2/AntiAliasing": "8" } }
+      ],
+      "defaults": { "Rayman2/AntiAliasing": "1" },
+      "when": { "Rayman2/GLI_DllFile": "GliVK" }
     },
     {
       "id": "rumble",

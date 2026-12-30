@@ -15,13 +15,12 @@
   the build that wrote the data (the original engine structure's script fields), not loaded.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
 #define _WP_D_WAYPOINT_FRIEND_
 
-#include "AI/AI_types.h"
+#include "AI.h"
 #include "AI/WPWayPt.h"
 #include "AI/WPgraphe.h"
 #include "AI/WParc.h"
@@ -98,7 +97,7 @@ static WP_tdHandleOfListOfArc fn_h_LoadListOfArc(SNA_tdxWideAddress _xList)
     lNbArcs = SNA_fn_lWideReadLong(_xList + C_ulListOfArcArc + C_ulAnchorNumberOfElements);
     for (lArc = 0; lArc < lNbArcs && lArc < C_lMaxElements && xArc != 0; lArc++)
     {
-        hArc = (WP_tdHandleOfArc)fn_p_vCreateElement(xArc, eWideKindArc, sizeof(struct WP_tdstWayArc_));
+        hArc = (WP_tdHandleOfArc)fn_p_vCreateElement(xArc, eWideKindArc, sizeof(struct WP_tdstArc_));
         if (hArc == NULL)
             break;
         LST2_M_DynamicAddTail(&hList->m_hArc, hArc);
@@ -236,5 +235,3 @@ void WP_fn_vWideCheckArc(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, m_lWeight);
     GAM_M_vWideCheckValue(p_stN, p_stE, m_lWeightInit);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

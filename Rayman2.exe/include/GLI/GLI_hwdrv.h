@@ -2,13 +2,12 @@
 /*
  =======================================================================================
   Name        : GLI_hwdrv.h
-  Description : The hardware transform-and-lighting branch of GLI (USE_GLI_HW): the
+  Description : The hardware transform-and-lighting branch of GLI: the
                 entry points of the bound driver when it offers them (GLI/hwdrv_st.h).
                 The engine's side: GLI_fnl_InitDll binds them, the draws ask
                 GLI_fn_lIsHardwareDriver before taking the branch.
  =======================================================================================
  */
-#ifdef USE_GLI_HW
 
 #include "GLI/hwdrv_st.h"
 
@@ -25,13 +24,11 @@ extern long (__cdecl *GLI_DRV_g_xSendElementIndexedTriangles)(GLI_tdxHandleToHwE
 
 /**********************************************************************************************/
 /* Name: GLI_fn_vBindHardwareDriver */
-/* Goal: Bind the hardware entry points of the driver GLI_fnl_InitDll loaded: all of them when */
-/*       it answers "Hardware" with GLI_C_lHardwareVersion and exports each, else none */
+/* Goal: Bind the hardware entry points of the driver's table (GLI/Specif/GLI_Drivers.h); none */
+/*       when the table has none */
 /**********************************************************************************************/
-#ifdef GLI_tdhDriver
-/* (where GLI/GLI_pc.h names the driver type: the binding code) */
-void GLI_fn_vBindHardwareDriver(GLI_tdhDriver hDriver);
-#endif /* GLI_tdhDriver */
+struct GLI_tdstDriver_;
+void GLI_fn_vBindHardwareDriver(const struct GLI_tdstDriver_ *p_stDriver);
 
 /**********************************************************************************************/
 /* Name: GLI_fn_lIsHardwareDriver */
@@ -39,31 +36,8 @@ void GLI_fn_vBindHardwareDriver(GLI_tdhDriver hDriver);
 /**********************************************************************************************/
 long GLI_fn_lIsHardwareDriver(void);
 
-/**********************************************************************************************/
-/* Name: GLI_fn_vHwSetShadowCaster */
-/* Goal: The objects sent next cast the drawn actors' shadow (1) or not (0): the character */
-/*       draw sets it around an actor's send (SHW_fn_vSetShadowCaster) */
-/**********************************************************************************************/
-void GLI_fn_vHwSetShadowCaster(long bCaster);
-
-struct GLI_tdstHwMatrix_;
-/**********************************************************************************************/
-/* Name: GLI_fn_vHwSetShadowView */
-/* Goal: The frame's view of the drawn actors' shadow map, world to its clip space (NULL: no */
-/*       map), handed to the driver with the camera (SHW_fn_vInitShadowView) */
-/**********************************************************************************************/
-void GLI_fn_vHwSetShadowView(const struct GLI_tdstHwMatrix_ *p_stShadow);
-
-/**********************************************************************************************/
-/* Name: GLI_fn_vHwSetPointShadows */
-/* Goal: The moving lights that cast shadows by a map of their own (lNbLights, at most */
-/*       GLI_C_lHwNbPointShadows: world position and far radius, four reals each; their near */
-/*       radius), handed to the driver with the camera (SCT/Specif/SectMov.c) */
-/**********************************************************************************************/
-void GLI_fn_vHwSetPointShadows(long lNbLights, const MTH_tdxReal *a_xLights, const MTH_tdxReal *a_xNear);
-
 #ifdef RAYMAN2_WIDE_LEVELS
-#include "GEO/GEO_types.h"
+#include "GEO.h"
 #include "MMG/SNA_wide.h"
 
 /**********************************************************************************************/
@@ -80,6 +54,14 @@ void GLI_fn_vHwLoadGeometricObject(GEO_tdstGeometricObject *p_stObject, SNA_tdxW
 /*       freed: the level's at the next level, the fix's at its reload) */
 /**********************************************************************************************/
 void GLI_fn_vHwForgetRange(SNA_tdxWideAddress xBase, unsigned long ulSize);
+
+/**********************************************************************************************/
+/* Name: GLI_fn_vHwReleaseTwins, GLI_fn_vHwReloadTwins */
+/* Goal: Give the GPU twins back to the driver before its device closes, and make them again */
+/*       in the device opened after it (a display mode change) */
+/**********************************************************************************************/
+void GLI_fn_vHwReleaseTwins(void);
+void GLI_fn_vHwReloadTwins(void);
 
 struct GLI_tdstInternalGlobalValuesFor3dEngine_;
 struct ISI_tdstColor_;
@@ -102,6 +84,21 @@ void GLI_fn_vHwSetObjectLighting(struct GLI_tdstInternalGlobalValuesFor3dEngine_
 GLI_tdxHandleToHwElement GLI_fn_hHwElement(void *p_vElement);
 
 /**********************************************************************************************/
+/* Name: GLI_fn_hHwElementOfObject */
+/* Goal: The GPU twin an object's element is drawn from. A morphed object's: its start twin, */
+/*       with the end twin and the ratio (else NULL and 0). bScene: for the scene feed, which */
+/*       also takes waiting morphs and ends with other corners; the original's draw does not */
+/**********************************************************************************************/
+GLI_tdxHandleToHwElement GLI_fn_hHwElementOfObject(GEO_tdstGeometricObject *p_stObject, short sIndex, long bScene,
+                                                   GLI_tdxHandleToHwElement *p_hEnd, MTH_tdxReal *p_xRatio);
+
+/**********************************************************************************************/
+/* Name: GLI_fn_vHwMatrixOfPosition */
+/* Goal: A position as the drivers' 4x4 matrix */
+/**********************************************************************************************/
+void GLI_fn_vHwMatrixOfPosition(GLI_tdstHwMatrix *p_stMatrix, struct POS_stCompletePosition *p_stPosition);
+
+/**********************************************************************************************/
 /* Name: GLI_fn_vHwClearMorphs, GLI_fn_vHwSetMorph */
 /* Goal: The frame's morphed objects (MOR, GEO_fn_vMorphAddInMainLoop): the copy p_stMorph */
 /*       is p_stStart's points moved towards p_stEnd's by xRatio; the hardware branch draws */
@@ -109,7 +106,6 @@ GLI_tdxHandleToHwElement GLI_fn_hHwElement(void *p_vElement);
 /**********************************************************************************************/
 void GLI_fn_vHwClearMorphs(void);
 void GLI_fn_vHwSetMorph(GEO_tdstGeometricObject *p_stMorph, GEO_tdstGeometricObject *p_stStart,
-                        GEO_tdstGeometricObject *p_stEnd, MTH_tdxReal xRatio);
+                        GEO_tdstGeometricObject *p_stEnd, MTH_tdxReal xRatio, long bWaiting);
 #endif /* RAYMAN2_WIDE_LEVELS */
 
-#endif /* USE_GLI_HW */

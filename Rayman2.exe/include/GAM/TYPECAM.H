@@ -1,9 +1,7 @@
 #if !defined(__TYPECAM_H__)
 #define __TYPECAM_H__
 
-#if _MSC_VER >= 1000
 #pragma once
-#endif
 
 typedef enum e_ucListViewport_
 {

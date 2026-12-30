@@ -12,10 +12,12 @@
 #define M_IntToRealSnd(r) ((r)<<16)
 #define M_Fixed1616ToRealSnd(r) (r)
 
+#define M_HighestIntAbsValueRealSnd (0x7FFF)
+#define M_LowestDoubleAbsValueRealSnd (0.0000153)
+
 SndReal		SND_CALL SND_fn_rMulRealRealSnd(SndReal r1,SndReal r2);
 SndReal		SND_CALL SND_fn_rMulRealRealQuickSnd(SndReal r1,SndReal r2);
 SndReal		SND_CALL SND_fn_rDivRealRealSnd(SndReal r1,SndReal r2);
-
 void			SND_CALL SND_fn_vSndRealTwinToSndReal(SndRealTwin,SndReal*,SndReal*);
 
 #endif

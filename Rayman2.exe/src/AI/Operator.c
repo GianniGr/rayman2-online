@@ -1,112 +1,63 @@
-#include "AI/AI_types.h"
+#include "AI.h"
+#include "AI/ProtOper.h"
 #include "AI/EnumType.h"
-#include "GAM/GAM_types.h"
-#include "AI/Brain.h"
+#include "GAM.h"
 #include "AI/AI_Struc.h"
 #include "AI/DsgMem.h"
-#include "AI/DsgVarTable.h"
+#include "AI/ConvVar.h"
 
 #include "AI/Getset.h"
 
 #include <math.h>
-#include "AI/AI_types.h"
 
-static const unsigned long AI_OPER_xDivEpsilon_bits = 0x00800005u;
-static const unsigned long AI_OPER_xOne_bits        = 0x3F800000u;
+/* 0x0049CD04 */
 #define AI_OPER_xDivEpsilon  (*(const float *)&AI_OPER_xDivEpsilon_bits)
 #define AI_OPER_xOne         (*(const float *)&AI_OPER_xOne_bits)
 
-/* 0x00482F10 */
-unsigned char __cdecl fn_ucAreThereFloatIfYesConvertThem(AI_tdstGetSetParam *p_stParam1,
-                                                         AI_tdstGetSetParam *p_stParam2);
+#include "AI/AITools.h"
+#include "AI/StrIntel.h"
 
 /* 0x00481CB0 */
 extern void __cdecl fn_vOperatorGetDsgVar(unsigned char ucVarId, unsigned char ucIndex,
-                                          HIE_tdstSuperObject *hSuperObjPerso, AI_tdstGetSetParam *p_stValue);
+                                          HIE_tdxHandleToSuperObject hSuperObjPerso, tdstGetSetParam *p_stValue);
 #include "AI/EnumFild.h"
 /* 0x00481D70 */
-extern void __cdecl fn_vOperatorGetField(tdeFieldId eFieldId, HIE_tdstSuperObject *hSuperObjPerso, AI_tdstGetSetParam *p_stValue);
+extern void __cdecl fn_vOperatorGetField(enum tdeFieldId_ eFieldId, HIE_tdxHandleToSuperObject hSuperObjPerso,tdstGetSetParam *p_stValue);
 
-/* 0x004810C0 */
-extern unsigned char __cdecl fn_ucGetTreeNbParam(AI_tdstNodeInterpret *p_stTree);
 /* 0x00482450 */
-extern void __cdecl fn_vGetFieldOrDsgVarForAffectOperator(HIE_tdstSuperObject *hSuperObjPerso,
+extern void __cdecl fn_vGetFieldOrDsgVarForAffectOperator(HIE_tdxHandleToSuperObject hSuperObjPerso,
         tdeTypeInterpret eTypeInterpret, unsigned char ucVarId, unsigned char ucIndex, tdeFieldId eFieldId,
-        AI_tdstGetSetParam *p_stValue);
+        tdstGetSetParam *p_stValue);
 /* 0x004824A0 */
-extern void __cdecl fn_vSetFieldOrDsgVarForAffectOperator(HIE_tdstSuperObject *hSuperObjPerso,
+extern void __cdecl fn_vSetFieldOrDsgVarForAffectOperator(HIE_tdxHandleToSuperObject hSuperObjPerso,
         tdeTypeInterpret eTypeInterpret, unsigned char ucVarId, unsigned char ucIndex, tdeFieldId eFieldId,
-        AI_tdstGetSetParam *p_stValue);
+        tdstGetSetParam *p_stValue);
 /* 0x00482420 */
 extern void __cdecl fn_vOperatorSetDsgVar(unsigned char ucVarId, unsigned char ucIndex,
-                                          HIE_tdstSuperObject *hSuperObjPerso, AI_tdstGetSetParam *p_stValue);
+                                          HIE_tdxHandleToSuperObject hSuperObjPerso, tdstGetSetParam *p_stValue);
 /* 0x00482520 */
 extern void __cdecl fn_vSetVectorComponentForAffectOperator(unsigned char ucXYZflag, MTH3D_tdstVector *p_stVector, MTH_tdxReal xReal);
-extern void __cdecl fn_vBuildVectorForAffectOperator(unsigned char ucXYZflag, AI_tdstGetSetParam *p_stParam, MTH_tdxReal xReal);
+extern void __cdecl fn_vBuildVectorForAffectOperator(unsigned char ucXYZflag, tdstGetSetParam *p_stParam, MTH_tdxReal xReal);
 
 /* 0x0049CD0C */
-static const unsigned long AI_OPER_xZero_bits = 0x00000000u;
 #define AI_OPER_xZero        (*(const float *)&AI_OPER_xZero_bits)
 
-#if defined(LINUX)
-/* long is 64-bit on LP64 (x86_64): the AI's integers wrap at 32 bits as on the original's
-   targets (level scripts rely on it, e.g. the generated checksum objects' sums of squares) */
-#define AI_MTH_M_lAdd(A,B) ( (long)(int)((unsigned int)(A)+(unsigned int)(B)) )
-#define AI_MTH_M_lSub(A,B) ( (long)(int)((unsigned int)(A)-(unsigned int)(B)) )
-#define AI_MTH_M_lMul(A,B) ( (long)(int)((unsigned int)(A)*(unsigned int)(B)) )
-#else
-#define AI_MTH_M_lAdd(A,B) ( (A)+(B) )
-#define AI_MTH_M_lSub(A,B) ( (A)-(B) )
-#define AI_MTH_M_lMul(A,B) ( (A)*(B) )
-#endif /* LINUX */
-#define AI_MTH_M_lDiv(A,B) ( (A)/(B) )
-#define AI_MTH_M_xAdd(A,B) MTH_M_xAdd(A,B)
-#define AI_MTH_M_xSub(A,B) MTH_M_xSub(A,B)
-#define AI_MTH_M_xMul(A,B) MTH_M_xMul(A,B)
-#define AI_MTH_M_xDiv(A,B) MTH_M_xDiv(A,B)
-#define AI_M_Operator_Arith(ucIsThereFloat,Func,p_stParam1,p_stParam2,p_stValue) \
-    if ((ucIsThereFloat)) \
-    { \
-        M_Full_GetSetParam_Float(p_stValue, \
-          AI_MTH_M_x##Func( (p_stParam1)->uParam.xValue, (p_stParam2)->uParam.xValue ) ); \
-    } \
-    else \
-    { \
-        M_Full_GetSetParam_Integer(p_stValue, \
-          AI_MTH_M_l##Func( (p_stParam1)->uParam.lValue, (p_stParam2)->uParam.lValue ) ); \
-    }
-
 #include <stddef.h>
 
-#include "AI/AI_types.h"
-#include "GAM/GAM_types.h"
-
-HIE_tdstSuperObject *g_hCurrentSuperObjPerso;
-
-#include <stddef.h>
 #include "MTH/MTH_flt.h"
 #include "MTH/MTH3D.h"
 
 #include "AI/EnumOper.h"
 
-#include "AI/StrIntel.h"
-
 #include "AI/ActConst.h"
 #include "AI/AI_Erm.h"
-#include "AI/StrIntel.h"
 #include "HIE/HieSpObj.h"
 
-#if defined(LINUX)
 /* long is 64-bit on LP64 (x86_64): the AI's integers wrap at 32 bits as on the original's
    targets (level scripts rely on it, e.g. the generated checksum objects' sums of squares) */
 #define AI_MTH_M_lAdd(A,B) ( (long)(int)((unsigned int)(A)+(unsigned int)(B)) )
 #define AI_MTH_M_lSub(A,B) ( (long)(int)((unsigned int)(A)-(unsigned int)(B)) )
 #define AI_MTH_M_lMul(A,B) ( (long)(int)((unsigned int)(A)*(unsigned int)(B)) )
-#else
-#define AI_MTH_M_lAdd(A,B) ( (A)+(B) )
-#define AI_MTH_M_lSub(A,B) ( (A)-(B) )
-#define AI_MTH_M_lMul(A,B) ( (A)*(B) )
-#endif /* LINUX */
 #define AI_MTH_M_lDiv(A,B) ( (A)/(B) )
 #define AI_MTH_M_xAdd(A,B) MTH_M_xAdd(A,B)
 #define AI_MTH_M_xSub(A,B) MTH_M_xSub(A,B)
@@ -132,159 +83,162 @@ else \
     ); \
 }
 
-void fn_vOperatorSetDsgVar(unsigned char ucVarId,unsigned char ucIndex,HIE_tdstSuperObject *hSuperObjPerso,AI_tdstGetSetParam *p_stValue);
-void fn_vGetFieldOrDsgVarForAffectOperator(HIE_tdstSuperObject *hSuperObjPerso,tdeTypeInterpret eTypeInterpret,unsigned char ucVarId,unsigned char ucIndex,tdeFieldId eFieldId,AI_tdstGetSetParam *p_stValue);
-void fn_vSetFieldOrDsgVarForAffectOperator(HIE_tdstSuperObject *hSuperObjPerso,tdeTypeInterpret eTypeInterpret,unsigned char ucVarId,unsigned char ucIndex,tdeFieldId eFieldId,AI_tdstGetSetParam *p_stValue);
+void fn_vOperatorSetDsgVar(unsigned char ucVarId,unsigned char ucIndex,HIE_tdxHandleToSuperObject hSuperObjPerso,tdstGetSetParam *p_stValue);
+void fn_vGetFieldOrDsgVarForAffectOperator(HIE_tdxHandleToSuperObject hSuperObjPerso,tdeTypeInterpret eTypeInterpret,unsigned char ucVarId,unsigned char ucIndex,tdeFieldId eFieldId,tdstGetSetParam *p_stValue);
+void fn_vSetFieldOrDsgVarForAffectOperator(HIE_tdxHandleToSuperObject hSuperObjPerso,tdeTypeInterpret eTypeInterpret,unsigned char ucVarId,unsigned char ucIndex,tdeFieldId eFieldId,tdstGetSetParam *p_stValue);
 void fn_vSetVectorComponentForAffectOperator(unsigned char ucXYZflag,MTH3D_tdstVector *p_stVector,MTH_tdxReal xReal);
-void fn_vBuildVectorForAffectOperator(unsigned char ucXYZflag,AI_tdstGetSetParam *p_stParam,MTH_tdxReal xReal);
-unsigned char fn_ucGetTreeNbParam(AI_tdstNodeInterpret *p_stTree);
-unsigned char fn_ucAreThereFloatIfYesConvertThem(AI_tdstGetSetParam *p_stParam1,AI_tdstGetSetParam *p_stParam2);void __cdecl fn_vOperatorSetField(unsigned long ulFieldId, void *p_stContext, void *p_stGetSetParam);
+void fn_vBuildVectorForAffectOperator(unsigned char ucXYZflag,tdstGetSetParam *p_stParam,MTH_tdxReal xReal);
+void __cdecl fn_vOperatorSetField(enum tdeFieldId_ eFieldId,HIE_tdxHandleToSuperObject hSuperObjPerso,tdstGetSetParam *p_stValue);
 
-AI_tdstNodeInterpret *__cdecl fn_p_stScalarOperator(
-    HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree, AI_tdstGetSetParam *p_stValue)
+tdstNodeInterpret *__cdecl fn_p_stScalarOperator(
+    HIE_tdxHandleToSuperObject p_SuperObjPerso, tdstNodeInterpret *p_stTree, tdstGetSetParam *p_stValue)
 {
-    AI_tdstGetSetParam    stParam2;
-    tdeOperatorId         eOperatorId = M_eOperatorIdInterpret(p_stTree-1);
-    unsigned char         ucIsThereFloat;
+	tdstGetSetParam stParam2;
+	tdeOperatorId eOperatorId = M_eOperatorIdInterpret(p_stTree-1);
+	unsigned char ucIsThereFloat;
 
-    if (eOperatorId == eOperator_ScalarUnaryMinus)
-    {
-        M_Full_GetSetParam_Integer(p_stValue, 0);
-    }
-    else
-    {
+	if ( eOperatorId == eOperator_ScalarUnaryMinus)
+	{
+		M_Full_GetSetParam_Integer(p_stValue,0);
+	}
+	else
+	{
 
-        p_stTree = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, p_stValue);
+		M_EvalNextParameter(p_stValue);
 
-        if ((eOperatorId == eOperator_ScalarMulScalar) || (eOperatorId == eOperator_ScalarDivScalar))
-        {
+		if ( (eOperatorId == eOperator_ScalarMulScalar) || (eOperatorId == eOperator_ScalarDivScalar) )
+		{
 
-            if (MTH_M_bIsNull(M_ReturnParam_xValue(p_stValue)))
-            {
+			if ( MTH_M_bIsNull(M_ReturnParam_xValue(p_stValue)) )
+			{
 
-                return fn_p_stSkipThisArgument(p_stTree);
-            }
-        }
-    }
+				return fn_p_stSkipThisArgument(p_stTree);
+			}
+		}
+	}
 
-    p_stTree = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, &stParam2);
+	M_EvalNextParameter(&stParam2);
 
-    ucIsThereFloat = fn_ucAreThereFloatIfYesConvertThem(p_stValue, &stParam2);
+	ucIsThereFloat = fn_ucAreThereFloatIfYesConvertThem(p_stValue, &stParam2);
 
-    switch (eOperatorId)
-    {
-    case eOperator_ScalarPlusScalar:
-        AI_M_Operator_Arith(ucIsThereFloat, Add, p_stValue, &stParam2, p_stValue);
-        return p_stTree;
+	switch ( eOperatorId )
+	{
+	case eOperator_ScalarPlusScalar:
+		M_Operator_Arith(ucIsThereFloat,Add,p_stValue,&stParam2,p_stValue);
+		return(p_stTree);
+		break;
 
-    case eOperator_ScalarUnaryMinus:
-    case eOperator_ScalarMinusScalar:
-        AI_M_Operator_Arith(ucIsThereFloat, Sub, p_stValue, &stParam2, p_stValue);
-        return p_stTree;
+	case eOperator_ScalarUnaryMinus:
+	case eOperator_ScalarMinusScalar:
+		M_Operator_Arith(ucIsThereFloat,Sub,p_stValue,&stParam2,p_stValue);
+		return(p_stTree);
+		break;
 
-    case eOperator_ScalarMulScalar:
-        AI_M_Operator_Arith(ucIsThereFloat, Mul, p_stValue, &stParam2, p_stValue);
-        return p_stTree;
+	case eOperator_ScalarMulScalar:
+		M_Operator_Arith(ucIsThereFloat,Mul,p_stValue,&stParam2,p_stValue);
+		return(p_stTree);
+		break;
 
-    case eOperator_ScalarDivScalar:
-        if (((ucIsThereFloat) && (MTH_M_bDifferentWithEpsilon(stParam2.uParam.xValue, MTH_C_ZERO, MTH_C_EpsilonPlus)))
-            || ((!ucIsThereFloat) && (stParam2.uParam.lValue != 0)))
-        {
-            AI_M_Operator_Arith(ucIsThereFloat, Div, p_stValue, &stParam2, p_stValue);
-        }
-        else
-        {
-            M_Full_GetSetParam_Integer(p_stValue, 0);
-        }
-        return p_stTree;
+	case eOperator_ScalarDivScalar:
+		if (((ucIsThereFloat) && (MTH_M_bDifferentWithEpsilon(M_GetSetParam_xValue(&stParam2),MTH_C_ZERO,MTH_C_EpsilonPlus)))
+			|| ((!ucIsThereFloat) && ( M_GetSetParam_lValue(&stParam2)!=0)))
+		{
+			M_Operator_Arith(ucIsThereFloat, Div, p_stValue, &stParam2, p_stValue);
+		}
+		else
+		{
+			M_Full_GetSetParam_Integer(p_stValue,0);
+		}
+		return(p_stTree);
 
-    default:
-        break;
-    }
-    M_Full_GetSetParam_Integer(p_stValue, 0);
-    return p_stTree;
+	default:
+		break;
+	}
+	M_Full_GetSetParam_Integer(p_stValue,0);
+	return(p_stTree);
 }
 
 /* 0x00481A60 */
-AI_tdstNodeInterpret *__cdecl fn_p_stVectorOperator(
-    HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree, AI_tdstGetSetParam *p_stValue)
+tdstNodeInterpret *__cdecl fn_p_stVectorOperator(
+    HIE_tdxHandleToSuperObject p_SuperObjPerso, tdstNodeInterpret *p_stTree, tdstGetSetParam *p_stValue)
 {
-    AI_tdstGetSetParam    stParam1, stParam2;
-    tdeOperatorId         eOperatorId = M_eOperatorIdInterpret(p_stTree-1);
-    MTH3D_tdstVector     *p_stVector, *p_stVector1, *p_stVector2 = (MTH3D_tdstVector *)0;
-    MTH_tdxReal           xFactor = MTH_C_ONE;
+  tdstGetSetParam stParam1, stParam2;
+  tdeOperatorId eOperatorId=M_eOperatorIdInterpret(p_stTree-1);
+  MTH3D_tdstVector *p_stVector,*p_stVector1,*p_stVector2=NULL;
+  MTH_tdxReal xFactor=MTH_C_ONE;
 
-    p_stTree = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, &stParam1);
-    p_stVector1 = (MTH3D_tdstVector *)stParam1.uParam.a_xVectorValue;
+  M_EvalNextParameter(&stParam1);
+  p_stVector1=&M_GetSetParam_stVertexValue(&stParam1);
 
-    if (eOperatorId != eOperator_VectorUnaryMinus)
-    {
-        p_stTree = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, &stParam2);
-        if ((eOperatorId == eOperator_VectorPlusVector) || (eOperatorId == eOperator_VectorMinusVector))
-        {
-            p_stVector2 = (MTH3D_tdstVector *)stParam2.uParam.a_xVectorValue;
-        }
-        else
-        {
-            xFactor = M_ReturnParam_xValue(&stParam2);
-        }
-    }
+  if (eOperatorId!=eOperator_VectorUnaryMinus)
+  {
+	M_EvalNextParameter(&stParam2);
+	if ( (eOperatorId==eOperator_VectorPlusVector) || (eOperatorId==eOperator_VectorMinusVector) )
+	{
+	  p_stVector2=&M_GetSetParam_stVertexValue(&stParam2);
+	}
+	else
+	{
+	  xFactor=M_ReturnParam_xValue(&stParam2);
+	}
+  }
 
-    p_stVector = (MTH3D_tdstVector *)p_stValue->uParam.a_xVectorValue;
-    p_stValue->eType = E_vt_Vector;
+  p_stVector=&M_GetSetParam_stVertexValue(p_stValue);
+  M_GetSetParam_Type(p_stValue)=E_vt_Vector;
 
-    switch (eOperatorId)
-    {
-    case eOperator_VectorPlusVector:
-        MTH3D_M_vAddVector(p_stVector, p_stVector1, p_stVector2);
-        return p_stTree;
-    case eOperator_VectorMinusVector:
-        MTH3D_M_vSubVector(p_stVector, p_stVector1, p_stVector2);
-        return p_stTree;
-    case eOperator_VectorMulScalar:
-        MTH3D_M_vMulScalarVector(p_stVector, xFactor, p_stVector1);
-        return p_stTree;
-    case eOperator_VectorDivScalar:
-        if (MTH_M_bDifferentWithEpsilon(xFactor, MTH_C_ZERO, MTH_C_EpsilonPlus))
-        {
-            MTH3D_M_vDivScalarVector(p_stVector, p_stVector1, xFactor);
-        }
-        else
-        {
-            MTH3D_M_vNullVector(p_stVector);
-        }
-        return p_stTree;
-    case eOperator_VectorUnaryMinus:
-        MTH3D_M_vNegVector(p_stVector, p_stVector1);
-        return p_stTree;
-    default:
-        break;
-    }
-    MTH3D_M_vNullVector(p_stVector);
-    return p_stTree;
+  switch(eOperatorId)
+  {
+	case eOperator_VectorPlusVector:
+		MTH3D_M_vAddVector(p_stVector,p_stVector1,p_stVector2);
+		return(p_stTree);
+	case eOperator_VectorMinusVector:
+		MTH3D_M_vSubVector(p_stVector,p_stVector1,p_stVector2);
+		return(p_stTree);
+	case eOperator_VectorMulScalar:
+		MTH3D_M_vMulScalarVector(p_stVector,xFactor,p_stVector1);
+		return(p_stTree);
+	case eOperator_VectorDivScalar:
+		if (MTH_M_bDifferentWithEpsilon(xFactor,MTH_C_ZERO,MTH_C_EpsilonPlus))
+		{
+		  MTH3D_M_vDivScalarVector(p_stVector,p_stVector1,xFactor);
+		}
+		else
+		{
+			MTH3D_M_vNullVector(p_stVector);
+		}
+		return(p_stTree);
+	case eOperator_VectorUnaryMinus:
+		MTH3D_M_vNegVector(p_stVector,p_stVector1);
+		return(p_stTree);
+		default:
+		  break;
+  }
+  MTH3D_M_vNullVector(p_stVector);
+  return(p_stTree);
 }
 
 /* 0x00481C10 */
-AI_tdstNodeInterpret *__cdecl fn_p_stOperatorGetPerso(
-    HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree,
-    HIE_tdstSuperObject **hSuperObjPersoFound)
+tdstNodeInterpret *__cdecl fn_p_stOperatorGetPerso(HIE_tdxHandleToSuperObject p_SuperObjPerso, tdstNodeInterpret *p_stTree, HIE_tdxHandleToSuperObject *hSuperObjPersoFound)
 {
-  HIE_tdstSuperObject *hSuperObjPerso;
-  AI_tdstGetSetParam stValue;
-
+  HIE_tdxHandleToSuperObject hSuperObjPerso;
+  tdstGetSetParam stValue;
 	M_EvalNextParameter(&stValue);
 
-  hSuperObjPerso = (HIE_tdstSuperObject *)M_GetSetParam_p_stSupObjValue(&stValue);
+	/* FIX(BUGS.md#21) */
+	/* no perso (Nobody): NULL, as the original's debug build reads it, instead of a read through NULL */
+  hSuperObjPerso = M_GetSetParam_p_stEngineObjValue(&stValue) ? M_GetSetParam_p_stSupObjValue(&stValue) : NULL;
+
 	*hSuperObjPersoFound=hSuperObjPerso;
-	return p_stTree;
+
+	return(p_stTree);
 }
 
 /* 0x00481C50 */
-AI_tdstNodeInterpret *__cdecl fn_p_stArrayOperator(HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree, AI_tdstGetSetParam *p_stValue)
+tdstNodeInterpret *__cdecl fn_p_stArrayOperator(HIE_tdxHandleToSuperObject p_SuperObjPerso, tdstNodeInterpret *p_stTree, tdstGetSetParam *p_stValue)
 {
 	unsigned char ucVarId=0;
 	unsigned char ucIndex=0;
-	HIE_tdstSuperObject *hSuperObjPerso=p_SuperObjPerso;
+	HIE_tdxHandleToSuperObject hSuperObjPerso=p_SuperObjPerso;
 	tdeTypeInterpret eTypeInterpret = M_GetTypeInterpret(p_stTree);
 
 	if (eTypeInterpret==E_ti_Operator)
@@ -306,7 +260,7 @@ AI_tdstNodeInterpret *__cdecl fn_p_stArrayOperator(HIE_tdstSuperObject *p_SuperO
 
 /* 0x00481CB0 */
 void __cdecl fn_vOperatorGetDsgVar(unsigned char ucVarId, unsigned char ucIndex,
-                                   HIE_tdstSuperObject *hSuperObjPerso, AI_tdstGetSetParam *p_stValue)
+                                   HIE_tdxHandleToSuperObject hSuperObjPerso, tdstGetSetParam *p_stValue)
 {
    if (fn_ucGetDsgVar(ucVarId, ucIndex, AI_M_stGetMindOfSuperObj(hSuperObjPerso), p_stValue)==C_INVALID_GET)
    {
@@ -314,39 +268,39 @@ void __cdecl fn_vOperatorGetDsgVar(unsigned char ucVarId, unsigned char ucIndex,
 }
 
 /* 0x00481CE0 */
-AI_tdstNodeInterpret *__cdecl fn_p_stDotOperator(
-    HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree, long *p_lValue)
+tdstNodeInterpret *fn_p_stDotOperator(HIE_tdxHandleToSuperObject p_SuperObjPerso, tdstNodeInterpret *p_stTree, tdstGetSetParam *p_stValue)
 {
 
-    HIE_tdstSuperObject *hSuperObjPerso;
-    long                 eTypeInterpret;
-    unsigned char        ucIndex = 0;
+	HIE_tdxHandleToSuperObject hSuperObjPerso;
+	tdeTypeInterpret eTypeInterpret;
+	unsigned char ucIndex=0;
 
-    p_stTree = fn_p_stOperatorGetPerso(p_SuperObjPerso, p_stTree, &hSuperObjPerso);
+    p_stTree=fn_p_stOperatorGetPerso(p_SuperObjPerso,p_stTree,&hSuperObjPerso);
 
-    eTypeInterpret = p_stTree->eType;
+	eTypeInterpret = M_GetTypeInterpret(p_stTree);
 
-    if (eTypeInterpret == 0x0b)
+    if (eTypeInterpret==E_ti_DsgVarRef)
     {
-        unsigned char ucVarId = (unsigned char)M_ucVarIdInterpret(p_stTree);
-        p_stTree++;
-        fn_vOperatorGetDsgVar(ucVarId, ucIndex, hSuperObjPerso, (AI_tdstGetSetParam *)p_lValue);
+       unsigned char ucVarId = (unsigned char) M_ucVarIdInterpret(p_stTree);
+			 p_stTree ++;
+       fn_vOperatorGetDsgVar(ucVarId,ucIndex,hSuperObjPerso,p_stValue);
     }
-    else if (eTypeInterpret == 0x09)
+	else if (eTypeInterpret==E_ti_Field)
     {
-        tdeFieldId eFieldId = M_eFieldIdInterpret(p_stTree);
-        p_stTree++;
-        fn_vOperatorGetField(eFieldId, hSuperObjPerso, (AI_tdstGetSetParam *)p_lValue);
-    }
-    else if ((eTypeInterpret == 0x02) && (p_stTree->uParam.lValue == eOperator_ModelCast))
-    {
-        p_stTree = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, (AI_tdstGetSetParam *)p_lValue);
-    }
-    return p_stTree;
+       enum tdeFieldId_ eFieldId = M_eFieldIdInterpret(p_stTree);
+			 p_stTree ++;
+       fn_vOperatorGetField(eFieldId,hSuperObjPerso,p_stValue);
+	}
+	else if ( (eTypeInterpret==E_ti_Operator) && (M_eOperatorIdInterpret(p_stTree)==eOperator_ModelCast) )
+	{
+
+		p_stTree=fn_p_stEvalTree(p_SuperObjPerso,p_stTree,p_stValue);
+	}
+    return(p_stTree);
 }
 
 /* 0x00481D70 */
-void __cdecl fn_vOperatorGetField(tdeFieldId eFieldId, HIE_tdstSuperObject *hSuperObjPerso, AI_tdstGetSetParam *p_stValue)
+void __cdecl fn_vOperatorGetField(enum tdeFieldId_ eFieldId, HIE_tdxHandleToSuperObject hSuperObjPerso, tdstGetSetParam *p_stValue)
 {
    if (fn_ucGetFieldValue(eFieldId, hSuperObjPerso, p_stValue) == C_INVALID_GET)
    {
@@ -355,7 +309,7 @@ void __cdecl fn_vOperatorGetField(tdeFieldId eFieldId, HIE_tdstSuperObject *hSup
 }
 
 /* 0x00481DA0 */
-AI_tdstNodeInterpret *__cdecl fn_p_stVectorDotOperator(HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree, AI_tdstGetSetParam *p_stValue)
+tdstNodeInterpret *__cdecl fn_p_stVectorDotOperator(HIE_tdxHandleToSuperObject p_SuperObjPerso, tdstNodeInterpret *p_stTree, tdstGetSetParam *p_stValue)
 {
     tdeOperatorId eOperatorId=M_eOperatorIdInterpret(p_stTree-1);
 
@@ -384,16 +338,16 @@ AI_tdstNodeInterpret *__cdecl fn_p_stVectorDotOperator(HIE_tdstSuperObject *p_Su
     return(p_stTree);
 }
 
-AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree, AI_tdstGetSetParam *p_stValue)
+tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdxHandleToSuperObject p_SuperObjPerso, tdstNodeInterpret *p_stTree, tdstGetSetParam *p_stValue)
 {
-  AI_tdstGetSetParam stParam1, stParam2;
+  tdstGetSetParam stParam1, stParam2;
   tdeFieldId eFieldId=eNbField;
   unsigned char ucVarId=0xFF;
   unsigned char ucIndex=0;
   unsigned char ucXYZflag=0;
   unsigned char ucNbParam=0;
 
-  HIE_tdstSuperObject *hSuperObjPerso = p_SuperObjPerso;
+  HIE_tdxHandleToSuperObject hSuperObjPerso = p_SuperObjPerso;
   tdeOperatorId eOperatorId = M_eOperatorIdInterpret(p_stTree-1);
   tdeTypeInterpret eTypeInterpret = M_GetTypeInterpret(p_stTree);
 
@@ -404,6 +358,7 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 
   if ( eTypeInterpret == E_ti_Operator )
   {
+
 		{
 			register tdeOperatorId eOpId = M_eOperatorIdInterpret(p_stTree);
 			if ( eOpId == eOperator_GetVectorX )
@@ -422,8 +377,10 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 
   if ( eTypeInterpret == E_ti_Operator )
   {
+
 		if ( M_eOperatorIdInterpret(p_stTree) == eOperator_Dot )
 		{
+
 			p_stTree=fn_p_stOperatorGetPerso(p_SuperObjPerso,p_stTree + 1,&hSuperObjPerso);
 			eTypeInterpret = M_GetTypeInterpret(p_stTree);
 		}
@@ -435,6 +392,7 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 			{
 				if ( M_eOperatorIdInterpret(p_stTree) == eOperator_Dot )
 				{
+
 					p_stTree = fn_p_stOperatorGetPerso(p_SuperObjPerso, p_stTree + 1, &hSuperObjPerso);
 				}
 			}
@@ -446,12 +404,12 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 
   if ( eTypeInterpret == E_ti_DsgVarRef )
   {
-    ucVarId = (unsigned char) M_ucVarIdInterpret(p_stTree);
+	ucVarId = (unsigned char) M_ucVarIdInterpret(p_stTree);
 		p_stTree ++;
   }
   else if ( eTypeInterpret == E_ti_Field )
   {
-    eFieldId = M_eFieldIdInterpret(p_stTree);
+	eFieldId = M_eFieldIdInterpret(p_stTree);
 		p_stTree ++;
   }
   else if ( eTypeInterpret == E_ti_Operator )
@@ -471,11 +429,13 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 			M_EvalNextParameter(&stParam1);
 
 			fn_vSetVectorComponentForAffectOperator(ucXYZflag,&M_GetSetParam_stVertexValue(p_stValue),M_ReturnParam_xValue(&stParam1));
+
 		}
 		else
 		{
 
 			M_EvalNextParameter(p_stValue);
+
 		}
   }
   else if ( eOperatorId == eOperator_AffectArray )
@@ -610,7 +570,7 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 
 					case 3:
 						xReal = MTH3D_M_xGetZofVector(p_stVector1);
-						MTH3D_M_vSetZofVector(p_stVector,MTH_M_xMul(MTH3D_M_xGetZofVector(p_stVector2),xReal));
+					MTH3D_M_vSetZofVector(p_stVector,MTH_M_xMul(MTH3D_M_xGetZofVector(p_stVector2),xReal));
 						break;
 					}
 				}
@@ -619,7 +579,7 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 			case eOperator_DivAffect:
 				if ( !ucXYZflag )
 				{
-					MTH3D_M_vDivScalarVector(p_stVector,p_stVector2,xReal);
+				MTH3D_M_vDivScalarVector(p_stVector,p_stVector2,xReal);
 				}
 				else
 				{
@@ -638,7 +598,7 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 
 					case 3:
 						xReal = MTH3D_M_xGetZofVector(p_stVector1);
-						MTH3D_M_vSetZofVector(p_stVector,MTH_M_xDiv(MTH3D_M_xGetZofVector(p_stVector2),xReal));
+					MTH3D_M_vSetZofVector(p_stVector,MTH_M_xDiv(MTH3D_M_xGetZofVector(p_stVector2),xReal));
 						break;
 					}
 				}
@@ -646,7 +606,7 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 
 			case eOperator_PlusAffect:
 			case eOperator_PlusPlusAffect:
-				MTH3D_M_vAddVector(p_stVector,p_stVector2,p_stVector1);
+			MTH3D_M_vAddVector(p_stVector,p_stVector2,p_stVector1);
 				break;
 
 			case eOperator_MinusAffect:
@@ -655,7 +615,7 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 				break;
 
 			default:
-				MTH3D_M_vNullVector(p_stVector);
+			MTH3D_M_vNullVector(p_stVector);
 				break;
 			}
 		}
@@ -689,7 +649,7 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 					((!ucIsThereFloat) && ( M_GetSetParam_lValue(&stParam1) != 0))
 				)
 				{
-				 	M_Operator_Arith(ucIsThereFloat,Div,&stParam2,&stParam1,p_stValue);
+					M_Operator_Arith(ucIsThereFloat,Div,&stParam2,&stParam1,p_stValue);
 				}
 				break;
 
@@ -707,7 +667,7 @@ AI_tdstNodeInterpret *fn_p_stAffectOperator(HIE_tdstSuperObject *p_SuperObjPerso
 
 /* 0x00482420 */
 void __cdecl fn_vOperatorSetDsgVar(unsigned char ucVarId, unsigned char ucIndex,
-                                   HIE_tdstSuperObject *hSuperObjPerso, AI_tdstGetSetParam *p_stValue)
+                                   HIE_tdxHandleToSuperObject hSuperObjPerso, tdstGetSetParam *p_stValue)
 {
    if (fn_ucSetDsgVar(ucVarId, ucIndex, AI_M_stGetMindOfSuperObj(hSuperObjPerso), p_stValue)==C_INVALID_SET)
    {
@@ -716,7 +676,7 @@ void __cdecl fn_vOperatorSetDsgVar(unsigned char ucVarId, unsigned char ucIndex,
 }
 
 /* 0x00482450 */
-void __cdecl fn_vGetFieldOrDsgVarForAffectOperator(HIE_tdstSuperObject *hSuperObjPerso,tdeTypeInterpret eTypeInterpret,unsigned char ucVarId,unsigned char ucIndex,tdeFieldId eFieldId,AI_tdstGetSetParam *p_stValue)
+void __cdecl fn_vGetFieldOrDsgVarForAffectOperator(HIE_tdxHandleToSuperObject hSuperObjPerso,tdeTypeInterpret eTypeInterpret,unsigned char ucVarId,unsigned char ucIndex,tdeFieldId eFieldId,tdstGetSetParam *p_stValue)
 {
 	if (eTypeInterpret==E_ti_DsgVarRef)
 	{
@@ -731,7 +691,7 @@ void __cdecl fn_vGetFieldOrDsgVarForAffectOperator(HIE_tdstSuperObject *hSuperOb
 }
 
 /* 0x004824A0 */
-void __cdecl fn_vSetFieldOrDsgVarForAffectOperator(HIE_tdstSuperObject *hSuperObjPerso,tdeTypeInterpret eTypeInterpret,unsigned char ucVarId,unsigned char ucIndex,tdeFieldId eFieldId,AI_tdstGetSetParam *p_stValue)
+void __cdecl fn_vSetFieldOrDsgVarForAffectOperator(HIE_tdxHandleToSuperObject hSuperObjPerso,tdeTypeInterpret eTypeInterpret,unsigned char ucVarId,unsigned char ucIndex,tdeFieldId eFieldId,tdstGetSetParam *p_stValue)
 {
   if (eTypeInterpret==E_ti_DsgVarRef)
   {
@@ -745,11 +705,12 @@ void __cdecl fn_vSetFieldOrDsgVarForAffectOperator(HIE_tdstSuperObject *hSuperOb
   }
 }
 
-void __cdecl fn_vOperatorSetField(unsigned long ulFieldId, void *p_stContext,
-                                  void *p_stGetSetParam)
+void __cdecl fn_vOperatorSetField(enum tdeFieldId_ eFieldId,HIE_tdxHandleToSuperObject hSuperObjPerso,tdstGetSetParam *p_stValue)
 {
-    if (fn_ucSetFieldValue(ulFieldId, p_stContext, (AI_tdstGetSetParam *)p_stGetSetParam) == 0)
-        fn_vOnAIErm_M_UpdateLastError(0x22, (char *)0);
+   if (fn_ucSetFieldValue(eFieldId, hSuperObjPerso, p_stValue) == C_INVALID_SET)
+   {
+	  M_AIFatalError(E_uwAIFatalInvalidAccessToField);
+   }
 }
 
 /* 0x00482520 */
@@ -771,7 +732,7 @@ void __cdecl fn_vSetVectorComponentForAffectOperator(unsigned char ucXYZflag, MT
 }
 
 /* 0x00482560 */
-void __cdecl fn_vBuildVectorForAffectOperator(unsigned char ucXYZflag, AI_tdstGetSetParam *p_stParam,
+void __cdecl fn_vBuildVectorForAffectOperator(unsigned char ucXYZflag, tdstGetSetParam *p_stParam,
                                               MTH_tdxReal xReal)
 {
 	MTH3D_tdstVector *p_stVector=&M_GetSetParam_stVertexValue(p_stParam);
@@ -780,8 +741,11 @@ void __cdecl fn_vBuildVectorForAffectOperator(unsigned char ucXYZflag, AI_tdstGe
 	M_GetSetParam_Type(p_stParam)=E_vt_Vector;
 }
 
+/* 0x4B9C28 */
+HIE_tdstSuperObject *g_hCurrentSuperObjPerso=NULL;
+
 /* 0x00482590 */
-void __cdecl fn_vSetUltraOperatorPerso(HIE_tdstSuperObject *hCurrentSuperObjPerso, HIE_tdstSuperObject *hNewCurrentSuperObjPerso)
+void __cdecl fn_vSetUltraOperatorPerso(HIE_tdxHandleToSuperObject hCurrentSuperObjPerso, HIE_tdxHandleToSuperObject hNewCurrentSuperObjPerso)
 {
   if (hCurrentSuperObjPerso==hNewCurrentSuperObjPerso)
   {
@@ -795,8 +759,8 @@ void __cdecl fn_vSetUltraOperatorPerso(HIE_tdstSuperObject *hCurrentSuperObjPers
 
 void __cdecl fn_vGetUltraOperatorPerso(
     unsigned char         bYouHaveRightToUseThisFunction,
-    HIE_tdstSuperObject  *hCurrentSuperObjPerso,
-    HIE_tdstSuperObject **hNewSuperObjPerso)
+    HIE_tdxHandleToSuperObject hCurrentSuperObjPerso,
+    HIE_tdxHandleToSuperObject *hNewSuperObjPerso)
 {
     if (g_hCurrentSuperObjPerso  )
     {
@@ -812,27 +776,34 @@ void __cdecl fn_vGetUltraOperatorPerso(
 }
 
 /* 0x004825E0 */
-AI_tdstNodeInterpret *__cdecl fn_p_stUltraOperator(HIE_tdstSuperObject *hCurrentSuperObjPerso, AI_tdstNodeInterpret *p_stTree, AI_tdstGetSetParam *p_stValue)
+tdstNodeInterpret *__cdecl fn_p_stUltraOperator(HIE_tdxHandleToSuperObject hCurrentSuperObjPerso, tdstNodeInterpret *p_stTree, tdstGetSetParam *p_stValue)
 {
-	HIE_tdstSuperObject *hNewCurrentSuperObjPerso;
+	HIE_tdxHandleToSuperObject hNewCurrentSuperObjPerso;
 
-    p_stTree=fn_p_stOperatorGetPerso(hCurrentSuperObjPerso,p_stTree,&hNewCurrentSuperObjPerso);
+	p_stTree=fn_p_stOperatorGetPerso(hCurrentSuperObjPerso,p_stTree,&hNewCurrentSuperObjPerso);
 
+	/* FIX(BUGS.md#21) */
+	/* an operator on no perso does nothing: its argument is skipped and gives 0 */
+	if (hNewCurrentSuperObjPerso == NULL)
+	{
+		M_Full_GetSetParam_Integer(p_stValue, 0);
+		return fn_p_stSkipThisArgument(p_stTree);
+	}
 	fn_vSetUltraOperatorPerso(hCurrentSuperObjPerso,hNewCurrentSuperObjPerso);
 	M_EvalOneParameter(hCurrentSuperObjPerso,p_stTree,p_stTree,p_stValue);
-   	return(p_stTree);
+	return(p_stTree);
 }
 
 /* 0x00482620 */
-AI_tdstNodeInterpret *__cdecl fn_p_stModelCastOperator(HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree, AI_tdstGetSetParam *p_stValue)
+tdstNodeInterpret *__cdecl fn_p_stModelCastOperator(HIE_tdxHandleToSuperObject p_SuperObjPerso, tdstNodeInterpret *p_stTree, tdstGetSetParam *p_stValue)
 {
-	HIE_tdstSuperObject *hSuperObjPersoToCast;
-	struct AI_tdstAIModel_ *p_stCastedModel;
+	HIE_tdxHandleToSuperObject hSuperObjPersoToCast;
+	AI_tdstAIModel *p_stCastedModel;
 
 	M_EvalNextParameter(p_stValue);
 	p_stCastedModel=M_GetSetParam_p_stModel(p_stValue);
 
-    p_stTree=fn_p_stOperatorGetPerso(p_SuperObjPerso,p_stTree,&hSuperObjPersoToCast);
+	p_stTree=fn_p_stOperatorGetPerso(p_SuperObjPerso,p_stTree,&hSuperObjPersoToCast);
 	M_Full_GetSetParam_Perso(p_stValue,hSuperObjPersoToCast);
 	return(p_stTree);
 }

@@ -12,8 +12,6 @@ void	SND_pc_fn_vMixMono16StepSend(struct _SND_pc_tdstSampleVoice *pVoice,char *p
 /* 0x10007e60 */
 void	SND_pc_fn_vMixReverbFir32(char *pBuffer,short *pwCoefs,long lLength,long lUnused);
 
-void	SND_pc_fn_vMixFirHistory(char *pSrc,char *pDst,short *pwCoefs,long lNbFrames,long lLength);
-
 void	SND_pc_fn_vApplyEchoDelay(char *pBuffer,long lLength,long lMode);
 
 void	SND_pc_fn_vApplySweptComb(char *pBuffer,long lLength,long lUnused);
@@ -30,12 +28,6 @@ void	SND_pc_fn_vMixMono16HalfRate(struct _SND_pc_tdstSampleVoice *pVoice,char *p
 void	SND_pc_fn_vMixMono16DoubleRate(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long lUnused,long bAdd);
 
 void	SND_pc_fn_vMixMono16Step(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long bSide,long bAdd);
-
-void	SND_pc_fn_vMixMono16StepSwapPan(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long bSide,long bAdd);
-
-void	SND_pc_fn_vMixMono16Echo(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long lSlot,long lUnused);
-
-void	SND_pc_fn_vMixMono16EchoSide(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long lSlot,long lUnused);
 
 void	SND_pc_fn_vMixMono16Comb(struct _SND_pc_tdstSampleVoice *pVoice,char *pBuffer,long lLength,long lSlot,long lUnused);
 

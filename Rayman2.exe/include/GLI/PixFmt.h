@@ -1,6 +1,7 @@
 #pragma once
 
-#include "ACP/ACP_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
 
 typedef struct GLD_stPixelFormat
 {
@@ -42,3 +43,12 @@ void __cdecl GLD_vBitmapConvert24bTo16bPixelFormatAndFiltre(unsigned short *p_us
                                                             long lWDst, long lHDst,
                                                             unsigned char *p_ucSrcBuffer,
                                                             long lWSrc, long lHSrc);
+
+void __cdecl GLD_fn_vBlitStretched16b(long _lWDst, long _lHDst, unsigned short *_p_usBufferDst, long _lPitch,
+                                      long _lWSrc, long _lHSrc, unsigned short *_p_usBufferSrc);
+
+void __cdecl GLD_vGetFrontBufferIn24BitsAA(short hGLDDevice,
+                                            short hGLDViewport,
+                                            unsigned long lWidth,
+                                            unsigned long lHeight,
+                                            unsigned char *p_lBufferDst);

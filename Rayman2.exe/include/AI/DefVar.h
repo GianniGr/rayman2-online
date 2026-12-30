@@ -28,9 +28,7 @@
 	M_DEFINE_DSGVAR_TYPE(eDsgVarType_WayPointArray	,"TypeTableauWayPoint"	,"WayPointArray"	,E_vt_Array			,C_ADDR_ARRAY_PARAM		,C_ADDR_WAYPOINT_PARAM	,fn_ucGetDsgVarArray			,fn_ucSetDsgVarArray			,fn_p_cBinaryLoadDsgVarArray			,fn_p_cBinarySaveDsgVarArray)
 	M_DEFINE_DSGVAR_TYPE(eDsgVarType_TextArray		,"TypeTableauTexte"		,"TextArray"		,E_vt_Array			,C_ADDR_ARRAY_PARAM		,C_ADDR_TEXT_PARAM		,fn_ucGetDsgVarArray			,fn_ucSetDsgVarArray			,fn_p_cBinaryLoadDsgVarArray			,fn_p_cBinarySaveDsgVarArray)
 
-#if !defined(U64) && !defined(NITRO)
 	M_DEFINE_DSGVAR_TYPE(eDsgVarType_SuperObject	,"TypeSuperObjet"		,"SuperObject"		,E_vt_SuperObject	,C_SUPEROBJECT_PARAM	,C_NO_PARAM				,fn_ucGetDsgVarSuperObject		,fn_ucSetDsgVarSuperObject		,fn_p_cBinaryLoadDsgVarSuperObject		,fn_p_cBinarySaveDsgVarSuperObject)
-#endif
 
 #if defined(M_DEFINE_DSGVAR_TYPE)
 #undef M_DEFINE_DSGVAR_TYPE

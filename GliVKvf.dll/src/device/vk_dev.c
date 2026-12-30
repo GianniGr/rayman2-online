@@ -2,24 +2,23 @@
  ----------------------------------------------------------------------------------------
   vk_dev.c : device of the Vulkan driver.
 
-  The device layer the shared Direct3D 6 driver files call (GLI_CreateOrResetDevice,
-  GLI_ReleaseDeviceObjects, GLI_DestroyOrCleanupDevice: used by GLI_DRV_hChangeMode,
-  GLI_DRV_bPrepareForGliWindowed, GLI_DRV_vActivateGli, GLI_DRV_vCloseDriver) and the
+  The device layer the shared Direct3D 6 driver files call (GLI_VK_CreateOrResetDevice,
+  GLI_VK_ReleaseDeviceObjects: used by GLI_DRV_vActivateGli, GLI_DRV_vCloseDriver) and the
   device entry points of that driver, each with the Direct3D 6 driver's behaviour, as the
   OpenGL driver gives them (ogl_dev.c):
     - fullscreen: SDL's fullscreen mode of the window, the swapchain made again at its size;
-    - windowed: the client area of the window;
     - flips: a present of the swapchain; synchronised flips wait for the vertical blank
       (FIFO present) and for the extra frames the engine asks for;
     - surfaces are never lost: the restore path only reloads the textures.
 
   The Vulkan instance is made once (SDL's loader, SDL_Vulkan_GetInstanceExtensions); the
-  device on the engine's window at GLI_DRV_xInitDriver, kept until GLI_DRV_vCloseDriver.
+  device on the engine's window at GLI_VK_DRV_xInitDriver, kept until GLI_DRV_vCloseDriver.
   Device choice: the Vulkan devices that have Vulkan 1.3 (dynamic rendering, synchronization2),
   a graphics queue that presents to the window and swapchains; the one ubi.ini GLI_Device
   names, else the first discrete one, else the first.
  ----------------------------------------------------------------------------------------
  */
+#include "GAM/GAM_system.h"
 #include "GliVKvf/GliVKvf.h"
 #include "PRF.h"
 
@@ -33,7 +32,7 @@
 
 GLI_tdstVKFunctions GLI_g_stVK;
 
-void            *GLI_g_p_stSDLWindow = NULL;
+void            *GLI_VK_g_p_stSDLWindow = NULL;
 VkInstance       GLI_g_hVKInstance = VK_NULL_HANDLE;
 VkPhysicalDevice GLI_g_hVKPhysicalDevice = VK_NULL_HANDLE;
 VkDevice         GLI_g_hVKDevice = VK_NULL_HANDLE;
@@ -44,46 +43,11 @@ VkPhysicalDeviceProperties GLI_g_stVKDeviceProperties;
 long GLI_g_lVKNbAnisotropies = 1;
 long GLI_g_bVKVertexStores = 0;   /* the device's vertex shaders may write storage (the lighting check) */
 long GLI_g_bVKClipDistance = 0;    /* the device has clip distances (vk_hw.c) */
+long GLI_g_bVKModern = 0;          /* the device has what the modern renderer needs */
 char             GLI_g_szVKDeviceName[256];
 
 static long gs_bInstanceTried = 0;      /* the instance is made once, or never */
 static VkPhysicalDeviceMemoryProperties gs_stMemory;
-
-/*
- ----------------------------------------------------------------------------------------
-  Description : the SDL window behind the engine's window handle. On Windows the engine
-                hands the window's real HWND; elsewhere GAM/sdl_main.c puts the SDL window
-                itself in the HWND (as the original's console types headers declare it).
- ----------------------------------------------------------------------------------------
- */
-static SDL_Window *fn_p_stGetSDLWindow(HWND hWnd)
-{
-#ifdef WIN32
-    SDL_Window **d_p_stWindows;
-    SDL_Window *p_stFound = NULL;
-    int iNbWindows = 0;
-    int i;
-
-    d_p_stWindows = SDL_GetWindows(&iNbWindows);
-    if ( d_p_stWindows == NULL )
-    {
-        return NULL;
-    }
-    for ( i = 0 ; i < iNbWindows ; i++ )
-    {
-        if ( SDL_GetPointerProperty(SDL_GetWindowProperties(d_p_stWindows[i]),
-                                    SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL) == (void *)hWnd )
-        {
-            p_stFound = d_p_stWindows[i];
-            break;
-        }
-    }
-    SDL_free(d_p_stWindows);
-    return p_stFound;
-#else
-    return (SDL_Window *)hWnd;
-#endif /* WIN32 */
-}
 
 /*
  ----------------------------------------------------------------------------------------
@@ -277,49 +241,6 @@ static long fn_bHasPresentWait(VkPhysicalDevice hDevice)
     return stPresentId.presentId && stPresentWait.presentWait;
 }
 
-#if defined(WIDE_POINTERS)
-/* the device offers ray queries: VK_KHR_acceleration_structure, VK_KHR_ray_query and
-   VK_KHR_deferred_host_operations (the first needs it), with their features */
-static long fn_bHasRayQuery(VkPhysicalDevice hDevice)
-{
-    VkPhysicalDeviceAccelerationStructureFeaturesKHR stStructure;
-    VkPhysicalDeviceRayQueryFeaturesKHR stRayQuery;
-    VkPhysicalDeviceFeatures2 stFeatures;
-    VkExtensionProperties *d_stExtensions;
-    uint32_t ulNbExtensions = 0, i;
-    long bStructure = 0, bRayQuery = 0, bDeferred = 0;
-
-    M_VK(EnumerateDeviceExtensionProperties)(hDevice, NULL, &ulNbExtensions, NULL);
-    d_stExtensions = (VkExtensionProperties *)malloc(sizeof(VkExtensionProperties) * (ulNbExtensions + 1));
-    if ( d_stExtensions == NULL )
-    {
-        return 0;
-    }
-    M_VK(EnumerateDeviceExtensionProperties)(hDevice, NULL, &ulNbExtensions, d_stExtensions);
-    for ( i = 0 ; i < ulNbExtensions ; i++ )
-    {
-        bStructure |= strcmp(d_stExtensions[i].extensionName, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) == 0;
-        bRayQuery |= strcmp(d_stExtensions[i].extensionName, VK_KHR_RAY_QUERY_EXTENSION_NAME) == 0;
-        bDeferred |= strcmp(d_stExtensions[i].extensionName, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME) == 0;
-    }
-    free(d_stExtensions);
-    if ( !bStructure || !bRayQuery || !bDeferred )
-    {
-        return 0;
-    }
-    memset(&stRayQuery, 0, sizeof(stRayQuery));
-    stRayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
-    memset(&stStructure, 0, sizeof(stStructure));
-    stStructure.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-    stStructure.pNext = &stRayQuery;
-    memset(&stFeatures, 0, sizeof(stFeatures));
-    stFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    stFeatures.pNext = &stStructure;
-    M_VK(GetPhysicalDeviceFeatures2)(hDevice, &stFeatures);
-    return stStructure.accelerationStructure && stRayQuery.rayQuery;
-}
-#endif /* WIDE_POINTERS */
-
 /* the usable devices, in the order Vulkan lists them */
 static long fn_lGetUsableDevices(VkPhysicalDevice a_hDevice[C_lMaxVKDevices], VkSurfaceKHR hSurface)
 {
@@ -345,24 +266,12 @@ static long fn_lGetUsableDevices(VkPhysicalDevice a_hDevice[C_lMaxVKDevices], Vk
     return lNbUsable;
 }
 
-/* the devices the configuration tree names (GLI_DRV_fn_lGetAllDisplayConfig) */
-long __cdecl GLI_fn_lGetVKDeviceCount(void)
+/* whether a device can run the driver, asked before there is a window for it */
+long __cdecl GLI_fn_bHasUsableVKDevice(void)
 {
     VkPhysicalDevice a_hDevice[C_lMaxVKDevices];
 
-    return fn_lGetUsableDevices(a_hDevice, VK_NULL_HANDLE);
-}
-
-long __cdecl GLI_fn_bGetVKDevice(long lIndex, VkPhysicalDeviceProperties *p_stProperties)
-{
-    VkPhysicalDevice a_hDevice[C_lMaxVKDevices];
-
-    if ( lIndex < 0 || lIndex >= fn_lGetUsableDevices(a_hDevice, VK_NULL_HANDLE) )
-    {
-        return 0;
-    }
-    M_VK(GetPhysicalDeviceProperties)(a_hDevice[lIndex], p_stProperties);
-    return 1;
+    return fn_lGetUsableDevices(a_hDevice, VK_NULL_HANDLE) > 0;
 }
 
 /* the device of the window: the one ubi.ini names, else the first discrete one, else the first */
@@ -400,15 +309,10 @@ static VkPhysicalDevice fn_hChooseDevice(void)
  */
 long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
 {
-    const char *a_szExtension[6];
+    const char *a_szExtension[3];
     uint32_t ulNbExtensions = 0;
     VkPhysicalDeviceVulkan13Features stFeatures13;
-#if defined(WIDE_POINTERS)
-    VkPhysicalDeviceVulkan12Features stFeatures12;
-    VkPhysicalDeviceAccelerationStructureFeaturesKHR stStructure;
-    VkPhysicalDeviceRayQueryFeaturesKHR stRayQuery;
-    long bRayQuery;
-#endif /* WIDE_POINTERS */
+    VkPhysicalDeviceVulkan12Features stSupported12, stFeatures12;
     VkPhysicalDeviceFeatures2 stFeatures;
     VkPhysicalDeviceFeatures2 stSupported;
     VkPhysicalDevicePresentIdFeaturesKHR stPresentId;
@@ -423,8 +327,8 @@ long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
     {
         return 1;
     }
-    GLI_g_p_stSDLWindow = fn_p_stGetSDLWindow(hWnd);
-    if ( GLI_g_p_stSDLWindow == NULL )
+    GLI_VK_g_p_stSDLWindow = GAM_fn_p_stGetWindowOfHandle(hWnd);
+    if ( GLI_VK_g_p_stSDLWindow == NULL )
     {
         SDL_SetError("no SDL window for the engine's window");
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: %s", SDL_GetError());
@@ -434,7 +338,7 @@ long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
     {
         return 0;
     }
-    if ( !SDL_Vulkan_CreateSurface((SDL_Window *)GLI_g_p_stSDLWindow, GLI_g_hVKInstance, NULL, &GLI_g_hVKSurface) )
+    if ( !SDL_Vulkan_CreateSurface((SDL_Window *)GLI_VK_g_p_stSDLWindow, GLI_g_hVKInstance, NULL, &GLI_g_hVKSurface) )
     {
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: %s", SDL_GetError());
         GLI_g_hVKSurface = VK_NULL_HANDLE;
@@ -476,37 +380,13 @@ long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
         stPresentId.pNext = &stPresentWait;
         stFeatures13.pNext = &stPresentId;
     }
-#if defined(WIDE_POINTERS)
-    /* buffer device addresses (a Vulkan 1.3 device has them): the resident elements' buffers
-       are made for the ray tracing steps' acceleration structures (vk_hw.c) */
-    memset(&stFeatures12, 0, sizeof(stFeatures12));
-    stFeatures12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    stFeatures12.bufferDeviceAddress = VK_TRUE;
-    stFeatures12.pNext = stFeatures13.pNext;
-    stFeatures13.pNext = &stFeatures12;
-    /* acceleration structures and ray queries where the device offers them: the ray tracing
-       steps (PLAN "Vulkan renderer", VK4) */
-    bRayQuery = fn_bHasRayQuery(GLI_g_hVKPhysicalDevice);
-    if ( bRayQuery )
-    {
-        a_szExtension[ulNbExtensions++] = VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME;
-        a_szExtension[ulNbExtensions++] = VK_KHR_RAY_QUERY_EXTENSION_NAME;
-        a_szExtension[ulNbExtensions++] = VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME;
-        memset(&stRayQuery, 0, sizeof(stRayQuery));
-        stRayQuery.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR;
-        stRayQuery.rayQuery = VK_TRUE;
-        memset(&stStructure, 0, sizeof(stStructure));
-        stStructure.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR;
-        stStructure.accelerationStructure = VK_TRUE;
-        stStructure.pNext = &stRayQuery;
-        stRayQuery.pNext = stFeatures13.pNext;
-        stFeatures13.pNext = &stStructure;
-    }
-#endif /* WIDE_POINTERS */
     /* clip distances: the resident elements' near plane (vk_hw.c; without them the PC branch
        draws every element) */
     memset(&stSupported, 0, sizeof(stSupported));
     stSupported.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    memset(&stSupported12, 0, sizeof(stSupported12));
+    stSupported12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    stSupported.pNext = &stSupported12;
     M_VK(GetPhysicalDeviceFeatures2)(GLI_g_hVKPhysicalDevice, &stSupported);
     memset(&stFeatures, 0, sizeof(stFeatures));
     stFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
@@ -515,6 +395,20 @@ long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
     /* anisotropic filtering, the engine's quality setting (vk_draw.c) */
     stFeatures.features.samplerAnisotropy = stSupported.features.samplerAnisotropy;
     stFeatures.pNext = &stFeatures13;
+    /* the modern renderer: every texture in one array, indexed per material, filled while others draw */
+    GLI_g_bVKModern = stSupported12.runtimeDescriptorArray && stSupported12.shaderSampledImageArrayNonUniformIndexing
+                      && stSupported12.descriptorBindingPartiallyBound && stSupported12.descriptorBindingSampledImageUpdateAfterBind;
+    if ( GLI_g_bVKModern )
+    {
+        memset(&stFeatures12, 0, sizeof(stFeatures12));
+        stFeatures12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        stFeatures12.runtimeDescriptorArray = VK_TRUE;
+        stFeatures12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+        stFeatures12.descriptorBindingPartiallyBound = VK_TRUE;
+        stFeatures12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+        stFeatures12.pNext = &stFeatures13;
+        stFeatures.pNext = &stFeatures12;
+    }
     memset(&stInfo, 0, sizeof(stInfo));
     stInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     stInfo.pNext = &stFeatures;
@@ -541,10 +435,7 @@ long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
             GLI_g_lVKNbAnisotropies++;
         }
     }
-    if ( GLI_g_SetQualityLimit != NULL )
-    {
-        GLI_g_SetQualityLimit(C_lVKQualityAnisotropy, 1L << (GLI_g_lVKNbAnisotropies - 1));
-    }
+    GLD_PC_vSetQualityLimit(GLD_PC_C_lQualityAnisotropy, 1L << (GLI_g_lVKNbAnisotropies - 1));
 #define GLI_M_VKF(Name)                                                                     \
     GLI_g_stVK.p_fn_##Name = (PFN_vk##Name)M_VK(GetDeviceProcAddr)(GLI_g_hVKDevice, "vk" #Name); \
     if ( GLI_g_stVK.p_fn_##Name == NULL ) { bOk = 0; }
@@ -560,37 +451,10 @@ long __cdecl GLI_fn_bCreateVKDevice(HWND hWnd)
         return 0;
     }
     M_VK(GetDeviceQueue)(GLI_g_hVKDevice, (uint32_t)GLI_g_ulVKQueueFamily, 0, &GLI_g_hVKQueue);
-#if defined(WIDE_POINTERS)
-    GLI_g_bVKBufferAddress = 1;
-    if ( bRayQuery )
-    {
-        VkPhysicalDeviceAccelerationStructurePropertiesKHR stStructureProperties;
-        VkPhysicalDeviceProperties2 stProperties;
+    SDL_Log("GliVK: %s%s", GLI_g_stVKDeviceProperties.deviceName,
+            GLI_g_stVK.p_fn_WaitForPresentKHR != NULL ? " (present wait)" : "");   /* in the log */
 
-#define GLI_M_VKF(Name)                                                                     \
-        GLI_g_stVK.p_fn_##Name = (PFN_vk##Name)M_VK(GetDeviceProcAddr)(GLI_g_hVKDevice, "vk" #Name); \
-        if ( GLI_g_stVK.p_fn_##Name == NULL ) { bRayQuery = 0; }
-        GLI_M_VKRAYFUNCTIONS
-#undef GLI_M_VKF
-        memset(&stStructureProperties, 0, sizeof(stStructureProperties));
-        stStructureProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
-        memset(&stProperties, 0, sizeof(stProperties));
-        stProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-        stProperties.pNext = &stStructureProperties;
-        M_VK(GetPhysicalDeviceProperties2)(GLI_g_hVKPhysicalDevice, &stProperties);
-        GLI_g_ulVKScratchAlign = stStructureProperties.minAccelerationStructureScratchOffsetAlignment;
-        if ( GLI_g_ulVKScratchAlign < 1 )
-        {
-            GLI_g_ulVKScratchAlign = 1;
-        }
-    }
-    GLI_g_bVKRayQuery = bRayQuery;
-#endif /* WIDE_POINTERS */
-    SDL_Log("GliVK: %s%s%s", GLI_g_stVKDeviceProperties.deviceName,
-            GLI_g_stVK.p_fn_WaitForPresentKHR != NULL ? " (present wait)" : "",
-            GLI_g_bVKRayQuery ? " (ray queries)" : "");   /* in the log */
-
-    if ( !GLI_fn_bInitRenderer() )
+    if ( !GLI_VK_fn_bInitRenderer() )
     {
         GLI_fn_vDestroyVKDevice();
         return 0;
@@ -604,8 +468,8 @@ void __cdecl GLI_fn_vDestroyVKDevice(void)
     {
         M_VK(DeviceWaitIdle)(GLI_g_hVKDevice);
         GLI_fn_vCloseTextureUploads();
-        GLI_fn_vCloseHwElements();
-        GLI_fn_vCloseRenderer();
+        GLI_VK_fn_vCloseHwElements();
+        GLI_VK_fn_vCloseRenderer();
         M_VK(DestroyDevice)(GLI_g_hVKDevice, NULL);
         GLI_g_hVKDevice = VK_NULL_HANDLE;
         GLI_g_hVKQueue = VK_NULL_HANDLE;
@@ -692,15 +556,11 @@ long __cdecl GLI_fn_bCreateVKBuffer(VkDeviceSize ulSize, VkBufferUsageFlags ulUs
     return 1;
 }
 
-#if defined(RAYMAN2_PERFORMANCE)
 /* Adaptive synchro: a frame ready before the vertical blank waits for it, a late one is shown
    at once (FIFO relaxed present, where the device has it), as the OpenGL driver's late swap */
 #define C_iSynchroInterval  (-1)
-#else
-#define C_iSynchroInterval  1
-#endif /* RAYMAN2_PERFORMANCE */
 
-void __cdecl GLI_fn_vSwapBuffers(long bSynchro)
+void __cdecl GLI_VK_fn_vSwapBuffers(long bSynchro)
 {
     int iInterval = bSynchro ? C_iSynchroInterval : 0;
 
@@ -746,8 +606,8 @@ static void fn_vReadWindowRects(void)
 {
     int iW = 0, iH = 0, iX = 0, iY = 0;
 
-    SDL_GetWindowSizeInPixels((SDL_Window *)GLI_g_p_stSDLWindow, &iW, &iH);
-    SDL_GetWindowPosition((SDL_Window *)GLI_g_p_stSDLWindow, &iX, &iY);
+    SDL_GetWindowSizeInPixels((SDL_Window *)GLI_VK_g_p_stSDLWindow, &iW, &iH);
+    SDL_GetWindowPosition((SDL_Window *)GLI_VK_g_p_stSDLWindow, &iX, &iY);
     GLI_g_ClientRect.left = 0;
     GLI_g_ClientRect.top = 0;
     GLI_g_ClientRect.right = iW;
@@ -758,110 +618,39 @@ static void fn_vReadWindowRects(void)
     GLI_g_ScreenRect.bottom = iY + iH;
 }
 
-/* The window's size and border before it covered the display (GLI_fn_vPrepareFullscreenShow),
-   given back when it leaves fullscreen */
-static SDL_Rect gs_stWindowedRect;
-static long gs_bWindowedRectSaved = 0;
-
-/* The window takes the display mode lWidth x lHeight closest to it, fullscreen. On a hidden
-   window SDL keeps the request and applies it when the window is shown. A mode the system
-   refuses gives the desktop's mode instead (borderless fullscreen): the engine still draws
-   lWidth x lHeight, the viewport scales it to the screen */
-long __cdecl GLI_fn_bSetFullscreenMode(long lWidth, long lHeight)
-{
-    SDL_Window *p_stWindow = (SDL_Window *)GLI_g_p_stSDLWindow;
-    SDL_DisplayMode stMode;
-
-    if ( SDL_GetClosestFullscreenDisplayMode(SDL_GetDisplayForWindow(p_stWindow), (int)lWidth,
-                                             (int)lHeight, 0.0f, false, &stMode)
-         && SDL_SetWindowFullscreenMode(p_stWindow, &stMode)
-         && SDL_SetWindowFullscreen(p_stWindow, true) )
-    {
-        return 1;
-    }
-    SDL_Log("GliVK: fullscreen %ldx%ld: %s; the desktop's mode instead",
-            (long)lWidth, (long)lHeight, SDL_GetError());
-    return SDL_SetWindowFullscreenMode(p_stWindow, NULL) && SDL_SetWindowFullscreen(p_stWindow, true);
-}
-
-/* Before the first show of a fullscreen start: SDL shows a window at its size and makes it
-   fullscreen after, so the hidden startup window (320x200) first covers its display without
-   a border, then asks for fullscreen. It is never on screen at its small size */
-void __cdecl GLI_fn_vPrepareFullscreenShow(long lWidth, long lHeight)
-{
-    SDL_Window *p_stWindow = (SDL_Window *)GLI_g_p_stSDLWindow;
-    SDL_Rect stDisplay;
-
-    if ( (SDL_GetWindowFlags(p_stWindow) & SDL_WINDOW_HIDDEN)
-         && SDL_GetDisplayBounds(SDL_GetDisplayForWindow(p_stWindow), &stDisplay)
-         && SDL_GetWindowPosition(p_stWindow, &gs_stWindowedRect.x, &gs_stWindowedRect.y)
-         && SDL_GetWindowSize(p_stWindow, &gs_stWindowedRect.w, &gs_stWindowedRect.h) )
-    {
-        gs_bWindowedRectSaved = 1;
-        SDL_SetWindowBordered(p_stWindow, false);
-        SDL_SetWindowPosition(p_stWindow, stDisplay.x, stDisplay.y);
-        SDL_SetWindowSize(p_stWindow, stDisplay.w, stDisplay.h);
-    }
-    GLI_fn_bSetFullscreenMode(lWidth, lHeight);
-}
-
 /*
  ----------------------------------------------------------------------------------------
-  Description : (re)creates the device for fullscreen (the mode width x height) or for the
-                window's client area, as the Direct3D 6 driver's function of that name: the
+  Description : (re)creates the device in the display mode width x height, fullscreen: the
                 swapchain at the window's size. Returns 0 on success, an error code otherwise.
  ----------------------------------------------------------------------------------------
  */
-int __cdecl GLI_CreateOrResetDevice(HWND hwnd, BOOL fullscreen, LONG width, LONG height, LONG bpp)
+int __cdecl GLI_VK_CreateOrResetDevice(HWND hwnd, LONG width, LONG height, LONG bpp)
 {
     SDL_Window *p_stWindow;
 
-    GLI_g_IsFullscreen = fullscreen;
-    if ( fullscreen )
-    {
-        GLI_g_SavedWidth = width;
-        GLI_g_SavedHeight = height;
-        GLI_g_SavedBpp = bpp;
-    }
+    GLI_g_SavedWidth = width;
+    GLI_g_SavedHeight = height;
+    GLI_g_SavedBpp = bpp;
     if ( !GLI_fn_bCreateVKDevice(hwnd) )
     {
         return C_hrFail;
     }
-    p_stWindow = (SDL_Window *)GLI_g_p_stSDLWindow;
+    p_stWindow = (SDL_Window *)GLI_VK_g_p_stSDLWindow;
 
-    if ( fullscreen )
+    if ( !GLI_fn_bSetFullscreenMode(p_stWindow, width, height) )
     {
-        if ( !GLI_fn_bSetFullscreenMode(width, height) )
-        {
-            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: fullscreen %ldx%ld: %s", (long)width,
-                         (long)height, SDL_GetError());
-            return C_hrFail;
-        }
-        SDL_SyncWindow(p_stWindow);
-        fn_vReadWindowRects();
-        GLI_g_ClientRect.right = width;
-        GLI_g_ClientRect.bottom = height;
-        GLI_g_ScreenRect = GLI_g_ClientRect;
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "GliVK: fullscreen %ldx%ld: %s", (long)width,
+                     (long)height, SDL_GetError());
+        return C_hrFail;
     }
-    else
-    {
-        if ( SDL_GetWindowFlags(p_stWindow) & SDL_WINDOW_FULLSCREEN )
-        {
-            SDL_SetWindowFullscreen(p_stWindow, false);
-            if ( gs_bWindowedRectSaved )
-            {
-                gs_bWindowedRectSaved = 0;
-                SDL_SetWindowBordered(p_stWindow, true);
-                SDL_SetWindowSize(p_stWindow, gs_stWindowedRect.w, gs_stWindowedRect.h);
-                SDL_SetWindowPosition(p_stWindow, gs_stWindowedRect.x, gs_stWindowedRect.y);
-            }
-            SDL_SyncWindow(p_stWindow);
-        }
-        fn_vReadWindowRects();
-    }
+    SDL_SyncWindow(p_stWindow);
+    fn_vReadWindowRects();
+    GLI_g_ClientRect.right = width;
+    GLI_g_ClientRect.bottom = height;
+    GLI_g_ScreenRect = GLI_g_ClientRect;
 
-    GLI_fn_vResetRenderStates();
-    GLI_fn_vSetViewport(GLI_g_ClientRect.right - GLI_g_ClientRect.left,
+    GLI_VK_fn_vResetRenderStates();
+    GLI_VK_fn_vSetViewport(GLI_g_ClientRect.right - GLI_g_ClientRect.left,
                         GLI_g_ClientRect.bottom - GLI_g_ClientRect.top);
     GLI_fn_bCreateSwapchain();      /* none while the window has no size: frames wait for one */
     return 0;
@@ -874,150 +663,117 @@ int __cdecl GLI_CreateOrResetDevice(HWND hwnd, BOOL fullscreen, LONG width, LONG
                 driver releases DirectDraw and its exclusive mode then)
  ----------------------------------------------------------------------------------------
  */
-int __cdecl GLI_ReleaseDeviceObjects(int releaseDirectDraw)
+int __cdecl GLI_VK_ReleaseDeviceObjects(int releaseDirectDraw)
 {
-    GLI_DRV_vUnLoadTextures();
+    GLI_VK_DRV_vUnLoadTextures();
     if ( (releaseDirectDraw & 0xff) != 0 )
     {
-        if ( GLI_g_p_stSDLWindow != NULL
-             && (SDL_GetWindowFlags((SDL_Window *)GLI_g_p_stSDLWindow) & SDL_WINDOW_FULLSCREEN) )
+        if ( GLI_VK_g_p_stSDLWindow != NULL
+             && (SDL_GetWindowFlags((SDL_Window *)GLI_VK_g_p_stSDLWindow) & SDL_WINDOW_FULLSCREEN) )
         {
-            SDL_SetWindowFullscreen((SDL_Window *)GLI_g_p_stSDLWindow, false);
+            SDL_SetWindowFullscreen((SDL_Window *)GLI_VK_g_p_stSDLWindow, false);
         }
         GLI_fn_vDestroyVKDevice();
     }
     return 0;
 }
 
-/* Restore after a lost device: a Vulkan device loses nothing the driver keeps; the textures
-   are reloaded as the Direct3D 6 driver does after restoring its surfaces */
-int __cdecl GLI_DestroyOrCleanupDevice(void)
-{
-    GLI_g_ReloadTextures();
-    return 0;
-}
-
 /* The back buffer is not accessible to the CPU (the exe never locks it) */
-__declspec(dllexport) long __cdecl GLI_DRV_bLockDevice(void **screen, LONG *pitch)
+int __cdecl GLI_VK_DRV_bLockDevice(void **screen, long *pitch)
 {
     (void)screen;
     (void)pitch;
     return 0;
 }
 
-__declspec(dllexport) long __cdecl GLI_DRV_bUnlockDevice(void)
+int __cdecl GLI_VK_DRV_bUnlockDevice(void)
 {
     return 0;
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vClearDevice(int clearZBuffer, int clearColor, unsigned int color)
+void __cdecl GLI_VK_DRV_vClearDevice(int clearZBuffer, int clearColor, unsigned long color)
 {
-    if ( GLI_g_IsGliInit() == 0 )
+    if ( GLI_xIsGliInit() == 0 )
     {
         return;
     }
-    GLI_fn_vClearBuffers(clearZBuffer, clearColor, color);
+    GLI_VK_fn_vClearBuffers(clearZBuffer, clearColor, color);
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vFlipDevice(void)
+void __cdecl GLI_VK_DRV_vFlipDevice(void)
 {
-    if ( GLI_g_IsGliInit() == 0 || GLI_g_ActivateGliFlag == 0 )
+    if ( GLI_xIsGliInit() == 0 || GLI_g_ActivateGliFlag == 0 )
     {
         return;
     }
-    GLI_g_GliBigGlobals->lAMirrorIsDetected = 0;
-    GLI_g_GliBigGlobals->lDisplayMenuIsDetected = 0;
-    /* Direct3D 6: Flip (waits for the vertical blank) in fullscreen, Blt in a window */
-    GLI_fn_vSwapBuffers(GLI_g_IsFullscreen);
+    GLI_BIG_GLOBALS->lAMirrorIsDetected = 0;
+    GLI_BIG_GLOBALS->lDisplayMenuIsDetected = 0;
+    GLI_VK_fn_vSwapBuffers(1);
 }
 
 #define C_ulGliCapsSoftwareSync     0x40u
 
-__declspec(dllexport) void __cdecl GLI_DRV_vFlipDeviceWithSyncro(void)
+void __cdecl GLI_VK_DRV_vFlipDeviceWithSyncro(void)
 {
-    tdstGliCaps *p_stCaps = (tdstGliCaps *)GLI_g_GliCaps;
+    tdstGliCaps *p_stCaps = &GLI_g_stCaps;
     int iWaitFrames;
 
-    if ( GLI_g_IsGliInit() == 0 || GLI_g_ActivateGliFlag == 0 )
+    if ( GLI_xIsGliInit() == 0 || GLI_g_ActivateGliFlag == 0 )
     {
         return;
     }
-    GLI_g_GliBigGlobals->lAMirrorIsDetected = 0;
-    GLI_g_GliBigGlobals->lDisplayMenuIsDetected = 0;
+    GLI_BIG_GLOBALS->lAMirrorIsDetected = 0;
+    GLI_BIG_GLOBALS->lDisplayMenuIsDetected = 0;
 
-    if ( !GLI_M_bVerticalSync() )
+    if ( GLD_PC_lGetVerticalSyncInEffect() == 0 )
     {
         /* the engine's setting: no wait, the display runs as fast as it can */
-        GLI_fn_vSwapBuffers(0);
+        GLI_VK_fn_vSwapBuffers(0);
         return;
     }
     if ( (p_stCaps->ulDriverCaps & C_ulGliCapsSoftwareSync) != 0 )
     {
         /* no measured refresh rate: the engine times the frame itself */
-        GLI_fn_vSwapBuffers(0);
-        GLI_g_SimulateFlipSynchroWithoutVSync(1);
+        GLI_VK_fn_vSwapBuffers(0);
+        GLD_vSimulateFlipSynchroWithoutVSync(1);
     }
     else
     {
         /* 2: low latency (fewest swapchain images, waits until the frame is drawn) */
-        GLI_fn_vSwapBuffers(GLI_M_bVerticalSyncLowLatency() ? 2 : 1);
+        GLI_VK_fn_vSwapBuffers(GLD_PC_lGetVerticalSyncInEffect() == 2 ? 2 : 1);
     }
 
     /* Further frames to wait (Direct3D 6: further vertical blanks); a present cannot wait
        for a blank without showing a frame, so they are timed as without vertical sync */
-    iWaitFrames = GLI_g_ComputeWaitFrameForSmoothSynchro(0) - 1;
+    iWaitFrames = GLD_fn_lComputeWaitFrameForSmoothSynchro(0) - 1;
     if ( iWaitFrames > 0 )
     {
-        GLI_g_SimulateFlipSynchroWithoutVSync(iWaitFrames);
+        GLD_vSimulateFlipSynchroWithoutVSync(iWaitFrames);
     }
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vPrepareForGliFullScreen(HWND hwnd)
+void __cdecl GLI_VK_DRV_vPrepareForGliFullScreen(void *hwnd)
 {
-    if ( GLI_g_IsGliInit() == 0 )
+    if ( GLI_xIsGliInit() == 0 )
     {
         return;
     }
-    GLI_ReleaseDeviceObjects(0);
+    GLI_VK_ReleaseDeviceObjects(0);
     GLI_g_WindowHandle = hwnd;
-    GLI_CreateOrResetDevice(hwnd, TRUE, GLI_g_SavedWidth, GLI_g_SavedHeight, GLI_g_SavedBpp);
-    GLI_DRV_vClearDevice(0, 1, 0);
-    GLI_fn_vSwapBuffers(1);
-    GLI_g_ReloadTextures();
+    GLI_VK_CreateOrResetDevice(hwnd, GLI_g_SavedWidth, GLI_g_SavedHeight, GLI_g_SavedBpp);
+    GLI_VK_DRV_vClearDevice(0, 1, 0);
+    GLI_VK_fn_vSwapBuffers(1);
+    GLI_vReloadTextures();
 }
 
-/* The window was moved or resized: same size, only the position is taken; else a new
-   windowed device, as the Direct3D 6 driver */
-__declspec(dllexport) void __cdecl GLI_DRV_vReadaptDisplay(void)
-{
-    int iW = 0, iH = 0;
-
-    if ( GLI_g_p_stSDLWindow == NULL )
-    {
-        return;
-    }
-    SDL_GetWindowSizeInPixels((SDL_Window *)GLI_g_p_stSDLWindow, &iW, &iH);
-    if ( (GLI_g_ScreenRect.right - GLI_g_ScreenRect.left) == iW
-         && (GLI_g_ScreenRect.bottom - GLI_g_ScreenRect.top) == iH )
-    {
-        fn_vReadWindowRects();
-        return;
-    }
-    GLI_ReleaseDeviceObjects(0);
-    if ( GLI_CreateOrResetDevice(GLI_g_WindowHandle, FALSE, 0, 0, 0) != 0 )
-    {
-        GLI_DestroyOrCleanupDevice();
-    }
-}
-
-__declspec(dllexport) long __cdecl GLI_DRV_bBeginScene(void)
+int __cdecl GLI_VK_DRV_bBeginScene(void)
 {
     GLI_SetBeginSceneOpaqueTextureState();
-    GLI_DrawBlackPolygons();
+    GLI_VK_fn_vKeepBars(GLI_DrawBlackPolygons);
     return 1;
 }
 
-__declspec(dllexport) long __cdecl GLI_DRV_bEndScene(void)
+int __cdecl GLI_VK_DRV_bEndScene(void)
 {
     return 1;
 }

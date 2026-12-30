@@ -1,12 +1,12 @@
 #include "PO/POStruc.h"
 #include "PO/POProto.h"
 
-void *PO_fn_hGetVisualSet(struct PO_tdstPhysicalObject_ *_hPhysicalObject)
+GEO_tdxHandleToVisualSet PO_fn_hGetVisualSet(PO_tdxHandleToPhysicalObject _hPhysicalObject)
 {
-    return(_hPhysicalObject->_hVisualSet);
+  return(_hPhysicalObject->_hVisualSet);
 }
 
-void *PO_fn_hGetBoundingVolume(struct PO_tdstPhysicalObject_ *_hPhysicalObject)
+GEO_tdxHandleToBoundingSphere PO_fn_hGetBoundingVolume(PO_tdxHandleToPhysicalObject _hPhysicalObject)
 {
-    return _hPhysicalObject->_hBoundingVolume;
+  return(_hPhysicalObject->_hBoundingVolume);
 }

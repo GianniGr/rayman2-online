@@ -14,14 +14,13 @@
   objects tables keep the image's links (fn_vLoadObjectsTablesList).
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/Family.h"
 #include "GAM/STRUCTUR/State.h"
-#include "GEO/GEO_types.h"
+#include "GEO.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* tdstFamily, retail layout (0x38 bytes) */
@@ -385,5 +384,3 @@ void GAM_fn_vWideCheckProhibit(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckPointer(p_stN, p_stE, hNextBrotherSLk, eWideKindProhibit);
     GAM_M_vWideCheckPointer(p_stN, p_stE, h_ProhibitedState, eWideKindState);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

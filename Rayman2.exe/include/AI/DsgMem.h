@@ -3,7 +3,7 @@
 
 #include "GAM/InitEnum.h"
 
-#define C_TypeOfComport			struct AI_tdstComport_ *
+#define C_TypeOfComport			struct tdstComport_ *
 #define C_SizeOfComport			(sizeof(C_TypeOfComport))
 
 #define C_TypeOfAction			struct tdstState_ *
@@ -42,10 +42,8 @@
 #define C_TypeOfPerso			struct HIE_tdstSuperObject_ *
 #define C_SizeOfPerso			(sizeof (C_TypeOfPerso))
 
-#if !defined(U64) && !defined(NITRO)
 #define C_TypeOfSuperObject		struct HIE_tdstSuperObject_ *
 #define C_SizeOfSuperObject		(sizeof (C_TypeOfPerso))
-#endif
 
 #define C_TypeOfPersoInList		struct HIE_tdstSuperObject_ *
 #define C_SizeOfPersoInList		(sizeof (C_TypeOfPersoInList))
@@ -67,23 +65,28 @@
 
 #include "AI/EnumVar.h"
 
-typedef struct AI_tdstDsgVarInfo_
+typedef struct tdstDsgVarInfo_
 {
     unsigned long ulOffsetInDsgMem;
     tdeDsgVarTypeId eDsgVarTypeId;
     unsigned long eSaveType;
     tdeObjectTreeInit eInitType;
-} AI_tdstDsgVarInfo;
+} tdstDsgVarInfo;
 
-struct AI_tdstDsgVar_
+typedef struct tdstDsgVar_
 {
-    char              *p_cDsgMemDefaultInit;
-    AI_tdstDsgVarInfo *p_stDsgVarInfo;
-    unsigned long      ulSize;
-    unsigned char      ucNbDsgVar;
-};
+  char *p_cDsgMemDefaultInit;
+  tdstDsgVarInfo *p_stDsgVarInfo;
+  unsigned long ulSize;
+  unsigned char ucNbDsgVar;
+} tdstDsgVar;
 
-#define AI_M_GetDsgVarModel(p_stMind)           ((p_stMind)->p_stAIModel->p_stDsgVar)
+typedef struct tdstDsgMem_
+{
+  tdstDsgVar **p_p_stDsgVar;
+  char *p_cDsgMemBufferInit;
+  char *p_cDsgMemBuffer;
+} tdstDsgMem;
 
 #define M_GetDsgMem(p_stMind)              (AI_M_p_stGetDsgMem(p_stMind))
 #define M_GetDsgMemBuffer(p_stMind)        (AI_M_p_stGetDsgMem(p_stMind)->p_cDsgMemBuffer)
@@ -106,46 +109,21 @@ struct AI_tdstDsgVar_
 #define M_GetDsgVarAddrInit(p_stMind,ucId)     (M_GetDsgMemBufferInit(p_stMind)+M_GetDsgVarOffset(p_stMind,ucId))
 #define M_GetDsgVarAddrDefault(p_stMind,ucId)  (M_GetDsgMemDefaultInit(p_stMind)+M_GetDsgVarOffset(p_stMind,ucId))
 
-#define C_ucSizeOfMinimalArray 2
-#define C_ucSizeOfMaximalArray 255
-
-#define C_TypeOfArray1			struct tdstArray1_
-#define C_SizeOfArray1			(sizeof (C_TypeOfArray1))
-
-#define M_ARRAY_TYPE(array)			((array)->eType)
-#define M_ARRAY_SIZE(array)			((array)->ucMaxSize)
-
-  #define ARRAY_FACTOR 3
-  #define C_TypeOfArrayElement	    AI_tduGetSetParamForNode
-  #define C_SizeOfArrayElement	    (sizeof(C_TypeOfArrayElement))
-  #define M_ARRAY_ELEMENT(array,n)	(&((array)->d_ArrayElement[(M_ARRAY_TYPE(array)==eDsgVarType_Vector)?ARRAY_FACTOR*n:n]))
-
-typedef struct tdstArray1_
-{
-
-  enum tdeDsgVarTypeId_ eType;
-
-  unsigned char ucMaxSize;
-
-  C_TypeOfArrayElement d_ArrayElement[1];
-} tdstArray1;
-
-typedef struct tdstArray_
-{
-
-  enum tdeDsgVarTypeId_ eType;
-
-  unsigned char ucMaxSize;
-
-  C_TypeOfArrayElement d_ArrayElement[C_ucSizeOfMaximalArray];
-} tdstArray;
+#include "AI/Array.h"
+#include "AI/Specif/PC_DsgMem.h"
 
 struct AI_tdstMind_;
-struct AI_tdstGetSetParam_;
+struct tdstGetSetParam_;
+
+/* 0x00481260 */
+unsigned long fn_ulSizeOfDsgVar(enum tdeDsgVarTypeId_ eDsgVarTypeId, unsigned char ucNbElt);
 
 /* 0x00481630 */
-unsigned char fn_ucGetDsgVarValue(void *pMyVarAddr,unsigned char ucIndex,enum tdeDsgVarTypeId_ eDsgVarTypeId,struct AI_tdstGetSetParam_ *p_stGetSetParam);
+unsigned char fn_ucGetDsgVarValue(void *pMyVarAddr,unsigned char ucIndex,enum tdeDsgVarTypeId_ eDsgVarTypeId,tdstGetSetParam *p_stGetSetParam);
 /* 0x004815F0 */
-unsigned char fn_ucGetDsgVar(unsigned char ucId,unsigned char ucIndex,struct AI_tdstMind_ *p_stPerso,struct AI_tdstGetSetParam_ *p_stGetSetParam);
+unsigned char fn_ucGetDsgVar(unsigned char ucId,unsigned char ucIndex,struct AI_tdstMind_ *p_stPerso,struct tdstGetSetParam_ *p_stGetSetParam);
+
+unsigned char __cdecl fn_ucSetDsgVar(unsigned char ucId, unsigned char ucIndex,
+                                     AI_tdstMind *p_stMind, tdstGetSetParam *p_stGetSetParam);
 
 #endif

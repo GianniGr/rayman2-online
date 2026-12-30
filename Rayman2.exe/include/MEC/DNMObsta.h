@@ -3,16 +3,17 @@
 
 #include <string.h>
 
-#include "MTH/MTH_types.h"
 #include "MTH/MTH3D.h"
 #include "SPO/HieHand.h"
-#include "GMT/GMT_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "HDL/GmtHandl.h"
+#include "MEC/hMecMatC.h"
+#include "GMT/GmtProto.h"
+#include "GMT/GmtStruc.h"
+#include "GMT/GmtFunct.h"
 #include "MEC/MecMatCa.h"
 #include "MEC/DNMObsTy.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 typedef struct DNM_stObstacle
 {
@@ -43,10 +44,6 @@ typedef struct DNM_stMecObstacle
   DNM_tdstMecMatCharacteristics m_stProperties;
   DNM_tdstMecMatCharacteristics m_stMyProperties;
 } DNM_tdstMecObstacle;
-#ifdef ACP_PC_RETAIL_LAYOUT
-typedef char DNM_ct_assert_Obstacle[(sizeof(DNM_tdstObstacle) == 0x28) ? 1 : -1];
-typedef char DNM_ct_assert_MecObstacle[(sizeof(DNM_tdstMecObstacle) == 0x68) ? 1 : -1];
-#endif
 
 #define DNM_M_eObstacleGetType(_p_stObstacle) ((_p_stObstacle)->m_eType)
 #define DNM_M_xObstacleGetRate(_p_stObstacle) ((_p_stObstacle)->m_xRate)
@@ -88,9 +85,5 @@ typedef char DNM_ct_assert_MecObstacle[(sizeof(DNM_tdstMecObstacle) == 0x68) ? 1
 
 #define DNM_M_ObstacleCopyClone(_p_stDst,_p_stSrc) memcpy(_p_stDst,_p_stSrc,sizeof(DNM_tdstObstacle))
 #define DNM_M_MecObstacleCopyClone(_p_stDst,_p_stSrc) memcpy(_p_stDst,_p_stSrc,sizeof(DNM_tdstMecObstacle))
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

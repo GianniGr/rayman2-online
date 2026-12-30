@@ -11,7 +11,6 @@
   no such field).
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
@@ -58,5 +57,3 @@ void PO_fn_vWideCheckPhysicalObject(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckPointer(p_stN, p_stE, _hCollideSet, eWideKindCollideSet);
     GAM_M_vWideCheckPointer(p_stN, p_stE, _hBoundingVolume, eWideKindBoundingSphere);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

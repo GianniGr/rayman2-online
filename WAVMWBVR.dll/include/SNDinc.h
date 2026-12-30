@@ -1,7 +1,3 @@
-#include "SND\snddef.h"
-
-#ifndef NO_ACP
-
-#endif
+#include "SND/snddef.h"
 
 #include "SND.h"

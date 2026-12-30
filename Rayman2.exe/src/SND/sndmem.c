@@ -2,327 +2,50 @@
 #include <string.h>
 
 #include "SND/SND.h"
-#include "SND/SND_globals.h"
+#include "SND/Specif/PC_Win32.h"
+#include "SND/Specif/PC_SndThrd.h"
+#include "SNX/errSnd.h"
 
-typedef void (__stdcall *t_SND_fn_vEnterCriticalSectionThreadSnd)(void);
-typedef void (__stdcall *t_SND_fn_vQuitCriticalSectionThreadSnd)(void);
-typedef int  (__stdcall *t_SND_fn_bEnterCriticalSectionForDriverThreadSnd)(void);
-typedef void (__stdcall *t_SND_fn_vMouchardThreadsnd)(const char *szFile, int iLine);
-
-#define SND_RT_fn_vEnterCriticalSectionThreadSnd \
-    SND_fn_vEnterCriticalSectionThreadSnd_
-#define SND_RT_fn_vQuitCriticalSectionThreadSnd \
-    SND_fn_vQuitCriticalSectionThreadSnd
-#define SND_RT_fn_vMouchardThreadsnd(szFile, iLine) \
-    SND_fn_vMouchardThreadsnd((char *)(szFile), (long)(iLine))
-#define SND_RT_fn_bEnterCriticalSectionForDriverThreadSnd \
-    SND_fn_bEnterCriticalSectionForDriverThreadSnd
-
-typedef void (__stdcall *t_SND_fn_vDisplayError)(unsigned short, const char *);
-
-#define SND_RT_fn_vDisplayError(uwErr, szMsg) \
-    SND_fn_vDisplayError((uwErr), (char *)(szMsg))
-
-#define SND_C_szEmpty                     ("")
 #include "SND/snderr.h"
 
-#include "SND/sndres.h"
-
-#include "SND/sndevent.h"
-#include "SND/sndhard.h"
-
-#include "SND/sndparam_pc.h"
-#include "SND/sndreal.h"
-
-typedef void    (__cdecl   *t_SND_DriverFn)(void);
-typedef void    (__stdcall *t_SND_TransitionFn)(long);
-typedef void    (__stdcall *t_SND_PerTypeFn)(long);
-typedef SndBool (__stdcall *t_SND_PerTypeBoolFn)(long);
-typedef SndBool (__stdcall *t_SND_PerTypeSetParamFn)(long, struct SoundParam_ *);
-typedef SndReal (__stdcall *t_SND_PerTypeRealFn)(long);
-
-#include "SND/sndplay_pc.h"
-#include "SND/sndplay.h"
-#include "SND/sndspace.h"
-#include "SND/sndldbin.h"
-
-#include "SND/sndxd.h"
-
-#if defined(_DLL_COMPILATION_MODE)
-
-#pragma optimize("", on)
-
-#pragma optimize("", on)
-#pragma optimize("", off)
-#pragma optimize("", on)
-#pragma optimize("", on)
-
-/* 0x00455090 */
-typedef SndBool (__stdcall *t_SND_GetBoolFn)(void);
-
-typedef int       (__stdcall *t_SND_IntPtrFn)(void *);
-typedef long      (__stdcall *t_SND_LongPtrFn)(MicroParam *);
-typedef void      (__stdcall *t_SND_VoidFn)(void);
-typedef void      (__stdcall *t_SND_VoidPtrFn)(void *);
-typedef void      (__stdcall *t_SND_UnLoadResFn)(tdstBlockResourceMem *);
-typedef SndBool   (__stdcall *t_SND_LoadResFn)(tdstBlockResourceDisk *, tdstBlockResourceMem *, char *);
-typedef SndBool   (__stdcall *t_SND_LongLongBoolFn)(long, long);
-typedef SndBool   (__stdcall *t_SND_LongLongRealBoolFn)(long, long, SndReal);
-typedef long      (__stdcall *t_SND_PlayTransitionFn)(tduRefRes, tduRefRes, SND_td_pfn_vSoundCallback, long, struct SoundParam_ *);
-typedef void      (__stdcall *t_SND_RollOffFn)(RollOffParam *);
-
-#include "SND/snddbg.h"
-#endif
-
-/* 0x004584F0 */
-typedef void (__stdcall *t_SND_fn_vFreeSndEx)(unsigned char, void *);
-#define SND_RT_fn_vFreeSndEx SND_fn_vFreeSndEx
 #include "SND/sndmem.h"
 
-/* 0x004B749C */
-typedef SndReal (*td_pc_pfn_rRetSoundCoordKey)(long key,SND_tdxHandle obj);
-typedef struct SND_pc_tdstAllRetObjectSoundKey_ SND_pc_tdstAllRetObjectSoundKey;
-struct SND_pc_tdstAllRetObjectSoundKey_ {
-	td_pc_pfn_rRetSoundCoordKey	X,Y,Z,VX,VY,VZ;
-	td_pfn_lRetSoundSwitch		Switch;
-	long				bAbsolute;
-};
-
-/* 0x00453370 */
-typedef struct tdstVolumeLine_ *ptdstVolumeLine;
-
-SNDLST2_M_DynamicUseListOf(ptdstVolumeLine);
-
-typedef struct tdstVolumeLine_{
-        long lVol;
-        long pc_lUnused;
-        SNDLST2_M_DynamicElementDeclaration(ptdstVolumeLine)
-}tdstVolumeLine;
-
-typedef struct LISTE_tdstVolumeLine_{
-        SNDLST2_M_DynamicAnchorDeclaration(ptdstVolumeLine) pList;
-}LISTE_tdstVolumeLine;
-
-typedef struct tdstVolumeChanged_ *ptdstVolumeChanged;
-
-SNDLST2_M_DynamicUseListOf(ptdstVolumeChanged);
-
-typedef struct tdstVolumeChanged_{
-        long lVolume;
-		SND_tdxHandle lIndice;
-        SNDLST2_M_DynamicElementDeclaration(ptdstVolumeChanged)
-}tdstVolumeChanged;
-
-typedef struct {
-        tdstAllRetObjectSound       pfnRetObjectSound;
-        SND_pc_tdstAllRetObjectSoundKey pc_stRetObjectSoundKey;
-        tdstVolumeLine*             pstVolumeLine;
-		td_pfn_vCopyString          pfnInfoObject;
-        td_pfn_bRetRollOffFactor    pfnRollOff;
-        SND_tdstBlockEvent*         pstLastEvent;
-        long                        lVolume;
-        SNDLST2_M_DynamicAnchorDeclaration(ptdstVolumeChanged)  pListVolumeChanged;
-} tdstTypeObjectInfos;
-/* 0x459C90 */
-typedef struct ASSOCIATION_DESCRIPTION_ *pASSOCIATION_DESCRIPTION;
-
-SNDLST2_M_DynamicUseListOf(pASSOCIATION_DESCRIPTION);
-
-typedef struct ASSOCIATION_DESCRIPTION_{
-                long                    pc_lKeyActive;
-                long                    pc_lKey;
-                SND_tdxHandle                    indice;
-                long                    type;
-                SND_tduRefEvt			evt;
-                long                    prio;
-                SND_tdxHandle                    voice;
-                tduRefRes               res_hi;
-				SndBool                 bValid;
-                SndReal                 rDeTune;
-                long                    lHandle;
-				RollOffParam            stRollOff;
-                SNDLST2_M_DynamicElementDeclaration(pASSOCIATION_DESCRIPTION)
-} ASSOCIATION_DESCRIPTION;
-
-typedef struct LISTE_ASSOCIATION_{
-                SNDLST2_M_DynamicAnchorDeclaration(pASSOCIATION_DESCRIPTION) pList;
-} LISTE_ASSOCIATION;
-
-#define NB_ASSOCIATION_MAX 65
-
-typedef void *(__stdcall *t_SND_fn_pvMallocSndEx)(unsigned char, long);
-#define SND_RT_fn_pvMallocSndEx(id, sz) \
-    SND_fn_pvMallocSndEx((id), (unsigned int)(sz))
-#define SND_M_g_astTypeObjectSoundInfosDefault (&g_astTypeObjectSoundInfosDefault)
-
-typedef void (__stdcall *t_SND_fn_vSetDopplerFactorSxd)(long);
-
-#include "SND/sound3D.h"
-typedef void (__cdecl *t_SND_fn_vSetDopplerFactorSnd)(long);
-
-#define SND_RT_fn_vSetDopplerFactorSnd SND_fn_vSetDopplerFactorSnd
-
-/* 0x00455B50 */
-typedef void (__stdcall *t_SND_fn_vKillEventToObject)(SND_tdxHandle indice, void *asso);
-
-#if defined(_DLL_COMPILATION_MODE)
-#define SND_M_g_pfnKillEventToObject  (g_pfn_SND_KillEventToObject)
-#endif
-
-/* 0x00452780 */
-typedef void (__cdecl *t_SND_fn_get_param_objet)(
-    long lPcExtra, SND_tdxHandle indice, long type, void *evt,
-    void *pstSoundParam, long rDeTune);
-
-/* 0x00455C20 */
-typedef void (__stdcall *t_SND_fn_vAddHistoric)(
-    SND_tduRefEvt evt, SND_tdxHandle indice, long type, void *asso, tdstBlockResourceMem *res);
-
-#if defined(_DLL_COMPILATION_MODE)
-#define SND_M_g_pfnAddHistoric   (g_pfn_SND_AddHistoric)
-#endif
-
-#define EVT_FANTOME_PTR NULL
-
-#include "SND/sndrnd.h"
-#define SND_RT_fn_rGetRandomSnd SND_fn_rGetRandomSnd
-
-#define SND_C_NO_DETUNING  0
-
-/* 0x00455B10 */
-typedef void (__stdcall *t_SND_fn_vAddEventToObject)(long, long, void *, SND_tduRefEvt);
-
-#if defined(_DLL_COMPILATION_MODE)
-#define SND_M_g_pfnAddEventToObject  (g_pfn_SND_AddEventToObject)
-#endif
-
-/* 0x00455150 */
-typedef void (__stdcall *t_SND_fn_vSetMicroParamSxd)(SND_tdxHandle sndId, MicroParam *par);
-#if defined(_DLL_COMPILATION_MODE)
-#define SND_M_g_pfnSetMicroParamSxd  (g_pfn_SND_SetMicroParamSxd)
-#endif
-
-/* 0x00455BF0 */
-typedef void (__stdcall *t_SND_fn_vSetPosMicro)(void *pMicro, MicroParam *par);
-#if defined(_DLL_COMPILATION_MODE)
-#define SND_M_g_pfnSetPosMicro  (g_pfn_SND_SetPosMicro)
-#endif
-/* 0x00452510 */
-typedef void (__cdecl   *t_SND_fn_get_param_objet2)(SND_tdxHandle indice, long type,
-                                                    void *evt, void *par,
-                                                    long rDeTune, void *prefill);
-#define SND_RT_fn_get_param_objet2 get_param_objet2
-
-typedef void (__stdcall *t_SND_SynchroFn)(void);
-
-#define SND_RT_fn_vSynchroSnd SND_fn_vSynchroSnd
-
-typedef void (__stdcall *t_SND_cbMicroPost)(SND_tdxHandle indice, void *param);  /* 0x455B80 */
-
-typedef struct MICRO_DESCRIPTION_ *pMICRO_DESCRIPTION;
-
-SNDLST2_M_DynamicUseListOf(pMICRO_DESCRIPTION);
-
-typedef struct MICRO_DESCRIPTION_{
-        SND_tdxHandle    sndId;
-        SNDLST2_M_DynamicElementDeclaration(pMICRO_DESCRIPTION)
-}MICRO_DESCRIPTION;
-
-typedef struct LISTE_MICRO_{
-        SNDLST2_M_DynamicAnchorDeclaration(pMICRO_DESCRIPTION) pList;
-}LISTE_MICRO;
-
-#if defined(_DLL_COMPILATION_MODE)
-#define SND_M_g_pfnSetPosObject  (g_pfn_SND_SetPosObject)
-#endif
-
-/* 0x00455CB0 */
-typedef void (__stdcall *t_SND_fn_vSetVolumeLine)(void *pLine, long lNewVolume);
-
-#if defined(_DLL_COMPILATION_MODE)
-#define SND_M_g_pfnSetVolumeLine  (g_pfn_SND_SetVolumeLine)
-#endif
-
-/* 0x00455C90 */
-typedef void (__stdcall *t_SND_fn_vAddVolumeLine)(void *pLine);
-
-#if defined(_DLL_COMPILATION_MODE)
-#define SND_M_g_pfnAddVolumeLine  (g_pfn_SND_AddVolumeLine)
-#endif
-
-#include "FIL/FIL_pc.h"
-#include "SND/sndfile.h"
-#include "ERM/CpaError.h"
-#include "MMG/MMG_alloc.h"
 #include "MMG/CpaMmg.h"
-#include "MMG/MMG_pubaccess.h"
-#include "MMG/MMG_module.h"
-#include "MMG/MMG_globals.h"
+#define __DeclareGlobalVariableMmgSnd_h__
+#include "SNX/mmgsnd.h"
 
-#define SNDERR_MAX_DISPLAYED_ERROR  0x10
+#include "ERM/CpaError.h"
+#include "MMG/ErrMmg.h"
 
 void __cdecl SND_fn_vCheckMemory(void)
 {
 }
 
-#if defined(_DLL_COMPILATION_MODE)
-typedef long (__stdcall *t_SND_PlayDriverFn)(tduRefRes, struct SoundParam_ *, long, SND_td_pfn_vSoundCallback, long);
-#define SND_M_g_pfnPlaySxd   (SND_g_pfnPlaySxdDriver)
-#define SND_M_g_pfnPlayMidi  (SND_g_pfnPlayMidiDriver)
-#define SND_M_g_pfnPlayCD    (SND_g_pfnPlayCDDriver)
-
-#endif
-#include <stdio.h>
-#if defined(_DLL_COMPILATION_MODE)
-
-typedef void (__stdcall *t_SND_Void2Fn)(long, void *);
-typedef void (__stdcall *t_SND_Void3Fn)(long, long, void *);
-typedef void *(__stdcall *t_SND_PtrVoidFn)(void);
-#endif
-
-#if defined(_DLL_COMPILATION_MODE)
-
-#define SND_M_DbgSlotLoad(slot, type, name, fallback)                              \
-    if (hModule != NULL)                                                           \
-    {                                                                              \
-        (slot) = (type)SND_pc_fn_pfnGetDriverProc(hModule, (name));                \
-        if ((slot) == NULL) (slot) = (type)(fallback);                             \
-    }                                                                              \
-    else (slot) = (type)(fallback)
-
-#endif
+#define C_SND_MAINBLOCK_SIZE 100*1024
+#define C_SND_MAPBLOCK_SIZE 10*1024
 
 void SND_CALL SND_fn_vInitMallocSnd(void)
 {
-    Mmg_fn_v_InitMmg(g_ucSndModuleId, 2, 0x186A0);
-    Mmg_fn_vInitSpecificBlock(0, g_ucSndModuleId,
-                              g_a_p_stMmgModuleBlocksInfo[g_ucSndModuleId],
-                              0x19000, 0x186A0, 1, 0);
-    Mmg_fn_vInitSpecificBlock(1, g_ucSndModuleId,
-                              g_a_p_stMmgModuleBlocksInfo[g_ucSndModuleId],
-                              0x2800, 0x186A0, 1, 0);
+    Mmg_M_InitMmg(Snd);
+
+    Mmg_M_InitSpecificBlock(Snd,E_ucSndBlockMain,C_SND_MAINBLOCK_SIZE, C_ulDefaultMaxNbStaticMalloc, C_NoAlignement, C_BlockWithFreeFlag);
+    Mmg_M_InitSpecificBlock(Snd,E_ucSndBlockMap,C_SND_MAPBLOCK_SIZE, C_ulDefaultMaxNbStaticMalloc, C_NoAlignement, C_BlockWithFreeFlag);
 
     SND_fn_vEnterCriticalSectionForErrorDisplay();
     if (Erm_fn_uwCheckError(g_ucSndModuleId,
-                            (unsigned long)SND_pc_M_ulGetCurrentThreadId()) != 0) {
-        Erm_fn_ClearLastError((unsigned long)SND_pc_M_ulGetCurrentThreadId());
-        Erm_fn_v_UpdateLastError(7, g_ucSndModuleId,
-                                (unsigned long)SND_pc_M_ulGetCurrentThreadId(),
-                                1, -1, 0xFF, 0xFF, SND_C_szEmpty);
+                            (unsigned long)SND_fn_ulGetCurrentThreadIdSnd()) != 0) {
+        Erm_fn_ClearLastError((unsigned long)SND_fn_ulGetCurrentThreadIdSnd());
+        Erm_M_UpdateLastError(Snd, (unsigned long)SND_fn_ulGetCurrentThreadIdSnd(), E_uwSndMemoryBlockError, C_lErmNoDebugData, C_ucErmOpenInfoWindow, C_ucAllowStopForDebug, "");
     }
     SND_fn_vQuitCriticalSectionForErrorDisplay();
 }
 
 void SND_CALL SND_fn_vDesInitMallocSnd(void)
 {
-    Mmg_fn_vFreeBlock(0, g_ucSndModuleId,
-                      g_a_p_stMmgModuleBlocksInfo[g_ucSndModuleId]);
-    Mmg_fn_vFreeBlock(1, g_ucSndModuleId,
-                      g_a_p_stMmgModuleBlocksInfo[g_ucSndModuleId]);
-    Mmg_fn_vDeleteBlock(0, g_ucSndModuleId,
-                        g_a_p_stMmgModuleBlocksInfo[g_ucSndModuleId]);
-    Mmg_fn_vDeleteBlock(1, g_ucSndModuleId,
-                        g_a_p_stMmgModuleBlocksInfo[g_ucSndModuleId]);
+    Mmg_M_FreeBlock(Snd,E_ucSndBlockMain);
+    Mmg_M_FreeBlock(Snd,E_ucSndBlockMap);
+    Mmg_M_DeleteBlock(Snd,E_ucSndBlockMain);
+    Mmg_M_DeleteBlock(Snd,E_ucSndBlockMap);
 }
 
 void *SND_CALL SND_fn_pvMallocSnd(unsigned long nb_octets)
@@ -330,17 +53,17 @@ void *SND_CALL SND_fn_pvMallocSnd(unsigned long nb_octets)
     void          *ptr_temp;
     unsigned char  ucChannel;
 
-    ucChannel = Mmg_fn_ucGiveChannelId(SND_pc_M_ulGetCurrentThreadId(), 0);
-    Mmg_fn_v_SetModeAlloc(g_ucSndModuleId, 0xFF, ucChannel);
-    ptr_temp = fn_p_vGenAlloc(nb_octets, ucChannel);
+    ucChannel = Mmg_fn_ucGiveChannelId(SND_fn_ulGetCurrentThreadIdSnd(), 0);
+    Mmg_M_SetModeAlloc4Ch(Snd,E_ucDynamic,ucChannel);
+    ptr_temp=Mmg_fn_p_vAlloc4Ch(nb_octets,ucChannel);
 
     SND_fn_vEnterCriticalSectionForErrorDisplay();
-    if (Erm_fn_uwCheckError(g_ucMmgModuleId,
-                            (unsigned long)SND_pc_M_ulGetCurrentThreadId()) != 0) {
+    if (Erm_M_uwCheckError(Mmg,SND_fn_ulGetCurrentThreadIdSnd()))
+    {
         SND_PrintUsedStaticMemory();
-        Erm_fn_ClearLastError((unsigned long)SND_pc_M_ulGetCurrentThreadId());
-        SND_fn_vDisplayError(8, (char *)SND_C_szEmpty);
-        ptr_temp = NULL;
+        Erm_M_ClearLastError(SND_fn_ulGetCurrentThreadIdSnd());
+        SND_fn_vDisplayError(E_uwSndMemoryAllocError,"");
+        ptr_temp=NULL;
     }
     SND_fn_vQuitCriticalSectionForErrorDisplay();
 
@@ -350,21 +73,21 @@ void *SND_CALL SND_fn_pvMallocSnd(unsigned long nb_octets)
 
 void *SND_CALL SND_fn_pvMallocSndEx(unsigned char id_block, unsigned long ulNbBytes)
 {
-    unsigned char  ucChannel;
-    void          *ptr_temp;
+    void* ptr_temp;
+    unsigned char ucChannel;
 
     SND_fn_vCheckMemory();             /* 0x403290 */
-    ucChannel = Mmg_fn_ucGiveChannelId(SND_pc_M_ulGetCurrentThreadId(), 0);
+    ucChannel = Mmg_fn_ucGiveChannelId(SND_fn_ulGetCurrentThreadIdSnd(), 0);
     Mmg_M_SetModeAlloc4Ch(Snd,id_block,ucChannel );
     ptr_temp=Mmg_fn_p_vAlloc4Ch(ulNbBytes,ucChannel );
 
     SND_fn_vEnterCriticalSectionForErrorDisplay();
-    if (Erm_fn_uwCheckError(g_ucMmgModuleId,
-                            (unsigned long)SND_pc_M_ulGetCurrentThreadId()) != 0) {
+    if (Erm_M_uwCheckError(Mmg,SND_fn_ulGetCurrentThreadIdSnd()))
+    {
         SND_fn_vCheckMemory();
-        Erm_fn_ClearLastError((unsigned long)SND_pc_M_ulGetCurrentThreadId());
-        SND_fn_vDisplayError(8, (char *)SND_C_szEmpty);
-        ptr_temp = NULL;
+        Erm_M_ClearLastError(SND_fn_ulGetCurrentThreadIdSnd());
+        SND_fn_vDisplayError(E_uwSndMemoryAllocError,"");
+        ptr_temp=NULL;
     }
     SND_fn_vQuitCriticalSectionForErrorDisplay();
 
@@ -373,45 +96,23 @@ void *SND_CALL SND_fn_pvMallocSndEx(unsigned char id_block, unsigned long ulNbBy
     return ptr_temp;
 }
 
-void *SND_CALL SND_fn_pvReAllocSnd(void *pvPtr, unsigned long ulNbBytes)
-{
-    unsigned char  ucChannel;
-    void          *pvNew;
-
-    ucChannel = Mmg_fn_ucGiveChannelId(SND_pc_M_ulGetCurrentThreadId(), 0);
-    Mmg_fn_v_SetModeAlloc(g_ucSndModuleId, 0xFF, ucChannel);
-    pvNew = fn_p_vGenRealloc(pvPtr, ulNbBytes, ucChannel);
-
-    SND_fn_vEnterCriticalSectionForErrorDisplay();
-    if (Erm_fn_uwCheckError(g_ucMmgModuleId,
-                            (unsigned long)SND_pc_M_ulGetCurrentThreadId()) != 0) {
-        SND_PrintUsedStaticMemory();
-        Erm_fn_ClearLastError((unsigned long)SND_pc_M_ulGetCurrentThreadId());
-        SND_fn_vDisplayError(8, (char *)SND_C_szEmpty);
-    }
-    SND_fn_vQuitCriticalSectionForErrorDisplay();
-
-    Mmg_fn_vReleaseChannelId(ucChannel);
-    return pvNew;
-}
-
 void *SND_CALL SND_fn_pvReAllocSndEx(unsigned char id_block, void *pvPtr,
                                       unsigned long ulNbBytes)
 {
-    unsigned char  ucChannel;
-    void          *p_vPtr;
+    void * p_vPtr;
+    unsigned char ucChannel;
 
     SND_fn_vCheckMemory();             /* 0x403290 */
-    ucChannel = Mmg_fn_ucGiveChannelId(SND_pc_M_ulGetCurrentThreadId(), 0);
-    Mmg_fn_v_SetModeAlloc(g_ucSndModuleId, id_block, ucChannel);
-    p_vPtr = fn_p_vGenRealloc(pvPtr, ulNbBytes, ucChannel);
+    ucChannel = Mmg_fn_ucGiveChannelId(SND_fn_ulGetCurrentThreadIdSnd(), 0);
+    Mmg_M_SetModeAlloc4Ch(Snd,id_block,ucChannel);
+    p_vPtr = Mmg_fn_p_vRealloc4Ch(pvPtr,ulNbBytes,ucChannel );
 
     SND_fn_vEnterCriticalSectionForErrorDisplay();
-    if (Erm_fn_uwCheckError(g_ucMmgModuleId,
-                            (unsigned long)SND_pc_M_ulGetCurrentThreadId()) != 0) {
+    if (Erm_M_uwCheckError(Mmg,SND_fn_ulGetCurrentThreadIdSnd()))
+    {
         SND_fn_vCheckMemory();
-        Erm_fn_ClearLastError((unsigned long)SND_pc_M_ulGetCurrentThreadId());
-        SND_fn_vDisplayError(8, (char *)SND_C_szEmpty);
+        Erm_M_ClearLastError(SND_fn_ulGetCurrentThreadIdSnd());
+        SND_fn_vDisplayError(E_uwSndMemoryAllocError,"");
     }
     SND_fn_vQuitCriticalSectionForErrorDisplay();
 
@@ -424,16 +125,16 @@ void SND_CALL SND_fn_vFreeSnd(void *pvPtr)
 {
     unsigned char ucChannel;
 
-    ucChannel = Mmg_fn_ucGiveChannelId(SND_pc_M_ulGetCurrentThreadId(), 0);
+    ucChannel = Mmg_fn_ucGiveChannelId(SND_fn_ulGetCurrentThreadIdSnd(), 0);
     Mmg_M_SetModeAlloc4Ch(Snd,E_ucDynamic,ucChannel);
     Mmg_fn_vTestMallocIntegrityAt(pvPtr);  /* 0x403290 */
     Mmg_fn_vFree4Ch(pvPtr,ucChannel);
 
     SND_fn_vEnterCriticalSectionForErrorDisplay();
-    if (Erm_fn_uwCheckError(g_ucMmgModuleId,
-                            (unsigned long)SND_pc_M_ulGetCurrentThreadId()) != 0) {
-        Erm_fn_ClearLastError((unsigned long)SND_pc_M_ulGetCurrentThreadId());
-        SND_fn_vDisplayError(8, (char *)SND_C_szEmpty);
+    if (Erm_M_uwCheckError(Mmg,SND_fn_ulGetCurrentThreadIdSnd()))
+    {
+        Erm_M_ClearLastError(SND_fn_ulGetCurrentThreadIdSnd());
+        SND_fn_vDisplayError(E_uwSndMemoryAllocError,"");
     }
     SND_fn_vQuitCriticalSectionForErrorDisplay();
 
@@ -444,18 +145,18 @@ void SND_CALL SND_fn_vFreeSndEx(unsigned char id_block, void *pvPtr)
 {
     unsigned char ucChannel;
 
-    SND_pc_M_ulGetCurrentThreadId();
+    SND_fn_ulGetCurrentThreadIdSnd();
     SND_fn_vCheckMemory();              /* 0x403290 */
-    ucChannel = Mmg_fn_ucGiveChannelId(SND_pc_M_ulGetCurrentThreadId(), 0);
+    ucChannel = Mmg_fn_ucGiveChannelId(SND_fn_ulGetCurrentThreadIdSnd(), 0);
     Mmg_M_SetModeAlloc4Ch(Snd,id_block,ucChannel );
     Mmg_fn_vTestMallocIntegrityAt(pvPtr);   /* 0x403290 */
     Mmg_fn_vFree4Ch(pvPtr,ucChannel);
 
     SND_fn_vEnterCriticalSectionForErrorDisplay();
-    if (Erm_fn_uwCheckError(g_ucMmgModuleId,
-                            (unsigned long)SND_pc_M_ulGetCurrentThreadId()) != 0) {
-        Erm_fn_ClearLastError((unsigned long)SND_pc_M_ulGetCurrentThreadId());
-        SND_fn_vDisplayError(8, (char *)SND_C_szEmpty);
+    if (Erm_M_uwCheckError(Mmg,SND_fn_ulGetCurrentThreadIdSnd()))
+    {
+        Erm_M_ClearLastError(SND_fn_ulGetCurrentThreadIdSnd());
+        SND_fn_vDisplayError(E_uwSndMemoryAllocError,"");
     }
     SND_fn_vQuitCriticalSectionForErrorDisplay();
 
@@ -463,55 +164,3 @@ void SND_CALL SND_fn_vFreeSndEx(unsigned char id_block, void *pvPtr)
     SND_fn_vCheckMemory();              /* 0x403290 */
 }
 
-void SND_CALL SND_fn_vResizeMemoryBlockSnd(unsigned char id_block, unsigned long ulSize)
-{
-    Mmg_fn_vInitSpecificBlock(id_block, g_ucSndModuleId,
-                              g_a_p_stMmgModuleBlocksInfo[g_ucSndModuleId],
-                              ulSize, 0x186A0, 1, 0);
-}
-
-#if defined(_DLL_COMPILATION_MODE)
-
-#pragma intrinsic(strcmp)
-#endif
-
-#include "SND/sndseq.h"
-#include "SND/sndswtch.h"
-#include "SND/sndrndom.h"
-#include "SND/sndtheme.h"
-
-#pragma intrinsic(strcmp)
-
-#if defined(_DLL_COMPILATION_MODE)
-
-typedef SndBool (__stdcall *t_SND_RecTestFormatFn)(void *, int);
-typedef long    (__stdcall *t_SND_RecCreateBufferFn)(void *, void *);
-typedef long    (__stdcall *t_SND_RecPushBufferFn)(long, void *, int);
-typedef unsigned char (__stdcall *t_SND_UcharVoidFn)(void);
-
-typedef long (__stdcall *t_SND_Play7Fn)(long, long, long, long, long, long, long);
-
-typedef long (__stdcall *t_SND_Play4Fn)(long, long, long, long);
-typedef void *(__stdcall *t_SND_PtrPerTypeFn)(long);
-
-#endif
-
-#if defined(_DLL_COMPILATION_MODE)
-#endif
-
-/* 0x00457DE0 */
-typedef struct SND_pc_tdstSndErrorOccurElement
-{
-    SndBool bOccured;
-    SndBool bDontDisplay;
-    SndBool bDONTAskToBeDisplayed;
-} SND_pc_tdstSndErrorOccurElement;
-
-#if defined(_DLL_COMPILATION_MODE)
-#endif
-
-#if defined(_DLL_COMPILATION_MODE)
-#endif
-
-#if defined(_DLL_COMPILATION_MODE)
-#endif

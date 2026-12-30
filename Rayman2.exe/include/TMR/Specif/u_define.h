@@ -8,8 +8,6 @@
 #ifndef __U_DEFINE_H__
 #define __U_DEFINE_H__
 
-#if defined(LINUX)
-
 #ifndef __stdcall
 #define __stdcall
 #endif /*__stdcall*/
@@ -33,7 +31,5 @@
 #ifndef INLINE
 #define INLINE static __inline
 #endif /*INLINE*/
-
-#endif /* LINUX */
 
 #endif /*__U_DEFINE_H__*/

@@ -1,5 +1,5 @@
 #include <string.h>
-#include "ALW/ALW.h"
+#include "GAM.h"
 #include "GAM/ObjsTbls.h"
 #include "GAM/PlayAnim.h"
 
@@ -42,6 +42,13 @@ unsigned short __cdecl fn_uwGetObjectTableNumberOfelements(tdxHandleToObjectsTab
         return _hTargetTable->wNumberOfElement;
     else
         return 0;
+}
+
+/* 0x00419480 */
+void __cdecl fn_vReInitObjectTable(tdxHandleToObjectsTablesList hObjTableList)
+{
+    memcpy(hObjTableList->d_stObjectsTable, hObjTableList->d_stInitObjectsTable,
+           hObjTableList->wNumberOfElement * sizeof(tdstObjectsTableElement));
 }
 
 /* 0x004194C0 */

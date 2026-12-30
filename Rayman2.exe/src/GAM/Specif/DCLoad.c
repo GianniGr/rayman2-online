@@ -16,13 +16,12 @@
   the game module's dynamic memory (MMG), from one level load to the next.
  =======================================================================================
  */
-#ifdef RAYMAN2_DREAMCAST_LEVELS
 
 #include <stdio.h>
 #include <string.h>
 
-#include "MMG/SNA_pc.h"
-#include "MMG/MMG_alloc.h"
+#include "MMG/Specif/PC_SnaFile.h"
+#include "MMG/Specif/PC_CpaMmg.h"
 #include "MMG/CpaMmg.h"
 #include "GAM/Specif/DCLoad.h"
 
@@ -59,7 +58,7 @@ void fn_vDCFree(void *p_vMemory)
     if (p_vMemory == NULL)
         return;
     Mmg_M_SetModeAlloc4Ch(Game, E_ucDynamic, C_ucMmgDefaultChannel);
-    Mmg_fn_vFree(p_vMemory);
+    Mmg_fn_vFree4Ch(p_vMemory, C_ucMmgDefaultChannel);
 }
 
 unsigned char *fn_p_ucDCReadFile(const char *szPath, unsigned long ulMinSize, unsigned long *p_ulSize)
@@ -69,21 +68,21 @@ unsigned char *fn_p_ucDCReadFile(const char *szPath, unsigned long ulMinSize, un
     unsigned long ulRead = 0;
     unsigned char *p_ucData = NULL;
 
-    hFile = SNA_PC_M_hOpenFile(szPath, SNA_PC_C_ulAccessRead, SNA_PC_C_ulOpenExisting, SNA_PC_C_ulAttributeNormal);
+    hFile = SNA_fn_hOpenFile(szPath, SNA_PC_C_ulAccessRead);
     if (hFile == SNA_PC_C_hInvalidFile)
         return NULL;
-    ulSize = SNA_PC_M_ulSeekFile(hFile, 0, SNA_PC_C_ulSeekEnd);
-    if (ulSize != 0xFFFFFFFFUL && ulSize >= ulMinSize && SNA_PC_M_ulSeekFile(hFile, 0, SNA_PC_C_ulSeekBegin) == 0)
+    ulSize = SNA_fn_ulSeekFile(hFile, 0, SNA_PC_C_ulSeekEnd);
+    if (ulSize != 0xFFFFFFFFUL && ulSize >= ulMinSize && SNA_fn_ulSeekFile(hFile, 0, SNA_PC_C_ulSeekBegin) == 0)
     {
         p_ucData = (unsigned char *)fn_p_vDCAlloc(ulSize);
         if (p_ucData != NULL
-            && (!SNA_PC_M_bReadFile(hFile, p_ucData, ulSize, &ulRead) || ulRead != ulSize))
+            && (!SNA_fn_bReadFile(hFile, p_ucData, ulSize, &ulRead) || ulRead != ulSize))
         {
             fn_vDCFree(p_ucData);
             p_ucData = NULL;
         }
     }
-    SNA_PC_M_bCloseFile(hFile);
+    SNA_fn_bCloseFile(hFile);
     *p_ulSize = ulSize;
     return p_ucData;
 }
@@ -379,5 +378,3 @@ long fn_lDCRelocateSlots(void)
     }
     return 0;
 }
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */

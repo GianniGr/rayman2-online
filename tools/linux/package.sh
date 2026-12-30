@@ -1,16 +1,15 @@
 #!/bin/sh
 # Linux packages of the engine, 32-bit (i686) or 64-bit (x86_64) x86 as BUILD_DIR's engine is: a .deb
 # (Architecture i386 / amd64), an AppImage (ARCH i686 / x86_64) and a tarball of the AppImage's
-# folder (linux-ARCH.tar.xz). They hold the engine, its renderer module and the launcher; never
+# folder (linux-ARCH.tar.xz). They hold the engine and the launcher; never
 # game data or Ubisoft binaries.
 #
 #   tools/linux/package.sh VERSION BUILD_DIR OUT_DIR [deb] [appimage] [tarball]
 #
-# BUILD_DIR is a Linux build (configure line in CMakeLists.txt): BUILD_DIR/Release/Rayman2 and
-# BUILD_DIR/Release/DLL/GliGL3vf.so. The installed tree, in OUT_DIR/root:
+# BUILD_DIR is a Linux build (configure line in CMakeLists.txt): BUILD_DIR/Release/Rayman2.
+# The installed tree, in OUT_DIR/root:
 #   usr/bin/rayman2-pc-sdl                      launcher (tools/linux/rayman2-pc-sdl.sh)
 #   usr/lib/rayman2-pc-sdl/Rayman2              engine
-#   usr/lib/rayman2-pc-sdl/DLL/GliGL3vf.so      OpenGL 3.3 renderer module (DEVIATIONS 22)
 #   usr/share/{applications,metainfo,icons}     desktop entry, AppStream metadata, icon
 # deb: needs dpkg-deb. appimage: needs $APPIMAGETOOL (appimagetool) and $APPIMAGE_RUNTIME (the
 # type2 runtime of ARCH) and $SDL3_LIB: the libSDL3.so.0 of ARCH it bundles (most 64-bit systems
@@ -31,9 +30,7 @@ ME=rayman2-pc-sdl
 ID=io.github.torisutan.rayman2_pc_sdl
 SRC=$(readlink -f "$(dirname "$0")/../..")
 
-for f in "$BUILD/Release/Rayman2" "$BUILD/Release/DLL/GliGL3vf.so"; do
-    [ -f "$f" ] || { echo "package.sh: $f not found (build first)" >&2; exit 1; }
-done
+[ -f "$BUILD/Release/Rayman2" ] || { echo "package.sh: $BUILD/Release/Rayman2 not found (build first)" >&2; exit 1; }
 
 # the engine's ELF class gives the architecture
 case "$(od -An -t x1 -j 4 -N 1 "$BUILD/Release/Rayman2" | tr -d ' ')" in
@@ -50,8 +47,7 @@ rm -rf "$ROOT"
 # installed tree
 install -D -m 755 "$SRC/tools/linux/$ME.sh" "$ROOT/usr/bin/$ME"
 install -D -m 755 "$BUILD/Release/Rayman2" "$ROOT/usr/lib/$ME/Rayman2"
-install -D -m 644 "$BUILD/Release/DLL/GliGL3vf.so" "$ROOT/usr/lib/$ME/DLL/GliGL3vf.so"
-strip --strip-unneeded "$ROOT/usr/lib/$ME/Rayman2" "$ROOT/usr/lib/$ME/DLL/GliGL3vf.so"
+strip --strip-unneeded "$ROOT/usr/lib/$ME/Rayman2"
 install -D -m 644 "$SRC/tools/linux/$ID.desktop" "$ROOT/usr/share/applications/$ID.desktop"
 install -D -m 644 "$SRC/tools/linux/$ID.metainfo.xml" "$ROOT/usr/share/metainfo/$ID.metainfo.xml"
 mkdir -p "$ROOT/usr/share/icons/hicolor/256x256/apps"
@@ -109,8 +105,8 @@ Priority: optional
 Homepage: https://github.com/Torisutan/rayman2-pc-sdl
 Description: engine for Rayman 2: The Great Escape (no game data)
  A portable build of the Rayman 2 engine, made from a decompilation of the
- PC version, with SDL3 and an OpenGL 3.3 renderer. It plays the data of your
- own copy of the game: run "rayman2-pc-sdl --setup" with an installed game
+ PC version, with SDL3, an OpenGL 3.3 and a Vulkan 1.3 renderer. It plays the
+ data of your own copy of the game: run "rayman2-pc-sdl --setup" with an installed game
  folder or the GOG offline installer (needs innoextract).
 EOF
         dpkg-deb --root-owner-group --build "$PKG" "$OUT/${ME}_${VERSION}_$DEBARCH.deb"

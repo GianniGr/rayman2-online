@@ -1,25 +1,8 @@
 #ifndef _SNDRES_H_
 #define _SNDRES_H_
 
-#ifdef SND_SCRIPT_VERSION
-#if defined(SNDLST2_StaticIsOptimised) || defined(LST2_StaticIsOptimised)
-#error Macros not coherent
-#endif
-#endif
-
-#ifdef SND_HYBRID_VERSION
 #define LST2_StaticIsOptimised
 #define SNDLST2_StaticIsOptimised
-#endif
-
-#ifdef SND_BINARY_VERSION
-#define LST2_StaticIsOptimised
-#define SNDLST2_StaticIsOptimised
-#endif
-
-#if ((!defined(SND_SCRIPT_VERSION))&&((!defined(SND_HYBRID_VERSION))&&(!defined(SND_BINARY_VERSION))))
-#error neither SCRIPT,HYBRID, or BINARY defined
-#endif
 
 #include "sndlst2.h"
 

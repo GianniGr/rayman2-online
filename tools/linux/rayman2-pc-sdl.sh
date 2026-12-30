@@ -18,7 +18,7 @@ ME=rayman2-pc-sdl
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/$ME"
 CONFIG_FILE="$CONFIG_DIR/gamedir"
 DEFAULT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/games/Rayman 2"
-# The engine and its DLL/ folder: $R2_LIBDIR, else ../lib/rayman2-pc-sdl from this script
+# The engine's folder: $R2_LIBDIR, else ../lib/rayman2-pc-sdl from this script
 # (/usr/bin -> /usr/lib/rayman2-pc-sdl; in the AppImage $APPDIR/usr/bin -> $APPDIR/usr/lib/...).
 HERE=$(dirname "$(readlink -f "$0")")
 LIBDIR="${R2_LIBDIR:-$HERE/../lib/$ME}"
@@ -113,10 +113,4 @@ if ! is_game_dir "$GAME"; then
     exec "$LIBDIR/Rayman2" "$@"
 fi
 cd "$GAME"
-# The engine tries the game folder's renderer module before its own (GLI/GLI_linkdrv.c): one left
-# there by a manual install shadows the packaged module.
-STALE=$(find . -maxdepth 2 -ipath './dll/gligl3vf.so' -print -quit 2>/dev/null)
-if [ -n "$STALE" ]; then
-    say "$GAME/${STALE#./} is used instead of the installed renderer module; remove it to use the installed one"
-fi
 exec "$LIBDIR/Rayman2" "$@"

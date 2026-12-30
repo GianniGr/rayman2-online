@@ -1,48 +1,43 @@
 /*
  =======================================================================================
   Name        : GLI_hwdrv.c
-  Description : The hardware transform-and-lighting branch of GLI (USE_GLI_HW): binding
+  Description : The hardware transform-and-lighting branch of GLI: binding
                 the entry points of a driver that offers it (GLI/hwdrv_st.h)
 
   The original engine structure draws objects in one of two forms chosen at compile time:
   the PC branch transforms and lights every vertex on the CPU and hands screen vertices to
   the driver; the console branch sends matrices, lights and materials to the graphics chip
   and draws elements converted at load. Here both forms are in the exe and the bound
-  driver chooses: DX6 offers only the PC branch's 42 entry points, the GL3 and Vulkan
-  drivers also the hardware ones (docs/PLAN.md "Vulkan renderer").
+  driver chooses: its table (GLI/Specif/GLI_Drivers.h) has the hardware entry points or not
+  (docs/PLAN.md "Vulkan renderer").
  =======================================================================================
  */
-#ifdef USE_GLI_HW
 
-#if defined(WIN32)
-#include <windows.h>
-#endif /* WIN32 */
-#include "GLI/GLI_pc.h"
+#include "cpa_std.h"
+#include "GLI/Specif/PC_DllInterface.h"
+#include "GLI/Specif/GLI_Drivers.h"
 #include "GLI/GLI_hwdrv.h"
 #ifdef RAYMAN2_WIDE_LEVELS
 #include "GLI/GLI_BigGlobals.h"
 #include "GLI/GLI_Defn.h"
-#include "GLI/GLI_globals.h"
-#include "GLI/GLI_types.h"
+#include "GLI/Specif/PC_Globals.h"
+#include "GLI.h"
 #include "GLI/Camera.h"
 #include "GLI/watrplan.h"
 #include "GLI/light_st.h"
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
 #include "GLI/GLD.h"
-/* the light's slot for the shadow class (SCT/Specif/SectLgt.c) */
-extern unsigned long __cdecl SECT_fn_ulLightClassSlot(struct GLI_tdstLight_ *hLight);
-#endif /* RAYMAN2_ADVANCED_SETTINGS */
 #include "GLI/light.h"
-#include "GLI/misc_trivial.h"
-#include "POS/POS_types.h"
+#include "POS.h"
+#include "GLI/matstack.h"
+#include "SPO.h"
+#include "SCT/SctScene.h"
 #endif /* RAYMAN2_WIDE_LEVELS */
 
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef USE_SDL
 #include <SDL3/SDL_log.h>
-#endif /* USE_SDL */
+#include <SDL3/SDL_timer.h>
 
 GLI_tdxHandleToHwElement (__cdecl *GLI_DRV_g_xLoadElementIndexedTriangles)(const GLI_tdstHwElementDesc *p_stElement);
 void (__cdecl *GLI_DRV_g_vFreeElement)(GLI_tdxHandleToHwElement hElement);
@@ -54,129 +49,27 @@ void (__cdecl *GLI_DRV_g_vSetObjectMatrix)(const GLI_tdstHwObject *p_stObject);
 void (__cdecl *GLI_DRV_g_vSetObjectLights)(long lNbLights, const GLI_tdstHwObjectLight *d_stLight);
 long (__cdecl *GLI_DRV_g_xSendElementIndexedTriangles)(GLI_tdxHandleToHwElement hElement, long lMaterial,
                                                      const GLI_tdstHwDraw *p_stDraw);
-/* optional (hwdrv_st.h): NULL when the driver does not export it */
+/* optional (hwdrv_st.h): NULL when the driver does not have it */
 long (__cdecl *GLI_DRV_g_xSendElementMorphTriangles)(GLI_tdxHandleToHwElement hStart, GLI_tdxHandleToHwElement hEnd,
                                                    MTH_tdxReal xRatio, long lMaterial, const GLI_tdstHwDraw *p_stDraw);
 
 static long GLI_gs_lHardwareDriver = 0;
-static long GLI_gs_bHwShadowCaster = 0;   /* GLI_fn_vHwSetShadowCaster */
-static GLI_tdstHwMatrix GLI_gs_stHwShadow; /* GLI_fn_vHwSetShadowView; all 0: no map */
-static MTH_tdxReal GLI_gs_a_a4_xHwPointShadow[GLI_C_lHwNbPointShadows][4]; /* GLI_fn_vHwSetPointShadows */
-static MTH_tdxReal GLI_gs_a_xHwPointShadowNear[GLI_C_lHwNbPointShadows];
-#ifdef RAYMAN2_WIDE_LEVELS
-static void GLI_fn_vForgetTwins(void);
-#endif /* RAYMAN2_WIDE_LEVELS */
 
-/* One hardware entry point: its exported name and the engine's slot */
-typedef struct GLI_tdstHwProc_
+void GLI_fn_vBindHardwareDriver(const struct GLI_tdstDriver_ *p_stDriver)
 {
-    const char  *szName;
-    void        **pp_vSlot;
-} GLI_tdstHwProc;
-
-#define GLI_M_HwProc(Name)  { "GLI_DRV_" #Name, (void **)&GLI_DRV_g_##Name }
-
-static const GLI_tdstHwProc GLI_gs_a_stHwProcs[] =
-{
-    GLI_M_HwProc(xLoadElementIndexedTriangles),
-    GLI_M_HwProc(vFreeElement),
-    GLI_M_HwProc(vSetMaterial),
-    GLI_M_HwProc(vFreeMaterials),
-    GLI_M_HwProc(vSetCamera),
-    GLI_M_HwProc(vSetLights),
-    GLI_M_HwProc(vSetObjectMatrix),
-    GLI_M_HwProc(vSetObjectLights),
-    GLI_M_HwProc(xSendElementIndexedTriangles)
-};
-
-/* the optional ones, bound when exported */
-static const GLI_tdstHwProc GLI_gs_a_stHwOptionalProcs[] =
-{
-    GLI_M_HwProc(xSendElementMorphTriangles)
-};
-
-#undef GLI_M_HwProc
-
-#define GLI_C_lNbHwProcs    ((long)(sizeof(GLI_gs_a_stHwProcs) / sizeof(GLI_gs_a_stHwProcs[0])))
-#define GLI_C_lNbHwOptionalProcs ((long)(sizeof(GLI_gs_a_stHwOptionalProcs) / sizeof(GLI_gs_a_stHwOptionalProcs[0])))
-
-static void GLI_fn_vUnbindHardwareDriver(void)
-{
-    long lProc;
-
-    for ( lProc = 0 ; lProc < GLI_C_lNbHwProcs ; lProc++ )
-        *GLI_gs_a_stHwProcs[lProc].pp_vSlot = NULL;
-    for ( lProc = 0 ; lProc < GLI_C_lNbHwOptionalProcs ; lProc++ )
-        *GLI_gs_a_stHwOptionalProcs[lProc].pp_vSlot = NULL;
-    GLI_gs_lHardwareDriver = 0;
-#ifdef RAYMAN2_WIDE_LEVELS
-    /* the twins were the previous driver's */
-    GLI_fn_vForgetTwins();
-#endif /* RAYMAN2_WIDE_LEVELS */
-}
-
-void GLI_fn_vBindHardwareDriver(GLI_tdhDriver hDriver)
-{
-    long (__cdecl *p_fn_lGetDllInfo)(char const *, void *);
-    long lVersion;
-    long lProc;
-
-    GLI_fn_vUnbindHardwareDriver();
-    if ( hDriver == NULL )
-        return;
-
-    /* the announcement: a driver that does not know the name answers 0 and writes nothing */
-    p_fn_lGetDllInfo = (long (__cdecl *)(char const *, void *))GLI_PC_M_pfnGetDriverProc(hDriver, "GLI_DRV_lGetDllInfo");
-    lVersion = 0;
-    if ( p_fn_lGetDllInfo == NULL || !p_fn_lGetDllInfo("Hardware", &lVersion) || lVersion != GLI_C_lHardwareVersion )
-        return;
-
-    for ( lProc = 0 ; lProc < GLI_C_lNbHwProcs ; lProc++ )
-    {
-        void *p_vProc = (void *)GLI_PC_M_pfnGetDriverProc(hDriver, GLI_gs_a_stHwProcs[lProc].szName);
-
-        if ( p_vProc == NULL )
-        {
-#ifdef USE_SDL
-            SDL_Log("GLI: the driver announces the hardware branch without %s: not bound", GLI_gs_a_stHwProcs[lProc].szName);
-#endif /* USE_SDL */
-            GLI_fn_vUnbindHardwareDriver();
-            return;
-        }
-        *GLI_gs_a_stHwProcs[lProc].pp_vSlot = p_vProc;
-    }
-    for ( lProc = 0 ; lProc < GLI_C_lNbHwOptionalProcs ; lProc++ )
-        *GLI_gs_a_stHwOptionalProcs[lProc].pp_vSlot = (void *)GLI_PC_M_pfnGetDriverProc(hDriver, GLI_gs_a_stHwOptionalProcs[lProc].szName);
-    GLI_gs_lHardwareDriver = 1;
-#ifdef USE_SDL
-    SDL_Log("GLI: hardware branch bound (version %ld)", lVersion);
-#endif /* USE_SDL */
-}
-
-void GLI_fn_vHwSetShadowCaster(long bCaster)
-{
-    GLI_gs_bHwShadowCaster = bCaster != 0;
-}
-
-void GLI_fn_vHwSetShadowView(const struct GLI_tdstHwMatrix_ *p_stShadow)
-{
-    if ( p_stShadow != NULL )
-        GLI_gs_stHwShadow = *p_stShadow;
-    else
-        memset(&GLI_gs_stHwShadow, 0, sizeof(GLI_gs_stHwShadow));
-}
-
-void GLI_fn_vHwSetPointShadows(long lNbLights, const MTH_tdxReal *a_xLights, const MTH_tdxReal *a_xNear)
-{
-    long lLight;
-
-    memset(GLI_gs_a_a4_xHwPointShadow, 0, sizeof(GLI_gs_a_a4_xHwPointShadow));
-    memset(GLI_gs_a_xHwPointShadowNear, 0, sizeof(GLI_gs_a_xHwPointShadowNear));
-    for ( lLight = 0 ; lLight < lNbLights && lLight < GLI_C_lHwNbPointShadows ; lLight++ )
-    {
-        memcpy(GLI_gs_a_a4_xHwPointShadow[lLight], &a_xLights[4 * lLight], sizeof(GLI_gs_a_a4_xHwPointShadow[lLight]));
-        GLI_gs_a_xHwPointShadowNear[lLight] = a_xNear[lLight];
-    }
+    GLI_DRV_g_xLoadElementIndexedTriangles = p_stDriver->xLoadElementIndexedTriangles;
+    GLI_DRV_g_vFreeElement = p_stDriver->vFreeElement;
+    GLI_DRV_g_vSetMaterial = p_stDriver->vSetMaterial;
+    GLI_DRV_g_vFreeMaterials = p_stDriver->vFreeMaterials;
+    GLI_DRV_g_vSetCamera = p_stDriver->vSetCamera;
+    GLI_DRV_g_vSetLights = p_stDriver->vSetLights;
+    GLI_DRV_g_vSetObjectMatrix = p_stDriver->vSetObjectMatrix;
+    GLI_DRV_g_vSetObjectLights = p_stDriver->vSetObjectLights;
+    GLI_DRV_g_xSendElementIndexedTriangles = p_stDriver->xSendElementIndexedTriangles;
+    GLI_DRV_g_xSendElementMorphTriangles = p_stDriver->xSendElementMorphTriangles;
+    GLI_gs_lHardwareDriver = (p_stDriver->xSendElementIndexedTriangles != NULL);
+    if ( GLI_gs_lHardwareDriver )
+        SDL_Log("GLI: hardware branch bound");
 }
 
 long GLI_fn_lIsHardwareDriver(void)
@@ -198,8 +91,9 @@ long GLI_fn_lIsHardwareDriver(void)
 typedef struct GLI_tdstHwTwin_
 {
     void                     *p_vElement;   /* NULL: free slot; GLI_C_p_vHwTwinRemoved: removed */
+    GEO_tdstGeometricObject  *p_stObject;   /* the element's object, to make the twin again */
     SNA_tdxWideAddress       xSource;
-    GLI_tdxHandleToHwElement hHwElement;
+    GLI_tdxHandleToHwElement hHwElement;    /* NULL between a release and the reload */
 } GLI_tdstHwTwin;
 
 #define GLI_C_p_vHwTwinRemoved  ((void *)&GLI_gs_ulTwinCount)
@@ -271,14 +165,6 @@ static long GLI_fn_bTwinRoom(void)
     return 1;
 }
 
-/* every twin dropped, the driver not asked (it is not the one that made them) */
-static void GLI_fn_vForgetTwins(void)
-{
-    free(GLI_gs_d_stTwin);
-    GLI_gs_d_stTwin = NULL;
-    GLI_gs_ulTwinSize = GLI_gs_ulTwinCount = GLI_gs_ulTwinUsed = 0;
-}
-
 /*----------------------------------------------------------------------------------------*/
 /* The frame's morphed objects                                                            */
 /*----------------------------------------------------------------------------------------*/
@@ -292,9 +178,10 @@ typedef struct GLI_tdstHwMorph_
     GEO_tdstGeometricObject *p_stStart;
     GEO_tdstGeometricObject *p_stEnd;
     MTH_tdxReal             xRatio;
+    long                    bWaiting;   /* at its end: the copy is not made again */
 } GLI_tdstHwMorph;
 
-#define GLI_C_lHwMaxMorphs  128l    /* the morph tasks (MOR_C_NbMorphTasks) by their levels of detail */
+#define GLI_C_lHwMaxMorphs  256l    /* the morph tasks (MOR_C_NbMorphTasks) by their levels of detail */
 
 static GLI_tdstHwMorph GLI_gs_a_stHwMorph[GLI_C_lHwMaxMorphs];
 static long GLI_gs_lHwNbMorphs = 0;
@@ -305,7 +192,7 @@ void GLI_fn_vHwClearMorphs(void)
 }
 
 void GLI_fn_vHwSetMorph(GEO_tdstGeometricObject *p_stMorph, GEO_tdstGeometricObject *p_stStart,
-                        GEO_tdstGeometricObject *p_stEnd, MTH_tdxReal xRatio)
+                        GEO_tdstGeometricObject *p_stEnd, MTH_tdxReal xRatio, long bWaiting)
 {
     GLI_tdstHwMorph *p_stEntry;
 
@@ -316,6 +203,7 @@ void GLI_fn_vHwSetMorph(GEO_tdstGeometricObject *p_stMorph, GEO_tdstGeometricObj
     p_stEntry->p_stStart = p_stStart;
     p_stEntry->p_stEnd = p_stEnd;
     p_stEntry->xRatio = xRatio;
+    p_stEntry->bWaiting = bWaiting;
 }
 
 /* two elements whose twins have the same vertices in the same order (GLI_fn_hLoadHwElement:
@@ -338,9 +226,66 @@ static long GLI_fn_bHwSameElement(GEO_tdstElementIndexedTriangles *p_stA, GEO_td
                               (size_t)p_stA->xNbElementUV * sizeof(p_stA->d_stListOfElementUV[0])) == 0);
 }
 
+/* The two shapes of a morph may list their triangles' corners differently (the copy has the start's):
+   then the end's own twin does not fit, and one of the end's points under the start's triangles is made */
+typedef struct GLI_tdstHwMorphEnd_
+{
+    GEO_tdstElementIndexedTriangles *p_stStart;     /* NULL: free */
+    GEO_tdstGeometricObject         *p_stEnd;
+    SNA_tdxWideAddress              xStartSource;   /* gone with either one's block */
+    SNA_tdxWideAddress              xEndSource;
+    GLI_tdxHandleToHwElement        hHwElement;     /* NULL between a release and the next draw */
+    long                            bRefused;
+} GLI_tdstHwMorphEnd;
+
+#define GLI_C_lHwMaxMorphEnds   64l
+
+static GLI_tdstHwMorphEnd GLI_gs_a_stHwMorphEnd[GLI_C_lHwMaxMorphEnds];
+
+static GLI_tdxHandleToHwElement GLI_fn_hLoadHwElement(GEO_tdstGeometricObject *p_stObject,
+                                                       GEO_tdstElementIndexedTriangles *p_stElement);
+
+static GLI_tdxHandleToHwElement GLI_fn_hHwMorphEnd(GEO_tdstElementIndexedTriangles *p_stStart, GEO_tdstGeometricObject *p_stEnd,
+                                                    GEO_tdstElementIndexedTriangles *p_stEndElement)
+{
+    GLI_tdstHwMorphEnd *p_stEntry = NULL;
+    long lEntry;
+
+    for ( lEntry = 0 ; lEntry < GLI_C_lHwMaxMorphEnds ; lEntry++ )
+    {
+        GLI_tdstHwMorphEnd *p_stThis = &GLI_gs_a_stHwMorphEnd[lEntry];
+
+        if ( p_stThis->p_stStart == p_stStart && p_stThis->p_stEnd == p_stEnd )
+        {
+            p_stEntry = p_stThis;
+            break;
+        }
+        if ( p_stThis->p_stStart == NULL && p_stEntry == NULL )
+            p_stEntry = p_stThis;
+    }
+    if ( p_stEntry == NULL )
+        return NULL;
+    if ( p_stEntry->p_stStart == NULL )
+    {
+        p_stEntry->p_stStart = p_stStart;
+        p_stEntry->p_stEnd = p_stEnd;
+        p_stEntry->xStartSource = GLI_fn_p_stTwinSlot(p_stStart)->xSource;
+        p_stEntry->xEndSource = GLI_fn_p_stTwinSlot(p_stEndElement)->xSource;
+        p_stEntry->hHwElement = NULL;
+        p_stEntry->bRefused = 0;
+    }
+    if ( p_stEntry->hHwElement == NULL && !p_stEntry->bRefused )
+    {
+        p_stEntry->hHwElement = GLI_fn_hLoadHwElement(p_stEnd, p_stStart);
+        p_stEntry->bRefused = p_stEntry->hHwElement == NULL;
+    }
+    return p_stEntry->hHwElement;
+}
+
 /* a morph copy's element: its start twin (NULL: the PC branch draws it), the end twin and
-   the ratio */
-static GLI_tdxHandleToHwElement GLI_fn_hHwMorphElement(GEO_tdstGeometricObject *p_stObject, short sIndex,
+   the ratio. A waiting morph and one with an end of its own only for the scene feed (bScene): the
+   original's draw has the copy's computed normals there, the twins' blended ones look a little different */
+static GLI_tdxHandleToHwElement GLI_fn_hHwMorphElement(GEO_tdstGeometricObject *p_stObject, short sIndex, long bScene,
                                                        GLI_tdxHandleToHwElement *p_hEnd, MTH_tdxReal *p_xRatio)
 {
     long lMorph;
@@ -355,6 +300,8 @@ static GLI_tdxHandleToHwElement GLI_fn_hHwMorphElement(GEO_tdstGeometricObject *
 
         if ( p_stEntry->p_stMorph != p_stObject )
             continue;
+        if ( p_stEntry->bWaiting && !bScene )
+            return NULL;
         if ( sIndex >= p_stEntry->p_stStart->xNbElements || sIndex >= p_stEntry->p_stEnd->xNbElements
              || p_stEntry->p_stStart->d_xListOfElementsTypes[sIndex] != GEO_C_xElementIndexedTriangles
              || p_stEntry->p_stEnd->d_xListOfElementsTypes[sIndex] != GEO_C_xElementIndexedTriangles )
@@ -365,8 +312,16 @@ static GLI_tdxHandleToHwElement GLI_fn_hHwMorphElement(GEO_tdstGeometricObject *
         hStart = GLI_fn_hHwElement(p_stStart);
         hEnd = GLI_fn_hHwElement(p_stEnd);
         if ( hStart == NULL || hEnd == NULL || p_stCopy == NULL
-             || !GLI_fn_bHwSameElement(p_stCopy, p_stStart, 1) || !GLI_fn_bHwSameElement(p_stEnd, p_stStart, 0) )
+             || !GLI_fn_bHwSameElement(p_stCopy, p_stStart, 1) )
             return NULL;
+        if ( !GLI_fn_bHwSameElement(p_stEnd, p_stStart, 0) )
+        {
+            if ( !bScene )
+                return NULL;
+            hEnd = GLI_fn_hHwMorphEnd(p_stStart, p_stEntry->p_stEnd, p_stEnd);
+            if ( hEnd == NULL )
+                return NULL;
+        }
         *p_hEnd = hEnd;
         *p_xRatio = p_stEntry->xRatio;
         return hStart;
@@ -382,6 +337,18 @@ GLI_tdxHandleToHwElement GLI_fn_hHwElement(void *p_vElement)
         return NULL;
     p_stSlot = GLI_fn_p_stTwinSlot(p_vElement);
     return p_stSlot->p_vElement == p_vElement ? p_stSlot->hHwElement : NULL;
+}
+
+GLI_tdxHandleToHwElement GLI_fn_hHwElementOfObject(GEO_tdstGeometricObject *p_stObject, short sIndex, long bScene,
+                                                   GLI_tdxHandleToHwElement *p_hEnd, MTH_tdxReal *p_xRatio)
+{
+    GLI_tdxHandleToHwElement hHwElement = GLI_fn_hHwElement(p_stObject->d_stListOfElements[sIndex]);
+
+    *p_hEnd = NULL;
+    *p_xRatio = 0.0f;
+    if ( hHwElement == NULL )
+        hHwElement = GLI_fn_hHwMorphElement(p_stObject, sIndex, bScene, p_hEnd, p_xRatio);
+    return hHwElement;
 }
 
 /* an element's vertices whole (one per point and UV pair its faces use) and its triangles,
@@ -505,6 +472,7 @@ void GLI_fn_vHwLoadGeometricObject(GEO_tdstGeometricObject *p_stObject, SNA_tdxW
         if ( p_stSlot->p_vElement == NULL )
             GLI_gs_ulTwinUsed++;
         p_stSlot->p_vElement = p_vElement;
+        p_stSlot->p_stObject = p_stObject;
         p_stSlot->xSource = SNA_fn_xWideReadPointer(xElementList + 4 * (SNA_tdxWideAddress)lElement);
         p_stSlot->hHwElement = hHwElement;
         GLI_gs_ulTwinCount++;
@@ -514,6 +482,20 @@ void GLI_fn_vHwLoadGeometricObject(GEO_tdstGeometricObject *p_stObject, SNA_tdxW
 void GLI_fn_vHwForgetRange(SNA_tdxWideAddress xBase, unsigned long ulSize)
 {
     unsigned long ulSlot;
+    long lEntry;
+
+    for ( lEntry = 0 ; lEntry < GLI_C_lHwMaxMorphEnds ; lEntry++ )
+    {
+        GLI_tdstHwMorphEnd *p_stEntry = &GLI_gs_a_stHwMorphEnd[lEntry];
+
+        if ( p_stEntry->p_stStart != NULL && (p_stEntry->xStartSource - xBase < ulSize || p_stEntry->xEndSource - xBase < ulSize) )
+        {
+            if ( GLI_gs_lHardwareDriver && p_stEntry->hHwElement != NULL )
+                GLI_DRV_g_vFreeElement(p_stEntry->hHwElement);
+            p_stEntry->p_stStart = NULL;
+            p_stEntry->hHwElement = NULL;
+        }
+    }
 
     for ( ulSlot = 0 ; ulSlot < GLI_gs_ulTwinSize && GLI_gs_ulTwinCount > 0 ; ulSlot++ )
     {
@@ -530,6 +512,64 @@ void GLI_fn_vHwForgetRange(SNA_tdxWideAddress xBase, unsigned long ulSize)
         }
     }
 }
+
+/* FIX(BUGS.md#36) */
+/* A driver's elements live in its device: before the device closes they are given back, else
+   their handles would name places in the next device's buffers. The twins stay in the table and
+   are made again, from their objects, once a device is open. */
+void GLI_fn_vHwReleaseTwins(void)
+{
+    unsigned long ulSlot;
+    long lEntry;
+
+    for ( lEntry = 0 ; lEntry < GLI_C_lHwMaxMorphEnds ; lEntry++ )
+    {
+        if ( GLI_gs_a_stHwMorphEnd[lEntry].hHwElement != NULL )
+            GLI_DRV_g_vFreeElement(GLI_gs_a_stHwMorphEnd[lEntry].hHwElement);
+        GLI_gs_a_stHwMorphEnd[lEntry].hHwElement = NULL;
+        GLI_gs_a_stHwMorphEnd[lEntry].bRefused = 0;
+    }
+
+    for ( ulSlot = 0 ; ulSlot < GLI_gs_ulTwinSize ; ulSlot++ )
+    {
+        GLI_tdstHwTwin *p_stSlot = &GLI_gs_d_stTwin[ulSlot];
+
+        if ( p_stSlot->hHwElement != NULL )
+        {
+            GLI_DRV_g_vFreeElement(p_stSlot->hHwElement);
+            p_stSlot->hHwElement = NULL;
+        }
+    }
+}
+
+void GLI_fn_vHwReloadTwins(void)
+{
+    unsigned long ulSlot;
+    unsigned long ulNbReloaded = 0;
+    Uint64 ulStart = SDL_GetTicks();
+
+    if ( !GLI_gs_lHardwareDriver )
+        return;
+    for ( ulSlot = 0 ; ulSlot < GLI_gs_ulTwinSize ; ulSlot++ )
+    {
+        GLI_tdstHwTwin *p_stSlot = &GLI_gs_d_stTwin[ulSlot];
+
+        if ( p_stSlot->p_vElement == NULL || p_stSlot->p_vElement == GLI_C_p_vHwTwinRemoved || p_stSlot->hHwElement != NULL )
+            continue;
+        p_stSlot->hHwElement = GLI_fn_hLoadHwElement(p_stSlot->p_stObject,
+                                                     (GEO_tdstElementIndexedTriangles *)p_stSlot->p_vElement);
+        if ( p_stSlot->hHwElement == NULL )
+        {
+            /* the PC branch draws it, as an element the driver refused at load */
+            p_stSlot->p_vElement = GLI_C_p_vHwTwinRemoved;
+            GLI_gs_ulTwinCount--;
+        }
+        else
+            ulNbReloaded++;
+    }
+    SDL_Log("GLI: %lu elements' twins made again in %lu ms", ulNbReloaded, (unsigned long)(SDL_GetTicks() - ulStart));
+}
+
 /*----------------------------------------------------------------------------------------*/
 /* The draw of an element through its twin                                                 */
 /*----------------------------------------------------------------------------------------*/
@@ -553,7 +593,7 @@ void GLI_fn_vHwForgetRange(SNA_tdxWideAddress xBase, unsigned long ulSize)
 static const unsigned long GLI_gs_ulHwMinusEpsBits = 0xB8D1B717UL;
 
 /* a position as a column-major 4x4: columns I, J, K (the axes' images) and the translation */
-static void GLI_fn_vHwMatrixOfPosition(GLI_tdstHwMatrix *p_stMatrix, POS_tdstCompletePosition *p_stPosition)
+void GLI_fn_vHwMatrixOfPosition(GLI_tdstHwMatrix *p_stMatrix, POS_tdstCompletePosition *p_stPosition)
 {
     MTH3D_tdstVector stI, stJ, stK, stT;
     MTH_tdxReal *a16_xValue = p_stMatrix->a16_xValue;
@@ -567,11 +607,10 @@ static void GLI_fn_vHwMatrixOfPosition(GLI_tdstHwMatrix *p_stMatrix, POS_tdstCom
 }
 
 /* the PC light pipeline's light list (GLI/pc_light_pipeline.c) */
-extern unsigned char GLI_PC_g_aucActiveLightForChar[300];
-extern unsigned long GLI_PC_g_ulWaterDepthColorFlags;
-extern int g_lActiveLightCount;
+extern unsigned char g_ucTableOfActiveLightsForChar[300];
+extern long gs_CurrentNumberOfLightInViewport;
 
-extern unsigned long __fastcall GLI_PC_fn_ulClassifyLightVsSphere(struct GLI_tdstLight_ *p_stLight,
+extern unsigned long __fastcall GLI_bIsObjectIntersectWithSphericalLight(struct GLI_tdstLight_ *p_stLight,
                                                                  GLI_tdstInternalGlobalValuesFor3dEngine *p_stGlobals);
 
 /* the current object's lighting (GLI_fn_vHwSetObjectLighting) */
@@ -598,27 +637,23 @@ void GLI_fn_vHwSetObjectLighting(struct GLI_tdstInternalGlobalValuesFor3dEngine_
     GLI_gs_d_stHwStartColors = d_stRLI;
     GLI_gs_lHwNbObjectLights = 0;
     GLI_gs_bHwLightsOnCPU = bSinusColors
-        || ((GLI_M_WaterDepthColorFlags & 1UL) != 0 && (GLI_M_WaterDepthColorFlags & GLI_C_lWaterPlaneNoFog) == 0);
+        || ((bWaterPlaneState & 1UL) != 0 && (bWaterPlaneState & GLI_C_lWaterPlaneNoFog) == 0);
     xMaxScale = POS_fn_xGetMaxScale(p_stMatrix);
-    for ( lLight = 0 ; lLight < g_lActiveLightCount ; lLight++ )
+    for ( lLight = 0 ; lLight < gs_CurrentNumberOfLightInViewport ; lLight++ )
     {
-        struct GLI_tdstLight_ *p_stLight = GLI_gs_aDEF_p_CurrentListOfLight[lLight];
+        struct GLI_tdstLight_ *p_stLight = gs_aDEF_p_CurrentListOfLight[lLight];
         GLI_tdstHwObjectLight *p_stHw;
         unsigned char ucIsAlpha;
 
-        if ( p_stLight == NULL || p_stLight->bValid == 0 || GLI_PC_g_aucActiveLightForChar[lLight] == 0 )
+        /* FIX(BUGS.md#60): one that is off lights nothing, as GLI_vSendObjectToLights has it */
+        if ( p_stLight == NULL || p_stLight->b_lOnOff == 0 || p_stLight->bValid == 0 || g_ucTableOfActiveLightsForChar[lLight] == 0 )
             continue;
         /* the parallel light with limit lights no point of an object with a bounding sphere
            (GLI_vSendObjectToParallelLightOtherType: it returns when the object's sphere meets the
            light's, and else every point of the object is at least the light's radius away, where
-           its points' test fails), unless the scenery is lit by its lights: then the CPU lights it
-           as the RLI holds it */
+           its points' test fails) */
         if ( p_stLight->lTypeOfLight == GLI_C_lParallelLight_With_Limit
-             && (MTH_M_ulInterpretFloatAsLong(p_stGlobals->stRadiusOfCurrentBoundingSphere) & 0x7FFFFFFFUL) != 0
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
-             && GLD_PC_lGetQuality(GLD_PC_C_lQualitySceneryLights) != 1
-#endif /* RAYMAN2_ADVANCED_SETTINGS */
-             )
+             && (MTH_M_ulInterpretFloatAsLong(p_stGlobals->stRadiusOfCurrentBoundingSphere) & 0x7FFFFFFFUL) != 0 )
             continue;
         if ( p_stLight->lTypeOfLight == GLI_C_lHotSpotLight || p_stLight->lTypeOfLight == GLI_C_lParallelLight_With_Limit )
         {
@@ -630,7 +665,7 @@ void GLI_fn_vHwSetObjectLighting(struct GLI_tdstInternalGlobalValuesFor3dEngine_
         if ( p_stLight->lTypeOfLight != GLI_C_lParallelLight && p_stLight->lTypeOfLight != GLI_C_lSphericalLight )
             continue;
         if ( p_stLight->lTypeOfLight == GLI_C_lSphericalLight
-             && GLI_PC_fn_ulClassifyLightVsSphere(p_stLight, p_stGlobals) == 0 )
+             && GLI_bIsObjectIntersectWithSphericalLight(p_stLight, p_stGlobals) == 0 )
             continue;
         if ( GLI_gs_lHwNbObjectLights == GLI_C_lHwMaxObjectLights )
         {
@@ -640,20 +675,16 @@ void GLI_fn_vHwSetObjectLighting(struct GLI_tdstInternalGlobalValuesFor3dEngine_
         p_stHw = &GLI_gs_a_stHwObjectLight[GLI_gs_lHwNbObjectLights++];
         memset(p_stHw, 0, sizeof(*p_stHw));
         p_stHw->stColor = p_stLight->stColor;
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
-        if ( GLD_PC_lGetQuality(GLD_PC_C_lQualityShadows) == 1 )
-            p_stHw->ulClassSlot = SECT_fn_ulLightClassSlot(p_stLight);
-#endif /* RAYMAN2_ADVANCED_SETTINGS */
         p_stHw->xMaxScale = xMaxScale;
         ucIsAlpha = p_stLight->ucIsAlpha;
         if ( p_stLight->lTypeOfLight == GLI_C_lParallelLight )
         {
-            /* GLI_PC_fn_vOffsetVerticesByLightProjection: the light's z row through the
+            /* GLI_vSendObjectToParallelLight: the light's z row through the
                object's rotation */
-            MTH3D_tdstMatrix *p_stRotation = &p_stMatrix->stRotationMatrix;
-            MTH_tdxReal xL3C = p_stLight->stMatrix.stRotationMatrix.stCol_0.xZ;
-            MTH_tdxReal xL48 = p_stLight->stMatrix.stRotationMatrix.stCol_1.xZ;
-            MTH_tdxReal xL54 = p_stLight->stMatrix.stRotationMatrix.stCol_2.xZ;
+            MTH3D_tdstMatrix *p_stRotation = &p_stMatrix->stRotationMatrixPriv;
+            MTH_tdxReal xL3C = p_stLight->stMatrix.stRotationMatrixPriv.stCol_0.xZ;
+            MTH_tdxReal xL48 = p_stLight->stMatrix.stRotationMatrixPriv.stCol_1.xZ;
+            MTH_tdxReal xL54 = p_stLight->stMatrix.stRotationMatrixPriv.stCol_2.xZ;
 
             p_stHw->lKind = GLI_C_lHwLightParallel;
             p_stHw->lChannels = ucIsAlpha == 0 ? 0 : ucIsAlpha == 1 ? 1 : 2;
@@ -671,31 +702,31 @@ void GLI_fn_vHwSetObjectLighting(struct GLI_tdstInternalGlobalValuesFor3dEngine_
         POS_fn_vGetTranslationVector(&stCombined, &p_stHw->stCameraOrigin);
         if ( p_stLight->bIsPainting != 0 )
         {
-            /* GLI_PC_fn_vAccumulateLightAttenuatedColor */
+            /* GLI_vSendObjectToSphericalPaintingLight */
             p_stHw->lKind = GLI_C_lHwLightPainting;
             p_stHw->lChannels = ucIsAlpha == 0 ? 0 : ucIsAlpha == 1 ? 1 : 2;
             p_stHw->xSpan = p_stHw->xNear2 == p_stHw->xFar2 ? 1.0f : 1.0f / (p_stHw->xFar2 - p_stHw->xNear2);
             continue;
         }
-        /* GLI_PC_fn_vDispatchLightAccumulation: the light's position in object space */
+        /* GLI_vSendObjectToSphericalLightMain: the light's position in object space */
         p_stHw->lChannels = ucIsAlpha == 1 ? 1 : ucIsAlpha == 2 ? 2 : 0;
         if ( !bInverse )
         {
             POS_fn_vInvertMatrix(&stInverse, p_stMatrix);
             bInverse = 1;
         }
-        MTH3D_M_vMulMatrixVector(&p_stHw->stVector, &stInverse.stTransformMatrix,
-                                 &p_stLight->stMatrix.stTranslationVector);
-        MTH3D_M_vAddVector(&p_stHw->stVector, &stInverse.stTranslationVector, &p_stHw->stVector);
+        MTH3D_M_vMulMatrixVector(&p_stHw->stVector, &stInverse.stTransformMatrixPriv,
+                                 &p_stLight->stMatrix.stTranslationVectorPriv);
+        MTH3D_M_vAddVector(&p_stHw->stVector, &stInverse.stTranslationVectorPriv, &p_stHw->stVector);
         if ( MTH_M_xAbs(xMaxScale - 1.0f) < 0.05 )
         {
-            /* GLI_PC_fn_vAccumulateLightNormalGated */
+            /* GLI_vSendObjectToSphericalLightNoScale */
             p_stHw->lKind = GLI_C_lHwLightSpherical;
             p_stHw->xSpan = p_stHw->xNear2 != p_stHw->xFar2 ? 1.0f / (p_stHw->xFar2 - p_stHw->xNear2) : 1.0f;
         }
         else
         {
-            /* GLI_PC_fn_vAccumulateLightScaledNormalGated */
+            /* GLI_vSendObjectToSphericalLight */
             p_stHw->lKind = GLI_C_lHwLightSphericalScaled;
             p_stHw->xSpan = p_stHw->xNear2 != p_stHw->xFar2 ? xMaxScale / (p_stHw->xFar2 - p_stHw->xNear2) : xMaxScale;
         }
@@ -718,7 +749,6 @@ static long GLI_fn_bHwBranchWanted(void)
 long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_stGlobals, short sIndex)
 {
     GEO_tdstGeometricObject *p_stObject = p_stGlobals->p_stObj;
-    void *p_vElement = p_stObject->d_stListOfElements[sIndex];
     GLI_tdxHandleToHwElement hHwElement;
     GLI_tdxHandleToHwElement hHwEnd = NULL;     /* a morph copy's: its end twin */
     MTH_tdxReal xMorphRatio = 0.0f;
@@ -734,9 +764,7 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
 
     if ( !GLI_gs_lHardwareDriver || !GLI_fn_bHwBranchWanted() )
         return 0;
-    hHwElement = GLI_fn_hHwElement(p_vElement);
-    if ( hHwElement == NULL )
-        hHwElement = GLI_fn_hHwMorphElement(p_stObject, sIndex, &hHwEnd, &xMorphRatio);
+    hHwElement = GLI_fn_hHwElementOfObject(p_stObject, sIndex, 0, &hHwEnd, &xMorphRatio);
     if ( hHwElement == NULL
          || (lDrawMask & GLI_C_lHwUVOfElement) == 0
          || (lDrawMask & GLI_C_lHwNoWaterCull) == 0
@@ -763,16 +791,14 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
     stCamera.a4_xClipWindow[1] = (MTH_tdxReal)p_stGlobals->p_stVpt->dwClipRightInPix;
     stCamera.a4_xClipWindow[2] = (MTH_tdxReal)p_stGlobals->p_stVpt->dwClipTopInPix;
     stCamera.a4_xClipWindow[3] = (MTH_tdxReal)p_stGlobals->p_stVpt->dwClipBottomInPix;
-    stCamera.stShadow = GLI_gs_stHwShadow;
-    memcpy(stCamera.a_a4_xPointShadow, GLI_gs_a_a4_xHwPointShadow, sizeof(stCamera.a_a4_xPointShadow));
-    memcpy(stCamera.a_xPointShadowNear, GLI_gs_a_xHwPointShadowNear, sizeof(stCamera.a_xPointShadowNear));
 
     memset(&stObject, 0, sizeof(stObject));
     stObject.ulObjectId = (unsigned long)(size_t)p_stObject;
     stObject.ulFlags = GLI_C_ulHwObjectVisible;
-    if ( GLI_gs_bHwShadowCaster )
-        stObject.ulFlags |= GLI_C_ulHwObjectCastsShadow;
-    GLI_fn_vHwMatrixOfPosition(&stObject.stMatrix, (POS_tdstCompletePosition *)GLI_g_p_stCurrentMatrix);
+    /* FIX(BUGS.md#52): the matrix the PC branch draws with (gs_st_CurrentMatrixMultiplyedWithCameraMatrix),
+       without the camera */
+    GLI_fn_vHwMatrixOfPosition(&stObject.stMatrix,
+                               GEO_bIsLookAt(p_stObject) ? g_p_stCurrentMatrix : HIE_fn_p_stGetDrawnMatrix());
     stObject.stPreviousMatrix = stObject.stMatrix;
 
     memset(&stDraw, 0, sizeof(stDraw));
@@ -795,7 +821,11 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
         if ( p_stTexture->ucCyclingMode & 4 )
             stDraw.a2_xScaleUV[0] = GLI_C_xHwUVScale;
         if ( p_stTexture->ucCyclingMode & 8 )
+        {
+            /* FIX(BUGS.md#59): 1 is added before the scale, as the PC branch does (GLI_PL_ScaleV) */
+            stDraw.a2_xAddUV[1] += 1.0f;
             stDraw.a2_xScaleUV[1] = GLI_C_xHwUVScale;
+        }
     }
     if ( lDrawMask & GLI_C_lHwBackfaceTest )
     {
@@ -812,6 +842,10 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
     stDraw.bAlphaPerPoint = (lDrawMask & GLI_C_lIsNotLightAlphaSensitive) == 0;
     if ( GLI_gs_bHwLightsOnCPU )
         stDraw.ulFlags |= GLI_C_ulHwDrawLightsOnCPU;
+#ifdef RAYMAN2_MODERN
+    if ( SCT_g_lSceneView != SCT_C_lSceneViewNone )
+        SCT_fn_vSceneElementSent(p_stGlobals, sIndex, &stDraw);
+#endif /* RAYMAN2_MODERN */
 
     GLI_DRV_g_vSetCamera(&stCamera);
     GLI_DRV_g_vSetObjectMatrix(&stObject);
@@ -827,5 +861,3 @@ long GLI_fn_bHwSendElement(struct GLI_tdstInternalGlobalValuesFor3dEngine_ *p_st
     return 1;
 }
 #endif /* RAYMAN2_WIDE_LEVELS */
-
-#endif /* USE_GLI_HW */

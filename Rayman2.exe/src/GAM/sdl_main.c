@@ -1,31 +1,31 @@
 /*
  =======================================================================================
   Name        : sdl_main.c
-  Description : Application window, events and engine loop through SDL (USE_SDL)
+  Description : Application window, events and engine loop through SDL
 
-  The SDL counterpart of the Win32 parts of GAM/pc_winmain.c (the blocks fenced
-  #ifndef USE_SDL there), with the same GAM_pc.h functions. The engine loop runs on the
+  The window side of GAM/GameITF.c, with the PC's function names. The engine loop runs on the
   main thread, as on the original console targets: no engine thread, the five engine
   events are flags, and the window events are pumped where the engine thread waited for
   them, before every frame (GAM_PC_fn_vOneTrameWithPauseHandshake). Requests the engine posted to the window
   thread (display mode change, activation) become SDL user events, served there too.
 
-  On Windows the window's HWND goes to the renderer driver, DirectInput and the sound
-  driver as before. With one thread there is no draw lock (GAM/GAM_PC_DrawLock.h): the
+  On Windows the window's HWND goes to the renderer driver and the sound driver as
+  on the PC. With one thread there is no draw lock (GAM/GAM_PC_DrawLock.h): the
   draw semaphore is 0, as in the original engine's console build.
  =======================================================================================
  */
-#ifdef USE_SDL
 
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
-#include "GAM/GAM_pc.h"
-#include "GAM/GAM_globals.h"
-#include "GAM/GAM_types.h"
-#include "GLI/misc_trivial.h"
-#include "GLI/GLI_pc.h"
+#include "GAM/Specif/PC_WinMain.h"
+#include "GAM.h"
+#include "GLI.h"
+#include "GLI/Specif/PC_DllInterface.h"
+#include "GLI/Specif/GLI_Drivers.h"
+#include "GLI/Init_Gli.h"
+#include "r2common.h"
 #include "ERM/CpaError.h"
 #include "SND/SND.h"
 #include "GLD/GLD_Pub.h"
@@ -37,12 +37,13 @@
 #include "GAM/GAM_userdir.h"
 #include "GAM/GAM_gamedir.h"
 #include "GAM/GAM_errlog.h"
-#include "FIL/FIL_pc.h"
+#include "GAM/GAM_system.h"
+#include "GAM/Specif/PC_GameITF.h"
+#include "GAM/Specif/PC_Globals.h"
+#include "FIL/Specif/PC_Ini.h"
 #include "PRF.h"
 
-#if defined(WIN32)
-#include <io.h>
-#endif /* WIN32 */
+#include "cpa_std.h"
 /* LINUX: LDR/Specif/u_script.h (a Windows path) */
 #define GAM_M_iAccess(szPath,iMode)		_access((szPath),(iMode))
 
@@ -51,7 +52,7 @@ long __cdecl GLI_xIsGliInit(void);
 
 extern void          __cdecl SND_fn_vReleaseDriverSound(void);   /* 0x00453790 */
 extern void          __cdecl SND_fn_vRestoreDriverSound(void);   /* 0x004537A0 */
-extern void          __cdecl GLI_PC_fn_vShowProgressUiIfOverlay(void);
+extern void          __cdecl VIG_fn_vRefreshActualVignette(void);
 extern unsigned long __cdecl GLI_fn_lDisplayModeWidth(void);
 extern unsigned long __cdecl GLI_fn_lDisplayModeHeight(void);
 extern long          __cdecl GLI_PC_fn_bApplyDeferredMode(void);
@@ -116,88 +117,53 @@ static void fn_vSetTitle(const char *szTitle)
 
 /*
  ----------------------------------------------------------------------------------------
-  Description   : Fullscreen again on activation: the device back to its display mode
+  Description   : The game goes to the background: the renderer driver stops drawing
  ----------------------------------------------------------------------------------------
  */
-unsigned long __cdecl GAM_PC_fn_vHandleActivateEnterFullScreen(int iFlag)
+static void fn_vDeactivateDisplay(void)
 {
-    short hDevice = (short)fn_hGetGLDDevice(0);
-
-    if ( (char)GLI_fn_cWindowedModeIsOptimized() )
+    if ( GLD_bActivateDevice((short)fn_hGetGLDDevice(0), 0) == 0 )
     {
-        GAM_PC_fn_vSetDisplaySize(0x140, 200);
+        return;
+    }
+    gs_ulPauseFlag = 0;
+    if ( (unsigned char)fn_eGetEngineMode() != EM_ModeStoppingProgram )
+    {
+        GAM_fn_vActualizeAllGameViewportSize();
     }
 
-    if ( GLD_bSetFullScreenModeForDevice(hDevice,
-                                         GAM_PC_fn_ulGetDisplayWidth(),
-                                         GAM_PC_fn_ulGetDisplayHeight(),
-                                         0x10,
-                                         (HWND)(*g_hWnd)) != 0 )
+    switch ( (unsigned char)fn_eGetEngineMode() )
     {
-        if ( GLD_bSwapDeviceMode(hDevice, iFlag) != 0 )
-        {
-            gs_ulPauseFlag = 0;
-            if ( (unsigned char)GAM_fn_ucGetEngineMode() != E_EM_ModeStoppingProgram )
-            {
-                GAM_fn_vActualizeAllGameViewportSize();
-            }
-
-            switch ( (unsigned char)GAM_fn_ucGetEngineMode() )
-            {
-                case 1: case 3: case 5:
-                    GLI_PC_fn_vShowProgressUiIfOverlay();
-                    break;
-            }
-            return 1;
-        }
+        case 1: case 3: case 5:
+            VIG_fn_vRefreshActualVignette();
+            break;
     }
-
-    GAM_PC_fn_vSetDisplaySize(GLI_fn_lDisplayModeWidth(), GLI_fn_lDisplayModeHeight());
-    return 0;
 }
 
 /*
  ----------------------------------------------------------------------------------------
-  Description   : Windowed on deactivation: the device to the windowed mode
+  Description   : The game is back: the driver takes its display mode again and draws
  ----------------------------------------------------------------------------------------
  */
-unsigned long __cdecl GAM_PC_fn_vHandleActivateExitToWindowed(int iFlag)
+static void fn_vActivateDisplay(void)
 {
-    short hDevice = (short)fn_hGetGLDDevice(0);
-
-    GAM_PC_fn_vSetDisplaySize(GLI_fn_lDisplayModeWidth(), GLI_fn_lDisplayModeHeight());
-
-    if ( GLD_bSetFullScreenModeForDevice(hDevice,
-                                         GAM_PC_fn_ulGetDisplayWidth(),
-                                         GAM_PC_fn_ulGetDisplayHeight(),
-                                         0x10,
-                                         (HWND)(*g_hWnd)) != 0 )
+    if ( GLD_bActivateDevice((short)fn_hGetGLDDevice(0), 1) == 0 )
     {
-        if ( GLD_bSwapToWindowedMode(hDevice, iFlag) != 0 )
-        {
-            if ( (unsigned char)GAM_fn_ucGetEngineMode() != E_EM_ModeStoppingProgram )
-            {
-                GAM_fn_vActualizeAllGameViewportSize();
-            }
-            if ( (unsigned char)GAM_fn_ucGetEngineMode() != E_EM_ModePlaying )
-            {
-                GLI_PC_fn_vShowProgressUiIfOverlay();
-            }
-            gs_ulPauseFlag = 1;
-            return 1;
-        }
+        return;
     }
-
-    return 0;
+    if ( (unsigned char)fn_eGetEngineMode() != EM_ModeStoppingProgram )
+    {
+        GAM_fn_vActualizeAllGameViewportSize();
+    }
+    gs_ulPauseFlag = 1;
 }
 
 /*
  ----------------------------------------------------------------------------------------
-  Description   : Activation change of the device mode; minimizes the window on the way
-                  out
+  Description   : To the background and back; minimizes the window on the way out
  ----------------------------------------------------------------------------------------
  */
-unsigned long GAM_PC_fn_vDispatchWmActivate(void)
+unsigned long GAM_PC_fn_ulDispatchWmActivate(void)
 {
     if ( GLI_xIsGliInit() == 0 )
     {
@@ -206,18 +172,11 @@ unsigned long GAM_PC_fn_vDispatchWmActivate(void)
 
     if ( gs_ulPauseFlag != 0 )
     {
-        GAM_PC_fn_vHandleActivateEnterFullScreen(0);
+        fn_vDeactivateDisplay();
         g_stEngineStructure.eInputMode = 1;
         if ( gs_p_stSDLWindow != NULL )
         {
             fn_vSetTitle(C_szPauseTitle);
-#ifdef WIN32
-            /* A fullscreen driver may have made the window a popup (GOG's OpenGL driver
-               does). SDL is told: it puts its own style back when the window leaves the
-               minimized state, and the game would return in a captioned window. */
-            SDL_SetWindowBordered(gs_p_stSDLWindow,
-                                  (GetWindowLongA((HWND)(*g_hWnd), GWL_STYLE) & WS_CAPTION) != 0);
-#endif /* WIN32 */
             SDL_MinimizeWindow(gs_p_stSDLWindow);
         }
     }
@@ -228,7 +187,7 @@ unsigned long GAM_PC_fn_vDispatchWmActivate(void)
         {
             SDL_RestoreWindow(gs_p_stSDLWindow);
         }
-        GAM_PC_fn_vHandleActivateExitToWindowed(0);
+        fn_vActivateDisplay();
     }
     return 0;
 }
@@ -267,7 +226,7 @@ unsigned long __cdecl GAM_PC_fn_vEnterPauseOnDeactivate(int iReDispatch)
 
     if ( iReDispatch != 0 && ulPauseFlag != 0 )
     {
-        GAM_PC_fn_vDispatchWmActivate();
+        GAM_PC_fn_ulDispatchWmActivate();
     }
 
     g_stEngineStructure.eInputMode = 1;
@@ -289,7 +248,7 @@ int GAM_PC_fn_vRestoreEngineOnActivate(void)
         gs_ulPausePending = 1;
         if ( gs_ulPauseFlagMirror != 0 && gs_ulPauseFlag == 0 )
         {
-            GAM_PC_fn_vDispatchWmActivate();
+            GAM_PC_fn_ulDispatchWmActivate();
         }
         g_stEngineStructure.eInputMode = 0;
         fn_vSetTitle(C_szWndClass);
@@ -315,7 +274,7 @@ void GAM_PC_fn_vResumeAfterFocusReturn(void)
     }
 
     GLI_PC_fn_bApplyDeferredMode();
-    GAM_PC_fn_vSetDisplaySize(GLI_fn_lDisplayModeWidth(), GLI_fn_lDisplayModeHeight());
+    MAIN_fn_vSetDeviceWidth(GLI_fn_lDisplayModeWidth(), GLI_fn_lDisplayModeHeight());
 }
 
 /*
@@ -476,7 +435,7 @@ int GAM_PC_fn_bExitEventOrEndOfGame(void)
     {
         return 1;
     }
-    return GAM_fn_bIsStoppingProgram() & 0xFF;
+    return fn_bEndOfGame() & 0xFF;
 }
 
 /*
@@ -488,10 +447,10 @@ int GAM_PC_fn_bExitEventOrEndOfOneStep(void)
 {
     if ( gs_bEventExit )
     {
-        fn_vChangeEngineMode(E_EM_ModeStoppingProgram);
+        fn_vChangeEngineMode(EM_ModeStoppingProgram);
         return 1;
     }
-    return GAM_fn_bIsDesInitMode() & 0xFF;
+    return fn_bEndOfOneStep() & 0xFF;
 }
 
 /*
@@ -520,7 +479,7 @@ static void fn_vDispatchEvent(const SDL_Event *p_stEvent)
             case 0x22:
                 if ( gs_ulPauseFlag == 0 && gs_ulPausePending != 0 )
                 {
-                    GAM_PC_fn_vDispatchWmActivate();
+                    GAM_PC_fn_ulDispatchWmActivate();
                 }
                 break;
             case 0x25:
@@ -619,9 +578,6 @@ void GAM_PC_fn_vOneTrameWithPauseHandshake(void)
     {
         gs_bEventPulse = 0;
     }
-#if defined(RAYMAN2_REGRESS) && !defined(RAYMAN2_HIGH_FRAMERATE)
-    REGRESS_fn_vBeforeFrame();   /* with the fixed step: before each step (fn_vOneTrame) */
-#endif /* RAYMAN2_REGRESS && !RAYMAN2_HIGH_FRAMERATE */
     fn_vOneTrame();
 }
 
@@ -650,41 +606,15 @@ void GAM_PC_fn_vChooseTheGoodInit(void)
 
 /*
  ----------------------------------------------------------------------------------------
-  Description   : Window flags the renderer driver asks for. GLI_fnl_InitDll has bound the
-                  driver before the window exists (fn_vInitEngineWhenInitApplication); an
-                  OpenGL driver module answers the driver information "Window" with
-                  "OpenGL": SDL creates GL contexts only on windows made for OpenGL; the
-                  Vulkan module answers "Vulkan" (surfaces need a Vulkan window). Other
-                  drivers (Direct3D 6) do not know the name; their window stays as it was.
+  Description   : Window flags of the renderer driver. GLI_fnl_InitDll has bound the driver
+                  before the window exists (fn_vInitEngineWhenInitApplication): SDL creates
+                  GL contexts only on windows made for OpenGL, Vulkan surfaces only on
+                  windows made for Vulkan.
  ----------------------------------------------------------------------------------------
  */
-extern GLI_tdhDriver GLI_g_hDll;   /* GLI/Init_Gli.c: the bound renderer driver */
-
 static SDL_WindowFlags fn_ulDriverWindowFlags(void)
 {
-    long (__cdecl *p_fn_lGetDllInfo)(char const *, void *);
-    char szWindow[64];
-
-    if ( GLI_g_hDll == NULL )
-    {
-        return 0;
-    }
-    p_fn_lGetDllInfo = (long (__cdecl *)(char const *, void *))
-                       GLI_PC_M_pfnGetDriverProc(GLI_g_hDll, "GLI_DRV_lGetDllInfo");
-    szWindow[0] = 0;
-    if ( p_fn_lGetDllInfo == NULL || !p_fn_lGetDllInfo("Window", szWindow) )
-    {
-        return 0;
-    }
-    if ( strcmp(szWindow, "OpenGL") == 0 )
-    {
-        return SDL_WINDOW_OPENGL;
-    }
-    if ( strcmp(szWindow, "Vulkan") == 0 )
-    {
-        return SDL_WINDOW_VULKAN;
-    }
-    return 0;
+    return GLI_g_p_stDriver->eWindow == GLI_E_DriverWindow_Vulkan ? SDL_WINDOW_VULKAN : SDL_WINDOW_OPENGL;
 }
 
 /*
@@ -726,85 +656,110 @@ static void fn_vErmExit(void)
 
 /*
  ----------------------------------------------------------------------------------------
-  Description   : The window (320x200 client, resizable) and the display device on it.
-                  The window is shown once the device exists: on PC the small window
-                  stays on screen while the driver starts. ERM gets no window: its
-                  message boxes come from the main thread.
+  Description   : The window, without a border and as large as its display, hidden until the
+                  renderer driver shows it in the display mode (GLI_DRV_g_xInitDriver).
+                  Resizable: some window managers give no fullscreen to a fixed size.
+ ----------------------------------------------------------------------------------------
+ */
+static SDL_Window *fn_p_stCreateWindow(void)
+{
+    SDL_Rect stDisplay;
+
+    if ( !SDL_GetDisplayBounds(SDL_GetPrimaryDisplay(), &stDisplay) )
+    {
+        return NULL;
+    }
+    return SDL_CreateWindow(C_szWndTitle, stDisplay.w, stDisplay.h,
+                            SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN
+                            | fn_ulDriverWindowFlags());
+}
+
+/*
+ ----------------------------------------------------------------------------------------
+  Description   : The window and the display device on it; the driver shows the window.
+                  ERM gets no window: its message boxes come from the main thread.
  ----------------------------------------------------------------------------------------
  */
 int GAM_fn_bCreateMainWindow(HINSTANCE hInstance, int iShowCmd)
 {
     (void)hInstance; (void)iShowCmd;
 
-    gs_p_stSDLWindow = SDL_CreateWindow(C_szWndTitle, 0x140, 200,
-                                             SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | fn_ulDriverWindowFlags());
+    gs_p_stSDLWindow = fn_p_stCreateWindow();
     if ( gs_p_stSDLWindow == NULL )
     {
         fn_iStartupError("Cannot create the game window", GAM_C_lExitWindow);
         return 0;
     }
 
-#ifdef WIN32
-    *g_hWnd = (HANDLE)SDL_GetPointerProperty(SDL_GetWindowProperties(gs_p_stSDLWindow),
-                                             SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-#else
-    /* No Win32 window: the engine and its linked-in driver get SDL's window as their HWND,
-       which the target's types header declares (as the original's console headers do) */
-    *g_hWnd = (HANDLE)gs_p_stSDLWindow;
-#endif /* WIN32 */
+    *g_hWnd = GAM_fn_hGetHandleOfWindow(gs_p_stSDLWindow);
     if ( *g_hWnd == NULL )
     {
         fn_iStartupError("The game window has no handle", GAM_C_lExitWindow);
         return 0;
     }
 
-    /* the renderer module says why it failed (GL version asked for, driver's reason) */
+    /* the renderer driver says why it failed (GL version asked for, driver's reason) */
     SDL_ClearError();
     if ( !fn_bCreateMainDisplayScreen() )
     {
         fn_iStartupError("Cannot start the renderer (GLI_DllFile in ubi.ini)", GAM_C_lExitDisplayDevice);
         return 0;
     }
-    SDL_ShowWindow(gs_p_stSDLWindow);
     return 1;
 }
 
 /*
  ----------------------------------------------------------------------------------------
-  Description   : The OpenGL 3.3 module is the standard renderer: an ubi.ini that names
-                  another (the installer's, or a new one without keys) gets its keys; the
-                  display mode stays as written. An ubi.ini that names the Vulkan module
-                  (GliVK) keeps it. Linux has no other renderer; on Windows only while the
-                  module is installed (DLL\GliGL3vf.dll), so removing it gives back the
-                  install's renderer
+  Description   : The renderer driver changes while the game runs and its interface needs
+                  another kind of window. The old one goes once the new one exists; the
+                  driver shows it, as at the start. Losing the focus with the old window is
+                  no pause (GAM_PC_fn_vEnterPauseOnDeactivate's 2 s).
+ ----------------------------------------------------------------------------------------
+ */
+int GAM_PC_fn_bReplaceMainWindow(void)
+{
+    SDL_Window *p_stOld = gs_p_stSDLWindow;
+    SDL_Window *p_stNew = fn_p_stCreateWindow();
+    HANDLE      hNew    = p_stNew != NULL ? GAM_fn_hGetHandleOfWindow(p_stNew) : NULL;
+
+    if ( hNew == NULL )
+    {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "no window for the renderer: %s", SDL_GetError());
+        if ( p_stNew != NULL )
+        {
+            SDL_DestroyWindow(p_stNew);
+        }
+        return 0;
+    }
+    SDL_SetWindowTitle(p_stNew, SDL_GetWindowTitle(p_stOld));
+    gs_p_stSDLWindow = p_stNew;
+    *g_hWnd = hNew;
+    GLD_vSetWindowOfDevice((short)fn_hGetGLDDevice(0), (HWND)hNew);
+    gs_ulDebounce2s = fn_ulGetTime();
+    SDL_DestroyWindow(p_stOld);
+    return 1;
+}
+
+/*
+ ----------------------------------------------------------------------------------------
+  Description   : An ubi.ini that names no renderer of this exe (the installer's, or a new
+                  one without keys) gets the standard renderer's keys; the display mode
+                  stays as written. One that names a renderer keeps it.
  ----------------------------------------------------------------------------------------
  */
 static void fn_vSetDefaultRenderer(const char *szIniPath)
 {
-    char szValue[64];
+    char szDllFile[64];
+    const GLI_tdstDriver *p_stDriver;
 
-#if defined(WIN32)
-    {
-        /* in the game folder, or beside the exe when it runs from another folder
-           (RAYMAN2_GAME_DIR): LoadLibraryA's search tries the exe's folder first */
-        const char *szBasePath = SDL_GetBasePath();
-        char szBesideExe[260];
-
-        szBesideExe[0] = 0;
-        if ( szBasePath != NULL )
-            snprintf(szBesideExe, sizeof(szBesideExe), "%sDLL\\GliGL3vf.dll", szBasePath);
-        if ( GAM_M_iAccess("DLL\\GliGL3vf.dll", 0) != 0
-          && (szBesideExe[0] == 0 || GAM_M_iAccess(szBesideExe, 0) != 0) )
-            return;
-    }
-#endif /* WIN32 */
-    FIL_PC_M_ulGetProfileString("Rayman2", "GLI_DllFile", "", szValue, sizeof(szValue), szIniPath);
-    if ( _stricmp(szValue, "GliGL3") == 0 || _stricmp(szValue, "GliVK") == 0 )
-        return;
-    FIL_PC_M_bWriteProfileString("Rayman2", "GLI_DllFile", "GliGL3", szIniPath);
-    FIL_PC_M_bWriteProfileString("Rayman2", "GLI_Dll", "OpenGL3", szIniPath);
-    FIL_PC_M_bWriteProfileString("Rayman2", "GLI_Driver", "display", szIniPath);
-    FIL_PC_M_bWriteProfileString("Rayman2", "GLI_Device", "OpenGL 3.3", szIniPath);
+    FIL_fn_ulGetProfileString("Rayman2", "GLI_DllFile", "", szDllFile, sizeof(szDllFile), szIniPath);
+    if ( _stricmp(szDllFile, "GliGL3") == 0 || _stricmp(szDllFile, "GliVK") == 0 )
+        return;     /* (GliVK also in an exe without the Vulkan renderer: the choice stays) */
+    p_stDriver = GLI_fn_p_stFindDriver("", "");
+    FIL_fn_bWriteProfileString("Rayman2", "GLI_DllFile", (char *)p_stDriver->szDllFile, szIniPath);
+    FIL_fn_bWriteProfileString("Rayman2", "GLI_Dll", (char *)p_stDriver->szName, szIniPath);
+    FIL_fn_bWriteProfileString("Rayman2", "GLI_Driver", "display", szIniPath);
+    FIL_fn_bWriteProfileString("Rayman2", "GLI_Device", (char *)p_stDriver->szDevice, szIniPath);
 }
 
 /*
@@ -822,10 +777,10 @@ static void fn_vReadReportSettings(const char *szIniPath)
     char szRenderer[160];
     int  bOn;
 
-    FIL_PC_M_ulGetProfileString("Rayman2", "CrashReport", "", szValue, sizeof(szValue), szIniPath);
+    FIL_fn_ulGetProfileString("Rayman2", "CrashReport", "", szValue, sizeof(szValue), szIniPath);
     if ( szValue[0] == 0 )
     {
-        FIL_PC_M_bWriteProfileString("Rayman2", "CrashReport", "1", szIniPath);
+        FIL_fn_bWriteProfileString("Rayman2", "CrashReport", "1", szIniPath);
         strcpy(szValue, "1");
     }
     bOn = (atoi(szValue) != 0);
@@ -833,8 +788,8 @@ static void fn_vReadReportSettings(const char *szIniPath)
     if ( REGRESS_fn_bActive() )
         bOn = 0;
 #endif /* RAYMAN2_REGRESS */
-    FIL_PC_M_ulGetProfileString("Rayman2", "GLI_DllFile", "", szDll, sizeof(szDll), szIniPath);
-    FIL_PC_M_ulGetProfileString("Rayman2", "GLI_Device", "", szDevice, sizeof(szDevice), szIniPath);
+    FIL_fn_ulGetProfileString("Rayman2", "GLI_DllFile", "", szDll, sizeof(szDll), szIniPath);
+    FIL_fn_ulGetProfileString("Rayman2", "GLI_Device", "", szDevice, sizeof(szDevice), szIniPath);
     snprintf(szRenderer, sizeof(szRenderer), "%s (%s)", szDll, szDevice);
     GAM_fn_vSetReport(bOn, szRenderer);
 }
@@ -864,24 +819,9 @@ int __stdcall GAM_PC_fn_WinMain(HINSTANCE hInstance,
     }
     GAM_fn_vOpenLog();
 
-#if defined(RAYMAN2_USER_FOLDER)
     /* the user's ubi.ini (GAM/GAM_userdir.c): on the first start a copy of the game
        folder's, which holds the renderer the installer chose */
     GAM_fn_vGetUserPath(GAM_C_lUserIni, "\\ubi.ini", szIniPath);
-#else
-#if defined(WIN32) && !defined(RAYMAN2_LOCAL_UBIINI)
-    GetWindowsDirectoryA(szIniPath, 0x104);
-    strcat(szIniPath, "\\UbiSoft");
-    if ( GAM_M_iAccess(szIniPath, 0) != 0 )
-    {
-        CreateDirectoryA(szIniPath, NULL);
-    }
-#else
-    /* ubi.ini in the working directory (the game folder) */
-    strcpy(szIniPath, ".");
-#endif /* WIN32 && !RAYMAN2_LOCAL_UBIINI */
-    strcat(szIniPath, "\\ubi.ini");
-#endif /* RAYMAN2_USER_FOLDER */
     if ( GAM_M_iAccess(szIniPath, 0) != 0 )
     {
         p_stFile = fopen(szIniPath, "wt");
@@ -899,9 +839,7 @@ int __stdcall GAM_PC_fn_WinMain(HINSTANCE hInstance,
         return -1;
     }
 
-#ifdef WIN32
-    CreateMutexA(NULL, TRUE, "RAYMAN2EXE");
-    if ( GetLastError() == ERROR_ALREADY_EXISTS
+    if ( GAM_fn_bIsSecondGame()
 #if defined(RAYMAN2_REGRESS)
         && !REGRESS_fn_bActive()   /* regression runs start one instance per sandbox (docs/DEVIATIONS.md 70) */
 #endif /* RAYMAN2_REGRESS */
@@ -910,7 +848,6 @@ int __stdcall GAM_PC_fn_WinMain(HINSTANCE hInstance,
         SDL_SetError("another Rayman 2 is already running");
         return fn_iStartupError("Cannot start a second game", GAM_C_lExitSecondGame);
     }
-#endif /* WIN32 */
 
     Erm_fn_vSetCallBackForExit(fn_vErmExit);
     SDL_SetMainReady();
@@ -931,13 +868,11 @@ int __stdcall GAM_PC_fn_WinMain(HINSTANCE hInstance,
     GAM_PC_g_hInstance = hInstance;
     strcpy(GAM_g_szCmdLine, p_szCmdLine);
 
-#ifdef WIN32
-    SetErrorMode(SEM_FAILCRITICALERRORS);
-#endif /* WIN32 */
+    GAM_fn_vInitSystem();
 
     MMG_fn_vInit(1);
 
-    fn_vInitEngineWhenInitApplication();
+    GAM_PC_fn_vInitModulesWhenInitApplication();
 
     if ( GAM_fn_bCreateMainWindow(hInstance, iShowCmd) != 0 )
     {
@@ -949,7 +884,6 @@ int __stdcall GAM_PC_fn_WinMain(HINSTANCE hInstance,
         SDL_ShowCursor();
 
         GAM_PC_fn_ulStopEngineAndReleaseDisplay();
-        GAM_PC_fn_vFreeMmgTableAndHelperDll();
         iResult = 0;
     }
     else
@@ -964,5 +898,3 @@ int __stdcall GAM_PC_fn_WinMain(HINSTANCE hInstance,
     SDL_Quit();
     return iResult;
 }
-
-#endif /* USE_SDL */

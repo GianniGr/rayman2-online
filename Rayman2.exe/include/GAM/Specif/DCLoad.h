@@ -8,8 +8,6 @@
 #ifndef __DCLOAD_H__
 #define __DCLOAD_H__
 
-#ifdef RAYMAN2_DREAMCAST_LEVELS
-
 /* the images, in the order they are searched for an address */
 #define GAM_C_lDCFix        0   /* FIX.DAT */
 #define GAM_C_lDCLevel      1   /* LEVEL/LEVEL.DAT */
@@ -66,7 +64,5 @@ extern long fn_lDCRelocateSlots(void);
    (GAM/Specif/DCLevel.c). */
 extern void fn_vDCLoadFix(void);
 extern void fn_vDCLoadLevel(void);
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */
 
 #endif /* __DCLOAD_H__ */

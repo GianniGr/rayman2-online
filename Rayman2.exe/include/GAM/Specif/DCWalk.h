@@ -8,8 +8,6 @@
 #ifndef __DCWALK_H__
 #define __DCWALK_H__
 
-#ifdef RAYMAN2_DREAMCAST_LEVELS
-
 /* structure kinds, each visited once per address (the walk's record, read by the conversions) */
 typedef enum GAM_tdeDCVisit_
 {
@@ -64,7 +62,5 @@ extern unsigned char fn_bDCWalk(GAM_tdstDCWalkResult *p_stResult);
    count. Valid until fn_vDCWalkFree or the next walk. */
 extern unsigned long fn_ulDCWalkVisits(GAM_tdeDCVisit eKind, GAM_tdstDCVisit **pp_stFirst);
 extern void fn_vDCWalkFree(void);
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */
 
 #endif /* __DCWALK_H__ */

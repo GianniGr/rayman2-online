@@ -1,5 +1,5 @@
-#include "GAM/GAM_types.h"
-#include "MTH/MTH_types.h"
+#include "GAM.h"
+#include "MTH/MTH3D.h"
 #include "GAM/Actions/CollSet.h"
 #include "ERM/CpaError.h"
 #include "SAI/SAI.h"
@@ -23,12 +23,8 @@
 
 #include "GAM/ZeMem.h"
 
-#include "ERM/CpaError.h"
 #include "GAM/ErrGame.h"
 #include "GAM/Macros.h"
-
-/* 0x0040CB00 */
-extern void fn_vCorrectActivationList(ZDX_tdxHandleToCsaList hActivationList, long lNumberOfState);
 
 /* 0x00417450 */
 unsigned long __cdecl fn_ulCollSetSizeOf(void)
@@ -90,7 +86,7 @@ void __cdecl fn_vCollSetFree(struct tdstEngineObject_ *p_stObject)
 }
 
 /* 0x417db0 */
-void __cdecl fn_vCollSetSavedValueSAI(void *hCollSet)
+void __cdecl fn_vCollSetSavedValueSAI(MS_tdxHandleToCollSet _hCollSet)
 {
 }
 
@@ -153,7 +149,6 @@ void __cdecl fn_vCollSetDesinit(struct tdstEngineObject_ *p_stObject, enum tdeOb
         break;
     }
 }
-unsigned long __cdecl fn_ulCollSetSizeOf(void);
 
 void __cdecl fn_vCollSetCopyClone(struct tdstEngineObject_ * _p_stObjectDest,
                                       struct tdstEngineObject_ * _p_stObjectSrc)
@@ -216,23 +211,23 @@ void __cdecl fn_vCollSetSetColliderReal(MS_tdxHandleToCollSet _hCollSet, short _
 }
 
 /* 0x417870 */
-void * __cdecl CS_fn_hGetZdxList(unsigned char ucZoneType, void *hSuperObject)
+ZDX_tdxHandleToZdxList __cdecl CS_fn_hGetZdxList(unsigned char ucZoneType, HIE_tdxHandleToSuperObject hSuperObj)
 {
-   if( !M_GetMSHandle(hSuperObject,CollSet) )
+   if( !M_GetMSHandle(hSuperObj,CollSet) )
       return NULL;
    switch(ucZoneType)
    {
    case C_ucTypeZdd:
-      return( CS_M_GetZdxList(Zdd,M_GetMSHandle(hSuperObject,CollSet)) );
+      return( CS_M_GetZdxList(Zdd,M_GetMSHandle(hSuperObj,CollSet)) );
       break;
    case C_ucTypeZde:
-      return( CS_M_GetZdxList(Zde,M_GetMSHandle(hSuperObject,CollSet)) );
+      return( CS_M_GetZdxList(Zde,M_GetMSHandle(hSuperObj,CollSet)) );
       break;
    case C_ucTypeZdm:
-      return( CS_M_GetZdxList(Zdm,M_GetMSHandle(hSuperObject,CollSet)) );
+      return( CS_M_GetZdxList(Zdm,M_GetMSHandle(hSuperObj,CollSet)) );
       break;
    case C_ucTypeZdr:
-      return( CS_M_GetZdxList(Zdr,M_GetMSHandle(hSuperObject,CollSet)) );
+      return( CS_M_GetZdxList(Zdr,M_GetMSHandle(hSuperObj,CollSet)) );
       break;
    default:
       return NULL;
@@ -240,27 +235,28 @@ void * __cdecl CS_fn_hGetZdxList(unsigned char ucZoneType, void *hSuperObject)
    }
 }
 
-void * __cdecl CS_fn_hGetActivationList(unsigned char ucZoneType, void *hSuperObject)
+ZDX_tdxHandleToCsaList __cdecl CS_fn_hGetActivationList(unsigned char ucZoneType, HIE_tdxHandleToSuperObject hSuperObj)
 {
-    void *hCollSet = hSuperObject ? M_GAM_SOGetCollSet(hSuperObject) : NULL;
-    return hCollSet ? CS_fn_hGetActivationListInCollSet(ucZoneType, hCollSet) : NULL;
+    MS_tdxHandleToCollSet h_CollSet = hSuperObj ? M_GetMSHandle(hSuperObj,CollSet) : NULL;
+
+    return( h_CollSet ? CS_fn_hGetActivationListInCollSet(ucZoneType,h_CollSet) : NULL);
 }
 
-void * __cdecl CS_fn_hGetActivationListInCollSet(unsigned char ucZoneType, void *hCollSet)
+ZDX_tdxHandleToCsaList __cdecl CS_fn_hGetActivationListInCollSet(unsigned char ucZoneType, MS_tdxHandleToCollSet hCollSet)
 {
    switch(ucZoneType)
    {
    case C_ucTypeZdd:
-      return( CS_M_GetActivationList(Zdd,((MS_tdxHandleToCollSet)hCollSet)) );
+      return( CS_M_GetActivationList(Zdd,hCollSet) );
       break;
    case C_ucTypeZde:
-      return( CS_M_GetActivationList(Zde,((MS_tdxHandleToCollSet)hCollSet)) );
+      return( CS_M_GetActivationList(Zde,hCollSet) );
       break;
    case C_ucTypeZdm:
-      return( CS_M_GetActivationList(Zdm,((MS_tdxHandleToCollSet)hCollSet)) );
+      return( CS_M_GetActivationList(Zdm,hCollSet) );
       break;
    case C_ucTypeZdr:
-      return( CS_M_GetActivationList(Zdr,((MS_tdxHandleToCollSet)hCollSet)) );
+      return( CS_M_GetActivationList(Zdr,hCollSet) );
       break;
    default:
       return NULL;
@@ -314,13 +310,11 @@ void fn_vCollSetSetCharacterNoCollisionWithMap (MS_tdxHandleToCollSet _hCollSet,
             else  _hCollSet->ucCollisionFlag &= ~ C_ucCollSet_NO_COLLISION_WITH_MAP;
 }
 
-#if !defined(_AI_EXCLUDE_NEVER_USED_) && !defined(_FIRE_DEADCODE_U64_)
 void fn_vCollSetSetCharacterNoCollisionWithProjectile (MS_tdxHandleToCollSet _hCollSet, ACP_tdxBool _bValue)
 {
     if (_bValue)  _hCollSet->ucCollisionFlag |=   C_ucCollSet_NO_COLLISION_WITH_PROJECTILE;
             else  _hCollSet->ucCollisionFlag &= ~ C_ucCollSet_NO_COLLISION_WITH_PROJECTILE;
 }
-#endif
 
 void fn_vCollSetSetCharacterNoCollisionWithSecondaryCharacter (MS_tdxHandleToCollSet _hCollSet, ACP_tdxBool _bValue)
 {
@@ -370,16 +364,16 @@ unsigned char fn_ucCollSetGetCollComputeFrequencySO(HIE_tdxHandleToSuperObject h
     return (unsigned char)( h_CollSet ? fn_ucCollSetGetCollComputeFrequency( h_CollSet ) : 1 );
 }
 
-void __cdecl fn_vCorrectAllActivationLists(struct tdstEngineObject_ *p_stObject)
+void __cdecl fn_vCorrectAllActivationLists(struct tdstEngineObject_ *_p_stObject)
 {
-   if( p_stObject->h_CollSet )
+   if( _p_stObject->h_CollSet )
    {
       long lNumberOfState;
       MS_tdxHandleToCollSet hCollSet;
       tdstFamily *  hFamily;
 
-      hCollSet = p_stObject->h_CollSet;
-      hFamily = (tdstFamily *)fn_h3dDataGetFamily(p_stObject->h_3dData);
+      hCollSet = _p_stObject->h_CollSet;
+      hFamily = (tdstFamily *)fn_h3dDataGetFamily(_p_stObject->h_3dData);
       lNumberOfState = LST2_M_StaticGetNumberOfElements(&hFamily->hForStateArray);
       if( hCollSet->hZddActivationList )
          fn_vCorrectActivationList(hCollSet->hZddActivationList,lNumberOfState);
@@ -392,135 +386,151 @@ void __cdecl fn_vCorrectAllActivationLists(struct tdstEngineObject_ *p_stObject)
    }
 }
 
-void __cdecl fn_vSetCurrentZoneSetOfType(unsigned char ucZoneType, void *hCollSet,
-                                             void *hCurrentZoneSet)
+void __cdecl fn_vSetCurrentZoneSetOfType(unsigned char _ucZoneType, MS_tdxHandleToCollSet _hCollSet,
+                                             ZDX_tdxHandleToZoneSetList _hCurrentZoneSet)
 {
-   switch( ucZoneType )
+   switch( _ucZoneType )
    {
    case C_ucTypeZdd:
-      ((MS_tdxHandleToCollSet)hCollSet)->hZddCurrentActivation = hCurrentZoneSet;
+      _hCollSet->hZddCurrentActivation = _hCurrentZoneSet;
       break;
    case C_ucTypeZdr:
-      ((MS_tdxHandleToCollSet)hCollSet)->hZdrCurrentActivation = hCurrentZoneSet;
+      _hCollSet->hZdrCurrentActivation = _hCurrentZoneSet;
       break;
    case C_ucTypeZde:
-      ((MS_tdxHandleToCollSet)hCollSet)->hZdeCurrentActivation = hCurrentZoneSet;
+      _hCollSet->hZdeCurrentActivation = _hCurrentZoneSet;
       break;
    case C_ucTypeZdm:
-      ((MS_tdxHandleToCollSet)hCollSet)->hZdmCurrentActivation = hCurrentZoneSet;
+      _hCollSet->hZdmCurrentActivation = _hCurrentZoneSet;
       break;
    }
 }
 
-void * __cdecl fn_hGetCurrentZoneSetOfType(unsigned char ucZoneType, void *hCollSet)
+ZDX_tdxHandleToZoneSetList __cdecl fn_hGetCurrentZoneSetOfType(unsigned char _ucZoneType, MS_tdxHandleToCollSet _hCollSet)
 {
-   switch( ucZoneType )
+   switch( _ucZoneType )
    {
    case C_ucTypeZdd:
-      return( ((MS_tdxHandleToCollSet)hCollSet)->hZddCurrentActivation );
+      return( _hCollSet->hZddCurrentActivation );
       break;
    case C_ucTypeZdr:
-      return( ((MS_tdxHandleToCollSet)hCollSet)->hZdrCurrentActivation );
+      return( _hCollSet->hZdrCurrentActivation );
       break;
    case C_ucTypeZde:
-      return( ((MS_tdxHandleToCollSet)hCollSet)->hZdeCurrentActivation );
+      return( _hCollSet->hZdeCurrentActivation );
       break;
    case C_ucTypeZdm:
-      return( ((MS_tdxHandleToCollSet)hCollSet)->hZdmCurrentActivation );
+      return( _hCollSet->hZdmCurrentActivation );
       break;
    }
-   return (void *)(unsigned int)ucZoneType;
+   return (ZDX_tdxHandleToZoneSetList)(uintptr_t)_ucZoneType;
 }
 
-unsigned long __cdecl CS_fn_ulGetPrivilegedActivationZoneInCollSet(unsigned char ucZoneType, void *hCollSet)
+unsigned long __cdecl CS_fn_ulGetPrivilegedActivationZoneInCollSet(unsigned char _ucZoneType, MS_tdxHandleToCollSet _hCollSet)
 {
-   switch( ucZoneType )
+   switch( _ucZoneType )
    {
    case C_ucTypeZdd:
-      return CS_M_GetPrivilegedZone(Zdd,((MS_tdxHandleToCollSet)hCollSet));
+      return CS_M_GetPrivilegedZone(Zdd,_hCollSet);
       break;
    case C_ucTypeZdr:
-      return CS_M_GetPrivilegedZone(Zdr,((MS_tdxHandleToCollSet)hCollSet));
+      return CS_M_GetPrivilegedZone(Zdr,_hCollSet);
       break;
    case C_ucTypeZde:
-      return CS_M_GetPrivilegedZone(Zde,((MS_tdxHandleToCollSet)hCollSet));
+      return CS_M_GetPrivilegedZone(Zde,_hCollSet);
       break;
    case C_ucTypeZdm:
-      return CS_M_GetPrivilegedZone(Zdm,((MS_tdxHandleToCollSet)hCollSet));
+      return CS_M_GetPrivilegedZone(Zdm,_hCollSet);
       break;
    }
-   return ucZoneType;
+   return _ucZoneType;
 }
 
-void __cdecl CS_fn_vSetPrivilegedActivationZoneInCollSet(unsigned char ucZoneType, void *hCollSet,
-                                                         unsigned long ulFB)
+void __cdecl CS_fn_vSetPrivilegedActivationZoneInCollSet(unsigned char _ucZoneType, MS_tdxHandleToCollSet _hCollSet,
+                                                         unsigned long _ulFB)
 {
-   switch( ucZoneType )
+   switch( _ucZoneType )
    {
    case C_ucTypeZdd:
-      CS_M_SetPrivilegedZone(Zdd,((MS_tdxHandleToCollSet)hCollSet),ulFB);
+      CS_M_SetPrivilegedZone(Zdd,_hCollSet,_ulFB);
       break;
    case C_ucTypeZdr:
-      CS_M_SetPrivilegedZone(Zdr,((MS_tdxHandleToCollSet)hCollSet),ulFB);
+      CS_M_SetPrivilegedZone(Zdr,_hCollSet,_ulFB);
       break;
    case C_ucTypeZde:
-      CS_M_SetPrivilegedZone(Zde,((MS_tdxHandleToCollSet)hCollSet),ulFB);
+      CS_M_SetPrivilegedZone(Zde,_hCollSet,_ulFB);
       break;
    case C_ucTypeZdm:
-      CS_M_SetPrivilegedZone(Zdm,((MS_tdxHandleToCollSet)hCollSet),ulFB);
+      CS_M_SetPrivilegedZone(Zdm,_hCollSet,_ulFB);
       break;
    }
 }
 
-void __cdecl CS_fn_vSetPrivilegedActivationZone(unsigned char ucZoneType, void *hCollSet,
-                                                short wIndex, unsigned char ePrivilege)
+void __cdecl CS_fn_vSetPrivilegedActivationZone(unsigned char _ucZoneType, MS_tdxHandleToCollSet _hCollSet,
+                                                short _wIndex, tdeCollSetPrivilegedActivation _ePrivilege)
 {
-    short         wDecal = (short)(wIndex << 1);
-    unsigned long ulFB   = CS_fn_ulGetPrivilegedActivationZoneInCollSet(ucZoneType, hCollSet);
-    switch (ePrivilege) {
+	unsigned long ulFB;
+	short		  wDecal;
+
+	wDecal = (short)(_wIndex<<1);
+	ulFB   = CS_fn_ulGetPrivilegedActivationZoneInCollSet(_ucZoneType,_hCollSet);
+	switch(_ePrivilege)
+	{
+	case edmPriviligedDefault:
+		ulFB &= ~((long)(3 << wDecal));
+		break;
+	case edmPriviligedActivated:
+		ulFB &= ~((long)(3 << wDecal));
+		ulFB |= (1 << wDecal);
+		break;
+	case edmPriviligedDisactivated:
+		ulFB &= ~((long)(3 << wDecal));
+		ulFB |= (2 << wDecal);
+		break;
+	default:
+   break;
+	}
+	CS_fn_vSetPrivilegedActivationZoneInCollSet(_ucZoneType,_hCollSet,ulFB);
+}
+
+tdeCollSetPrivilegedActivation __cdecl CS_fn_eGetPrivilegedActivationZone(unsigned char _ucZoneType, MS_tdxHandleToCollSet _hCollSet,
+                                                         short _wIndex)
+{
+    unsigned long ulFB;
+    unsigned char ucFlags;
+    short		  wDecal;
+
+    ulFB    = CS_fn_ulGetPrivilegedActivationZoneInCollSet(_ucZoneType,_hCollSet);
+    if(!ulFB)
+        return edmPriviligedDefault;
+    wDecal  = (short)(_wIndex << 1);
+    ulFB   &= (3 << wDecal);
+    ucFlags	= (unsigned char)(ulFB >> wDecal);
+
+    switch(ucFlags)
+    {
     case 0:
-        ulFB &= ~((unsigned long)(3 << wDecal));
+        return edmPriviligedDefault;
         break;
     case 1:
-        ulFB &= ~((unsigned long)(3 << wDecal));
-        ulFB |= (unsigned long)(1 << wDecal);
+        return edmPriviligedActivated;
         break;
-    case 2:
-        ulFB &= ~((unsigned long)(3 << wDecal));
-        ulFB |= (unsigned long)(2 << wDecal);
-        break;
-    }
-    CS_fn_vSetPrivilegedActivationZoneInCollSet(ucZoneType, hCollSet, ulFB);
+    case 2: return edmPriviligedDisactivated;
+    break;
+}
+return edmNumberOfPrivilegedActivation;
 }
 
-unsigned char __cdecl CS_fn_eGetPrivilegedActivationZone(unsigned char ucZoneType, void *hCollSet,
-                                                         short wIndex)
+void __cdecl fn_vCollSetInitValueSAI(MS_tdxHandleToCollSet _hCollSet)
 {
-    unsigned long ulFB = CS_fn_ulGetPrivilegedActivationZoneInCollSet(ucZoneType, hCollSet);
-    short         wDecal;
-    unsigned char ucFlags;
-    if (ulFB == 0)
-        return 0;
-    wDecal  = (short)(wIndex << 1);
-    ucFlags = (unsigned char)((ulFB & (3 << wDecal)) >> wDecal);
-    switch (ucFlags) {
-    case 0: return 0;
-    case 1: return 1;
-    case 2: return 2;
-    }
-    return 3;
+
+    SAI_fn_bInsertCharInTable((void*)&_hCollSet->ucCollisionFlag,		CS_M_SAIInitFlags);
+    SAI_fn_bInsertCharInTable((void*)&_hCollSet->ucCollComputeFrequency,CS_M_SAIInitFlags);
 }
 
-void __cdecl fn_vCollSetInitValueSAI(void *hCollSet)
+void __cdecl fn_vCollSetFreeInitValueSAI(MS_tdxHandleToCollSet _hCollSet)
 {
 
-    SAI_fn_bInsertCharInTable((void*)&((MS_tdxHandleToCollSet)hCollSet)->ucCollisionFlag,		CS_M_SAIInitFlags);
-    SAI_fn_bInsertCharInTable((void*)&((MS_tdxHandleToCollSet)hCollSet)->ucCollComputeFrequency,CS_M_SAIInitFlags);
-}
-
-void __cdecl fn_vCollSetFreeInitValueSAI(void *hCollSet)
-{
-
-    SAI_fn_bRemoveValueFromTable((void*)&((MS_tdxHandleToCollSet)hCollSet)->ucCollisionFlag,		CS_M_SAIInitFlags);
-    SAI_fn_bRemoveValueFromTable((void*)&((MS_tdxHandleToCollSet)hCollSet)->ucCollComputeFrequency,	CS_M_SAIInitFlags);
+    SAI_fn_bRemoveValueFromTable((void*)&_hCollSet->ucCollisionFlag,		CS_M_SAIInitFlags);
+    SAI_fn_bRemoveValueFromTable((void*)&_hCollSet->ucCollComputeFrequency,	CS_M_SAIInitFlags);
 }

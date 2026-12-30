@@ -1,10 +1,5 @@
 #include "SNDinc.h"
 
-#ifndef NO_ACP_SOUND
-
-#if defined(_DLL_COMPILATION_MODE)
-#include "snddll.h"
-#endif
 
 #include "sndres.h"
 #define DLLWAV_MODULE
@@ -86,7 +81,7 @@ void FUN_10007090(SND_pc_tdstVirtualVoice *pVoice,SoundParam *par)
 {
 	long lSize;
 
-	lSize = par ? par->iNbLinks * 8 + 0x38 : 0;
+	lSize = par ? SND_M_lGetSizeOfSoundParam(par) : 0;
 	if (lSize)
 	{
 		if (lSize != pVoice->lParSize)
@@ -329,7 +324,7 @@ SND_tdxHandle FUN_10007930(SND_tdhVirtualModule hModule,tduRefRes res,SoundParam
 	pVoice->par_callback = par_callback;
 	pVoice->bPlaying = 0;
 	pVoice->res = res;
-	pVoice->lParSize = par->iNbLinks * 8 + 0x38;
+	pVoice->lParSize = SND_M_lGetSizeOfSoundParam(par);
 	pVoice->pPar = (SoundParam *)SND_fn_pvMallocSndEx(0,pVoice->lParSize);
 	memcpy(pVoice->pPar,par,pVoice->lParSize);
 	pVoice->bPaused = 0;
@@ -361,17 +356,7 @@ SND_tdxHandle FUN_10007930(SND_tdhVirtualModule hModule,tduRefRes res,SoundParam
 	}
 	pVoice->bLinked = bLinked;
 	FUN_10007050(hModule);
-#ifdef SUPERVISATER
-	dbgSND_fn_vRajListesSxdVirtual2((long)hModule);
-#endif
 	return (SND_tdxHandle)pVoice;
-}
-
-void FUN_10007ac0(SND_tdhVirtualModule hModule,SND_pc_tdstVirtualVoice *pVoice)
-{
-	if (pVoice->pReal && pVoice->bPlaying)
-		hModule->fn.pfn_vRemoveCallback(pVoice->hVoice);
-	pVoice->fn_callback = 0;
 }
 
 SndBool FUN_10007af0(SND_tdhVirtualModule hModule,SND_pc_tdstVirtualVoice *pVoice,SoundParam *par)
@@ -437,9 +422,6 @@ void FUN_10007c10(SND_tdhVirtualModule hModule,SND_pc_tdstVirtualVoice *pVoice)
 	FUN_10007550(hModule,pVoice);
 	FUN_100077c0(hModule);
 	FUN_10007050(hModule);
-#ifdef SUPERVISATER
-	dbgSND_fn_vRajListesSxdVirtual2((long)hModule);
-#endif
 }
 
 void FUN_10007c80(SND_tdhVirtualModule hModule,SND_pc_tdstVirtualVoice *pVoice)
@@ -462,13 +444,6 @@ SndReal FUN_10007cd0(SND_tdhVirtualModule hModule,SND_pc_tdstVirtualVoice *pVoic
 {
 	if (pVoice->pReal)
 		return hModule->fn.pfn_rGetPos(pVoice->hVoice);
-	return -1;
-}
-
-SndReal FUN_10007cf0(SND_tdhVirtualModule hModule,SND_pc_tdstVirtualVoice *pVoice)
-{
-	if (pVoice->pReal)
-		return hModule->fn.pfn_rGetLength(pVoice->hVoice);
 	return -1;
 }
 
@@ -504,11 +479,6 @@ SND_tdhVirtualModule FUN_10007d10(long lNbVoices,SND_pc_tdstVirtualVoiceFunction
 	return hModule;
 }
 
-long FUN_10007dc0(void)
-{
-	return 1;
-}
-
 void FUN_10007dd0(SND_tdhVirtualModule hModule)
 {
 	if (hModule->pNextModule)
@@ -533,14 +503,5 @@ void FUN_10007e30(SND_tdhVirtualModule hModule)
 {
 	FUN_100077c0(hModule);
 	FUN_10007050(hModule);
-#ifdef SUPERVISATER
-	dbgSND_fn_vRajListesSxdVirtual2((long)hModule);
-#endif
 }
 
-void FUN_10007e50(SND_tdhVirtualModule hModule,long lNbVoices)
-{
-	hModule->lNbVoices = lNbVoices;
-}
-
-#endif

@@ -1,24 +1,13 @@
 #if !defined(__OBJINIT_H__)
 #define __OBJINIT_H__
 
-#if _MSC_VER >= 1000
 #pragma once
-#endif
 
 #include <stdio.h>
 #include "SPO/HieHand.h"
 #include "GAM/STRUCTUR/StdObjSt.h"
 #include "GAM/InitEnum.h"
-
-#if !defined(CPA_EXPORT)
-#define CPA_EXPORT
-#endif
 struct tdstEngineObject_;
-
-#if defined(__cplusplus)
-extern "C"
-{
-#endif
 
 void fn_vDestroyAllHierarchy(HIE_tdxHandleToSuperObject p_stSuperObject);
 
@@ -50,11 +39,7 @@ void fn_vInitAllObjectsWhenPlayerDead(void);
 
 void fn_vInitAllObjectTree(enum tdeObjectTreeInit_ eObjIniType,HIE_tdxHandleToSuperObject p_stSupObject);
 
-extern CPA_EXPORT void fn_vAddChildToSuperObject(HIE_tdxHandleToSuperObject hChild,char *szFamily,char *szModel,char *szPersonal);
-extern CPA_EXPORT void fn_vInitOneObject(struct tdstEngineObject_ *p_stObject,enum tdeObjectTreeInit_ eObjIniType);
-
-#if defined(__cplusplus)
-}
-#endif
+extern void fn_vAddChildToSuperObject(HIE_tdxHandleToSuperObject hChild,char *szFamily,char *szModel,char *szPersonal);
+extern void fn_vInitOneObject(struct tdstEngineObject_ *p_stObject,enum tdeObjectTreeInit_ eObjIniType);
 
 #endif

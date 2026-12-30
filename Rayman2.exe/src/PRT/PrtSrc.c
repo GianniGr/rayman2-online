@@ -2,6 +2,9 @@
 #include "RND/RND.h"
 #include "MTH/MTH_flt.h"
 
+/* 0x004A1228 */
+MTH_tdxReal PRT_g_xNbParticlesFactor = MTH_C_ONE;
+
 /* 0x00446840 */
 ACP_tdxBool PRT_fn_bComputeParticlesGeneration ( PRT_tdstParticlesSource *_p_stParticlesSource )
 {
@@ -36,13 +39,12 @@ ACP_tdxIndex PRT_fn_xComputeNbParticlesToInject ( PRT_tdstParticlesSource *_p_st
 	if ( _p_stParticlesSource->ucNbParticlesToGenerateMode == PRT_C_ucConstantNb )
 		return _p_stParticlesSource->xNbParticlesToGenerate;
 	if ( _p_stParticlesSource->ucNbParticlesToGenerateMode == PRT_C_ucProbabilistNb )
-		return (ACP_tdxIndex) RND_fn_lGetLongRandomValue ( 0, _p_stParticlesSource->xNbMin, _p_stParticlesSource->xNbMax );
+		return (ACP_tdxIndex) RND_fn_ulGetUnsignedLongRandomValue ( 0, _p_stParticlesSource->xNbMin, _p_stParticlesSource->xNbMax );
 	return 0;
 }
-#include "GAM/GAM_globals.h"
 
 /* 0x004468d0 */
-void __cdecl GAM_PC_fn_vSetParticuleRate(float xRate)
+void PRT_fn_vSetNbParticlesFactor ( MTH_tdxReal _xNbParticlesFactor )
 {
-    GAM_PC_g_xParticuleRate = xRate;
+    PRT_g_xNbParticlesFactor = _xNbParticlesFactor;
 }

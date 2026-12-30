@@ -18,27 +18,24 @@
   On x86 a block keeps the retail layout: every dword with a root is a pointer field.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GLD/GLD_Pub.h"
 #include "GAM/ObjType.h"
-#include "ALW/ALW.h"
-#include "ALW/ALW_globals.h"
-#include "FON/FON_globals.h"
+#include "GAM/Always.h"
+#include "GAM/Specif/PC_Session.h"
+#include "GAM/Specif/PC_Init.h"
+#include "FON/fonfont.h"
 #include "IPT/IPT_Str.h"
-#include "IPT/IPT_globals.h"
-#include "COL/COL_globals.h"
-#include "GEO/GEO_types.h"
-#include "GAM/A3d.h"
-#include "GAM/a3x_mem.h"
+#include "COL/COL.h"
+#include "GEO.h"
+#include "GAM/PlayAnim/Interpol/a3x_mem.h"
 #include "GAM/Family.h"
-#include "GAM/GAM_globals.h"
 #include "SHW/ShwConst.h"
 #include "GAM/Actions/Dynam.h"
 #include "GLD/GLD_Pub.h"
@@ -50,14 +47,8 @@ extern POS_tdstCompletePosition *POS_g_p_stIdentityMatrix;
 extern void *HIE_g_a_hMatrixStack_backing[];
 extern ACP_tdxHandleOfObject g_hCollisionGeoObj;
 extern ACP_tdxHandleOfObject g_hStaticCollisionGeoObj;
-extern IPT_tdstEntryElement *IPT_g_hEngineMonitoredEntry;
-#if defined(WIN64)
-/* the fix's objects' addresses: integers as wide as a pointer (docs/DEVIATIONS.md 76) */
-extern unsigned __int64 GAM_PC_g_a_ulFixObject[];
-#else /* WIN64 */
-extern unsigned long GAM_PC_g_a_ulFixObject[];
-#endif /* WIN64 */
-extern unsigned long GAM_PC_g_ulNbFixObject;
+#include "GAM/STRUCTUR/Input_s.h"
+#include "MMG/Specif/PC_SNAReloc.h"
 extern HIE_tdstSuperObject *gp_stDynamicWorld;
 extern HIE_tdstSuperObject *gp_stInactiveDynamicWorld;
 extern HIE_tdstSuperObject *SECT_hFatherSector;
@@ -69,15 +60,11 @@ extern GLI_tdstTexture *g_p_stTextureOfTextureShadow;
 extern ACP_tdxHandleOfObject p_hHandleOfGeometricShadowObject[SHW_C_xNbMaxOfShadows];
 extern ACP_tdxHandleOfElement g_p_hHandleOfElementForShadow[SHW_C_xNbMaxOfShadows];
 extern void *g_AlphabetCharacterPointer;
-extern struct GEO_tdstGeometricObject_ *GLI_PC_g_p_stMenuBackgroundGeometricObject;
-extern void *GLI_PC_g_hMenuBackgroundObject;
+extern struct GEO_tdstGeometricObject_ *GLI_g_hMenuBackgroundObject;
+extern void *GLI_gp_stMenuBackgroundElement;
 /* the PC's texture table (the texture archive file, GLI/misc_trivial.c) */
 extern struct GLI_tdstTexture_ *GLI_gs_aDEFTableOfTextureAlreadyRead[];
 extern long HIE_g_lNbMatrixInStack;
-extern unsigned int *GAM_PC_g_p_ulFixInfo;
-extern int GAM_PC_g_lFixInfoAnchor1;
-extern int GAM_PC_g_lFixInfoAnchor2;
-extern int GAM_PC_g_lFixInfoAnchor3;
 extern void *__stdcall SND_fn_pGetBinEvent(unsigned long ulBinId);
 
 /* the fix viewport's 3D attributes in the engine structure (as GAM/Initeng.c) */
@@ -85,7 +72,7 @@ extern void *__stdcall SND_fn_pGetBinEvent(unsigned long ulBinId);
 #define GAM_M_stFixAttributes3D (g_stEngineStructure.stFixAttributes3D)
 
 #define C_lNbMatrixStack                50
-#define C_lNbFixObjects                 21
+#define C_lNbFixObjects                 20
 #define C_lNbTextureSlots               1024
 
 static unsigned char gs_bTestRead;
@@ -289,7 +276,7 @@ static const tdstOverride gs_a_stAlwaysOverride[] =
 };
 static const tdstOverride gs_a_stEngineOverride[] =
 {
-    { offsetof(GAM_tdstEngineStructure, g_hMainActor) / 4, eWideRootMainCharacter, 0 },
+    { offsetof(tdstEngineStructure, g_hMainActor) / 4, eWideRootMainCharacter, 0 },
 };
 static const tdstOverride gs_a_stInputOverride[] =
 {
@@ -340,9 +327,9 @@ typedef struct tdstMember_
     M_stMember(_Type, _Anchor.lNumberOfElementsDyn, (_uwRetail) + 8, C_ucMemberLong, 1)
 #define M_stPosition(_Type, _Position, _uwRetail) \
     M_stMember(_Type, _Position.ulType, (_uwRetail), C_ucMemberULong, 1), \
-    M_stMember(_Type, _Position.stTranslationVector, (_uwRetail) + 0x04, C_ucMemberBytes, 0x0C), \
-    M_stMember(_Type, _Position.stRotationMatrix, (_uwRetail) + 0x10, C_ucMemberBytes, 0x24), \
-    M_stMember(_Type, _Position.stTransformMatrix, (_uwRetail) + 0x34, C_ucMemberBytes, 0x24)
+    M_stMember(_Type, _Position.stTranslationVectorPriv, (_uwRetail) + 0x04, C_ucMemberBytes, 0x0C), \
+    M_stMember(_Type, _Position.stRotationMatrixPriv, (_uwRetail) + 0x10, C_ucMemberBytes, 0x24), \
+    M_stMember(_Type, _Position.stTransformMatrixPriv, (_uwRetail) + 0x34, C_ucMemberBytes, 0x24)
 /* a GLD_tdstViewportAttributes of the engine structure, field by field */
 #define M_stViewportField(_Type, _Attr, _Field, _uwRetail, _ucKind, _uwCount) \
     { (_uwRetail), (unsigned short)(offsetof(_Type, _Attr) + offsetof(GLD_tdstViewportAttributes, _Field)), \
@@ -400,61 +387,61 @@ static const tdstMember gs_a_stObjectTypeMember[] =
 
 static const tdstMember gs_a_stEngineMember[] =
 {
-    M_stMember(GAM_tdstEngineStructure, eEngineMode, 0x000, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, szLevelName, 0x001, C_ucMemberBytes, GAM_C_MAX_NAME_LEVEL),
-    M_stMember(GAM_tdstEngineStructure, szNextLevelName, 0x01F, C_ucMemberBytes, GAM_C_MAX_NAME_LEVEL),
-    M_stMember(GAM_tdstEngineStructure, szFirstLevelName, 0x03D, C_ucMemberBytes, GAM_C_MAX_NAME_LEVEL),
-    M_stMember(GAM_tdstEngineStructure, eInputMode, 0x05B, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, eDisplayFixMode, 0x05C, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, ulDisplayMode, 0x060, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulTrameNumber, 0x064, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.sTimerHandle, 0x068, C_ucMemberBytes, 2),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulCurrentTimerCount, 0x06C, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulDeltaTimerCount, 0x070, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.a_ulCounter, 0x074, C_ucMemberULong, GAM_C_NumberOfCounter),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulUsefulDeltaTime, 0x0B4, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulPauseTime, 0x0B8, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.xFrameLength, 0x0BC, C_ucMemberBytes, 4),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulRealTimeCountLow, 0x0C0, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulRealTimeCountHigh, 0x0C4, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulPauseRealTimeLow, 0x0C8, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulPauseRealTimeHigh, 0x0CC, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, stEngineTimer.ulTickPerMS, 0x0D0, C_ucMemberULong, 1),
-    M_stMember(GAM_tdstEngineStructure, hGLDDevice, 0x0D4, C_ucMemberBytes, 2),
-    M_stMember(GAM_tdstEngineStructure, hGLDViewport, 0x0D6, C_ucMemberBytes, 2),
-    M_stViewportAttr(GAM_tdstEngineStructure, stViewportAttr, 0x0D8),
-    M_stMember(GAM_tdstEngineStructure, p_stGameViewportCamera, 0x148, C_ucMemberPointer, 1),
-    M_stMember(GAM_tdstEngineStructure, hDrawSem, 0x14C, C_ucMemberPointer, 1),
-    M_stMember(GAM_tdstEngineStructure, hGLDFixViewport, 0x150, C_ucMemberBytes, 2),
-    M_stViewportAttr(GAM_tdstEngineStructure, stFixViewportAttr, 0x154),
-    M_stMember(GAM_tdstEngineStructure, stFixAttributes3D, 0x1C4, C_ucMemberBytes, 8),
-    M_stMember(GAM_tdstEngineStructure, p_stFixCamera, 0x1CC, C_ucMemberPointer, 1),
-    M_stMember(GAM_tdstEngineStructure, a_hViewportArray, 0x1D0, C_ucMemberPointer, 1),
-    M_stAnchor(GAM_tdstEngineStructure, hCameraList, 0x1D4),
-    M_stAnchor(GAM_tdstEngineStructure, hFamilyList, 0x1E0),
-    M_stAnchor(GAM_tdstEngineStructure, hAlwaysActiveCharactersList, 0x1EC),
-    M_stMember(GAM_tdstEngineStructure, g_hMainActor, 0x1F8, C_ucMemberPointer, 1),
-    M_stMember(GAM_tdstEngineStructure, g_hNextMainActor, 0x1FC, C_ucMemberPointer, 1),
-    M_stMember(GAM_tdstEngineStructure, h_StdCamCaracter, 0x200, C_ucMemberPointer, 1),
-    M_stMember(GAM_tdstEngineStructure, p_stLanguageTable, 0x204, C_ucMemberPointer, 1),
-    M_stMember(GAM_tdstEngineStructure, hLevelNameList, 0x208, C_ucMemberPointer, 1),
-    M_stPosition(GAM_tdstEngineStructure, stMainCharacterPosition, 0x20C),
-    M_stPosition(GAM_tdstEngineStructure, stMainCameraPosition, 0x264),
-    M_stMember(GAM_tdstEngineStructure, lSubMapNumber, 0x2BC, C_ucMemberLong, 1),
-    M_stMember(GAM_tdstEngineStructure, bEngineIsInPaused, 0x2C0, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, bEngineHasInPaused, 0x2C1, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, a_szLevelName, 0x2C2, C_ucMemberBytes, 80 * GAM_C_MAX_NAME_LEVEL),
-    M_stMember(GAM_tdstEngineStructure, ucNumberOfLevels, 0xC22, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, ucCurrentLevel, 0xC23, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, ucPreviousLevel, 0xC24, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, ucExitIdToQuitPrevLevel, 0xC25, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, ucLevelGlobalCounter, 0xC26, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, xDemoMode, 0xC27, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, ucCurrentLanguage, 0xC28, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, ucNbLanguages, 0xC29, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, bEngineFrozen, 0xC2A, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, bResurection, 0xC2B, C_ucMemberBytes, 1),
-    M_stMember(GAM_tdstEngineStructure, cCameraMode, 0xC2C, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, eEngineMode, 0x000, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, szLevelName, 0x001, C_ucMemberBytes, _MAX_NAME_LEVEL),
+    M_stMember(tdstEngineStructure, szNextLevelName, 0x01F, C_ucMemberBytes, _MAX_NAME_LEVEL),
+    M_stMember(tdstEngineStructure, szFirstLevelName, 0x03D, C_ucMemberBytes, _MAX_NAME_LEVEL),
+    M_stMember(tdstEngineStructure, eInputMode, 0x05B, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, eDisplayFixMode, 0x05C, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, ulDisplayMode, 0x060, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.ulTrameNumber, 0x064, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.sTimerHandle, 0x068, C_ucMemberBytes, 2),
+    M_stMember(tdstEngineStructure, stEngineTimer.ulCurrentTimerCount, 0x06C, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.ulDeltaTimerCount, 0x070, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.a_ulCounter, 0x074, C_ucMemberULong, C_NumberOfCounter),
+    M_stMember(tdstEngineStructure, stEngineTimer.ulUsefulDeltaTime, 0x0B4, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.ulPauseTime, 0x0B8, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.xFrameLength, 0x0BC, C_ucMemberBytes, 4),
+    M_stMember(tdstEngineStructure, stEngineTimer.stRealTimeCount.m_ulLowPart, 0x0C0, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.stRealTimeCount.m_ulHighPart, 0x0C4, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.stPauseTime.m_ulLowPart, 0x0C8, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.stPauseTime.m_ulHighPart, 0x0CC, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, stEngineTimer.ulTickPerMS, 0x0D0, C_ucMemberULong, 1),
+    M_stMember(tdstEngineStructure, hGLDDevice, 0x0D4, C_ucMemberBytes, 2),
+    M_stMember(tdstEngineStructure, hGLDViewport, 0x0D6, C_ucMemberBytes, 2),
+    M_stViewportAttr(tdstEngineStructure, stViewportAttr, 0x0D8),
+    M_stMember(tdstEngineStructure, p_stGameViewportCamera, 0x148, C_ucMemberPointer, 1),
+    M_stMember(tdstEngineStructure, hDrawSem, 0x14C, C_ucMemberPointer, 1),
+    M_stMember(tdstEngineStructure, hGLDFixViewport, 0x150, C_ucMemberBytes, 2),
+    M_stViewportAttr(tdstEngineStructure, stFixViewportAttr, 0x154),
+    M_stMember(tdstEngineStructure, stFixAttributes3D, 0x1C4, C_ucMemberBytes, 8),
+    M_stMember(tdstEngineStructure, p_stFixCamera, 0x1CC, C_ucMemberPointer, 1),
+    M_stMember(tdstEngineStructure, a_hViewportArray, 0x1D0, C_ucMemberPointer, 1),
+    M_stAnchor(tdstEngineStructure, hCameraList, 0x1D4),
+    M_stAnchor(tdstEngineStructure, hFamilyList, 0x1E0),
+    M_stAnchor(tdstEngineStructure, hAlwaysActiveCharactersList, 0x1EC),
+    M_stMember(tdstEngineStructure, g_hMainActor, 0x1F8, C_ucMemberPointer, 1),
+    M_stMember(tdstEngineStructure, g_hNextMainActor, 0x1FC, C_ucMemberPointer, 1),
+    M_stMember(tdstEngineStructure, h_StdCamCaracter, 0x200, C_ucMemberPointer, 1),
+    M_stMember(tdstEngineStructure, p_stLanguageTable, 0x204, C_ucMemberPointer, 1),
+    M_stMember(tdstEngineStructure, hLevelNameList, 0x208, C_ucMemberPointer, 1),
+    M_stPosition(tdstEngineStructure, stMainCharacterPosition, 0x20C),
+    M_stPosition(tdstEngineStructure, stMainCameraPosition, 0x264),
+    M_stMember(tdstEngineStructure, lSubMapNumber, 0x2BC, C_ucMemberLong, 1),
+    M_stMember(tdstEngineStructure, bEngineIsInPaused, 0x2C0, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, bEngineHasInPaused, 0x2C1, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, a_szLevelName, 0x2C2, C_ucMemberBytes, 80 * _MAX_NAME_LEVEL),
+    M_stMember(tdstEngineStructure, ucNumberOfLevels, 0xC22, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, ucCurrentLevel, 0xC23, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, ucPreviousLevel, 0xC24, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, ucExitIdToQuitPrevLevel, 0xC25, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, ucLevelGlobalCounter, 0xC26, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, xDemoMode, 0xC27, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, ucCurrentLanguage, 0xC28, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, ucNbLanguages, 0xC29, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, bEngineFrozen, 0xC2A, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, bResurection, 0xC2B, C_ucMemberBytes, 1),
+    M_stMember(tdstEngineStructure, cCameraMode, 0xC2C, C_ucMemberBytes, 1),
 };
 
 #define M_ulNbMembers(_a_stMember) (sizeof(_a_stMember) / sizeof((_a_stMember)[0]))
@@ -574,7 +561,7 @@ static void fn_vStackInfosFromRetail(const unsigned char *_p_ucRetail)
 void GAM_fn_vWideFillFix(void)
 {
     struct IPT_tdstHistoricElement_ *hSavedEventHistoric;
-    struct INO_tdstDevice_ *a_hSavedDevice[sizeof(IPT_g_hInputStructure.a_hINODevice) / sizeof(IPT_g_hInputStructure.a_hINODevice[0])];
+    struct stDevice *a_hSavedDevice[sizeof(IPT_g_hInputStructure.a_hINODevice) / sizeof(IPT_g_hInputStructure.a_hINODevice[0])];
     unsigned char a_ucSavedDeviceFlag[sizeof(IPT_g_hInputStructure.p_ucValideAndActiveDevice)];
     unsigned char ucSavedOnePad;
     unsigned char ucSavedKeyboardType;
@@ -586,16 +573,19 @@ void GAM_fn_vWideFillFix(void)
     if (POS_g_p_stIdentityMatrix != NULL)
     {
         POS_g_p_stIdentityMatrix->ulType = 1;
-        MTH3D_M_vNullVector(&POS_g_p_stIdentityMatrix->stTranslationVector);
-        MTH3D_M_vSetIdentityMatrix(&POS_g_p_stIdentityMatrix->stRotationMatrix);
-        MTH3D_M_vSetIdentityMatrix(&POS_g_p_stIdentityMatrix->stTransformMatrix);
+        MTH3D_M_vNullVector(&POS_g_p_stIdentityMatrix->stTranslationVectorPriv);
+        MTH3D_M_vSetIdentityMatrix(&POS_g_p_stIdentityMatrix->stRotationMatrixPriv);
+        MTH3D_M_vSetIdentityMatrix(&POS_g_p_stIdentityMatrix->stTransformMatrixPriv);
     }
     for (lIndex = 1; lIndex <= C_lNbMatrixStack; lIndex++)
         HIE_g_a_hMatrixStack_backing[lIndex] = fn_p_vRootNative(eWideRootMatrixStack, (unsigned long)lIndex);
     HIE_g_lNbMatrixInStack = (long)fn_ulValue(eWideRootMatrixCount, 0);
     g_hCollisionGeoObj = (ACP_tdxHandleOfObject)fn_p_vRootNative(eWideRootCollisionGeoObj, 0);
     g_hStaticCollisionGeoObj = (ACP_tdxHandleOfObject)fn_p_vRootNative(eWideRootStaticCollisionGeoObj, 0);
-    IPT_g_hEngineMonitoredEntry = (IPT_tdstEntryElement *)fn_p_vRootNative(eWideRootFixBlock, 0);
+    /* the 0xAC block: the engine's entry actions, one handle per dword */
+    for (lIndex = 0; lIndex < (long)(sizeof(g_st_3DOS_EntryActions) / sizeof(IPT_tdxHandleToEntryElement)); lIndex++)
+        ((IPT_tdxHandleToEntryElement *)&g_st_3DOS_EntryActions)[lIndex] =
+            (IPT_tdxHandleToEntryElement)fn_p_vRootNative(eWideRootFixBlock, (unsigned long)lIndex);
 
     hSavedEventHistoric = IPT_g_hInputStructure.hEventHistoric;
     ucSavedKeyboardType = IPT_g_hInputStructure.ucKeyboardType;
@@ -619,7 +609,7 @@ void GAM_fn_vWideFillFix(void)
     GAM_fn_bWideLoadAnimStacks(a_xStack);
     /* the fix's .gpt's last pointer: the fix's always model the level's models are linked behind */
     xFixModel = (SNA_tdxWideAddress)fn_ulValue(eWideRootAnimStack, eStackNbMax);
-    GAM_PC_g_p_ulFixInfo = xFixModel != 0 ? (unsigned int *)fn_p_vNative(xFixModel) : NULL;
+    SNA_g_stFixInfo.p_ulFixInfo = xFixModel != 0 ? (unsigned int *)fn_p_vNative(xFixModel) : NULL;
 }
 
 /* a root's native, else (x86) the engine's object at its source */
@@ -653,8 +643,8 @@ void GAM_fn_vWideFillLevel(unsigned char _bFirstLevelDone)
     unsigned int *p_uiLink;
     char szSaveFirstName[260];
     char szSaveNextName[260];
-    GAM_tdstEngineTimerStructure stSaveTimer;
-    GAM_tdeEngineMode eSaveMode;
+    tdstEngineTimerStructure stSaveTimer;
+    tdeEngineMode eSaveMode;
     void *p_vSaveLevelNameList;
     void *p_vSaveDrawSem;
     MTH_tdxReal xSaveNear;
@@ -666,8 +656,8 @@ void GAM_fn_vWideFillLevel(unsigned char _bFirstLevelDone)
     long lIndex;
 
     gs_ulFillEngine = 0;
-    GAM_PC_g_ulNbFixObject = GAM_fn_ulWideNbFixObjects();
-    for (lIndex = 0; lIndex < (long)GAM_PC_g_ulNbFixObject && lIndex < C_lNbFixObjects; lIndex++)
+    SNA_g_stFixInfo.ulNbFixObject = GAM_fn_ulWideNbFixObjects();
+    for (lIndex = 0; lIndex < (long)SNA_g_stFixInfo.ulNbFixObject && lIndex < C_lNbFixObjects; lIndex++)
     {
         p_stActor = (tdstEngineObject *)fn_p_vRootObject(eWideRootFixObject, (unsigned long)lIndex);
         p_stSuperObject = (HIE_tdstSuperObject *)fn_p_vRootObject(eWideRootFixObjectSuperObject, (unsigned long)lIndex);
@@ -679,7 +669,7 @@ void GAM_fn_vWideFillLevel(unsigned char _bFirstLevelDone)
             if (_bFirstLevelDone && p_stActor != NULL && p_stActor->h_Dynam != NULL)
                 fn_vDynamInit(p_stActor, (tdeObjectTreeInit)0);
         }
-        GAM_PC_g_a_ulFixObject[lIndex] = (size_t)p_stActor;
+        SNA_g_stFixInfo.a_ulFixObject[lIndex] = (size_t)p_stActor;
     }
 
     gp_stActualWorld = (HIE_tdstSuperObject *)fn_p_vRootObject(eWideRootActualWorld, 0);
@@ -687,7 +677,7 @@ void GAM_fn_vWideFillLevel(unsigned char _bFirstLevelDone)
     gp_stInactiveDynamicWorld = (HIE_tdstSuperObject *)fn_p_vRootObject(eWideRootInactiveDynamicWorld, 0);
     SECT_hFatherSector = (HIE_tdstSuperObject *)fn_p_vRootObject(eWideRootFatherSector, 0);
     g_hLoadedSuperObjectRoot = SECT_hFatherSector;
-    GAM_PC_g_p_stMapLinkPosList = (GAM_PC_tdstMapLinkPos *)fn_p_vRootObject(eWideRootMapLinkPosList, 0);
+    gs_hFirstSubMapPosition = (GAM_PC_tdstMapLinkPos *)fn_p_vRootObject(eWideRootMapLinkPosList, 0);
 
     /* the always structure, its model list, the four fix links, the models' links */
     fn_vFillMembers(&g_stAlways, eWideRootAlways, gs_a_stAlwaysMember, M_ulNbMembers(gs_a_stAlwaysMember));
@@ -695,9 +685,9 @@ void GAM_fn_vWideFillLevel(unsigned char _bFirstLevelDone)
     g_stAlways.ALW_h_LstAlwaysModel.hLastElementDyn = (ALW_tdxHandleToModelList)fn_p_vRootObject(eWideRootAlwaysModelLast, 0);
     /* the engine's dword writes, as the models' links: the level's first model behind the fix's */
     hModel = (ALW_tdxHandleToModelList)fn_p_vRootObject(eWideRootFixLink, 0);
-    if (GAM_PC_g_p_ulFixInfo != NULL)
+    if (SNA_g_stFixInfo.p_ulFixInfo != NULL)
     {
-        hFixModel = (ALW_tdxHandleToModelList)GAM_PC_g_p_ulFixInfo;
+        hFixModel = (ALW_tdxHandleToModelList)SNA_g_stFixInfo.p_ulFixInfo;
         hFixModel->hNextBrotherDyn = hModel;
         if (hModel != NULL)
             hModel->hPrevBrotherDyn = hFixModel;
@@ -709,9 +699,9 @@ void GAM_fn_vWideFillLevel(unsigned char _bFirstLevelDone)
         hModel->hFatherDyn = &g_stAlways.ALW_h_LstAlwaysModel;
         hPreviousModel = hModel;
     }
-    a_p_lFixLink[0] = &GAM_PC_g_lFixInfoAnchor1;
-    a_p_lFixLink[1] = &GAM_PC_g_lFixInfoAnchor2;
-    a_p_lFixLink[2] = &GAM_PC_g_lFixInfoAnchor3;
+    a_p_lFixLink[0] = &SNA_g_stFixInfo.lFixInfoAnchor1;
+    a_p_lFixLink[1] = &SNA_g_stFixInfo.lFixInfoAnchor2;
+    a_p_lFixLink[2] = &SNA_g_stFixInfo.lFixInfoAnchor3;
     for (lIndex = 0; lIndex < 3; lIndex++)
     {
         p_uiLink = (unsigned int *)fn_p_vRootObject(eWideRootFixLink, (unsigned long)lIndex + 1);
@@ -795,8 +785,8 @@ void GAM_fn_vWideFillLevel(unsigned char _bFirstLevelDone)
     }
 
     g_AlphabetCharacterPointer = fn_p_vRootObject(eWideRootAlphabet, 0);
-    GLI_PC_g_p_stMenuBackgroundGeometricObject = (struct GEO_tdstGeometricObject_ *)fn_p_vRootObject(eWideRootMagicMirrorObject, 0);
-    GLI_PC_g_hMenuBackgroundObject = GLI_PC_g_p_stMenuBackgroundGeometricObject->d_stListOfElements[0];
+    GLI_g_hMenuBackgroundObject = (struct GEO_tdstGeometricObject_ *)fn_p_vRootObject(eWideRootMagicMirrorObject, 0);
+    GLI_gp_stMenuBackgroundElement = GLI_g_hMenuBackgroundObject->d_stListOfElements[0];
     g_bBeginMapSoundEventFlag = (ACP_tdxBool)fn_ulValue(eWideRootMapMusic, 0);
     g_stBeginMapSoundEvent.Id = (tdxId)fn_ulValue(eWideRootMapMusic, 1);
     g_stBeginMapSoundEvent.pstPtr = (SND_tdstBlockEvent *)SND_fn_pGetBinEvent(g_stBeginMapSoundEvent.Id);
@@ -821,21 +811,22 @@ void GAM_fn_vWideSwapLevel(const char *_szLevel)
         fn_vFill(&HIE_g_a_hMatrixStack_backing[lIndex], eWideRootMatrixStack, lIndex);
     fn_vFill(&g_hCollisionGeoObj, eWideRootCollisionGeoObj, 0);
     fn_vFill(&g_hStaticCollisionGeoObj, eWideRootStaticCollisionGeoObj, 0);
-    fn_vFill(&IPT_g_hEngineMonitoredEntry, eWideRootFixBlock, 0);
+    for (lIndex = 0; lIndex < (long)(sizeof(g_st_3DOS_EntryActions) / sizeof(IPT_tdxHandleToEntryElement)); lIndex++)
+        fn_vFill(&((IPT_tdxHandleToEntryElement *)&g_st_3DOS_EntryActions)[lIndex], eWideRootFixBlock, lIndex);
     fn_vFill(&IPT_gd_hKeyAndPadDefine, eWideRootKeyAndPadDefine, 0);
     fn_vFillBlock(&IPT_g_hInputStructure, sizeof(IPT_g_hInputStructure), eWideRootInputStructure,
                   gs_a_stInputOverride, M_ulNbOverrides(gs_a_stInputOverride));
     fn_vFillBlock(&FON_g_stGeneral, sizeof(FON_g_stGeneral), eWideRootFontGeneral, NULL, 0);
 
     /* the level's .gpt */
-    for (lIndex = 0; lIndex < (long)GAM_PC_g_ulNbFixObject && lIndex < C_lNbFixObjects; lIndex++)
-        fn_vFill(&GAM_PC_g_a_ulFixObject[lIndex], eWideRootFixObject, lIndex);
+    for (lIndex = 0; lIndex < (long)SNA_g_stFixInfo.ulNbFixObject && lIndex < C_lNbFixObjects; lIndex++)
+        fn_vFill(&SNA_g_stFixInfo.a_ulFixObject[lIndex], eWideRootFixObject, lIndex);
     fn_vFill(&gp_stActualWorld, eWideRootActualWorld, 0);
     fn_vFill(&gp_stDynamicWorld, eWideRootDynamicWorld, 0);
     fn_vFill(&gp_stInactiveDynamicWorld, eWideRootInactiveDynamicWorld, 0);
     fn_vFill(&SECT_hFatherSector, eWideRootFatherSector, 0);
     fn_vFill(&g_hLoadedSuperObjectRoot, eWideRootFatherSector, 0);
-    fn_vFill(&GAM_PC_g_p_stMapLinkPosList, eWideRootMapLinkPosList, 0);
+    fn_vFill(&gs_hFirstSubMapPosition, eWideRootMapLinkPosList, 0);
     fn_vFillBlock(&g_stAlways, sizeof(g_stAlways), eWideRootAlways,
                   gs_a_stAlwaysOverride, M_ulNbOverrides(gs_a_stAlwaysOverride));
     fn_vFillBlock(&g_stObjectTypes, sizeof(g_stObjectTypes), eWideRootObjectTypes, NULL, 0);
@@ -851,9 +842,9 @@ void GAM_fn_vWideSwapLevel(const char *_szLevel)
     for (lIndex = 0; lIndex < SHW_C_xNbMaxOfShadows; lIndex++)
         fn_vFill(&p_hHandleOfGeometricShadowObject[lIndex], eWideRootShadowGeoObject, 2 * lIndex + 1);
     fn_vFill(&g_AlphabetCharacterPointer, eWideRootAlphabet, 0);
-    fn_vFill(&GLI_PC_g_p_stMenuBackgroundGeometricObject, eWideRootMagicMirrorObject, 0);
-    if (GLI_PC_g_p_stMenuBackgroundGeometricObject != NULL)
-        GLI_PC_g_hMenuBackgroundObject = GLI_PC_g_p_stMenuBackgroundGeometricObject->d_stListOfElements[0];
+    fn_vFill(&GLI_g_hMenuBackgroundObject, eWideRootMagicMirrorObject, 0);
+    if (GLI_g_hMenuBackgroundObject != NULL)
+        GLI_gp_stMenuBackgroundElement = GLI_g_hMenuBackgroundObject->d_stListOfElements[0];
 
     /* the texture archive file's table (no roots) */
     for (lIndex = 0; lIndex < C_lNbTextureSlots; lIndex++)
@@ -873,5 +864,3 @@ void GAM_fn_vWideSwapLevel(const char *_szLevel)
         fclose(p_stFile);
     }
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

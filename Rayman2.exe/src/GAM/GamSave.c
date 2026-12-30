@@ -1,61 +1,54 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#ifdef WIN32
-#include <io.h>
-#include <direct.h>
-#endif
+#include "cpa_std.h"
 #include <time.h>
 #include <sys/stat.h>
 #include <stdint.h>
 
-#include "GAM/GAM_pc.h"
-#include "GAM/GAM_globals.h"
+#include "GAM/Specif/PC_SaveSlot.h"
 #include "GAM/GamOpt.h"
-#include "SAI/SAI_Codec.h"
 #include "GLI/Memory.h"
-#include "GLI/Brightness.h"
 #include "IPT/IPT_Save.h"
-#include "FIL/File.h"
+#include "FIL/FIL_Pub.h"
+#include "FIL/Specif/PC_File.h"
+#include "FIL/Specif/PC_Ini.h"
 
-unsigned long GAM_PC_g_ulSaveSlotCount2;   /* 0x4A7068 */
+/* 0x4A7068 */
+long              GAM_PC_g_lNbSaveSlots = 0;
+unsigned long     GAM_PC_g_ulSaveSlotCount2 = 0;
+GAM_tdstSaveSlot *GAM_PC_g_p_stSaveSlotHead = NULL;
 
-extern unsigned char __cdecl GAM_PC_fn_ucSortSaveSlotsByDate(void);   /* 0x410A80 */
+/* 0x0049F8C0 */
+char *GAM_PC_g_a_szSlotDirName[4] = { "HiddenSlot", "Slot1", "Slot2", "Slot3" };
+char GAM_g_szSlotNameWork[4] = "\\";
+unsigned char GAM_g_ucSaveGameBeforeChangeLevel = 1;
 
-#define GAM_RT_pvAllocZeroed(n) GLI_PC_fn_p_vAlloc(n)
-
-static unsigned long GAM_g_ulAllFilesSuffix = 0x2A2E2A5CUL; /* 0x0049F928 */
-static char GAM_g_cAllFilesSuffixNul = 0; /* 0x0049F92C */
+unsigned char __cdecl GAM_PC_fn_ucSortSaveSlotsByDate(void);
 
 #define GAM_SS_pszEmptyPrefix  ("")
 
-extern unsigned char __cdecl IPT_fn_bLoadOptionsFromFile(FILE *p_stFile);
-
-unsigned char __cdecl fn_bLoadDefaultGameOptions(void);
-
-unsigned char __cdecl fn_bLoadGameOptions(char *pszFileName);
-
-static const char GAM_ENG_szGeneralSaveFmt[] = "%s\\%s\\General.sav";
+#include "GAM/Macros.h"
 #include "GAM/GamSave.h"
 
 unsigned char fn_bPlayerSaveGameAll(void)
 {
     char  szPath[260];
 
-    sprintf(szPath, (char *)GAM_ENG_szGeneralSaveFmt, FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_szHiddenSlot);
+    sprintf(szPath, "%s\\%s\\General.sav", FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_a_szSlotDirName[0]);
     /* 0x004103f0 */
     return fn_bPlayerSaveGameGeneral(szPath);
 }
 
-static const char GAM_ENG_szSlotSaveFmt[]    = "%s\\%s\\%s_%d.sav";
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 
 unsigned char fn_bLevelSaveGameAll(void)
 {
     /* 0x00404db0 */
     char  szPath[260];
 
-    sprintf(szPath, (char *)GAM_ENG_szSlotSaveFmt, FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_szHiddenSlot,
-            fn_p_szGetLevelName(), (int)((unsigned long)fn_lGetSubMapNumber() >> 0x10));
+    sprintf(szPath, "%s\\%s\\%s_%d.sav", FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_a_szSlotDirName[0],
+            fn_p_szGetLevelName(), (int)GAM_M_GetSubMap(fn_lGetSubMapNumber()));
     /* 0x00410400 */
     return fn_bLevelSaveGameItSelf(szPath);
 }
@@ -77,7 +70,7 @@ unsigned char fn_bLoadPlayerSaveGameAfterLoadLevel(void)
 {
     char  szPath[260];
 
-    sprintf(szPath, (char *)GAM_ENG_szGeneralSaveFmt, FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_szHiddenSlot);
+    sprintf(szPath, "%s\\%s\\General.sav", FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_a_szSlotDirName[0]);
     /* 0x00410410 */
     return SAI_fn_ucLoadPlayerValues(szPath);
 }
@@ -87,26 +80,28 @@ unsigned char fn_bLoadLevelSaveGameAfterLoadLevel(void)
 {
     char  szPath[260];
 
-    sprintf(szPath, (char *)GAM_ENG_szSlotSaveFmt, FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_szHiddenSlot,
-            fn_p_szGetLevelName(), (int)((unsigned long)fn_lGetSubMapNumber() >> 0x10));
+    sprintf(szPath, "%s\\%s\\%s_%d.sav", FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_a_szSlotDirName[0],
+            fn_p_szGetLevelName(), (int)GAM_M_GetSubMap(fn_lGetSubMapNumber()));
     return SAI_fn_ucLoadPlayerValues(szPath);
 }
-
-static const char GAM_INIT_szPathJoinFmt[] = "%s\\%s";
 
 /* 0x4928f0 */
 unsigned char __cdecl GAM_PC_fn_bDeleteSaveSlot(unsigned int uiSlot)
 {
     char szPath[260];
     if (uiSlot == 0) {
-        sprintf(szPath, GAM_INIT_szPathJoinFmt, FIL_PC_fn_szGetDirectoryOfSaveGame(),
-                GAM_PC_g_szHiddenSlot);
+        sprintf(szPath, "%s\\%s", FIL_PC_fn_szGetDirectoryOfSaveGame(),
+                GAM_PC_g_a_szSlotDirName[0]);
     } else if (uiSlot < 1 || uiSlot > (unsigned long)GAM_PC_g_lNbSaveSlots ||
                (char)GAM_PC_fn_bBuildSaveSlotPath(szPath, (long)uiSlot) == 0) {
         return 0;
     }
     return FIL_fn_bDestroyFileOrDirectory(szPath);
 }
+
+/* The first copy of save files in this run of the game; 0: none yet. A file older than that has not been written since. */
+static time_t gs_tFirstCopy = 0;
+#define C_tCopyMargin   10      /* seconds: file systems keep times as coarse as 2 s */
 
 /* 0x410510 */
 int __cdecl GAM_PC_fn_bCopyDirectoryTree(char *pszSrc, char *pszDst)
@@ -115,39 +110,33 @@ int __cdecl GAM_PC_fn_bCopyDirectoryTree(char *pszSrc, char *pszDst)
     char             szDst[256];
     FIL_PC_tdstFindData stFind;
     FIL_PC_tdhFind      hFind;
-    size_t           ulSrcLen;
-    size_t           ulDstLen;
-    unsigned long    ulSuffix;
+    char            *pSrcEnd;
+    char            *pDstEnd;
 
+    if (gs_tFirstCopy == 0)
+        gs_tFirstCopy = time(NULL);
     strcpy(szSrc, pszSrc);
-    ulSuffix = GAM_g_ulAllFilesSuffix;
     strcpy(szDst, pszDst);
-    ulSrcLen = strlen(szSrc);
-    ulDstLen = strlen(szDst);
-#if defined(LINUX)
-    /* the 4-byte suffix (long has 8 bytes on x86_64 Linux) */
-    *(unsigned int *)&szSrc[ulSrcLen] = (unsigned int)ulSuffix;
-#else /* LINUX */
-    *(unsigned long *)&szSrc[ulSrcLen] = ulSuffix;
-#endif /* LINUX */
-    szSrc[ulSrcLen + 4] = GAM_g_cAllFilesSuffixNul;
+    pSrcEnd = &szSrc[strlen(szSrc)];
+    pDstEnd = &szDst[strlen(szDst)];
+    strcpy(pSrcEnd, "\\*.*");   /* 0x0049F928 */
 
-    hFind = FIL_PC_M_hFindFirstFile(szSrc, &stFind);
+    hFind = _findfirst(szSrc, &stFind);
     if (hFind == FIL_PC_C_hInvalidFind)
         return 0;
     do {
-        szSrc[ulSrcLen] = '\\';
-        szDst[ulDstLen] = '\\';
+        *pSrcEnd = '\\';
+        *pDstEnd = '\\';
         if (!FIL_PC_M_bFindIsDirectory(&stFind)) {
-            strcpy(&szSrc[ulSrcLen + 1], FIL_PC_M_szFindName(&stFind));
-            strcpy(&szDst[ulDstLen + 1], FIL_PC_M_szFindName(&stFind));
-            if (!FIL_PC_M_bCopyFile(szSrc, szDst, FALSE))
+            strcpy(pSrcEnd + 1, FIL_PC_M_szFindName(&stFind));
+            strcpy(pDstEnd + 1, FIL_PC_M_szFindName(&stFind));
+            if (!FIL_fn_bCopyFile(szSrc, szDst, FALSE))
                 return 0;
         }
-        szDst[ulDstLen] = '\0';
-        szSrc[ulSrcLen] = '\0';
+        *pDstEnd = '\0';
+        *pSrcEnd = '\0';
     } while (FIL_PC_M_bFindNextFile(hFind, &stFind));
-    FIL_PC_M_bFindClose(hFind);
+    (void)FIL_PC_M_bFindClose(hFind);
     return 1;
 }
 
@@ -166,10 +155,9 @@ int __cdecl GAM_PC_fn_bDeleteDirectoryTree(char *pszDir)
 
     if (pSuffix[-1] == '\\')
         pSuffix[-1] = '\0';
-    memcpy(pSuffix, &GAM_g_ulAllFilesSuffix, 4);
-    pSuffix[4] = GAM_g_cAllFilesSuffixNul;
+    strcpy(pSuffix, "\\*.*");   /* 0x0049F928 */
 
-    hFind = FIL_PC_M_hFindFirstFile(szPattern, &stFind);
+    hFind = _findfirst(szPattern, &stFind);
     if (hFind != FIL_PC_C_hInvalidFind) {
         do {
             if (!FIL_PC_M_bFindIsDirectory(&stFind)) {
@@ -183,53 +171,153 @@ int __cdecl GAM_PC_fn_bDeleteDirectoryTree(char *pszDir)
                 strcpy(pSuffix + 1, FIL_PC_M_szFindName(&stFind));
                 if (!GAM_PC_fn_bDeleteDirectoryTree(szPattern))
                     return 0;
-                FIL_PC_M_bRemoveDirectory(szPattern);
+                (void)FIL_PC_M_bRemoveDirectory(szPattern);
             }
         } while (FIL_PC_M_bFindNextFile(hFind, &stFind));
-        FIL_PC_M_bFindClose(hFind);
+        (void)FIL_PC_M_bFindClose(hFind);
     }
     return 1;
 }
 
+/* The files of a folder; NULL: no folder, a folder in it or no memory. *p_lNb = 0: none */
+static FIL_PC_tdstFindData *fn_d_stListFiles(const char *pszDir, long *p_lNb)
+{
+    char                 szPattern[256];
+    FIL_PC_tdstFindData  stFind;
+    FIL_PC_tdstFindData *d_stFile = NULL;
+    FIL_PC_tdstFindData *d_stGrown;
+    FIL_PC_tdhFind       hFind;
+    long                 lNb = 0;
+    long                 lCapacity = 0;
+    int                  bOk = 1;
+
+    sprintf(szPattern, "%s\\*.*", pszDir);
+    hFind = _findfirst(szPattern, &stFind);
+    if (hFind == FIL_PC_C_hInvalidFind)
+        return NULL;
+    do {
+        if (lNb == lCapacity) {
+            lCapacity += 128;
+            d_stGrown = (FIL_PC_tdstFindData *)realloc(d_stFile, (size_t)lCapacity * sizeof(*d_stFile));
+            if (d_stGrown == NULL) {
+                bOk = 0;
+                break;
+            }
+            d_stFile = d_stGrown;
+        }
+        if (!FIL_PC_M_bFindIsDirectory(&stFind))
+            d_stFile[lNb++] = stFind;
+        else if (strcmp(FIL_PC_M_szFindName(&stFind), ".") != 0 && strcmp(FIL_PC_M_szFindName(&stFind), "..") != 0)
+            bOk = 0;
+    } while (bOk && FIL_PC_M_bFindNextFile(hFind, &stFind));
+    (void)FIL_PC_M_bFindClose(hFind);
+    if (!bOk) {
+        free(d_stFile);
+        return NULL;
+    }
+    *p_lNb = lNb;
+    return d_stFile;
+}
+
+static FIL_PC_tdstFindData *fn_p_stFindFile(FIL_PC_tdstFindData *p_stFile, long lNb, const char *szName)
+{
+    long i;
+
+    for (i = 0; i < lNb; i++) {
+        if (_stricmp(FIL_PC_M_szFindName(&p_stFile[i]), szName) == 0)
+            return &p_stFile[i];
+    }
+    return NULL;
+}
+
+/* The files of pszDst become those of pszSrc, as after GAM_PC_fn_bDeleteDirectoryTree and
+   GAM_PC_fn_bCopyDirectoryTree, but a file pszDst already has is left alone (docs/DEVIATIONS.md 111): the
+   copies keep their times, so the same size and time is the same file, unless it was written since
+   the game started (twice in one second): such a file is always copied. */
+static int fn_bUpdateDirectory(char *pszSrc, char *pszDst)
+{
+    char                 szSrc[512];
+    char                 szDst[512];
+    FIL_PC_tdstFindData *d_stSrc;
+    FIL_PC_tdstFindData *d_stDst;
+    FIL_PC_tdstFindData *p_stOld;
+    long                 lNbSrc = 0;
+    long                 lNbDst = 0;
+    long                 i;
+    int                  bOk = 1;
+
+    d_stSrc = fn_d_stListFiles(pszSrc, &lNbSrc);
+    d_stDst = fn_d_stListFiles(pszDst, &lNbDst);
+    if (d_stSrc == NULL || d_stDst == NULL) {
+        free(d_stSrc);
+        free(d_stDst);
+        if (!GAM_PC_fn_bDeleteDirectoryTree(pszDst))
+            return 0;
+        if (!FIL_fn_bValidatePath(pszDst, GAM_SS_pszEmptyPrefix))
+            return 0;
+        return GAM_PC_fn_bCopyDirectoryTree(pszSrc, pszDst);
+    }
+    if (gs_tFirstCopy == 0)
+        gs_tFirstCopy = time(NULL);
+    for (i = 0; bOk && i < lNbDst; i++) {
+        if (fn_p_stFindFile(d_stSrc, lNbSrc, FIL_PC_M_szFindName(&d_stDst[i])) == NULL) {
+            snprintf(szDst, sizeof(szDst), "%s\\%s", pszDst, FIL_PC_M_szFindName(&d_stDst[i]));
+            bOk = FIL_PC_M_bDeleteFile(szDst);
+        }
+    }
+    for (i = 0; bOk && i < lNbSrc; i++) {
+        p_stOld = fn_p_stFindFile(d_stDst, lNbDst, FIL_PC_M_szFindName(&d_stSrc[i]));
+        if (p_stOld != NULL && p_stOld->size == d_stSrc[i].size && p_stOld->time_write == d_stSrc[i].time_write
+            && d_stSrc[i].time_write + C_tCopyMargin < gs_tFirstCopy)
+            continue;
+        snprintf(szSrc, sizeof(szSrc), "%s\\%s", pszSrc, FIL_PC_M_szFindName(&d_stSrc[i]));
+        snprintf(szDst, sizeof(szDst), "%s\\%s", pszDst, FIL_PC_M_szFindName(&d_stSrc[i]));
+        /* deleted first, as the original: a write-protected file does not open for writing */
+        bOk = (p_stOld == NULL || FIL_PC_M_bDeleteFile(szDst)) && FIL_fn_bCopyFile(szSrc, szDst, FALSE);
+    }
+    free(d_stSrc);
+    free(d_stDst);
+    return bOk;
+}
+
 unsigned char __cdecl GAM_PC_fn_ucUpdateSaveSlotList(void *unused, unsigned long lSlotId);
 
-unsigned char __cdecl fn_bSaveGameInSlot(unsigned long ulSlotId)
+ACP_tdxBool __cdecl fn_bSaveGameInSlot(unsigned long ulSlotId)
 {
     char              szSlotPath[0x104];
     char              szHiddenPath[0x104];
     GAM_tdstSaveSlot *p_stSlot;
     long              lSlotId;
+    unsigned long     i = 1;
 
     if (ulSlotId < 1 || ulSlotId > (unsigned long)GAM_PC_g_lNbSaveSlots)
-        return 0;
+        return FALSE;
 
-    sprintf(szHiddenPath, "%s\\%s", FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_szHiddenSlot);
-    if (!FIL_fn_bIsValidPath(szHiddenPath))
-        return 1;
-
-    p_stSlot = GAM_PC_g_p_stSaveSlotHead;
-    if (ulSlotId != 1)
+    sprintf(szHiddenPath, "%s\\%s", FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_a_szSlotDirName[0]);
+    /* 0x4108CB */
+    if (FIL_fn_bIsValidPath(szHiddenPath))
     {
-        unsigned long ulCount2 = GAM_PC_g_ulSaveSlotCount2;
-        unsigned long i = 1;
-        do {
-            if (ulCount2 == 0)
+        p_stSlot = GAM_PC_g_p_stSaveSlotHead;
+        /* 0x4108D6 */
+        while (i != ulSlotId)
+        {
+            if (GAM_PC_g_ulSaveSlotCount2 == 0)
                 break;
             p_stSlot = p_stSlot->pNext;
             i++;
-        } while (i != ulSlotId);
+        }
+        lSlotId = p_stSlot->lSlotId;
+
+        if (!GAM_PC_fn_bBuildSaveSlotPath(szSlotPath, lSlotId))
+            return FALSE;
+        if (!fn_bUpdateDirectory(szHiddenPath, szSlotPath))
+            return FALSE;
+        if (!GAM_PC_fn_ucUpdateSaveSlotList(szSlotPath, lSlotId))
+            return FALSE;
+        if (!fn_bSaveCurrentGameOptions())
+            return FALSE;
     }
-    lSlotId = p_stSlot->lSlotId;
-
-    if (GAM_PC_fn_bBuildSaveSlotPath(szSlotPath, lSlotId) &&
-        GAM_PC_fn_bDeleteDirectoryTree(szSlotPath) &&
-        FIL_fn_bValidatePath(szSlotPath, GAM_SS_pszEmptyPrefix) &&
-        GAM_PC_fn_bCopyDirectoryTree(szHiddenPath, szSlotPath) &&
-        GAM_PC_fn_ucUpdateSaveSlotList(szSlotPath, lSlotId) &&
-        fn_bSaveCurrentGameOptions())
-        return 1;
-
-    return 0;
+    return TRUE;
 }
 
 /* 0x00410980 */
@@ -238,7 +326,7 @@ unsigned char __cdecl GAM_PC_fn_bBuildSaveSlotPath(char *pszOut, long lSlotId)
     char szPath[128];
 
     sprintf(szPath, "%s\\%s%i", FIL_PC_fn_szGetDirectoryOfSaveGame(), "Slot", (int)lSlotId);
-    if (strlen(szPath) > 0x80)
+    if (strlen(szPath) > sizeof(szPath))
         return 0;
     strcpy(pszOut, szPath);
     return 1;
@@ -258,7 +346,7 @@ unsigned char __cdecl GAM_PC_fn_ucUpdateSaveSlotList(void *unused, unsigned long
         p_stOldHead = GAM_PC_g_p_stSaveSlotHead;
         if (p_stOldHead != NULL)
         {
-            GAM_PC_g_p_stSaveSlotHead          = (GAM_tdstSaveSlot *)GLI_PC_fn_p_vAlloc(sizeof(GAM_tdstSaveSlot));
+            GAM_PC_g_p_stSaveSlotHead          = (GAM_tdstSaveSlot *)TMP_fnp_vMalloc(sizeof(GAM_tdstSaveSlot));
             GAM_PC_g_p_stSaveSlotHead->pNext   = p_stOldHead;
             GAM_PC_g_lNbSaveSlots              = GAM_PC_g_lNbSaveSlots + 1;
             GAM_PC_g_p_stSaveSlotHead->lSlotId = GAM_PC_g_lNbSaveSlots;
@@ -279,43 +367,44 @@ unsigned char __cdecl GAM_PC_fn_ucSortSaveSlotsByDate(void)
     char              szPathB[128];
     char              szTmpName[12];
     char              szTmpScore[12];
-    long              lPass = 0;
+    long              lPass;
     long              lIdx;
     long              lSlotId;
     GAM_tdstSaveSlot *p_stNodeB = NULL;
-    GAM_tdstSaveSlot *p_stNodeA;
+    GAM_tdstSaveSlot *p_stNodeA = NULL;
     int               bSwapped = 1;
 
-    if (GAM_PC_g_lNbSaveSlots > 0) {
-        do {
-            if (!bSwapped)
-                break;
-            bSwapped = 0;
-            p_stNodeA = p_stNodeB;
-            lIdx = GAM_PC_g_lNbSaveSlots;
-            while (p_stNodeB = p_stNodeA, --lIdx, lPass < lIdx) {
-                if (lIdx == GAM_PC_g_lNbSaveSlots - 1) {
-                    p_stNodeA = p_stNodeB = GAM_PC_g_p_stSaveSlotHead;
-                    p_stNodeA = p_stNodeA->pNext;
-                } else {
-                    p_stNodeA = p_stNodeB->pNext;
-                }
-                sprintf(szPathA, "%s\\%s%i", FIL_PC_fn_szGetDirectoryOfSaveGame(), "Slot", (int)p_stNodeA->lSlotId);
-                sprintf(szPathB, "%s\\%s%i", FIL_PC_fn_szGetDirectoryOfSaveGame(), "Slot", (int)p_stNodeB->lSlotId);
-                if (GAM_PC_fn_lCompareSaveSlotDates(szPathA, szPathB) != 0) {
-                    lSlotId = p_stNodeA->lSlotId;
-                    strcpy(szTmpName, p_stNodeA->szNameScore);
-                    strcpy(szTmpScore, p_stNodeA->szScoreTail);
-                    p_stNodeA->lSlotId = p_stNodeB->lSlotId;
-                    strcpy(p_stNodeA->szNameScore, p_stNodeB->szNameScore);
-                    p_stNodeB->lSlotId = lSlotId;
-                    strcpy(p_stNodeB->szNameScore, szTmpName);
-                    strcpy(p_stNodeB->szScoreTail, szTmpScore);
-                    bSwapped = 1;
-                }
+    /* 0x410A8F */
+    for (lPass = 0; lPass < GAM_PC_g_lNbSaveSlots && bSwapped; lPass++)
+    {
+        bSwapped = 0;
+        for (lIdx = GAM_PC_g_lNbSaveSlots - 1; lIdx > lPass; lIdx--)
+        {
+            if (lIdx == GAM_PC_g_lNbSaveSlots - 1)
+            {
+                p_stNodeB = GAM_PC_g_p_stSaveSlotHead;
+                p_stNodeA = p_stNodeB->pNext;
             }
-            lPass++;
-        } while (lPass < GAM_PC_g_lNbSaveSlots);
+            else
+            {
+                p_stNodeB = p_stNodeA;
+                p_stNodeA = p_stNodeA->pNext;
+            }
+            sprintf(szPathA, "%s\\%s%i", FIL_PC_fn_szGetDirectoryOfSaveGame(), "Slot", (int)p_stNodeA->lSlotId);
+            sprintf(szPathB, "%s\\%s%i", FIL_PC_fn_szGetDirectoryOfSaveGame(), "Slot", (int)p_stNodeB->lSlotId);
+            if (GAM_PC_fn_lCompareSaveSlotDates(szPathA, szPathB) != 0)
+            {
+                bSwapped = 1;
+                lSlotId = p_stNodeA->lSlotId;
+                strcpy(szTmpName, p_stNodeA->szNameScore);
+                strcpy(szTmpScore, p_stNodeA->szScoreTail);
+                p_stNodeA->lSlotId = p_stNodeB->lSlotId;
+                strcpy(p_stNodeA->szNameScore, p_stNodeB->szNameScore);
+                p_stNodeB->lSlotId = lSlotId;
+                strcpy(p_stNodeB->szNameScore, szTmpName);
+                strcpy(p_stNodeB->szScoreTail, szTmpScore);
+            }
+        }
     }
     return 1;
 }
@@ -365,8 +454,9 @@ long __cdecl GAM_PC_fn_lCompareSaveSlotDates(char *pszDirA, char *pszDirB)
 char *__cdecl GAM_PC_fn_szFormatSaveSlotDate(long lSlotId)
 {
 
-    static char        szResult[128];
-    char               szDir[128];
+    /* FIX(BUGS.md#20) */
+    /* the date text is returned in it: static, not on the stack */
+    static char        szDir[128];
     char               szFile[128];
     struct _finddata_t stFind;
     intptr_t           hFind;
@@ -381,16 +471,21 @@ char *__cdecl GAM_PC_fn_szFormatSaveSlotDate(long lSlotId)
         hFind = _findfirst(szDir, &stFind);
         if (hFind == -1)
             return NULL;
+        if ((stFind.attrib & _A_RDONLY) == _A_RDONLY)
+            _chmod(szDir, _S_IREAD | _S_IWRITE);
+        p_stTime = localtime(&stFind.time_write);
     }
-    if ((stFind.attrib & _A_RDONLY) == _A_RDONLY)
-        _chmod(szDir, _S_IREAD | _S_IWRITE);
+    else {
+        if ((stFind.attrib & _A_RDONLY) == _A_RDONLY)
+            _chmod(szDir, _S_IREAD | _S_IWRITE);
+        p_stTime = localtime(&stFind.time_write);
+    }
 
-    p_stTime = localtime(&stFind.time_write);
-    sprintf(szResult, "%02i;%02i %i=%02i",
+    sprintf(szDir, "%02i;%02i %i=%02i",
             p_stTime->tm_mday, p_stTime->tm_mon + 1,
             p_stTime->tm_hour, p_stTime->tm_min);
     _findclose(hFind);
-    return szResult;
+    return szDir;
 }
 
 /* 0x00410EC0 */
@@ -408,7 +503,7 @@ unsigned char __cdecl GAM_PC_fn_ucIsSaveSlotPathValid(unsigned long ulSlotId)
 }
 
 /* 0x00410F20 */
-unsigned char __cdecl fn_bLoadGameFromSlot(unsigned long ulSlotId)
+ACP_tdxBool __cdecl fn_bLoadGameFromSlot(unsigned long ulSlotId)
 {
     char szHiddenPath[260];
     char szSlotPath[260];
@@ -419,14 +514,14 @@ unsigned char __cdecl fn_bLoadGameFromSlot(unsigned long ulSlotId)
     if (GAM_PC_fn_ucIsSaveSlotPathValid(ulSlotId)) {
         lSlotNum = GAM_PC_fn_lGetSaveSlotId((long)ulSlotId);
         sprintf(szSlotPath, "%s\\Slot%i", FIL_PC_fn_szGetDirectoryOfSaveGame(), (int)lSlotNum);
-        strncpy(GAM_g_szSlotNameWork, GAM_PC_fn_p_szGetSaveSlotNameScore((long)ulSlotId), 3);
-        sprintf(szHiddenPath, "%s\\%s", FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_szHiddenSlot);
+        strncpy(GAM_g_szSlotNameWork, fn_szRecupSlotName((long)ulSlotId), 3);
+        sprintf(szHiddenPath, "%s\\%s", FIL_PC_fn_szGetDirectoryOfSaveGame(), GAM_PC_g_a_szSlotDirName[0]);
         if (GAM_PC_fn_bDeleteDirectoryTree(szHiddenPath)) {
             FIL_fn_bValidatePath(szHiddenPath, GAM_SS_pszEmptyPrefix);
             ucResult = (unsigned char)GAM_PC_fn_bCopyDirectoryTree(szSlotPath, szHiddenPath);
         }
     }
-    GAM_PC_g_ucMode6SaveFlag = 0;
+    GAM_g_ucSaveGameBeforeChangeLevel = 0;
     return ucResult;
 }
 
@@ -467,19 +562,15 @@ unsigned long __cdecl GAM_PC_fn_ulEraseSaveSlotDir(long lSlotIndex)
     unsigned long        ulResult;
     unsigned char        ucResult;
 
-    lWalk = 1;
     p_stNode = GAM_PC_g_p_stSaveSlotHead;
-    if (lSlotIndex != 1)
+    /* 0x4110FF */
+    for (lWalk = 1; lWalk != lSlotIndex; lWalk++)
     {
-        do
+        if (GAM_PC_g_ulSaveSlotCount2 == 0)
         {
-            if (GAM_PC_g_ulSaveSlotCount2 == 0)
-            {
-                break;
-            }
-            p_stNode = p_stNode->pNext;
-            lWalk = lWalk + 1;
-        } while (lWalk != lSlotIndex);
+            break;
+        }
+        p_stNode = p_stNode->pNext;
     }
     if ((unsigned char)GAM_PC_fn_bBuildSaveSlotPath(szPath, p_stNode->lSlotId) == 0)
     {

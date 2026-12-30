@@ -1,9 +1,10 @@
 #ifndef _COL_COLLGO_H_
 #define _COL_COLLGO_H_
 
-#include "ACP/ACP_types.h"
-#include "POS/POS_types.h"
-#include "GEO/GEO_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "POS.h"
+#include "GEO.h"
 #include "COL/CollGOCo.h"
 
 void __cdecl COL_fn_vInitCollideStaticGeomObjWithStaticGeomObj(COL_tdstGVForCollision *p_stGV);

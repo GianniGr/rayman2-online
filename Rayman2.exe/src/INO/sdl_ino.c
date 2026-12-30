@@ -1,11 +1,10 @@
 /*
  =======================================================================================
   Name        : sdl_ino.c
-  Description : Input devices through SDL (USE_SDL)
+  Description : Input devices through SDL
 
-  The SDL counterpart of the DirectInput parts of INO/INO.c (fenced #ifndef USE_SDL
-  there; INO/sdl_ino.h sends the calls of the shared device layer here). The device
-  states are filled as the DirectInput readers fill them:
+  INO/sdl_ino.h sends the calls of the device layer (INO/INO.c) here. The device states are
+  filled as the PC's DirectInput readers fill them:
 
   Keyboard  SDL's keyboard state, by key code (DIK_, see sdl_ino.h) through a table to
             SDL scancodes. The keys of the active key list are those of the PC setup.
@@ -31,12 +30,13 @@
   does not have the keyboard focus.
  =======================================================================================
  */
-#ifdef USE_SDL
 
 #include <SDL3/SDL.h>
 
 #include "INO/INO.h"
-#include "INO/INO_globals.h"
+#include "INO/Keyboard.h"
+#include "INO/Specif/PC_INO.h"
+#include "IPT/IPT.h"
 #include "INO/Joystick.h"
 #include "INO/sdl_ino.h"
 
@@ -46,6 +46,7 @@ short __cdecl INO_PC_ReadJoystick(INO_tdstDevice *pDevice);
 float __cdecl INO_PC_xGetMouseAxis(INO_tdstDevice *pDevice);
 
 extern unsigned short INO_g_a_wActiveKey[];    /* INO/INO.c */
+extern unsigned short INO_PC_g_uwActiveKeyCount;   /* INO/INO.c */
 
 #define C_wMaxActiveKey   0x80
 #define C_lWheelDelta     120
@@ -224,7 +225,7 @@ static void fn_vOpenGamepadsInFreePorts(void)
                 }
             }
             else if ( wFree < 0 && gs_a_stSlot[wSlot].p_stDevice != NULL
-                      && (gs_a_stSlot[wSlot].p_stDevice->uwType & 0xFF) == INO_C_uwJoystick )
+                      && (gs_a_stSlot[wSlot].p_stDevice->m_uwType & 0xFF) == INO_C_uwJoystick )
             {
                 wFree = wSlot;
             }
@@ -344,7 +345,7 @@ static short fn_wSetupKeyboard(INO_tdstDevice *pDevice)
     unsigned int   uiIndex;
     unsigned char  ucProbe;
 
-    pDevice->p_stState->ucStatus |= INO_C_ucConnected;
+    pDevice->m_p_stState->m_ucStatus |= INO_C_ucConnected;
 
     for ( uiIndex = 0; uiIndex < C_wMaxActiveKey; uiIndex++ )
     {
@@ -378,8 +379,8 @@ static short fn_wSetupKeyboard(INO_tdstDevice *pDevice)
     INO_fn_wAddActiveKey(0xDD);
 
     /* AZERTY when the key at Q's place gives an 'a' */
-    ucProbe = (unsigned char)INO_PC_ulTranslateScanCodeToAscii(0x10, pDevice);
-    ((INO_tdstKeyboardCaps *)pDevice->p_stCaps)->wIsAzerty =
+    ucProbe = (unsigned char)INO_PC_wTranslateScanCodeToAscii(0x10, pDevice);
+    ((INO_tdstKeyboardCaps *)pDevice->m_p_stCaps)->wIsAzerty =
         (unsigned short)(ucProbe == 0x61 || ucProbe == 0x41);
     return 1;
 }
@@ -392,9 +393,9 @@ static short fn_wSetupKeyboard(INO_tdstDevice *pDevice)
  */
 static short fn_wSetupMouse(INO_tdstDevice *pDevice)
 {
-    pDevice->p_stState->ucStatus |= INO_C_ucConnected;
-    pDevice->p_stCaps->ucNbButtons = C_ucNbMouseButton;
-    pDevice->p_stState->ucStatus &= (unsigned char)~INO_C_ucGLDLink;
+    pDevice->m_p_stState->m_ucStatus |= INO_C_ucConnected;
+    pDevice->m_p_stCaps->m_ucNbButtons = C_ucNbMouseButton;
+    pDevice->m_p_stState->m_ucStatus &= (unsigned char)~INO_C_ucGLDLink;
     return 1;
 }
 
@@ -410,11 +411,11 @@ static short fn_wSetupJoystick(INO_tdstDevice *pDevice)
     INO_PC_tdstAxisDeviceCaps *pCaps;
     short                      wAxis;
 
-    pDevice->p_stState->ucStatus |= INO_C_ucConnected;
+    pDevice->m_p_stState->m_ucStatus |= INO_C_ucConnected;
     fn_vOpenGamepadsInFreePorts();
 
-    pCaps = (INO_PC_tdstAxisDeviceCaps *)pDevice->p_stCaps;
-    pCaps->stDev.ucNbButtons = C_ucNbPadButton + C_ucNbPadTrigger;
+    pCaps = (INO_PC_tdstAxisDeviceCaps *)pDevice->m_p_stCaps;
+    pCaps->stDev.m_ucNbButtons = C_ucNbPadButton + C_ucNbPadTrigger;
     pCaps->ucNbAxes = 5;
     pCaps->ucNbPOVs = 1;
     /* X, Y, Z, Rx, Ry; Rz absent. Range 0..65535: centre, half range, quarter range
@@ -424,7 +425,7 @@ static short fn_wSetupJoystick(INO_tdstDevice *pDevice)
         pCaps->a_stAxis[wAxis].m_lCenter    = C_lAxisMax >> 1;
         pCaps->a_stAxis[wAxis].m_lRange     = C_lAxisMax >> 1;
         pCaps->a_stAxis[wAxis].m_lThreshold = C_lAxisMax >> 2;
-        pCaps->stDev.ulCapsFlags |= 1UL << wAxis;
+        pCaps->stDev.m_ulCapsFlags |= 1UL << wAxis;
     }
     return 1;
 }
@@ -446,18 +447,18 @@ short __cdecl INO_PC_wAssignDeviceSlot(INO_tdstDevice *pDevice)
     }
     gs_a_stSlot[wSlot].p_stDevice = pDevice;
 
-    switch ( pDevice->uwType & 0xFF )
+    switch ( pDevice->m_uwType & 0xFF )
     {
         case INO_C_uwMouse:
-            pDevice->pfnRead = INO_PC_ReadMouse;
+            pDevice->m_pfnRead = INO_PC_ReadMouse;
             wSetup = fn_wSetupMouse(pDevice);
             break;
         case INO_C_uwKeyboard:
-            pDevice->pfnRead = INO_PC_ReadKeyboard;
+            pDevice->m_pfnRead = INO_PC_ReadKeyboard;
             wSetup = fn_wSetupKeyboard(pDevice);
             break;
         case INO_C_uwJoystick:
-            pDevice->pfnRead = INO_PC_ReadJoystick;
+            pDevice->m_pfnRead = INO_PC_ReadJoystick;
             wSetup = fn_wSetupJoystick(pDevice);
             break;
         default:
@@ -473,11 +474,11 @@ short __cdecl INO_PC_wAssignDeviceSlot(INO_tdstDevice *pDevice)
 
     if ( fn_bHasFocus() )
     {
-        pDevice->p_stState->ucStatus |= INO_C_ucAcquired;
+        pDevice->m_p_stState->m_ucStatus |= INO_C_ucAcquired;
     }
     else
     {
-        pDevice->p_stState->ucStatus &= (unsigned char)~INO_C_ucAcquired;
+        pDevice->m_p_stState->m_ucStatus &= (unsigned char)~INO_C_ucAcquired;
     }
     return wSlot;
 }
@@ -516,7 +517,7 @@ short __cdecl INO_PC_wRefreshDeviceCaps(INO_tdstDevice *pDevice)
     {
         return 0;
     }
-    pDevice->p_stState->ucStatus |= INO_C_ucConnected;
+    pDevice->m_p_stState->m_ucStatus |= INO_C_ucConnected;
     return 1;
 }
 
@@ -527,7 +528,7 @@ short __cdecl INO_PC_wRefreshDeviceCaps(INO_tdstDevice *pDevice)
                   on, keypad operators always; other keys from SDL's keymap.
  ----------------------------------------------------------------------------------------
  */
-unsigned int __cdecl INO_PC_ulTranslateScanCodeToAscii(unsigned int uiKey, INO_tdstDevice *pDevice)
+unsigned int __cdecl INO_PC_wTranslateScanCodeToAscii(unsigned int uiKey, INO_tdstDevice *pDevice)
 {
     SDL_Scancode eScancode;
     SDL_Keycode  xKey;
@@ -576,26 +577,26 @@ unsigned int __cdecl INO_PC_ulTranslateScanCodeToAscii(unsigned int uiKey, INO_t
  */
 short __cdecl INO_fn_wReadKeyboard(INO_tdstDevice *hDevice)
 {
-    INO_tdstKeyboardState *pState = (INO_tdstKeyboardState *)hDevice->p_stState;
+    INO_tdstKeyboardState *pState = (INO_tdstKeyboardState *)hDevice->m_p_stState;
     const bool            *p_bKeys;
     unsigned char         *pBuf;
     int                    iKey;
 
-    if ( (pState->ucStatus & INO_C_ucConnected) == 0 || fn_wFindSlot(hDevice) < 0 )
+    if ( (pState->m_ucStatus & INO_C_ucConnected) == 0 || fn_wFindSlot(hDevice) < 0 )
     {
         return 0;
     }
 
-    hDevice->ulLastTimeCount += 1;
+    hDevice->m_ulLastTimeCount += 1;
     pState->wCurrentTab = (unsigned short)(1 - (short)pState->wCurrentTab);
 
     if ( !fn_bHasFocus() )
     {
-        pState->ucStatus &= (unsigned char)~INO_C_ucAcquired;
+        pState->m_ucStatus &= (unsigned char)~INO_C_ucAcquired;
         return 0;
     }
-    pState->ucStatus |= INO_C_ucAcquired;
-    pState->ucStatus &= (unsigned char)~INO_C_ucAccessError;
+    pState->m_ucStatus |= INO_C_ucAcquired;
+    pState->m_ucStatus &= (unsigned char)~INO_C_ucAccessError;
 
     p_bKeys = SDL_GetKeyboardState(NULL);
     pBuf    = pState->a_ucTabKey[pState->wCurrentTab];
@@ -635,13 +636,13 @@ static long fn_lClampMouseAxis(INO_tdstDevice *pDevice, long lAxis)
  */
 short __cdecl INO_fn_wReadMouseSDL(INO_tdstDevice *pDevice)
 {
-    INO_PC_tdstMouseState *pstMouse = (INO_PC_tdstMouseState *)pDevice->p_stState;
+    INO_PC_tdstMouseState *pstMouse = (INO_PC_tdstMouseState *)pDevice->m_p_stState;
     SDL_MouseButtonFlags   ulSdlButtons;
     float                  xDx;
     float                  xDy;
     long                   lWheel;
 
-    if ( (pstMouse->ucStatus & INO_C_ucConnected) == 0 || fn_wFindSlot(pDevice) < 0 )
+    if ( (pstMouse->m_ucStatus & INO_C_ucConnected) == 0 || fn_wFindSlot(pDevice) < 0 )
     {
         return 0;
     }
@@ -653,10 +654,10 @@ short __cdecl INO_fn_wReadMouseSDL(INO_tdstDevice *pDevice)
 
     if ( !fn_bHasFocus() )
     {
-        pstMouse->ucStatus &= (unsigned char)~INO_C_ucAcquired;
+        pstMouse->m_ucStatus &= (unsigned char)~INO_C_ucAcquired;
         return 0;
     }
-    pstMouse->ucStatus = (unsigned char)((pstMouse->ucStatus & ~INO_C_ucAccessError) | INO_C_ucAcquired);
+    pstMouse->m_ucStatus = (unsigned char)((pstMouse->m_ucStatus & ~INO_C_ucAccessError) | INO_C_ucAcquired);
 
     pstMouse->lRawX = fn_lClampMouseAxis(pDevice, (long)xDx);
     pstMouse->lRawY = fn_lClampMouseAxis(pDevice, (long)xDy);
@@ -689,13 +690,13 @@ static long fn_lPadAxis(SDL_Gamepad *p_stGamepad, SDL_GamepadAxis eAxis)
  */
 short __cdecl INO_fn_wReadJoystickSDL(INO_tdstDevice *pDevice)
 {
-    INO_PC_tdstJoyState       *pstJoy = (INO_PC_tdstJoyState *)pDevice->p_stState;
-    INO_PC_tdstAxisDeviceCaps *pstCaps = (INO_PC_tdstAxisDeviceCaps *)pDevice->p_stCaps;
+    INO_PC_tdstJoyState       *pstJoy = (INO_PC_tdstJoyState *)pDevice->m_p_stState;
+    INO_PC_tdstAxisDeviceCaps *pstCaps = (INO_PC_tdstAxisDeviceCaps *)pDevice->m_p_stCaps;
     SDL_Gamepad               *p_stGamepad;
     short                      wSlot;
     int                        i;
 
-    if ( (pstJoy->ucStatus & INO_C_ucConnected) == 0 )
+    if ( (pstJoy->m_ucStatus & INO_C_ucConnected) == 0 )
     {
         return 0;
     }
@@ -707,10 +708,10 @@ short __cdecl INO_fn_wReadJoystickSDL(INO_tdstDevice *pDevice)
 
     if ( !fn_bHasFocus() )
     {
-        pstJoy->ucStatus &= (unsigned char)~INO_C_ucAcquired;
+        pstJoy->m_ucStatus &= (unsigned char)~INO_C_ucAcquired;
         return 0;
     }
-    pstJoy->ucStatus = (unsigned char)((pstJoy->ucStatus & ~INO_C_ucAccessError) | INO_C_ucAcquired);
+    pstJoy->m_ucStatus = (unsigned char)((pstJoy->m_ucStatus & ~INO_C_ucAccessError) | INO_C_ucAcquired);
 
     if ( gs_a_stSlot[wSlot].p_stGamepad != NULL
          && !SDL_GamepadConnected(gs_a_stSlot[wSlot].p_stGamepad) )
@@ -765,7 +766,7 @@ short __cdecl INO_fn_wReadJoystickSDL(INO_tdstDevice *pDevice)
     }
 
     pstJoy->ulButtons = 0UL;
-    for ( i = 0; i < C_ucNbPadButton && i < pDevice->p_stCaps->ucNbButtons; i++ )
+    for ( i = 0; i < C_ucNbPadButton && i < pDevice->m_p_stCaps->m_ucNbButtons; i++ )
     {
         if ( SDL_GetGamepadButton(p_stGamepad, gs_a_eSDLGamepadButton[i]) )
         {
@@ -788,7 +789,6 @@ short __cdecl INO_fn_wReadJoystickSDL(INO_tdstDevice *pDevice)
     return 1;
 }
 
-#if defined(RAYMAN2_RUMBLE)
 /*
  ----------------------------------------------------------------------------------------
   Description   : Motors of every pad port's gamepad (IPT reads every pad port)
@@ -806,6 +806,3 @@ void INO_fn_vRumble(unsigned short uwLow, unsigned short uwHigh, unsigned long u
         }
     }
 }
-#endif /* RAYMAN2_RUMBLE */
-
-#endif /* USE_SDL */

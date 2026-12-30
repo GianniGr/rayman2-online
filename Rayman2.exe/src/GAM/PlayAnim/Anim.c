@@ -1,4 +1,4 @@
-#include "ALW/ALW.h"
+#include "GAM.h"
 #include "GAM/PlayAnim.h"
 #include "GAM/Actions/3dData.h"
 #include "GAM/STRUCTUR/State.h"

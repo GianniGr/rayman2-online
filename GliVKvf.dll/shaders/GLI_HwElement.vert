@@ -17,8 +17,7 @@
   GLI_HW_CHECK, the shader compares the two per point and counts the points that differ by
   more than one level per channel (binding 1, read back by the driver); the picture keeps the
   CPU's colours until the lighting is complete. The lighting itself is in GLI_HwLight.glsl.
-  Built with GLI_HW_PIXEL, it also hands the fragment shader GLI_HwElement.frag what the
-  lighting takes, to light each pixel. A morph (GLI_DRV_xSendElementMorphTriangles) takes
+  A morph (GLI_DRV_xSendElementMorphTriangles) takes
   its point and normal between the start element's and the end element's (binding 1:
   a_EndPosition, a_EndNormal; the start's own for any other draw) at the draw's ratio, as the
   engine's morph moves the copy's points.
@@ -34,9 +33,6 @@ layout(location = 5) in vec3 a_EndPosition;
 layout(location = 6) in vec3 a_EndNormal;
 #extension GL_GOOGLE_include_directive : require
 #include "GLI_HwLight.glsl"
-#ifdef GLI_HW_SHADOW_MAP
-#include "GLI_HwShadow.glsl"
-#endif
 #ifdef GLI_HW_CHECK
 layout(set = 1, binding = 1, std430) buffer GLI_tdstHwCheck
 {
@@ -65,16 +61,6 @@ layout(push_constant) uniform GLI_tdstPush
 layout(location = 0) out vec4 v_Color;
 layout(location = 1) out vec2 v_UV;
 layout(location = 2) out float v_Fog;
-#ifdef GLI_HW_SHADOW_MAP
-layout(location = 7) out vec3 v_Shadow;     /* the point in the shadow map's view (GLI_HwShadow.glsl) */
-#endif
-#ifdef GLI_HW_PIXEL
-/* per-pixel lighting (GLI_HwElement.frag): what the lighting takes at the point */
-layout(location = 3) out vec4 v_Start;
-layout(location = 4) out vec3 v_Object;
-layout(location = 5) out vec3 v_Normal;
-layout(location = 6) out vec3 v_Camera;
-#endif
 out gl_PerVertex
 {
     vec4  gl_Position;
@@ -137,13 +123,4 @@ void main()
     v_Color = unpackUnorm4x8(ulColor).zyxw;
     v_UV = (a_UV + d.v_UV.xy) * d.v_UV.zw;
     v_Fog = d.v_Flags.x != 0u ? float(ulFog) / 255.0 : 1.0;
-#ifdef GLI_HW_SHADOW_MAP
-    v_Shadow = GLI_fn_vShadowPoint(d.m_Object, stPosition, stNormal);
-#endif
-#ifdef GLI_HW_PIXEL
-    v_Start = GLI_fn_vStartColor(a_Point);
-    v_Object = stPosition;
-    v_Normal = stNormal;
-    v_Camera = cam.xyz;
-#endif
 }

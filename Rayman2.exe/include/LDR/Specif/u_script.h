@@ -10,8 +10,6 @@
 #ifndef _U_SCRIPT_H_
 #define _U_SCRIPT_H_
 
-#if defined(LINUX)
-
 /* the C library's declarations first: names below take the place of some */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,12 +19,15 @@
 #include <alloca.h>
 #include <stdint.h>
 #include <time.h>
+#include <utime.h>
 
 /* path size of the shared structures (GAM/GamOpt.h); the Microsoft C
  * runtime's _MAX_PATH, so the structures keep the Windows layout */
 #define CPA_MAX_PATH                260
 /* the Windows path size, as the original's console branches define it here */
 #define MAX_PATH                    260
+/* the Microsoft C runtime's name of it (GAM/Initeng.c) */
+#define _MAX_PATH                   260
 
 /*----------------------------------------------------------------------------
  * names the C library has, same arguments and result
@@ -37,6 +38,11 @@
 #define _close( a )                 close( a )
 /* object-like: the shared code also declares it (extern void *_alloca(unsigned int)) */
 #define _alloca                     __builtin_alloca
+
+/* the Windows headers' macro (windef.h; IPT/IPT_Hist.c) */
+#ifndef min
+#define min( a, b )                  ( ( ( a ) < ( b ) ) ? ( a ) : ( b ) )
+#endif /* min */
 
 /*----------------------------------------------------------------------------
  * names the C library has with another behaviour than the Microsoft C
@@ -50,6 +56,12 @@ extern int LDR_fn_iRand( void );
 extern void LDR_fn_vSeedRand( unsigned int uiSeed );
 #define rand                        LDR_fn_iRand
 #define srand                       LDR_fn_vSeedRand
+
+/* stdlib.h: elements that compare equal end in the order the Microsoft C
+ * runtime leaves them in. The camera sorts its candidate positions by rounded
+ * weights (AI/CAM_Vis.c), many of them equal, and takes the first that fits */
+extern void LDR_fn_vQuickSort( void *p_vBase, size_t ulNb, size_t ulSize, int (*pfn_iCompare)( const void *, const void * ) );
+#define qsort                       LDR_fn_vQuickSort
 
 /* stdio.h: the arguments are read before the buffer is written, so the
  * buffer may also be an argument (sprintf( p, "%s%02d", p, i ): undefined in
@@ -82,6 +94,8 @@ struct _stat
 extern int _stat( const char *szPath, struct _stat *p_stStat );
 
 extern char *_itoa( int iValue, char *szString, int iRadix );
+/* the Microsoft C runtime's old name of it (AI/Procedur.c) */
+#define itoa( a, b, c )             _itoa( a, b, c )
 extern char *_strupr( char *szString );
 extern int _mkdir( const char *szPath );
 extern int _snprintf( char *szBuffer, size_t ulCount, const char *szFormat, ... );
@@ -132,10 +146,6 @@ struct _finddata32_t
     char            name[260];
 };
 
-extern intptr_t _findfirst32( const char *szPattern, struct _finddata32_t *p_stFind );
-extern int _findnext32( intptr_t hFind, struct _finddata32_t *p_stFind );
 extern int _chmod( const char *szPath, int iMode );
-
-#endif /* LINUX */
 
 #endif /*_U_SCRIPT_H_*/

@@ -14,16 +14,15 @@
   (GLI_vComputeTextures, from the textures file): their slots relocate to NULL, they stay NULL.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "GLI/GLI_types.h"
+#include "GLI.h"
 #include "GLI/mater_st.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* GLI_tdstMaterial, retail layout (0x78 bytes) */
-#define C_ulMaterialType                0x00
+#define C_xMaterialType                 0x00
 #define C_ulMaterialAmbient             0x04    /* GEO_tdstColor, 0x10 */
 #define C_ulMaterialDiffuse             0x14
 #define C_ulMaterialSpecular            0x24
@@ -174,7 +173,7 @@ ACP_tdxHandleOfMaterial fn_h_LoadVisualMaterial(SNA_tdxWideAddress _xVisualMater
     if (hVisualMaterial == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xVisualMaterial, eWideKindVisualMaterial, hVisualMaterial);
-    hVisualMaterial->ulMaterialType = SNA_fn_ulWideReadDword(_xVisualMaterial + C_ulMaterialType);
+    hVisualMaterial->xMaterialType = SNA_fn_ulWideReadDword(_xVisualMaterial + C_xMaterialType);
     fn_vReadColor(&hVisualMaterial->stAmbient, _xVisualMaterial + C_ulMaterialAmbient);
     fn_vReadColor(&hVisualMaterial->stDiffuse, _xVisualMaterial + C_ulMaterialDiffuse);
     fn_vReadColor(&hVisualMaterial->stSpecular, _xVisualMaterial + C_ulMaterialSpecular);
@@ -207,7 +206,7 @@ void GLI_fn_vWideCheckVisualMaterial(void *_p_vNative, void *_p_vEngine)
     struct GLI_tdstMaterial_ *p_stN = (struct GLI_tdstMaterial_ *)_p_vNative;
     struct GLI_tdstMaterial_ *p_stE = (struct GLI_tdstMaterial_ *)_p_vEngine;
 
-    GAM_M_vWideCheckValue(p_stN, p_stE, ulMaterialType);
+    GAM_M_vWideCheckValue(p_stN, p_stE, xMaterialType);
     GAM_M_vWideCheckValue(p_stN, p_stE, stAmbient);
     GAM_M_vWideCheckValue(p_stN, p_stE, stDiffuse);
     GAM_M_vWideCheckValue(p_stN, p_stE, stSpecular);
@@ -265,5 +264,3 @@ void GLI_fn_vWideCheckTexture(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, ucCyclingMode);
     GAM_M_vWideCheckValue(p_stN, p_stE, szFileName);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

@@ -7,9 +7,10 @@
  ----------------------------------------------------------------------------------------
  */
 #include "GliGL3vf/GliGL3vf.h"
-#include "GliGL3vf/GLI_TexConvert.h"
+#include "GliDX6vf/GLI_TexConvert.h"
 #include "GLI/hwdrv_st.h"
 #include "GliDX6vf/clip_staging.h"
+#include "GliDX6vf/GLI_DriverTable.h"
 
 #include "GAM/GAM_errlog.h"
 
@@ -27,69 +28,6 @@
 /* DDPIXELFORMAT records of the screen formats (the engine's defined pixel formats) */
 #define C_ulDDPF_RGB        0x00000040u
 
-static GLI_tdstDllInfo GLI_g_stDefaultDllInfo = { "OpenGL3", "OpenGL 3.3 Driver", "1.0.0", 3 };
-
-GLI_tdstDllInfo GLI_g_stDllInfo;    /* answered by GLI_DRV_lGetDllInfo */
-
-void __cdecl GLI_vInitDllInfo(void)
-{
-    GLI_g_stDllInfo = GLI_g_stDefaultDllInfo;
-}
-
-#ifdef WIN32
-BOOL WINAPI DllMain(HINSTANCE hInstance, DWORD dwReason, LPVOID pReserved)
-{
-    (void)hInstance;
-    (void)dwReason;
-    (void)pReserved;
-    GLI_vInitDllInfo();
-    return TRUE;
-}
-#elif defined(LINUX)
-/* DllMain's work when the loader maps the module */
-__attribute__((constructor)) static void GLI_vAttachModule(void)
-{
-    GLI_vInitDllInfo();
-}
-#endif /* WIN32 */
-
-/*
- ----------------------------------------------------------------------------------------
-  Description : driver information, as the Direct3D 6 driver's (Name, Description,
-                Version, Code), and "Window": the window the driver renders to must be made
-                for OpenGL (GAM/sdl_main.c asks before it creates the window)
- ----------------------------------------------------------------------------------------
- */
-__declspec(dllexport) long __cdecl GLI_DRV_lGetDllInfo(char const *szName, void *pData)
-{
-    char const *szSource;
-
-    if ( strcmp(szName, "Name") == 0 )
-        szSource = GLI_g_stDllInfo.szName;
-    else if ( strcmp(szName, "Description") == 0 )
-        szSource = GLI_g_stDllInfo.szDescription;
-    else if ( strcmp(szName, "Version") == 0 )
-        szSource = GLI_g_stDllInfo.szVersion;
-    else if ( strcmp(szName, "Code") == 0 )
-    {
-        /* the engine's slot is 4 bytes (GLI_PC_g_aszDllCode), the size of a long on Win32 */
-        *(int *)pData = (int)GLI_g_stDllInfo.lCode;
-        return 1;
-    }
-    else if ( strcmp(szName, "Window") == 0 )
-        szSource = "OpenGL";
-    else if ( strcmp(szName, "Hardware") == 0 )
-    {
-        /* the hardware transform-and-lighting entry points (render/ogl_hw.c): their version */
-        *(long *)pData = GLI_C_lHardwareVersion;
-        return 1;
-    }
-    else
-        return 0;
-    strcpy((char *)pData, szSource);
-    return 1;
-}
-
 /*
  ----------------------------------------------------------------------------------------
   Description : the capabilities the engine reads (GLI_PC_g_stGliCaps), as the Direct3D 6
@@ -99,7 +37,7 @@ __declspec(dllexport) long __cdecl GLI_DRV_lGetDllInfo(char const *szName, void 
 static void fn_vReadCaps(tdstGliCaps *p_stCaps, long lBpp)
 {
     GLint iMaxTexture = 0;
-    unsigned long a_ulPixelFormat[8];
+    DWORD a_ulPixelFormat[8];
     const SDL_DisplayMode *p_stMode;
 
     p_stCaps->ulDriverCaps = (tdeDriverCaps)(p_stCaps->ulDriverCaps | C_ulDriverCaps);
@@ -134,15 +72,15 @@ static void fn_vReadCaps(tdstGliCaps *p_stCaps, long lBpp)
 
     /* refresh rate of the display (Direct3D 6: measured over 70 vertical blanks); 0 when
        unknown, which the engine replaces by 60 Hz and its own frame timing */
-    p_stMode = SDL_GetCurrentDisplayMode(GLI_g_p_stSDLWindow != NULL
-                                         ? SDL_GetDisplayForWindow((SDL_Window *)GLI_g_p_stSDLWindow)
+    p_stMode = SDL_GetCurrentDisplayMode(GLI_GL3_g_p_stSDLWindow != NULL
+                                         ? SDL_GetDisplayForWindow((SDL_Window *)GLI_GL3_g_p_stSDLWindow)
                                          : SDL_GetPrimaryDisplay());
     p_stCaps->xRefreshRate = (p_stMode != NULL) ? (float)SDL_floor(p_stMode->refresh_rate + 0.5f) : 0.0f;
 }
 
 /*
  ----------------------------------------------------------------------------------------
-  Description : No OpenGL context: the engine has no way back from GLI_DRV_xInitDriver (it returns
+  Description : No OpenGL context: the engine has no way back from GLI_GL3_DRV_xInitDriver (it returns
                 nothing, as the Direct3D 6 driver's), so the game ends here with the reason
                 (SDL's error) in the log and in a message box
  ----------------------------------------------------------------------------------------
@@ -157,38 +95,37 @@ static void fn_vEndOnInitError(void)
     exit(GAM_C_lExitRenderer);
 }
 
-__declspec(dllexport) void __cdecl
-GLI_DRV_xInitDriver(HWND hwnd, BOOL fullscreen, LONG width, LONG height, int bpp)
+static void fn_vForgetStretchedBitmap(void);
+
+void __cdecl
+GLI_GL3_DRV_xInitDriver(void *hwnd, unsigned long width, unsigned long height, unsigned long bpp)
 {
     /* the engine's viewing list, allocated by the driver as the Direct3D 6 driver does */
-    GLI_g_GliBigGlobals->p_TheZListe = malloc(sizeof(GLI_tdstZListe));
-    memset(GLI_g_GliBigGlobals->p_TheZListe, 0, sizeof(GLI_tdstZListe));
-    ((GLI_tdstZListe *)GLI_g_GliBigGlobals->p_TheZListe)->p_ucAllocBase =
+    GLI_BIG_GLOBALS->p_TheZListe = malloc(sizeof(GLI_tdstZListe));
+    memset(GLI_BIG_GLOBALS->p_TheZListe, 0, sizeof(GLI_tdstZListe));
+    ((GLI_tdstZListe *)GLI_BIG_GLOBALS->p_TheZListe)->p_ucAllocBase =
         malloc(GLI_C_lZListeDataSize);
-    GLI_g_GliBigGlobals->ulCurrentZTable = 0;
+    GLI_BIG_GLOBALS->ulCurrentZTable = 0;
     GLI_DRV_xClearViewingList();
+    fn_vForgetStretchedBitmap();
 
     GLI_g_WindowHandle = hwnd;
     if ( !GLI_fn_bCreateGLContext(hwnd) )
     {
         fn_vEndOnInitError();
     }
-    /* a fullscreen start shows the window in its mode at once: the startup window is never
-       on screen at its 320x200, and the device reads the final size */
-    if ( fullscreen )
-    {
-        GLI_fn_vPrepareFullscreenShow(width, height);
-    }
-    SDL_ShowWindow((SDL_Window *)GLI_g_p_stSDLWindow);
-    SDL_SyncWindow((SDL_Window *)GLI_g_p_stSDLWindow);
-    SDL_RaiseWindow((SDL_Window *)GLI_g_p_stSDLWindow);
+    /* the hidden window asks for its mode before it is shown: the device reads the final size */
+    GLI_fn_bSetFullscreenMode((SDL_Window *)GLI_GL3_g_p_stSDLWindow, width, height);
+    SDL_ShowWindow((SDL_Window *)GLI_GL3_g_p_stSDLWindow);
+    SDL_SyncWindow((SDL_Window *)GLI_GL3_g_p_stSDLWindow);
+    SDL_RaiseWindow((SDL_Window *)GLI_GL3_g_p_stSDLWindow);
 
-    if ( GLI_CreateOrResetDevice(hwnd, fullscreen, width, height, bpp) == 0 )
+    if ( GLI_GL3_CreateOrResetDevice(hwnd, width, height, bpp) == 0 )
     {
         GLI_g_ActivateGliFlag = 1;
     }
-    memset(GLI_g_GliCaps, 0, sizeof(tdstGliCaps));
-    fn_vReadCaps((tdstGliCaps *)GLI_g_GliCaps, fullscreen ? bpp : 32);
+    memset(&GLI_g_stCaps, 0, sizeof(tdstGliCaps));
+    fn_vReadCaps(&GLI_g_stCaps, bpp);
     GLI_fn_vInitTextureFormats();
 }
 
@@ -196,8 +133,8 @@ GLI_DRV_xInitDriver(HWND hwnd, BOOL fullscreen, LONG width, LONG height, int bpp
  ----------------------------------------------------------------------------------------
   Description : display modes of the primary display, each size once, at 16 bits per
                 pixel: the Direct3D 6 driver lists only its 16-bit modes, and the engine's
-                mode choice (ubi.ini GLI_Mode) names one of them. The driver and device
-                names are those GLI_DRV_fn_lGetAllDisplayConfig reports; any is accepted.
+                mode choice (ubi.ini GLI_Mode) names one of them. Any driver and
+                device name is accepted.
  ----------------------------------------------------------------------------------------
  */
 static long fn_lForEachDisplayMode(void (*p_fn_vAddMode)(long lWidth, long lHeight))
@@ -231,57 +168,16 @@ static long fn_lForEachDisplayMode(void (*p_fn_vAddMode)(long lWidth, long lHeig
 
 static void fn_vAddEngineMode(long lWidth, long lHeight)
 {
-    GLI_g_AddDisplayMode(1, lWidth, lHeight, 16);
+    GLI_fn_lAddDisplayMode(1, lWidth, lHeight, 16);
 }
 
-__declspec(dllexport) long __cdecl GLI_DRV_fnl_EnumModes(char *driverName, char *deviceName)
+long __cdecl GLI_GL3_DRV_fnl_EnumModes(char *driverName, char *deviceName)
 {
     (void)driverName;
     (void)deviceName;
     return fn_lForEachDisplayMode(fn_vAddEngineMode);
 }
 
-static void fn_vAddConfigMode(long lWidth, long lHeight)
-{
-    long lMode;
-
-    lMode = GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, 0, 0, "modeadd", 0);
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, 0, lMode, "modefs", 1);
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, 0, lMode, "modebpp", 16);
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, 0, lMode, "modew", lWidth);
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, 0, lMode, "modeh", lHeight);
-}
-
-/* The display configuration tree, shaped as the Direct3D 6 driver's: one display ("display",
-   the primary), one device, its capabilities and its modes */
-__declspec(dllexport) long __cdecl
-GLI_DRV_fn_lGetAllDisplayConfig(GLI_tdfn_lAddDisplayInfo p_fn_lAddDisplayInfo)
-{
-    tdstGliCaps stCaps;
-
-    GLI_g_pAddDisplayInfo = p_fn_lAddDisplayInfo;
-    p_fn_lAddDisplayInfo(0, 0, 0, "dll_bmp", 2);
-
-    GLI_g_DisplayConfigDisplayNode = GLI_g_pAddDisplayInfo(0, 0, 0, "dispadd", 0);
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, 0, 0, "dispname", (long)"display");
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, 0, 0, "dispdesc", (long)"Primary display");
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, 0, 0, "dispparam", 0);
-
-    GLI_g_DisplayConfigDeviceNode = GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, 0, 0, "dev_add", 0);
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, GLI_g_DisplayConfigDeviceNode, 0,
-                          "dev_name", (long)"OpenGL 3.3");
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, GLI_g_DisplayConfigDeviceNode, 0,
-                          "dev_desc", (long)"OpenGL 3.3 core profile");
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, GLI_g_DisplayConfigDeviceNode, 0, "dev_param", 0);
-    memset(&stCaps, 0, sizeof(stCaps));
-    fn_vReadCaps(&stCaps, 16);
-    GLI_g_pAddDisplayInfo(GLI_g_DisplayConfigDisplayNode, GLI_g_DisplayConfigDeviceNode, 0,
-                          "dev_caps", (long)&stCaps);
-
-    return fn_lForEachDisplayMode(fn_vAddConfigMode);
-}
-
-#if defined(RAYMAN2_PERFORMANCE)
 /* The 16-bit bitmap blit redraws a whole loading screen for every progress bar refresh, where
    only the bar's rows change. The last two stretched bitmaps are kept: each new one is compared
    with the one before, and only the rows that differ are widened and sent to the bitmap
@@ -291,6 +187,12 @@ static long gs_lStretchSize = 0;        /* pixels each buffer holds */
 static long gs_lStretchLast = 0;        /* the buffer of the last bitmap drawn */
 static long gs_lStretchWidth = 0;       /* its size (0: the texture does not hold it) */
 static long gs_lStretchHeight = 0;
+
+/* a new device: its bitmap texture holds nothing yet */
+static void fn_vForgetStretchedBitmap(void)
+{
+    gs_lStretchWidth = 0;
+}
 
 /* 565 pixels widened to 8 bits per channel, as the blit below does */
 static void fn_vWiden565(const unsigned short *p_usSrc, unsigned int *p_ulDst, long lNbPixels)
@@ -338,7 +240,7 @@ static long fn_bWrite16bChangedRows(void *pSrc, long lW, long lH, long lDW, long
     lNew = 1 - gs_lStretchLast;
     p_usNew = gs_a_d_usStretch[lNew];
     p_usOld = gs_a_d_usStretch[gs_lStretchLast];
-    GLI_g_BlitStretched16b(lDW, lDH, p_usNew, lDW, lW, lH, pSrc);
+    GLD_fn_vBlitStretched16b(lDW, lDH, p_usNew, lDW, lW, lH, pSrc);
 
     if ( gs_lStretchWidth == lDW && gs_lStretchHeight == lDH )
     {
@@ -370,7 +272,7 @@ static long fn_bWrite16bChangedRows(void *pSrc, long lW, long lH, long lDW, long
             {
                 fn_vWiden565(p_usNew + lFirst * lDW, d_ulRGBA, lDW * lNbRows);
             }
-            bDrawn = GLI_fn_bDrawBitmapRows(d_ulRGBA, lDW, lDH, lFirst, lNbRows,
+            bDrawn = GLI_GL3_fn_bDrawBitmapRows(d_ulRGBA, lDW, lDH, lFirst, lNbRows,
                                             lDestLeft, lDestTop, lDestRight, lDestBottom);
             free(d_ulRGBA);
             if ( bDrawn )
@@ -389,14 +291,13 @@ static long fn_bWrite16bChangedRows(void *pSrc, long lW, long lH, long lDW, long
         return 1;
     }
     fn_vWiden565(p_usNew, d_ulRGBA, lDW * lDH);
-    GLI_fn_vDrawBitmap(d_ulRGBA, lDW, lDH, lDestLeft, lDestTop, lDestRight, lDestBottom);
+    GLI_GL3_fn_vDrawBitmap(d_ulRGBA, lDW, lDH, lDestLeft, lDestTop, lDestRight, lDestBottom);
     free(d_ulRGBA);
     gs_lStretchLast = lNew;
     gs_lStretchWidth = lDW;
     gs_lStretchHeight = lDH;
     return 1;
 }
-#endif /* RAYMAN2_PERFORMANCE */
 
 /*
  ----------------------------------------------------------------------------------------
@@ -406,10 +307,10 @@ static long fn_bWrite16bChangedRows(void *pSrc, long lW, long lH, long lDW, long
                 the engine's BlitStretched16b. Here the same pixels, drawn as a quad.
  ----------------------------------------------------------------------------------------
  */
-__declspec(dllexport) void __cdecl
-GLI_DRV_vWrite16bBitmapToBackBuffer(void *pSrc, LONG lW, LONG lH,
-                                    LONG lDestLeft, LONG lDestTop,
-                                    LONG lDestRight, LONG lDestBottom)
+void __cdecl
+GLI_GL3_DRV_vWrite16bBitmapToBackBuffer(void *pSrc, long lW, long lH,
+                                    long lDestLeft, long lDestTop,
+                                    long lDestRight, long lDestBottom)
 {
     unsigned int *d_ulRGBA;
     long lDW, lDH, i;
@@ -429,11 +330,9 @@ GLI_DRV_vWrite16bBitmapToBackBuffer(void *pSrc, LONG lW, LONG lH,
                           ((unsigned long)p_ucSrc[1] << 8) | (unsigned long)p_ucSrc[2];
             p_ucSrc += 3;
         }
-        GLI_fn_vDrawBitmap(d_ulRGBA, lW, lH, 0, 0, lW - 1, lH - 1);
+        GLI_GL3_fn_vDrawBitmap(d_ulRGBA, lW, lH, 0, 0, lW - 1, lH - 1);
         free(d_ulRGBA);
-#if defined(RAYMAN2_PERFORMANCE)
         gs_lStretchWidth = 0;   /* the bitmap texture holds this bitmap now */
-#endif /* RAYMAN2_PERFORMANCE */
         return;
     }
 
@@ -443,12 +342,10 @@ GLI_DRV_vWrite16bBitmapToBackBuffer(void *pSrc, LONG lW, LONG lH,
     {
         return;
     }
-#if defined(RAYMAN2_PERFORMANCE)
     if ( fn_bWrite16bChangedRows(pSrc, lW, lH, lDW, lDH, lDestLeft, lDestTop, lDestRight, lDestBottom) )
     {
         return;
     }
-#endif /* RAYMAN2_PERFORMANCE */
     d_ulRGBA = (unsigned int *)malloc((size_t)lDW * (size_t)lDH * 4);
     if ( d_ulRGBA == NULL )
     {
@@ -456,7 +353,7 @@ GLI_DRV_vWrite16bBitmapToBackBuffer(void *pSrc, LONG lW, LONG lH,
     }
     /* the engine stretches the 565 source into the 16-bit buffer (first half of the
        32-bit one, as wide as the destination), then each pixel is widened to 8 bits */
-    GLI_g_BlitStretched16b(lDW, lDH, (unsigned short *)d_ulRGBA, lDW, lW, lH, pSrc);
+    GLD_fn_vBlitStretched16b(lDW, lDH, (unsigned short *)d_ulRGBA, lDW, lW, lH, pSrc);
     for ( i = lDW * lDH - 1 ; i >= 0 ; i-- )
     {
         unsigned long ulP = ((unsigned short *)d_ulRGBA)[i];
@@ -467,6 +364,52 @@ GLI_DRV_vWrite16bBitmapToBackBuffer(void *pSrc, LONG lW, LONG lH,
         ulB = (ulB << 3) | (ulB >> 2);
         d_ulRGBA[i] = 0xff000000u | (ulB << 16) | (ulG << 8) | ulR;
     }
-    GLI_fn_vDrawBitmap(d_ulRGBA, lDW, lDH, lDestLeft, lDestTop, lDestRight, lDestBottom);
+    GLI_GL3_fn_vDrawBitmap(d_ulRGBA, lDW, lDH, lDestLeft, lDestTop, lDestRight, lDestBottom);
     free(d_ulRGBA);
 }
+
+/* ---- the driver's table (GLI/Specif/GLI_Drivers.h) ----------------------------------- */
+
+/* what the shared files call */
+static const GLI_tdstDriverDevice GLI_gs_stDevice =
+{
+    .ReleaseDeviceObjects = GLI_GL3_ReleaseDeviceObjects,
+    .vClearDevice = GLI_GL3_DRV_vClearDevice,
+    .vPrepareForGliFullScreen = GLI_GL3_DRV_vPrepareForGliFullScreen,
+    .vSetRenderState = GLI_GL3_fn_vSetRenderState,
+    .vSetTextureStageState = GLI_GL3_fn_vSetTextureStageState,
+    .vSetTexture = GLI_GL3_fn_vSetTexture,
+    .vDrawPrimitive = GLI_GL3_fn_vDrawPrimitive
+};
+
+const GLI_tdstDriver GLI_g_stDriverGL3 =
+{
+    .szDllFile = "GliGL3",
+    .szName = "OpenGL3",
+    .szDevice = "OpenGL 3.3",
+    .eWindow = GLI_E_DriverWindow_OpenGL,
+    .p_stDevice = &GLI_gs_stDevice,
+    .xInitDriver = GLI_GL3_DRV_xInitDriver,
+    .fnl_EnumModes = GLI_GL3_DRV_fnl_EnumModes,
+    .bLockDevice = GLI_GL3_DRV_bLockDevice,
+    .bUnlockDevice = GLI_GL3_DRV_bUnlockDevice,
+    .bBeginScene = GLI_GL3_DRV_bBeginScene,
+    .bEndScene = GLI_GL3_DRV_bEndScene,
+    .vFlipDevice = GLI_GL3_DRV_vFlipDevice,
+    .vFlipDeviceWithSyncro = GLI_GL3_DRV_vFlipDeviceWithSyncro,
+    .vClearDevice = GLI_GL3_DRV_vClearDevice,
+    .vWrite16bBitmapToBackBuffer = GLI_GL3_DRV_vWrite16bBitmapToBackBuffer,
+    .vDownLoadTextures = GLI_GL3_DRV_vDownLoadTextures,
+    .vUnLoadTextures = GLI_GL3_DRV_vUnLoadTextures,
+    GLI_M_SHAREDENTRYPOINTS,
+    .xLoadElementIndexedTriangles = GLI_GL3_DRV_xLoadElementIndexedTriangles,
+    .vFreeElement = GLI_GL3_DRV_vFreeElement,
+    .vSetMaterial = GLI_GL3_DRV_vSetMaterial,
+    .vFreeMaterials = GLI_GL3_DRV_vFreeMaterials,
+    .vSetCamera = GLI_GL3_DRV_vSetCamera,
+    .vSetLights = GLI_GL3_DRV_vSetLights,
+    .vSetObjectMatrix = GLI_GL3_DRV_vSetObjectMatrix,
+    .vSetObjectLights = GLI_GL3_DRV_vSetObjectLights,
+    .xSendElementIndexedTriangles = GLI_GL3_DRV_xSendElementIndexedTriangles,
+    .xSendElementMorphTriangles = GLI_GL3_DRV_xSendElementMorphTriangles
+};

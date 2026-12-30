@@ -18,7 +18,7 @@
  ----------------------------------------------------------------------------------------
  */
 #include "GliGL3vf/GliGL3vf.h"
-#include "GliGL3vf/GLI_HwShared.h"
+#include "GliDX6vf/GLI_HwShared.h"
 
 #include <SDL3/SDL.h>
 #include <stdlib.h>
@@ -46,14 +46,12 @@ struct GLI_tdstHwElement_
     uint64_t        ulIndexOffset;  /* in the chunk's buffer */
     long            lNbVertices;
     long            lNbIndices;
-    float           a4_xSphere[4];  /* its points' bounding sphere (GLI_fn_vHwBoundingSphere): the
-                                       shadow map's casters (ogl_draw.c) */
 };
 
 static GLI_tdstHwChunk gs_a_stChunk[C_lHwMaxChunks];
 static long gs_lNbChunks = 0;
 
-/* counts for the log (GLI_fn_vReportHwElements) */
+/* counts for the log (GLI_GL3_fn_vReportHwElements) */
 static long gs_lNbElements = 0;
 static long gs_lNbVertices = 0;
 static long gs_lNbTriangles = 0;
@@ -138,7 +136,7 @@ static long fn_lAllocRange(uint64_t ulSize, uint64_t *p_ulOffset)
 /* ---- the driver's side ------------------------------------------------------------- */
 
 /* the elements made since the last report, in the log (at the frame's beginning) */
-void __cdecl GLI_fn_vReportHwElements(void)
+void __cdecl GLI_GL3_fn_vReportHwElements(void)
 {
     uint64_t ulBytes = 0;
     long lChunk;
@@ -161,7 +159,7 @@ void __cdecl GLI_fn_vReportHwElements(void)
 }
 
 /* the context goes: the chunks with it; the elements stay until the engine frees them */
-void __cdecl GLI_fn_vCloseHwElements(void)
+void __cdecl GLI_GL3_fn_vCloseHwElements(void)
 {
     long lChunk;
 
@@ -175,7 +173,7 @@ void __cdecl GLI_fn_vCloseHwElements(void)
 
 /* ---- entry points ------------------------------------------------------------------ */
 
-__declspec(dllexport) GLI_tdxHandleToHwElement __cdecl GLI_DRV_xLoadElementIndexedTriangles(const GLI_tdstHwElementDesc *p_stElement)
+GLI_tdxHandleToHwElement __cdecl GLI_GL3_DRV_xLoadElementIndexedTriangles(const GLI_tdstHwElementDesc *p_stElement)
 {
     struct GLI_tdstHwElement_ *p_stHw;
     uint64_t ulVertexBytes, ulIndexBytes;
@@ -220,13 +218,10 @@ __declspec(dllexport) GLI_tdxHandleToHwElement __cdecl GLI_DRV_xLoadElementIndex
     p_stHw->ulIndexOffset = p_stHw->ulOffset + ulVertexBytes;
     p_stHw->lNbVertices = p_stElement->lNbVertices;
     p_stHw->lNbIndices = 3 * p_stElement->lNbTriangles;
-    GLI_fn_vHwBoundingSphere(p_stElement, p_stHw->a4_xSphere);
 
     /* the copy target: no binding the draws use is changed */
     GLI_fn_vHwBuildVertices(p_stElement, d_xVertex);
-#if defined(RAYMAN2_PERFORMANCE)
     GLI_fn_vFlushDraws(0);  /* the element draws kept back may read the range written below */
-#endif /* RAYMAN2_PERFORMANCE */
     GLI_g_stGL.p_fn_BindBuffer(GL_COPY_WRITE_BUFFER, gs_a_stChunk[p_stHw->lChunk].uiBuffer);
     GLI_g_stGL.p_fn_BufferSubData(GL_COPY_WRITE_BUFFER, (GLintptr)p_stHw->ulOffset, (GLsizeiptr)ulVertexBytes, d_xVertex);
     GLI_g_stGL.p_fn_BufferSubData(GL_COPY_WRITE_BUFFER, (GLintptr)p_stHw->ulIndexOffset, (GLsizeiptr)ulIndexBytes,
@@ -245,7 +240,7 @@ __declspec(dllexport) GLI_tdxHandleToHwElement __cdecl GLI_DRV_xLoadElementIndex
     return p_stHw;
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vFreeElement(GLI_tdxHandleToHwElement hElement)
+void __cdecl GLI_GL3_DRV_vFreeElement(GLI_tdxHandleToHwElement hElement)
 {
     if ( hElement == NULL )
     {
@@ -263,33 +258,31 @@ __declspec(dllexport) void __cdecl GLI_DRV_vFreeElement(GLI_tdxHandleToHwElement
 
 /* the material table and the scene's lights: not read (the draws take the PC branch's
    material selection and the object's lights), as in the Vulkan driver */
-__declspec(dllexport) void __cdecl GLI_DRV_vSetMaterial(long lIndex, const GLI_tdstHwMaterial *p_stMaterial)
+void __cdecl GLI_GL3_DRV_vSetMaterial(long lIndex, const GLI_tdstHwMaterial *p_stMaterial)
 {
     (void)lIndex;
     (void)p_stMaterial;
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vFreeMaterials(void)
+void __cdecl GLI_GL3_DRV_vFreeMaterials(void)
 {
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vSetCamera(const GLI_tdstHwCamera *p_stCamera)
+void __cdecl GLI_GL3_DRV_vSetCamera(const GLI_tdstHwCamera *p_stCamera)
 {
     if ( p_stCamera != NULL )
     {
         gs_stCamera = *p_stCamera;
-        GLI_fn_vSetShadowView(gs_stCamera.stShadow.a16_xValue);
-        GLI_fn_vSetPointShadows(&gs_stCamera.a_a4_xPointShadow[0][0], gs_stCamera.a_xPointShadowNear);
     }
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vSetLights(long lNbLights, const GLI_tdstHwLight *d_stLight)
+void __cdecl GLI_GL3_DRV_vSetLights(long lNbLights, const GLI_tdstHwLight *d_stLight)
 {
     (void)lNbLights;
     (void)d_stLight;
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vSetObjectMatrix(const GLI_tdstHwObject *p_stObject)
+void __cdecl GLI_GL3_DRV_vSetObjectMatrix(const GLI_tdstHwObject *p_stObject)
 {
     if ( p_stObject != NULL )
     {
@@ -297,7 +290,7 @@ __declspec(dllexport) void __cdecl GLI_DRV_vSetObjectMatrix(const GLI_tdstHwObje
     }
 }
 
-__declspec(dllexport) void __cdecl GLI_DRV_vSetObjectLights(long lNbLights, const GLI_tdstHwObjectLight *d_stLight)
+void __cdecl GLI_GL3_DRV_vSetObjectLights(long lNbLights, const GLI_tdstHwObjectLight *d_stLight)
 {
     if ( lNbLights < 0 || d_stLight == NULL )
     {
@@ -346,22 +339,21 @@ static long fn_bSendElement(GLI_tdxHandleToHwElement hElement, GLI_tdxHandleToHw
     {
         memcpy(&((GLI_tdstHwDrawData *)gs_a_ulDrawData)->a4_ulLights[3], &xRatio, sizeof(float));
     }
-    return GLI_fn_bDrawHwElement(gs_a_stChunk[hElement->lChunk].uiBuffer, (GLintptr)hElement->ulOffset,
+    return GLI_GL3_fn_bDrawHwElement(gs_a_stChunk[hElement->lChunk].uiBuffer, (GLintptr)hElement->ulOffset,
                                  (GLintptr)hElement->ulIndexOffset, hElement->lNbIndices,
                                  uiEndBuffer, ulEndVertexOffset, gs_a_ulDrawData,
                                  (GLsizeiptr)ulBytes, (GLsizeiptr)sizeof(GLI_tdstHwDrawData), p_stDraw->lCull,
-                                 gs_stCamera.a4_xClipWindow,
-                                 hElement->a4_xSphere, (gs_stObject.ulFlags & GLI_C_ulHwObjectCastsShadow) != 0);
+                                 gs_stCamera.a4_xClipWindow);
 }
 
-__declspec(dllexport) long __cdecl GLI_DRV_xSendElementIndexedTriangles(GLI_tdxHandleToHwElement hElement, long lMaterial,
+long __cdecl GLI_GL3_DRV_xSendElementIndexedTriangles(GLI_tdxHandleToHwElement hElement, long lMaterial,
                                                                          const GLI_tdstHwDraw *p_stDraw)
 {
     return fn_bSendElement(hElement, NULL, 0.0f, lMaterial, p_stDraw);
 }
 
 /* a morph's element: hStart's points and normals moved towards hEnd's by xRatio (hwdrv_st.h) */
-__declspec(dllexport) long __cdecl GLI_DRV_xSendElementMorphTriangles(GLI_tdxHandleToHwElement hStart,
+long __cdecl GLI_GL3_DRV_xSendElementMorphTriangles(GLI_tdxHandleToHwElement hStart,
                                                                        GLI_tdxHandleToHwElement hEnd, MTH_tdxReal xRatio,
                                                                        long lMaterial, const GLI_tdstHwDraw *p_stDraw)
 {

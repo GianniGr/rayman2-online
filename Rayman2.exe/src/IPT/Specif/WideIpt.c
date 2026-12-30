@@ -19,7 +19,6 @@
   as the engine keeps them.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
@@ -228,5 +227,3 @@ void IPT_fn_vWideCheckKeyAndPadDefine(void *_p_vNative, void *_p_vEngine)
             return;
     }
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

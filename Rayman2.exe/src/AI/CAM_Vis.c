@@ -3,15 +3,12 @@
 #include <string.h>
 
 #include "AI/CAM_Base.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/Actions/CollSet.h"
 #include "GAM/Actions/StdGame.h"
-#include "HIE/HIE_types.h"
+#include "SPO.h"
 #include "MTH/MTH3D.h"
 #include "MTH/MTH_flt.h"
-#include "AI/AI_globals.h"
-
-#define cCanTestStatic                    AI_CAM_gs_cCanTestStatic
 
 #include "MEC/DNMMth.h"
 
@@ -25,32 +22,18 @@
 }
 
 #include "GAM/Actions/SectInfo.h"
-#include "GAM/Actions/CollSet.h"
-
-char CAM_fn_cIsSectorInCollisionList(HIE_tdxHandleToSuperObject _hFirstSector, HIE_tdxHandleToSuperObject _hTestSector);
-char CAM_fn_cSendSegmentInDynamicWorld(MTH3D_tdstVector *_p_stSource, MTH3D_tdstVector *_p_stDest, HIE_tdxHandleToSuperObject _hSector, HIE_tdxHandleToSuperObject _hCamera);
-char CAM_fn_cSendSegment(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVector *_p_stSource, MTH3D_tdstVector *_p_stDest);
-char CAM_fn_cSendMultiSegment(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVector *_p_stSourcePos, MTH3D_tdstVector *_p_stTargetPos, MTH_tdxReal _xRadiusCamera, MTH_tdxReal _xRadiusTarget, long _lNbRay);
-char CAM_fn_cCameraCantGo(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVector *_p_stSourcePos, MTH3D_tdstVector *_p_stTargetPos);
-char CAM_fn_cCameraCantSee(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVector *_p_stSourcePos, MTH3D_tdstVector *_p_stTargetPos);
 
 #include "AI/CAM_Vis.h"
-
-#pragma optimize("y", off)
-#pragma optimize("", on)
 
 #define CAM_C_xEpsilonLastMove  ((MTH_tdxReal)1.0e-4f)
 
 #include "AI/CAM_Tool.h"
 
-void CAM_fn_vComputeRefAxis(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVector *_p_stRefAxis);
-
 /* 0x004E9280 */
 struct tdstInternalStructurCineinfo_		gst_Ideal;
 
-#undef MTH_M_xRealToLongRound
-#define MTH_M_xRealToLongRound(A)               \
- (long) ( (long)(A*2.0F)-(long)(A) )
+/* 0x004A544C */
+char	cCanTestStatic = 1;
 
 unsigned short		guw_NbVectorArrayCpt = 0;
 typedef struct
@@ -61,9 +44,6 @@ typedef struct
 tdst_PosPound gast_VectorArrayCpt[256];
 
 #include "MEC/DNMRepor.h"
-
-extern char cJustBetterPos;
-char CAM_fn_cFindNewGoodIdealPos(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVector *_p_stComputeVector, char _cMode);
 
 char CAM_fn_cIsSectorInCollisionList(HIE_tdxHandleToSuperObject	_hFirstSector, HIE_tdxHandleToSuperObject _hTestSector)
 {
@@ -111,7 +91,7 @@ char CAM_fn_cSendSegmentInDynamicWorld
 
 			{
 
-				if(HIE_M_lGetNumberOfChildren(hTreatCharacter))
+				if(HIE_fn_lGetNumberOfChildren(hTreatCharacter))
 				{
 					if
 					(
@@ -418,7 +398,7 @@ char CAM_fn_cCameraCantGo
 	);
 }
 
-static char CAM_fn_cCameraCantGoFailure
+char CAM_fn_cCameraCantGoFailure
 (
 	CAM_tdstUpdateCamera	*_p_stStruct,
 	MTH3D_tdstVector		*_p_stSourcePos,
@@ -523,12 +503,10 @@ char CAM_fn_cFindCorrectPosWithDir
 	}
 }
 
-void CAM_fn_vComputeCineinfoWorkForAPosition(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVector *_p_stPosition);
-
 MTH_tdxReal	CAM_fnx_ComputePosPound(CAM_tdstUpdateCamera *_pst_Struct, MTH3D_tdstVector *_pst_Dir)
 {
 
-	MTH_tdxReal								x_Pound, x_Angle, x_Angle1;
+	MTH_tdxReal x_Pound;
 	MTH_tdxReal								x_P1, x_P2, x_P3;
 	MTH3D_tdstVector						st_TempVector;
 	struct tdstInternalStructurCineinfo_	*pst_Memo;
@@ -546,7 +524,6 @@ MTH_tdxReal	CAM_fnx_ComputePosPound(CAM_tdstUpdateCamera *_pst_Struct, MTH3D_tds
 	CAM_fn_vComputeCineinfoWorkForAPosition(_pst_Struct, &st_TempVector);
 	_pst_Struct->hCineinfoWork = pst_Memo;
 
-#if defined(OPTIMIZED_FOR_PC_FLOATS_LIKE_X87)
 	/* the retail compiler keeps the folded angles, the products by 100 and the three terms on the
 	 * x87 stack (53 bits): each difference is rounded once, at its store, the pound once, at the
 	 * caller's store (MTH/MTH_def.h; docs/DEVIATIONS.md 67) */
@@ -567,30 +544,6 @@ MTH_tdxReal	CAM_fnx_ComputePosPound(CAM_tdstUpdateCamera *_pst_Struct, MTH3D_tds
 		x_Pound = (MTH_tdxReal)(dPound + (double)MTH_M_xRealToLongRound(((double)x_P3 * 100)) * MTH_M_xConstFloatToReal(0.01f)
 		                                  * MTH_M_xConstFloatToReal(0.1f));
 	}
-#else /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
-	x_Angle = MTH_M_bGreater(gst_Ideal.xAngleAlpha, MTH_C_Pi) ? MTH_M_xSub(MTH_C_2Pi, gst_Ideal.xAngleAlpha) : gst_Ideal.xAngleAlpha;
-	x_Angle1 = MTH_M_bGreater(st_Temp.xAngleAlpha, MTH_C_Pi) ? MTH_M_xSub(MTH_C_2Pi, st_Temp.xAngleAlpha) : st_Temp.xAngleAlpha;
-	x_P1 = MTH_M_xAbs(MTH_M_xSub(x_Angle, x_Angle1));
-
-	x_P1 = MTH_M_xLongToReal(MTH_M_xRealToLongRound(MTH_M_xMul(x_P1, MTH_M_xLongToReal(100))));
-	x_P1 = MTH_M_xMul(x_P1, MTH_M_xConstFloatToReal(0.01f));
-
-	x_Angle = MTH_M_bGreater(gst_Ideal.xAngleTheta, MTH_C_Pi) ? MTH_M_xSub(MTH_C_2Pi, gst_Ideal.xAngleTheta) : gst_Ideal.xAngleTheta;
-	x_Angle1 = MTH_M_bGreater(st_Temp.xAngleTheta, MTH_C_Pi) ? MTH_M_xSub(st_Temp.xAngleTheta, MTH_C_2Pi) : st_Temp.xAngleTheta;
-	x_P2 = MTH_M_xAbs(MTH_M_xSub(x_Angle, x_Angle1));
-
-	x_P2 = MTH_M_xLongToReal(MTH_M_xRealToLongRound(MTH_M_xMul(x_P2, MTH_M_xLongToReal(100))));
-
-	x_P2 = MTH_M_xMul(x_P2, MTH_M_xConstFloatToReal(0.10f));
-
-	x_P3 = MTH_M_xAbs(MTH_M_xSub(gst_Ideal.xDistMin, st_Temp.xDistMin));
-
-	x_P3 = MTH_M_xLongToReal(MTH_M_xRealToLongRound(MTH_M_xMul(x_P3, MTH_M_xLongToReal(100))));
-	x_P3 = MTH_M_xMul(x_P3, MTH_M_xConstFloatToReal(0.01f));
-
-	x_Pound = MTH_M_xAdd(x_P1, x_P2);
-	x_Pound = MTH_M_xAdd(x_Pound, MTH_M_xMul(x_P3, MTH_M_xConstFloatToReal(0.1f)));
-#endif /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
 
 	return x_Pound;
 }
@@ -653,7 +606,7 @@ char CAM_fnc_IsDirectionCorrect
 	return 1;
 }
 
-static int CAM_fni_ComparePositions(const void *_pv_Elem1, const void *_pv_Elem2)
+int CAM_fni_ComparePositions(const void *_pv_Elem1, const void *_pv_Elem2)
 {
 
 	MTH_tdxReal		xPound1, xPound2;
@@ -671,7 +624,7 @@ void CAM_fn_vFillVectorArray(CAM_tdstUpdateCamera *_p_stStruct, char _cMode)
 	unsigned long							ulCounter, ulMax, ulAngle;
 	struct tdstInternalStructurCineinfo_	stTemp;
 	CAM_tdstUpdateCamera					stStruct;
-	int										eState;
+	enum e_ucCameraStates_					eState;
 
 	CAM_fn_vInitCameraStructure(_p_stStruct->hSuperObjCamera, &stStruct);
 	stStruct.hCineinfoWork = &stTemp;
@@ -716,7 +669,6 @@ void CAM_fn_vFillVectorArray(CAM_tdstUpdateCamera *_p_stStruct, char _cMode)
 			{
 				p_stDir = &gast_VectorArrayCpt[ulCounter].stDir;
 				MTH3D_M_vSubVector(p_stDir, &stStruct.stWantedCameraPos, &stStruct.stTargetedPersoPos);
-#if defined(OPTIMIZED_FOR_PC_FLOATS_LIKE_X87)
 				/* the retail compiler keeps the inverse norm and the scale on the x87 stack (53 bits):
 				 * each component is rounded once, at its store (MTH/MTH_def.h; docs/DEVIATIONS.md 67) */
 				{
@@ -728,17 +680,12 @@ void CAM_fn_vFillVectorArray(CAM_tdstUpdateCamera *_p_stStruct, char _cMode)
 					p_stDir->xY = (MTH_tdxReal)(dInvNorm * p_stDir->xY * dScale);
 					p_stDir->xZ = (MTH_tdxReal)(dInvNorm * p_stDir->xZ * dScale);
 				}
-#else /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
-				MTH3D_M_vNormalizeVector(p_stDir, p_stDir);
-				MTH3D_M_vMulScalarVector(p_stDir, MTH_M_xMul(xNormIdeal, MTH_C_Inv2), p_stDir);
-#endif /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
 				gast_VectorArrayCpt[ulCounter].xPound = CAM_fnx_ComputePosPound(_p_stStruct, p_stDir);
 				ulCounter++;
 				if(_cMode & C_mode_MORE_CORRECT)
 				{
 					p_stDir = &gast_VectorArrayCpt[ulCounter].stDir;
 					MTH3D_M_vSubVector(p_stDir, &stStruct.stWantedCameraPos, &stStruct.stTargetedPersoPos);
-#if defined(OPTIMIZED_FOR_PC_FLOATS_LIKE_X87)
 					/* x87 stack, as above (docs/DEVIATIONS.md 67) */
 					{
 						double dInvNorm = 1.0 / sqrt((double)p_stDir->xX * p_stDir->xX + (double)p_stDir->xY * p_stDir->xY
@@ -749,10 +696,6 @@ void CAM_fn_vFillVectorArray(CAM_tdstUpdateCamera *_p_stStruct, char _cMode)
 						p_stDir->xY = (MTH_tdxReal)(dInvNorm * p_stDir->xY * dScale);
 						p_stDir->xZ = (MTH_tdxReal)(dInvNorm * p_stDir->xZ * dScale);
 					}
-#else /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
-					MTH3D_M_vNormalizeVector(p_stDir, p_stDir);
-					MTH3D_M_vMulScalarVector(p_stDir, MTH_M_xMul(xNormIdeal, MTH_M_xConstFloatToReal(0.33f)), p_stDir);
-#endif /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
 					gast_VectorArrayCpt[ulCounter].xPound = CAM_fnx_ComputePosPound(_p_stStruct, p_stDir);
 					ulCounter++;
 				}
@@ -882,8 +825,6 @@ void CAM_fn_vForceFailureVisibility(CAM_tdstUpdateCamera *_p_stStruct)
 	MTH3D_M_vCopyVector(&_p_stStruct->hCineinfo->stLastFailedWanted, &stComputeVector);
 }
 
-void CAM_fn_vMakeAsNewIdealPosition(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVector *_p_stPosition);
-
 /* 0x00486F40 */
 void CAM_fn_vComputeFailureVisibility(CAM_tdstUpdateCamera *_p_stStruct)
 {
@@ -970,7 +911,7 @@ void CAM_fn_vTestBadVisibility(CAM_tdstUpdateCamera	*_p_stStruct)
 	)
 		return;
 
-	_p_stStruct->hCineinfo->xCounter2 = MTH_M_xAdd(_p_stStruct->hCineinfo->xCounter2,MTH_M_xLongToReal(GAM_g_ulUsefulDeltaTime));
+	_p_stStruct->hCineinfo->xCounter2 = MTH_M_xAdd(_p_stStruct->hCineinfo->xCounter2,MTH_M_xLongToReal(g_stEngineStructure.stEngineTimer.ulUsefulDeltaTime));
 
 	if(MTH_M_bLess(_p_stStruct->hCineinfo->xCounter2 , CAM_C_xTickTimeTestVisibility))
 		return;
@@ -980,7 +921,7 @@ void CAM_fn_vTestBadVisibility(CAM_tdstUpdateCamera	*_p_stStruct)
 	if(MTH_M_bIsNull(_p_stStruct->hCineinfo->xCounter3))
 	{
 
-		if(MTH_M_bGreater(_p_stStruct->hCineinfo->xCounter4 , MTH_M_xMul(MTH_M_xLongToReal(10000),GAM_g_xFrameLength)))
+		if(MTH_M_bGreater(_p_stStruct->hCineinfo->xCounter4 , MTH_M_xMul(MTH_M_xLongToReal(10000),g_stEngineStructure.stEngineTimer.xFrameLength)))
 
 				cCanTestStatic = 0;
 			else
@@ -1014,7 +955,7 @@ void CAM_fn_vTestBadVisibility(CAM_tdstUpdateCamera	*_p_stStruct)
 		return;
 	}
 
-	_p_stStruct->hCineinfo->xCounter3 = MTH_M_xAdd(_p_stStruct->hCineinfo->xCounter3,MTH_M_xLongToReal(GAM_g_ulUsefulDeltaTime));
+	_p_stStruct->hCineinfo->xCounter3 = MTH_M_xAdd(_p_stStruct->hCineinfo->xCounter3,MTH_M_xLongToReal(g_stEngineStructure.stEngineTimer.ulUsefulDeltaTime));
 
 	if(MTH_M_bGreater(_p_stStruct->hCineinfo->xCounter3 , CAM_C_xTickTimeFailureCantSee))
 	{
@@ -1199,7 +1140,7 @@ void CAM_fn_vCheckForABetterPos(CAM_tdstUpdateCamera *_p_stStruct)
 	MTH3D_tdstVector	stComputeVector;
 	char				cRes;
 
-	_p_stStruct->hCineinfo->xCounter1 = MTH_M_xAdd((_p_stStruct->hCineinfo->xCounter1),MTH_M_xLongToReal(GAM_g_ulUsefulDeltaTime));
+	_p_stStruct->hCineinfo->xCounter1 = MTH_M_xAdd((_p_stStruct->hCineinfo->xCounter1),MTH_M_xLongToReal(g_stEngineStructure.stEngineTimer.ulUsefulDeltaTime));
 
 	if(MTH_M_bGreaterEqual(_p_stStruct->hCineinfo->xCounter1 , CAM_C_xTickTimeFindBetterPos) && (!(CONSTANT_NOBETTERPOS)) && _p_stStruct->hCineinfo->bCanDoBestPos)
 	{

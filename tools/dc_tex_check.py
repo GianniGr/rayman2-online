@@ -3,13 +3,12 @@
 of a Dreamcast data folder: the C decoder and an independent Python decoder (numpy) must give the
 same texels for every texture.
 
-  python tools/dc_tex_check.py DCDATA          MSVC 5.0 (paths from local.json, as tools/build.py)
-  python3 tools/dc_tex_check.py DCDATA --gcc   gcc -m32 (Linux)
+  python3 tools/dc_tex_check.py DCDATA          Linux or WSL; needs gcc -m32
   python tools/dc_tex_check.py DCDATA --sheet OUT.png [--level MENU] [--count 48]
                                                also the level's first textures as a picture
 
 DCDATA is the folder of the player's own Dreamcast disc (FIX.TEX, LEVEL/LEVEL.TEX); nothing of it
-is written. Exit code 0 when every texture matches. Run the MSVC 5.0 build outside a VS shell.
+is written. Exit code 0 when every texture matches.
 """
 import argparse
 import os
@@ -19,36 +18,26 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import build  # noqa: E402
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXE_DIR = os.path.join(ROOT, "Rayman2.exe")
+INC = os.path.join(EXE_DIR, "include")
 
-SRC = os.path.join(build.ROOT, "tools", "dc_tex_check")
-PVR_C = os.path.join(build.EXE_DIR, "src", "GLI", "GLI_pvr.c")
-OUT = os.path.join(build.BUILD, "dc_tex_check")
+SRC = os.path.join(ROOT, "tools", "dc_tex_check")
+PVR_C = os.path.join(EXE_DIR, "src", "GLI", "GLI_pvr.c")
+OUT = os.path.join(ROOT, "build", "dc_tex_check")
 
 
-def run(cmd, env=None):
-    p = subprocess.run(cmd, cwd=OUT, env=env, capture_output=True, text=True, errors="replace")
+def run(cmd):
+    p = subprocess.run(cmd, cwd=OUT, capture_output=True, text=True, errors="replace")
     if p.returncode:
         print(" ".join(cmd))
         print((p.stdout + p.stderr).strip()[-3000:])
         sys.exit("build failed")
 
 
-def build_vc5(a):
-    env = build.env(a, "vc5sp3")
-    cl = build.cl_exe(a, "vc5sp3")
-    base = ["/nologo", "/c", "/O2", "/I" + build.INC, "/DRAYMAN2_DREAMCAST_LEVELS"]
-    run([cl] + base + ["/Fopvr.obj", PVR_C], env)
-    run([cl] + base + ["/Focheck.obj", os.path.join(SRC, "check.c")], env)
-    exe = os.path.join(OUT, "dc_tex_check.exe")
-    run([os.path.join(a.vc5, "bin", "link.exe"), "/NOLOGO", "/OUT:" + exe, "check.obj", "pvr.obj"], env)
-    return exe
-
-
-def build_gcc():
+def build_check():
     exe = os.path.join(OUT, "dc_tex_check")
-    run(["gcc", "-m32", "-O2", "-I" + build.INC, "-DRAYMAN2_DREAMCAST_LEVELS", "-o", exe,
+    run(["gcc", "-m32", "-O2", "-I" + INC, "-DRAYMAN2_DREAMCAST_LEVELS", "-o", exe,
          os.path.join(SRC, "check.c"), PVR_C])
     return exe
 
@@ -175,9 +164,7 @@ def sheet(d, level, count, out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    build.add_path_args(ap)
     ap.add_argument("dcdata")
-    ap.add_argument("--gcc", action="store_true", help="gcc -m32 (Linux)")
     ap.add_argument("--sheet", help="PNG of a level's first textures (Python decoder)")
     ap.add_argument("--level", default="MENU")
     ap.add_argument("--count", type=int, default=48)
@@ -185,7 +172,7 @@ def main():
     if a.sheet:
         sheet(a.dcdata, a.level, a.count, a.sheet)
     os.makedirs(OUT, exist_ok=True)
-    exe = build_gcc() if a.gcc else build_vc5(build.resolve_paths(a, need=("vc5",)))
+    exe = build_check()
     files = containers(a.dcdata)
     p = subprocess.run([exe] + files, capture_output=True, text=True)
     lines = p.stdout.splitlines()

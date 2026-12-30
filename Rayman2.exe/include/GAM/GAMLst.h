@@ -11,4 +11,12 @@ LST2_M_StaticUseListOf(tdxHandleToObjectsTablesList);
 
 LST2_M_DynamicUseListOf(tdxHandleToNodeCamera);
 
+LST2_M_DynamicUseListOf(ALW_tdxHandleToModelList);
+
+LST2_M_DynamicUseListOf(CHN_tdxHandleToMorphElement);
+
+typedef struct tdstAChannel_ *CHN_tdxHandleToChannelArray;
+
+typedef LST2_M_DynamicAnchorDeclaration(CHN_tdxHandleToMorphElement) *CHN_tdxHandleToMorphList;
+
 LST2_M_DynamicUseListOf(tdxHandleToAlwaysActiveCharacterNode);

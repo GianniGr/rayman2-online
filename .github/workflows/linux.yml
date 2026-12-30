@@ -30,7 +30,7 @@ jobs:
             pkgconfig: /usr/lib/i386-linux-gnu/pkgconfig:/usr/share/pkgconfig
           - arch: x86_64
             deb: amd64
-            cmake: -DR2_WIDE_LEVELS=ON -DCMAKE_C_FLAGS=-ffp-contract=off
+            cmake: -DCMAKE_C_FLAGS=-ffp-contract=off
             pkgconfig: /usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig
           - kind: deb
             image: debian:trixie
@@ -45,6 +45,9 @@ jobs:
       DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Toolchain
+        env:
+          SHADERC_URL: https://packages.lunarg.com/vulkan/pool/main/s/shaderc/shaderc_2022.3~rc1-1lunarg22.04-1_amd64.deb
+          SHADERC_SHA256: c0d934abe4acbc53feebcb96f3647d9b1a45b1deaec5e334cca50b8fb3460025
         run: |
           dpkg --add-architecture i386
           apt-get update
@@ -62,6 +65,18 @@ jobs:
             libgles-dev:$D libdrm-dev:$D libgbm-dev:$D libasound2-dev:$D libpulse-dev:$D \
             libpipewire-0.3-dev:$D libsndio-dev:$D libjack-jackd2-dev:$D libdbus-1-dev:$D \
             libudev-dev:$D
+          # the Vulkan renderer: headers and the shader compiler, which runs on the build machine. Ubuntu
+          # 22.04 has no glslc: LunarG's package of it (Vulkan SDK), unpacked beside the system
+          apt-get install -y --no-install-recommends libvulkan-dev
+          if [ ${{ matrix.kind }} = deb ]; then
+            apt-get install -y --no-install-recommends glslc
+          else
+            curl -fsSL -o shaderc.deb "$SHADERC_URL"
+            echo "$SHADERC_SHA256  shaderc.deb" | sha256sum -c -
+            dpkg-deb -x shaderc.deb /opt/shaderc
+            ln -s /opt/shaderc/usr/bin/glslc /usr/local/bin/glslc
+          fi
+          glslc --version
 
       - uses: actions/checkout@v7
         with:
@@ -107,8 +122,7 @@ jobs:
 
       - name: Build
         run: |
-          cmake -S . -B build-linux -G Ninja ${{ matrix.cmake }} ${SDL3_PREFIX:-} -DCMAKE_BUILD_TYPE=Release \
-            -DR2_USE_SDL=ON -DR2_SND_LINKED=ON -DR2_GLI_DX6=OFF -DR2_GLI_GL3=ON
+          cmake -S . -B build-linux -G Ninja ${{ matrix.cmake }} ${SDL3_PREFIX:-} -DCMAKE_BUILD_TYPE=Release -DR2_GLI_VK=ON
           cmake --build build-linux
 
       - name: AppImage tools

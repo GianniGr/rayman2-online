@@ -6,8 +6,6 @@
 
 #include "cpa_std.h"
 
-#if defined(LINUX)
-
 #include <string.h>
 #include <strings.h>
 #include <dirent.h>
@@ -120,5 +118,3 @@ int LDR_fn_iRemoveFile( const char *szName )
 
     return remove( LDR_fn_szSystemPath( szName, szSystem ) );
 }
-
-#endif /* LINUX */

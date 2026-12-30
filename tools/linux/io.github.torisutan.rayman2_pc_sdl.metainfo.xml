@@ -10,7 +10,7 @@
   <description>
     <p>
       A portable build of the Rayman 2 engine, made from a decompilation of the PC version, with
-      SDL3 and an OpenGL 3.3 renderer.
+      SDL3, an OpenGL 3.3 and a Vulkan 1.3 renderer.
     </p>
     <p>
       This package holds the engine only, no game data. It plays the data of your own copy of the

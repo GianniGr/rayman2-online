@@ -1,0 +1,41 @@
+#include <stdio.h>
+#include <string.h>
+#include "GAM/GameEng.h"
+#include "GAM.h"
+
+#include "GAM/Specif/PC_WinMain.h"
+#include "MTH/MTH3D.h"
+#include "COL/OctreeGO.h"
+#include "GAM/Specif/PC_Session.h"
+#include "MMG/CpaMmg.h"
+#include "AI.h"
+#include "GAM/PlayAnim.h"
+#include "SAI/SAI.h"
+#include "MMG/Specif/PC_SNAReloc.h"
+#include "GLI/Camera.h"
+#include "GLI/Texture.h"
+#include "GLI/watrplan.h"
+#include "GLI/Specif/PC_Globals.h"
+#include "GLI/light.h"
+#include "SND/SND.h"
+#include "IPT/IPT.h"
+
+#include "GLI/Object.h"
+
+#include "GAM/Actions/SectInfo.h"
+
+#include "GAM/PlayAnim/Interpol/a3x_mem.h"
+#include "GLD/GLD_Pub.h"
+#include "GLI/Vpt3D.h"
+#include "GAM/Family.h"
+#include "GAM/ObjType.h"
+#include "GAM/STRUCTUR/Engmode.h"
+
+#include "FIL/FIL_Pub.h"
+#include "GLI.h"
+#include "GAM/Actions/3dData.h"
+#include "MEC.h"
+#include "GAM/Micros.h"
+#include "AGO/AGO_pub.h"
+#include "GAM/Basic.h"
+#include "GAM/Initeng.h"

@@ -2,10 +2,9 @@
 //////////////////////////////////////////////////////////////
 //	SNDADPCM_MMX_PC.C  (APMmxBVR.dll)
 //////////////////////////////////////////////////////////////
-//	C branch of the ADPCM driver's MMX asm (mmx1..mmx3*.asm):
-//	the IMA ADPCM decoders, the voice mixer and the 16-bit
-//	output, as declared in sndadpcm_pc.h. The asm is built
-//	instead under OPTIMIZED_FOR_MMX_WITH_ASM.
+//	The C form of the ADPCM driver's MMX asm: the IMA ADPCM
+//	decoders, the voice mixer and the 16-bit output, as
+//	declared in sndadpcm_pc.h.
 //////////////////////////////////////////////////////////////
 */
 /* Each function computes what the asm computes, byte for byte (checked against the asm on the same
@@ -16,7 +15,6 @@
  * blocks of that function. */
 #include "SNDinc.h"
 
-#if !defined(OPTIMIZED_FOR_MMX_WITH_ASM)
 
 #include "sndres.h"
 #include "sndhard.h"
@@ -403,4 +401,3 @@ void SND_pc_fn_vSaturateMixToPcm16ADPCM(long *p_lMix,long *p_lMixEnd,void **pp_v
 	*pp_vDest = p_wDest;
 }
 
-#endif /* OPTIMIZED_FOR_MMX_WITH_ASM */

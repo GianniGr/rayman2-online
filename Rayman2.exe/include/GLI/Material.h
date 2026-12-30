@@ -1,7 +1,8 @@
 #pragma once
 
-#include "ACP/ACP_types.h"
-#include "MTH/MTH_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "MTH/MTH3D.h"
 
 struct GEO_tdstColor_;
 struct GLI_tdstTexture_;
@@ -43,6 +44,6 @@ void __cdecl GLI_vUnLockAnimatedTexture(ACP_tdxHandleOfMaterial _hMaterial);   /
 void __cdecl GLI_vSetCurrentAnimatedTextureNumber( ACP_tdxHandleOfMaterial hMaterial, long lTextureNumber );     /* 0x00424B80 */
 long __cdecl GLI_lGetCurrentAnimatedTextureNumber( ACP_tdxHandleOfMaterial hMaterial );                        /* 0x00424B50 */
 
-void __cdecl GLI_vRefreshAllCyclingTextures(MTH_tdxReal fCoefOfMultiplication);   /* 0x00424BD0 */
+void *__cdecl GLI_pGetVisualMaterialForLetter(int c);   /* 0x00424E90 */
 
-void __cdecl GLI_PC_vRefreshOneCyclingTexture( ACP_tdxHandleOfMaterial hMaterial );   /* 0x00424C00 */
+void __cdecl GLI_xRefreshAnimatedTexture( ACP_tdxHandleOfMaterial hMaterial );   /* 0x00424C00 */

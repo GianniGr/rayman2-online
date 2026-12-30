@@ -1,7 +1,7 @@
 #ifndef SND_SNDMIDI_H
 #define SND_SNDMIDI_H
 
-#include "SND/sndparam_pc.h"
+#include "SND/sndres.h"
 
 SndBool  SND_CALL SND_fn_bLoadResBinaryMidi(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem,char *pDataBloc);
 

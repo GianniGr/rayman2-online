@@ -19,7 +19,6 @@
   an always slot's perso met first as a placeholder keeps its mind unvisited.
  =======================================================================================
  */
-#ifdef RAYMAN2_DREAMCAST_LEVELS
 
 #include <stdlib.h>
 #include <string.h>
@@ -1665,5 +1664,3 @@ void fn_vDCWalkFree(void)
     gs_ulVisitSize = 0;
     gs_ulVisitCount = 0;
 }
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */

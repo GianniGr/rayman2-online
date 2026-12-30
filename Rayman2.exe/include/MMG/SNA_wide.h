@@ -15,12 +15,6 @@
 #ifndef __SNA_WIDE_H__
 #define __SNA_WIDE_H__
 
-#ifdef RAYMAN2_WIDE_LEVELS
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* An address in the images: the 32-bit address the data were written for (0 = none). */
 typedef unsigned long SNA_tdxWideAddress;
 
@@ -67,16 +61,16 @@ extern void              *SNA_fn_p_vWideAlloc(SNA_tdxWideAddress _xSource, unsig
 
 /* The .gpt stream (key kind 1): read whole with its slot table, then in the engine's order. */
 extern unsigned char      SNA_fn_bWideOpenGpt(char *_szFile);
-/* a dword of the stream that the engine relocates (SNA_PC_ulReadAndRelocateLong): its value;
+/* a dword of the stream that the engine relocates (SNA_fn_vReadPointerFromGlobalPointersFile): its value;
    *_p_bPointer tells whether the stream's table names it a pointer (may be NULL) */
 extern unsigned long      SNA_fn_ulWideGptLong(unsigned char *_p_bPointer);
-/* bytes the engine reads raw (SNA_PC_vReadRawArray: padded to a dword) */
+/* bytes the engine reads raw (SNA_fn_vReadArrayWithoutPointerFromGlobalPointersFile: padded to a dword) */
 extern void               SNA_fn_vWideGptRaw(void *_p_vBuffer, unsigned long _ulBytes);
 /* closes the stream; returns 1 when it ended where the file ends and every slot was met */
 extern unsigned char      SNA_fn_bWideCloseGpt(void);
 
 /* The sound table (.snd, key kind 2: the engine's key with the sound table's kind): the
-   (bank id, slot) pairs SNA_PC_vReadAndRelocateSnd writes the sound events from, kept per
+   (bank id, slot) pairs SNA_fn_vReadAndUpdateSoundPointers writes the sound events from, kept per
    file (the fix's, the level's). Read before the loaders. Returns 0 when the file is missing
    or a pair does not match the .rts table. */
 extern unsigned char      SNA_fn_bWideLoadSoundTable(char *_szFile);
@@ -125,11 +119,5 @@ extern unsigned long      SNA_fn_ulWidePoison(unsigned char _ucPattern, unsigned
 extern long               SNA_fn_lWideCounts(SNA_tdstWideCount *_d_stCount, long _lMax);
 extern void               SNA_fn_vWideGptCounts(unsigned long *_p_ulSlots, unsigned long *_p_ulReached,
                                                 unsigned long *_p_ulStreams, unsigned long *_p_ulBad);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif /* RAYMAN2_WIDE_LEVELS */
 
 #endif /* __SNA_WIDE_H__ */

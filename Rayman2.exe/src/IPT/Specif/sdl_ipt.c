@@ -1,7 +1,7 @@
 /*
  =======================================================================================
   Name        : sdl_ipt.c
-  Description : Default gamepad layout of the entry actions (USE_SDL)
+  Description : Default gamepad layout of the entry actions
 
   The fix's entry actions bind the pad as the PC data has it (B jump, A shoot, back and
   start turn the camera, both together look, left shoulder strafes; no pad operand for
@@ -25,7 +25,6 @@
   entries get that button instead of the default one (docs/PLAN.md "Pad customisation").
  =======================================================================================
  */
-#ifdef USE_SDL
 
 #include <string.h>
 
@@ -33,8 +32,13 @@
 #include "IPT/IPT_KDef.h"
 #include "IPT/IPT_Def.h"
 #include "INO/INO.h"
+#include "INO/Specif/PC_INO.h"
 #include "IPT/Specif/sdl_ipt.h"
-#include "GLI/Init_Gli_helpers.h"
+#include "GLI/Specif/PC_DisplayMode.h"
+
+/* the ubi.ini string calls (GAM/Basic.h, which needs the game's headers) */
+extern void GAM_fn_vReadStringInUbiIniFile( char *_szKey, char *_szID, unsigned long _ulSize, char *_szBuffer );
+extern void GAM_fn_vWriteStringInUbiIniFile( char *_szKey, char *_szID, char *_szBuffer );
 
 /* Keyword ids: index in the PC's keyword table IPT_p_fn_bIsKeyWordValid, + 0xF000 */
 #define C_swKeyWordAnd                  ((short)0xf001)
@@ -400,7 +404,7 @@ static void fn_vReplacePadBind(long lBind, short swNew)
 static void fn_vSetPadBind(long lBind, short swNew)
 {
     fn_vReplacePadBind(lBind, swNew);
-    GLI_PC_fn_vWriteIniString(C_szIniSection, gs_a_stPadBind[lBind].szIniKey,
+    GAM_fn_vWriteStringInUbiIniFile(C_szIniSection, gs_a_stPadBind[lBind].szIniKey,
                               gs_a_szPadButtonName[swNew - IPT_E_PadButton0]);
 }
 
@@ -420,7 +424,7 @@ static void fn_vReadPadBind(void)
     {
         gs_a_swPadBind[lB] = gs_a_stPadBind[lB].swDefault;
         szValue[0] = '\0';
-        GLI_PC_fn_vReadIniString(C_szIniSection, gs_a_stPadBind[lB].szIniKey, sizeof(szValue), szValue);
+        GAM_fn_vReadStringInUbiIniFile(C_szIniSection, gs_a_stPadBind[lB].szIniKey, sizeof(szValue), szValue);
         swNew = fn_swFindPadButton(szValue);
         if ( swNew != 0 && swNew != gs_a_swPadBind[lB] )
         {
@@ -502,7 +506,7 @@ unsigned char IPT_fn_bChangePadBind(long lBind, unsigned char ucWhichTest)
         return FALSE;
     }
     hDevice = IPT_g_hInputStructure.a_hINODevice[IPT_E_Pad00DeviceEvent + C_swPadNumber];
-    if ( hDevice == NULL || hDevice->p_stState == NULL )
+    if ( hDevice == NULL || hDevice->m_p_stState == NULL )
     {
         return FALSE;
     }
@@ -594,7 +598,7 @@ static INO_tdstDevice *fn_hPadDevice(void)
 {
     INO_tdstDevice *hDevice = IPT_g_hInputStructure.a_hINODevice[IPT_E_Pad00DeviceEvent + C_swPadNumber];
 
-    if ( hDevice == NULL || hDevice->p_stState == NULL )
+    if ( hDevice == NULL || hDevice->m_p_stState == NULL )
     {
         return NULL;
     }
@@ -607,11 +611,11 @@ static unsigned char fn_bEscapeDown(long lIndex)
     INO_tdstDevice        *hKeyboard = IPT_g_hInputStructure.a_hINODevice[IPT_E_KeyboardDeviceEvent];
     INO_tdstKeyboardState *p_stState;
 
-    if ( hKeyboard == NULL || hKeyboard->p_stState == NULL )
+    if ( hKeyboard == NULL || hKeyboard->m_p_stState == NULL )
     {
         return FALSE;
     }
-    p_stState = (INO_tdstKeyboardState *)hKeyboard->p_stState;
+    p_stState = (INO_tdstKeyboardState *)hKeyboard->m_p_stState;
     return (unsigned char)(p_stState->a_ucTabKey[lIndex == 0 ? p_stState->wCurrentTab : 1 - p_stState->wCurrentTab][C_swKeyEscape] != 0);
 }
 
@@ -624,7 +628,7 @@ static unsigned char fn_bAnyPadButtonDown(INO_tdstDevice *hDevice)
     {
         ulMask |= IPT_g_ulPadAndJoyButtonFlag[IPT_E_PadButton0 + lN - IPT_E_PadFirstButton];
     }
-    return (unsigned char)((((INO_PC_tdstJoyState *)hDevice->p_stState)->ulButtons & ulMask) != 0);
+    return (unsigned char)((((INO_PC_tdstJoyState *)hDevice->m_p_stState)->ulButtons & ulMask) != 0);
 }
 
 static void fn_vEndPadBindWait(void)
@@ -753,5 +757,3 @@ void IPT_fn_vInitPadMapping(void)
         }
     }
     fn_vReadPadBind();}
-
-#endif /* USE_SDL */

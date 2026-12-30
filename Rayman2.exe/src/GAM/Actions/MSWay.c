@@ -1,10 +1,9 @@
 #include <string.h>
 #include "AI/WPgraphe.h"
 #define D_MSWay_StructureDefine
-#include "GAM/MSWay.h"
-#include "GAM/GAM_globals.h"
+#include "GAM/Actions/MSWay.h"
 #include "ERM/CpaError.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 
 /* 0x00412BD0 */
 unsigned long __cdecl fn_ulMSWaySizeOf(void)
@@ -12,14 +11,11 @@ unsigned long __cdecl fn_ulMSWaySizeOf(void)
   return(sizeof(struct tdstMSWay_));
 }
 
-#include "ERM/CpaError.h"
 #include "GAM/ErrGame.h"
 #include "GAM/Macros.h"
 
 #include "GAM/ZeMem.h"
-
-extern MS_tdxHandleToMSWay fn_h_MSWayRealAlloc(void);       /* 0x00416E60 */
-extern unsigned long __cdecl fn_ulMSWaySizeOf(void);        /* 0x00412BD0 */
+#include "Safe.h"
 
 /* 0x00416DF0 */
 void fn_vMSWayAlloc(struct tdstEngineObject_ *p_stObject)
@@ -63,7 +59,7 @@ void fn_vMSWayFree(struct tdstEngineObject_ *p_stObject)
 }
 
 /* 0x00416F10 */
-void fn_vMSWayInit(struct tdstEngineObject_ *p_stObject,int eObjectInit)
+void fn_vMSWayInit(struct tdstEngineObject_ *p_stObject,enum tdeObjectTreeInit_ eObjectInit)
 {
   MS_tdxHandleToMSWay hMSWay;
 
@@ -79,7 +75,7 @@ void fn_vMSWayInit(struct tdstEngineObject_ *p_stObject,int eObjectInit)
 }
 
 /* 0x00416F80 */
-void fn_vMSWayDesinit(struct tdstEngineObject_ *p_stObject,int eObjectInit)
+void fn_vMSWayDesinit(struct tdstEngineObject_ *p_stObject,enum tdeObjectTreeInit_ eObjectInit)
 {
   MS_tdxHandleToMSWay hMSWay;
 
@@ -196,7 +192,7 @@ long MSWay_fn_lSetCurrentIndexInPath (MS_tdxHandleToMSWay hWay, long _lIndex)
 }
 
 /* 0x00417170 */
-long MSWay_fn_lLookForWPInMSWay(MS_tdxHandleToMSWay _hWay, void *_hWayPoint)
+long MSWay_fn_lLookForWPInMSWay(MS_tdxHandleToMSWay _hWay, WP_tdhWayPoint _hWayPoint)
 {
   long lNbOfElts;
   int iIndex;
@@ -219,9 +215,12 @@ long MSWay_fn_lLookForWPInMSWay(MS_tdxHandleToMSWay _hWay, void *_hWayPoint)
 long MSWay_fn_lIncrementCurrentIndexInPath (MS_tdxHandleToMSWay hWay, int iStep)
 {
   long lNbOfElts;
+ SAF_M_AssertWithMsg((hWay != NULL),"MsWay non alloue")
 
   if (hWay == NULL)
     return (-1);
+
+ SAF_M_AssertWithMsg((hWay->m_hPath != NULL),"MsWay non initialise")
 
   if ( hWay->m_hPath )
   {
@@ -247,7 +246,7 @@ long MSWay_fn_lIncrementCurrentIndexInPath (MS_tdxHandleToMSWay hWay, int iStep)
 }
 
 /* 0x00417210 */
-void *MSWay_fn_hGetWayPointOfPath (MS_tdxHandleToMSWay hWay, int iIndex)
+WP_tdhWayPoint MSWay_fn_hGetWayPointOfPath (MS_tdxHandleToMSWay hWay, int iIndex)
 {
   WP_tdhGraphNode hElement ;
   int i, k ;

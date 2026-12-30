@@ -1,13 +1,25 @@
-#ifndef __FON_FonPub_h__
-#define __FON_FonPub_h__
+#if !defined(__FONPUB_H__)
+#define __FONPUB_H__
 
-#include "cpa_expt.h"
+#undef EXTERN
+#if !defined(FON_MainFile)
+#define EXTERN extern
+#else
+#define EXTERN
+#endif
 
-extern CPA_EXPORT void FON_fn_vInitFonts(void);
+typedef long FON_tdxHandleOfText;
+#define FON_C_xInvalidTextHandle ((FON_tdxHandleOfText) (-1))
 
-extern CPA_EXPORT void FON_fn_vDesInitFonts(void);
+#undef EXTERN
 
-extern CPA_EXPORT void FON_fn_vFirstInitFONMemory(unsigned long _ulFontTextMemorySize);
-extern CPA_EXPORT void FON_fn_vDesinitFONMemory(void);
+extern void FON_fn_vInitLoad(void);
+extern void FON_fn_vInitFonts(void);
+extern void FON_fn_vDesInitFonts(void);
+
+extern void FON_fn_vFirstInitFONMemory(unsigned long _ulFontTextMemorySize);
+extern void FON_fn_vDesinitFONMemory(void);
+extern void FON_fn_vReinitFONMemory(void);
+extern void FON_PrintUsedStaticMemory(void);
 
 #endif

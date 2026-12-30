@@ -8,13 +8,12 @@
                 fn_h_LoadCharacterCollSet)
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
 #define D_ZdxStuff_StructureDefine
 
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "MTH/MTH3D.h"
 #include "GAM/ZdxStuff.h"
 #include "GAM/Actions/CollSet.h"
@@ -135,5 +134,3 @@ void GAM_fn_vWideCheckCollSet(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, stColliderInfo.ucColliderPriority);
     GAM_M_vWideCheckValue(p_stN, p_stE, stColliderInfo.a2_ucUnused);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

@@ -1,33 +1,17 @@
-#include "AI/AI_types.h"
+#include "AI.h"
+#include "AI/CFast.h"
 #include "AI/EnumProc.h"
 
-AI_tdstNodeInterpret *__cdecl CAM_fn_p_stShowInfo();
-AI_tdstNodeInterpret *__cdecl fn_p_stCode4RestoreNomDuSlot();
-AI_tdstNodeInterpret *__cdecl fn_p_stCode4ValideNomDuSlot();
-AI_tdstNodeInterpret *__cdecl fn_p_stMiscProtectProcedure();
-AI_tdstNodeInterpret *__cdecl fn_p_stPlayDemo();
-#if !(defined(LINUX) || defined(OSX) || defined(PSP) || defined(WIIU))
-AI_tdstNodeInterpret *__cdecl fn_p_stShellExecuteProcedure();
-#endif
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
+#include "AI/ProtProc.h"
 #include "GAM/GAM_advset.h"
-#endif
 #if defined(RAYMAN2_DREAMCAST_LEVELS)
 #include "GAM/Specif/DCScript.h"
 #endif /* RAYMAN2_DREAMCAST_LEVELS */
-#if defined(RAYMAN2_RUMBLE)
 #include "GAM/Specif/Rumble.h"
-#endif /* RAYMAN2_RUMBLE */
 
-#define AI_M_PR(f, u)  { (AI_tdp_fn_p_stProcedureFunctionPtr)(f), (u) }
+#define AI_M_PR(f, u)  { (tdp_fn_p_stProcedureFunctionPtr)(f), (u) }
 
-#if defined(RAYMAN2_RUMBLE)            /* + the vibration request (GAM/Specif/Rumble.h) */
-AI_tdstProcedureEntry a_stProcedureTable[GAM_C_uwProcedureRumble + 1] =
-#elif defined(RAYMAN2_DREAMCAST_LEVELS) /* Dreamcast mode: + the console rows the PC lacks */
-AI_tdstProcedureEntry a_stProcedureTable[eNbProcedure + 1] =
-#else
-AI_tdstProcedureEntry a_stProcedureTable[eNbProcedure] =   /* 0x004A43E0 */
-#endif /* RAYMAN2_DREAMCAST_LEVELS */
+tdstProcedureEntry a_stProcedureTable[GAM_C_uwProcedureRumble + 1] =
 {
       AI_M_PR(fn_p_stHitPointsProcedure, 0), AI_M_PR(fn_p_stHitPointsProcedure, 0), AI_M_PR(fn_p_stHitPointsProcedure, 0),
       AI_M_PR(fn_p_stHitPointsProcedure, 0), AI_M_PR(fn_p_stHitPointsProcedure, 0), AI_M_PR(fn_p_stHitPointsProcedure, 0),
@@ -152,17 +136,8 @@ AI_tdstProcedureEntry a_stProcedureTable[eNbProcedure] =   /* 0x004A43E0 */
       AI_M_PR(fn_p_stSelectDriver, 0), AI_M_PR(fn_p_stSelectDriver, 0), AI_M_PR(fn_p_stSetInStereoMode, 0),
       AI_M_PR(AI_fn_p_stPcSetSoundGlobal, 0), AI_M_PR(fn_p_stSetaturationAndBackgroundDistance, 1), AI_M_PR(fn_p_stSaveCurrentSoundRequest, 0),
       AI_M_PR(fn_p_stSaveCurrentSoundRequest, 0), AI_M_PR(fn_p_stNoneProcedure, 0), AI_M_PR(fn_p_stMiscProtectProcedure, 1),
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
 
       AI_M_PR(fn_p_stAdvancedSettingsProcedure, 0),
-#else
-#if defined(LINUX) || defined(OSX) || defined(PSP) || defined(WIIU)
-
-      AI_M_PR(fn_p_stNoneProcedure, 0),
-#else
-      AI_M_PR(fn_p_stShellExecuteProcedure, 0),
-#endif
-#endif
       AI_M_PR(fn_p_stCode4MagicPointsProcedures, 0), AI_M_PR(fn_p_stCode4MagicPointsProcedures, 0),
       AI_M_PR(fn_p_stCode4MagicPointsProcedures, 0), AI_M_PR(fn_p_stCode4MagicPointsProcedures, 0), AI_M_PR(fn_p_stCode4MagicPointsProcedures, 0),
       AI_M_PR(fn_p_stCode4MagicPointsProcedures, 0), AI_M_PR(fn_p_stCode4MagicPointsProcedures, 0), AI_M_PR(fn_p_stCode4MagicPointsProcedures, 0),
@@ -215,9 +190,7 @@ AI_tdstProcedureEntry a_stProcedureTable[eNbProcedure] =   /* 0x004A43E0 */
 #if defined(RAYMAN2_DREAMCAST_LEVELS)
     , AI_M_PR(fn_p_stDummy, 0)
 #endif /* RAYMAN2_DREAMCAST_LEVELS */
-#if defined(RAYMAN2_RUMBLE)
     , AI_M_PR(fn_p_stRumbleProcedure, 0)
-#endif /* RAYMAN2_RUMBLE */
 };
 typedef char AI_PC_ac_CheckNbProcedure[(eNbProcedure == 514) ? 1 : -1];
 
@@ -225,7 +198,7 @@ unsigned char __cdecl fn_ucGetProcedureUltraOperator(enum tdeProcedureId_ eProcI
 {
     return (a_stProcedureTable[eProcId].bUltraProcedureFlag);
 }
-AI_tdp_fn_p_stProcedureFunctionPtr __cdecl fn_p_fn_pGetProcedureFunctionPtr(enum tdeProcedureId_ eProcedureId)
+tdp_fn_p_stProcedureFunctionPtr __cdecl fn_p_fn_pGetProcedureFunctionPtr(enum tdeProcedureId_ eProcedureId)
 {
-    return a_stProcedureTable[eProcedureId].p_fn_p_stProcedureFunction;
+  return(a_stProcedureTable[eProcedureId].p_fn_p_stProcedureFunction);
 }

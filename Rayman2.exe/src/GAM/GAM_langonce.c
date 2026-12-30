@@ -2,7 +2,7 @@
  =======================================================================================
   Name        : GAM_langonce.c
   Description : Language screen only until a language was chosen
-                (RAYMAN2_LANGUAGE_ONCE, docs/PLAN.md "Advanced settings and Dreamcast
+                (docs/PLAN.md "Advanced settings and Dreamcast
                 levels")
 
   The Menu level shows the language screen at its first arrival unless bit 1006 of the
@@ -14,16 +14,16 @@
   without such an actor or variable nothing is changed.
  =======================================================================================
  */
-#ifdef RAYMAN2_LANGUAGE_ONCE
 
 #include <string.h>
 
-#include "AI/AI_types.h"
+#include "AI.h"
 #include "AI/AI_Struc.h"
 #include "AI/DsgMem.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
+#include "GAM/Basic.h"
 #include "GAM/GAM_langonce.h"
-#include "GLI/Init_Gli_helpers.h"
+#include "GLI/Specif/PC_DisplayMode.h"
 
 /* ubi.ini section of the original's Language key */
 #define C_szIniSection              "RAYMAN2"
@@ -34,21 +34,15 @@
 #define C_ucLanguageChosenDsgVar    42
 #define C_ulLanguageChosenBit       1006
 
-extern unsigned long GAM_PC_g_ulNbFixObject;
-#if defined(WIN64)
-/* the fix's objects' addresses: integers as wide as a pointer (docs/DEVIATIONS.md 76) */
-extern unsigned __int64 GAM_PC_g_a_ulFixObject[21];
-#else /* WIN64 */
-extern unsigned long GAM_PC_g_a_ulFixObject[21];
-#endif /* WIN64 */
+#include "MMG/Specif/PC_SNAReloc.h"
 extern char *__cdecl fn_szFindPersonalTypeNameOfPersonalType(long otType);
 extern unsigned char __cdecl fn_ucGetDsgVar(unsigned char ucId, unsigned char ucIndex,
-                                            AI_tdstMind *p_stMind, AI_tdstGetSetParam *p_stGetSetParam);
+                                            AI_tdstMind *p_stMind, tdstGetSetParam *p_stGetSetParam);
 
 /*----------------------------------------------------------------------------------------*/
 void GAM_fn_vLanguageChosen(void)
 {
-    GLI_PC_fn_vWriteIniString(C_szIniSection, GAM_C_szIniLanguageChosen, "1");
+    GAM_fn_vWriteStringInUbiIniFile(C_szIniSection, GAM_C_szIniLanguageChosen, "1");
 }
 
 /*----------------------------------------------------------------------------------------*/
@@ -57,16 +51,16 @@ static AI_tdstMind *fn_p_stFindFixCharacterMind(const char *szName)
 {
     unsigned long i;
 
-    for (i = 0; i < GAM_PC_g_ulNbFixObject; i++)
+    for (i = 0; i < SNA_g_stFixInfo.ulNbFixObject; i++)
     {
-        tdstEngineObject *p_stObject = (tdstEngineObject *)GAM_PC_g_a_ulFixObject[i];
+        tdstEngineObject *p_stObject = (tdstEngineObject *)SNA_g_stFixInfo.a_ulFixObject[i];
         char *szPersonal;
 
         if (p_stObject == NULL || p_stObject->h_StandardGame == NULL || p_stObject->h_Brain == NULL)
             continue;
         szPersonal = fn_szFindPersonalTypeNameOfPersonalType(p_stObject->h_StandardGame->otObjectPersonalType);
         if (szPersonal != NULL && _stricmp(szPersonal, szName) == 0)
-            return ((AI_tdstBrain *)p_stObject->h_Brain)->p_stMind;
+            return ((struct tdstBrain_ *)p_stObject->h_Brain)->p_stMind;
     }
     return NULL;
 }
@@ -76,13 +70,13 @@ void GAM_fn_vLanguageOnceAfterLoad(void)
 {
     char szValue[8];
     AI_tdstMind *p_stMind;
-    AI_tdstDsgVar *p_stDsgVar;
+    tdstDsgVar *p_stDsgVar;
     tdstArray *p_stArray;
     unsigned long ulIndex = C_ulLanguageChosenBit - 1;
-    AI_tdstGetSetParam stParam;
+    tdstGetSetParam stParam;
 
     szValue[0] = '\0';
-    GLI_PC_fn_vReadIniString(C_szIniSection, GAM_C_szIniLanguageChosen, sizeof(szValue), szValue);
+    GAM_fn_vReadStringInUbiIniFile(C_szIniSection, GAM_C_szIniLanguageChosen, sizeof(szValue), szValue);
     if (strcmp(szValue, "1") != 0)
         return;
 
@@ -105,5 +99,3 @@ void GAM_fn_vLanguageOnceAfterLoad(void)
         fn_ucSetDsgVar(C_ucLanguageChosenDsgVar, (unsigned char)(ulIndex >> 5), p_stMind, &stParam);
     }
 }
-
-#endif /* RAYMAN2_LANGUAGE_ONCE */

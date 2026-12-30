@@ -21,40 +21,18 @@
   the case apart).
  =======================================================================================
  */
-#ifdef USE_SDL
 
 #include <SDL3/SDL.h>
 
 #include <stdlib.h>
 #include <string.h>
-#if defined(WIN32)
-#include <direct.h>
-#include <wchar.h>
-#elif defined(LINUX)
-#include <unistd.h>
-#endif /* WIN32 / LINUX */
 
 #include "GAM/GAM_gamedir.h"
+#include "GAM/GAM_system.h"
 
 #define C_szGameDirVariable   "RAYMAN2_GAME_DIR"
-#define C_szGameDirApp        "rayman2-pc-sdl"
-#define C_szGameDirRecord     "gamedir"
 #define C_szGameDirTitle      "Rayman 2"
 #define C_lMaxGameDir         1024
-
-#if defined(WIN32)
-#define C_szGameDirHelp \
-    "Rayman 2 needs the data of your own copy of the game (GOG).\n\n" \
-    "Start it again and choose the installed game folder (it holds the Data folder), " \
-    "or copy Rayman2.exe, SDL3.dll and the DLL folder into that folder."
-#elif defined(LINUX)
-#define C_szGameDirHelp \
-    "Rayman 2 needs the data of your own copy of the game (GOG).\n\n" \
-    "Start it again and choose the installed game folder (it holds the Data folder), " \
-    "or set it up in a terminal:\n" \
-    "  rayman2-pc-sdl --setup /path/to/your/Rayman2/folder\n" \
-    "  rayman2-pc-sdl --setup /path/to/setup_rayman_2_*.exe   (GOG installer, needs innoextract)"
-#endif /* WIN32 / LINUX */
 
 /* The dialog's answer: its callback may come on another thread */
 #define C_lDialogWaiting      0
@@ -63,25 +41,6 @@
 #define C_lDialogFailed       3
 static SDL_AtomicInt gs_stDialogState;
 static char          gs_szPicked[C_lMaxGameDir];
-
-/*
- ----------------------------------------------------------------------------------------
-  Description   : szFolder (UTF-8) becomes the working directory; 0 on success
- ----------------------------------------------------------------------------------------
- */
-static int fn_iChangeDir(const char *szFolder)
-{
-#if defined(WIN32)
-    /* the ANSI _chdir cannot take every name a UTF-8 path holds */
-    wchar_t *wszFolder = (wchar_t *)SDL_iconv_string("UTF-16LE", "UTF-8", szFolder, SDL_strlen(szFolder) + 1);
-    int      iResult   = wszFolder != NULL ? _wchdir(wszFolder) : -1;
-
-    SDL_free(wszFolder);
-    return iResult;
-#elif defined(LINUX)
-    return chdir(szFolder);
-#endif /* WIN32 / LINUX */
-}
 
 /*
  ----------------------------------------------------------------------------------------
@@ -123,35 +82,6 @@ static int fn_bHoldsData(const char *szFolder)
 
 /*
  ----------------------------------------------------------------------------------------
-  Description   : szPath = the record's file (UTF-8); 0 when the system gives no folder
- ----------------------------------------------------------------------------------------
- */
-static int fn_bGetRecordPath(char *szPath, size_t ulSize)
-{
-#if defined(WIN32)
-    char *szPref = SDL_GetPrefPath(NULL, C_szGameDirApp);
-
-    if ( szPref == NULL )
-        return 0;
-    SDL_snprintf(szPath, ulSize, "%s%s", szPref, C_szGameDirRecord);
-    SDL_free(szPref);
-    return 1;
-#elif defined(LINUX)
-    const char *szConfig = SDL_getenv("XDG_CONFIG_HOME");
-    const char *szHome   = SDL_getenv("HOME");
-
-    if ( szConfig != NULL && szConfig[0] == '/' )
-        SDL_snprintf(szPath, ulSize, "%s/%s/%s", szConfig, C_szGameDirApp, C_szGameDirRecord);
-    else if ( szHome != NULL && szHome[0] != 0 )
-        SDL_snprintf(szPath, ulSize, "%s/.config/%s/%s", szHome, C_szGameDirApp, C_szGameDirRecord);
-    else
-        return 0;
-    return 1;
-#endif /* WIN32 / LINUX */
-}
-
-/*
- ----------------------------------------------------------------------------------------
   Description   : szFolder = the recorded folder's first line; 0 when there is none
  ----------------------------------------------------------------------------------------
  */
@@ -185,10 +115,6 @@ static void fn_vWriteRecord(const char *szRecord, const char *szFolder)
 
     SDL_strlcpy(szDir, szRecord, sizeof(szDir));
     p_cSlash = SDL_strrchr(szDir, '/');
-#if defined(WIN32)
-    if ( SDL_strrchr(szDir, '\\') > p_cSlash )
-        p_cSlash = SDL_strrchr(szDir, '\\');
-#endif /* WIN32 */
     if ( p_cSlash != NULL )
     {
         *p_cSlash = 0;
@@ -238,7 +164,7 @@ static int fn_bPickGameFolder(const char *szRecord)
     if ( !SDL_InitSubSystem(SDL_INIT_VIDEO) )
     {
         SDL_Log("game folder: no video: %s", SDL_GetError());
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, C_szGameDirTitle, C_szGameDirHelp, NULL);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, C_szGameDirTitle, GAM_g_szGameDirHelp, NULL);
         return 0;
     }
     hProps = SDL_CreateProperties();
@@ -253,7 +179,7 @@ static int fn_bPickGameFolder(const char *szRecord)
             SDL_WaitEventTimeout(&stEvent, 100);
         if ( lState != C_lDialogPicked )
             break;
-        if ( fn_bHoldsData(gs_szPicked) && fn_iChangeDir(gs_szPicked) == 0 )
+        if ( fn_bHoldsData(gs_szPicked) && GAM_fn_iChangeDir(gs_szPicked) == 0 )
         {
             if ( szRecord != NULL )
                 fn_vWriteRecord(szRecord, gs_szPicked);
@@ -271,7 +197,7 @@ static int fn_bPickGameFolder(const char *szRecord)
        window checks such as the AppImage catalog's do not see it */
     p_stWindow = (lState == C_lDialogFailed) ? SDL_CreateWindow(C_szGameDirTitle, 640, 480, 0) : NULL;
     SDL_ShowSimpleMessageBox(lState == C_lDialogFailed ? SDL_MESSAGEBOX_ERROR : SDL_MESSAGEBOX_INFORMATION,
-                             C_szGameDirTitle, C_szGameDirHelp, p_stWindow);
+                             C_szGameDirTitle, GAM_g_szGameDirHelp, p_stWindow);
     if ( p_stWindow != NULL )
         SDL_DestroyWindow(p_stWindow);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -288,7 +214,7 @@ int GAM_fn_bSetGameFolder(void)
 
     if ( szGameDir != NULL && szGameDir[0] != 0 )
     {
-        if ( fn_iChangeDir(szGameDir) == 0 )
+        if ( GAM_fn_iChangeDir(szGameDir) == 0 )
             return 1;
         SDL_snprintf(szMessage, sizeof(szMessage), "The game folder %s cannot be opened.", szGameDir);
         SDL_Log("game folder: %s", szMessage);
@@ -297,11 +223,9 @@ int GAM_fn_bSetGameFolder(void)
     }
     if ( fn_bHoldsData(".") )
         return 1;
-    bRecord = fn_bGetRecordPath(szRecord, sizeof(szRecord));
+    bRecord = GAM_fn_bGetGameDirRecord(szRecord, sizeof(szRecord));
     if ( bRecord && fn_bReadRecord(szRecord, szFolder, sizeof(szFolder))
-      && fn_bHoldsData(szFolder) && fn_iChangeDir(szFolder) == 0 )
+      && fn_bHoldsData(szFolder) && GAM_fn_iChangeDir(szFolder) == 0 )
         return 1;
     return fn_bPickGameFolder(bRecord ? szRecord : NULL);
 }
-
-#endif /* USE_SDL */

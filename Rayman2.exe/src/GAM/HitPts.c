@@ -1,5 +1,5 @@
 #include "GAM/HitPts.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/Actions/StdGame.h"
 
 unsigned char fn_ucGetHitPoints(struct tdstEngineObject_ *_p_stObject)   /* 0x004949A0 */

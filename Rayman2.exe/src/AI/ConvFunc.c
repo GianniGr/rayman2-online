@@ -1,17 +1,18 @@
-#include "AI/AI_types.h"
+#include "AI.h"
+#include "AI/CFast.h"
 #include "AI/EnumFunc.h"
 #if defined(RAYMAN2_DREAMCAST_LEVELS)
 #include "GAM/Specif/DCScript.h"
 #endif /* RAYMAN2_DREAMCAST_LEVELS */
 
-AI_tdstNodeInterpret *__cdecl fn_p_ExecuteVariable();
+#include "AI/ProtFunc.h"
 
-#define AI_M_FN(f, u)  { (AI_tdp_fn_p_stFunctionFunctionPtr)(f), (u) }
+#define AI_M_FN(f, u)  { (tdp_fn_p_stFunctionFunctionPtr)(f), (u) }
 
 #if defined(RAYMAN2_DREAMCAST_LEVELS)   /* Dreamcast mode: + the console rows the PC lacks */
-AI_tdstFunctionEntry a_stFunctionTable[eNbFunc + 1] =
+tdstFunctionEntry a_stFunctionTable[eNbFunc + 1] =
 #else
-AI_tdstFunctionEntry a_stFunctionTable[eNbFunc] =   /* 0x004A5460 */
+tdstFunctionEntry a_stFunctionTable[eNbFunc] =   /* 0x004A5460 */
 #endif /* RAYMAN2_DREAMCAST_LEVELS */
 {
       AI_M_FN(fn_p_stGetPersoAbsolutePosition, 1), AI_M_FN(fn_p_stGetMyAbsolutePosition, 0), AI_M_FN(fn_p_stDistanceFunction, 1),
@@ -101,12 +102,12 @@ AI_tdstFunctionEntry a_stFunctionTable[eNbFunc] =   /* 0x004A5460 */
       AI_M_FN(fn_p_stGetCurrentLanguageId, 0), AI_M_FN(fn_p_stGetNbLanguages, 0), AI_M_FN(fn_p_stGetLanguageText, 0),
       AI_M_FN(fn_p_stTextToInt, 0), AI_M_FN(fn_p_stOptionRecupererFunc, 0), AI_M_FN(fn_p_stOptionRecupererFunc, 0),
       AI_M_FN(fn_p_stOptionSlotIsValid, 0), AI_M_FN(fn_p_stGetNbAvailableResolution, 0), AI_M_FN(fn_p_stGetCurrentResolution, 0),
-      AI_M_FN(AI_PC_fn_p_stSaveVideoMode, 0), AI_M_FN(AI_PC_fn_p_stIsResolutionAvailable, 0), AI_M_FN(fn_p_stGetBrightness, 0),
+      AI_M_FN(fn_p_stSaveCurrentResolution, 0), AI_M_FN(fn_p_stIsDisplayModeAvailable, 0), AI_M_FN(fn_p_stGetBrightness, 0),
       AI_M_FN(fn_p_stGetNameResolution, 0), AI_M_FN(fn_p_stGetNbSlotsAvailable, 0), AI_M_FN(fn_p_stGetVideoOptions, 0),
       AI_M_FN(fn_p_stGetVideoOptions, 0), AI_M_FN(fn_p_stGetMSSoundValues, 1), AI_M_FN(fn_p_stGetMSSoundValues, 1),
       AI_M_FN(fn_p_stGetStdGameLimit, 1), AI_M_FN(fn_p_stGetStdGameLimit, 1), AI_M_FN(fn_p_stGetStdGameLimit, 1),
       AI_M_FN(fn_p_ExecuteVariable, 0), AI_M_FN(fn_p_stComputeProtectKey, 1), AI_M_FN(fn_p_stComputeXor, 0),
-      AI_M_FN(fn_p_stComputeXor, 0), AI_M_FN(fn_p_stComputeXor, 0), AI_M_FN(AI_PC_fn_p_stComputeNotU, 0),
+      AI_M_FN(fn_p_stComputeXor, 0), AI_M_FN(fn_p_stComputeXor, 0), AI_M_FN(fn_p_stComputeNot, 0),
       AI_M_FN(fn_p_stComputeXor, 0), AI_M_FN(fn_p_stComputeXor, 0), AI_M_FN(fn_p_stComputeXor, 0),
       AI_M_FN(fn_p_stComputeXor, 0), AI_M_FN(fn_p_stComputeXor, 0), AI_M_FN(CAM_fn_p_stGetVectorParameter, 1),
       AI_M_FN(CAM_fn_p_stGetVectorParameter, 1), AI_M_FN(CAM_fn_p_stGetRealParameter, 1), AI_M_FN(CAM_fn_p_stGetRealParameter, 1),
@@ -128,9 +129,9 @@ typedef char AI_PC_ac_CheckNbFunc[(eNbFunc == 314) ? 1 : -1];
 /* 0x00487810 */
 unsigned char __cdecl fn_ucGetFunctionUltraOperator(enum tdeFuncId_ eFuncId)
 {
-    return a_stFunctionTable[eFuncId].bUltraFunctionFlag;
+  return(a_stFunctionTable[eFuncId].bUltraFunctionFlag);
 }
-AI_tdp_fn_p_stFunctionFunctionPtr __cdecl fn_p_fn_pGetFunctionFunctionPtr(enum tdeFuncId_ eFuncId)
+tdp_fn_p_stFunctionFunctionPtr __cdecl fn_p_fn_pGetFunctionFunctionPtr(enum tdeFuncId_ eFuncId)
 {
-    return a_stFunctionTable[eFuncId].p_fn_p_stFunctionFunction;
+  return(a_stFunctionTable[eFuncId].p_fn_p_stFunctionFunction);
 }

@@ -1,15 +1,17 @@
 #include <stdio.h>
 
 #include "SAI/SAI.h"
+#include "SAI/Sai_Save.h"
 #include "ERM/CpaError.h"
-#include "MMG/MMG_pubaccess.h"
-#include "FIL/File.h"
-#include "SAI/SAI_globals.h"
-#include "SAI/SAI_Codec.h"
+#include "MMG/CpaMmg.h"
+#include "FIL/FIL_Pub.h"
+#include "FIL/Specif/PC_File.h"
+#include "FIL/Specif/PC_Ini.h"
+#include "CMP/Specif/PC_Codec.h"
 
 /* 0x004B72E4 */
-static unsigned char SAI_g_ucBitstreamByte;
-static unsigned char SAI_g_ucBitstreamCount;
+static unsigned char SAI_g_ucBitstreamByte = 0;
+static unsigned char SAI_g_ucBitstreamCount = 0;
 
 #include "SAI/ErmSai.h"
 
@@ -19,7 +21,7 @@ static unsigned char __cdecl fn_ucSaveGameTableValue(SAI_tdxHandleToListEntry hL
 
 /* 0x0044a650 */
 unsigned char __cdecl SAI_fn_ucSaveAllGameTableValues(
-    SAI_tdstInternalStructure *p_stInternalStructure, char *_p_cFileName, SAI_tdeFlags _eFlags)
+    struct SAI_tdstInternalStructure_ *p_stInternalStructure, char *_p_cBuffer, SAI_tdeFlags _eFlags)
 {
     SAI_tdxHandleToListEntry hListEntry = p_stInternalStructure->p_stFirstEntry;
     unsigned char            bReturn    = SAI_TRUE;
@@ -27,8 +29,8 @@ unsigned char __cdecl SAI_fn_ucSaveAllGameTableValues(
     char                     szTmpPath[260];
 
     sprintf(szTmpPath, "%s/TT.tmp", FIL_PC_fn_szGetTempPath());
-    FIL_PC_M_bDeleteFile(szTmpPath);
-    FIL_fn_bValidatePath(".", _p_cFileName);
+    (void)FIL_PC_M_bDeleteFile(szTmpPath);
+    FIL_fn_bValidatePath(".", _p_cBuffer);
 
     p_File = fopen(szTmpPath, "wb");
     if (p_File != NULL)
@@ -43,68 +45,68 @@ unsigned char __cdecl SAI_fn_ucSaveAllGameTableValues(
         }
         fn_vFlushBitstream(p_File);
         fclose(p_File);
-        SAI_PC_fn_vEncodeFile(szTmpPath, _p_cFileName, 2);
+        CMP_PC_fn_vEncodeFile(szTmpPath, _p_cBuffer, 2);
     }
     else
         bReturn = SAI_FALSE;
-    FIL_PC_M_bDeleteFile(szTmpPath);
+    (void)FIL_PC_M_bDeleteFile(szTmpPath);
     return bReturn;
 }
 
 static void __cdecl fn_vWriteBit(unsigned char ucValue, unsigned char ucBitPos, FILE *p_File);
 
 /* 0x0044a730 */
-static unsigned char __cdecl fn_ucSaveGameTableValue(SAI_tdxHandleToListEntry hListEntry, FILE *p_File)
+static unsigned char __cdecl fn_ucSaveGameTableValue(SAI_tdxHandleToListEntry hListEntry, FILE *_d_cBuffer)
 {
     unsigned char bReturn = SAI_TRUE;
 
-    switch( hListEntry->eFlags & SAI_C_TypesFlags )
+    switch( hListEntry->eFlags & C_TypesFlags )
     {
      case SAI_eType8:
         if( (hListEntry->eFlags & SAI_ePlayerSaveTableValue) || (hListEntry->eFlags & SAI_eLevelSaveTableValue) )
-            fwrite(&hListEntry->uData.ucCharData, 1, 1, p_File);
+            fwrite(&hListEntry->uData.ucCharData, 1, 1, _d_cBuffer);
         else if( (hListEntry->eFlags & SAI_ePlayerSaveCurrentValue) || (hListEntry->eFlags & SAI_eLevelSaveCurrentValue) )
-            fwrite(hListEntry->p_vDataPointer, 1, 1, p_File);
+            fwrite(hListEntry->p_vDataPointer, 1, 1, _d_cBuffer);
         else
             M_SAIFatalError(E_uwSAI_InvalidSaveMode);
         break;
      case SAI_eType16:
         if( (hListEntry->eFlags & SAI_ePlayerSaveTableValue) || (hListEntry->eFlags & SAI_eLevelSaveTableValue) )
-            fwrite(&hListEntry->uData.uwShortData, 1, 2, p_File);
+            fwrite(&hListEntry->uData.uwShortData, 1, 2, _d_cBuffer);
         else if( (hListEntry->eFlags & SAI_ePlayerSaveCurrentValue) || (hListEntry->eFlags & SAI_eLevelSaveCurrentValue) )
-            fwrite(hListEntry->p_vDataPointer, 1, 2, p_File);
+            fwrite(hListEntry->p_vDataPointer, 1, 2, _d_cBuffer);
         else
             M_SAIFatalError(E_uwSAI_InvalidSaveMode);
         break;
      case SAI_eType32:
         if( (hListEntry->eFlags & SAI_ePlayerSaveTableValue) || (hListEntry->eFlags & SAI_eLevelSaveTableValue) )
-            fwrite(&hListEntry->uData.ulLongData, 1, 4, p_File);
+            fwrite(&hListEntry->uData.ulLongData, 1, 4, _d_cBuffer);
         else if( (hListEntry->eFlags & SAI_ePlayerSaveCurrentValue) || (hListEntry->eFlags & SAI_eLevelSaveCurrentValue) )
-            fwrite(hListEntry->p_vDataPointer, 1, 4, p_File);
+            fwrite(hListEntry->p_vDataPointer, 1, 4, _d_cBuffer);
         else
             M_SAIFatalError(E_uwSAI_InvalidSaveMode);
         break;
      case SAI_eType64:
         if( (hListEntry->eFlags & SAI_ePlayerSaveTableValue) || (hListEntry->eFlags & SAI_eLevelSaveTableValue) )
-            fwrite(&hListEntry->uData.i64Long64Data, 1, 8, p_File);
+            fwrite(&hListEntry->uData.i64Long64Data, 1, 8, _d_cBuffer);
         else if( (hListEntry->eFlags & SAI_ePlayerSaveCurrentValue) || (hListEntry->eFlags & SAI_eLevelSaveCurrentValue) )
-            fwrite(hListEntry->p_vDataPointer, 1, 8, p_File);
+            fwrite(hListEntry->p_vDataPointer, 1, 8, _d_cBuffer);
         else
             M_SAIFatalError(E_uwSAI_InvalidSaveMode);
         break;
      case SAI_eTypeXX:
         if( (hListEntry->eFlags & SAI_ePlayerSaveTableValue) || (hListEntry->eFlags & SAI_eLevelSaveTableValue) )
-            fwrite(hListEntry->uData.stArrayData.p_ucPointer, hListEntry->uData.stArrayData.ulArraySize, 1, p_File);
+            fwrite(hListEntry->uData.stArrayData.p_ucPointer, hListEntry->uData.stArrayData.ulArraySize, 1, _d_cBuffer);
         else if( (hListEntry->eFlags & SAI_ePlayerSaveCurrentValue) || (hListEntry->eFlags & SAI_eLevelSaveCurrentValue) )
-            fwrite(hListEntry->p_vDataPointer, hListEntry->uData.stArrayData.ulArraySize, 1, p_File);
+            fwrite(hListEntry->p_vDataPointer, hListEntry->uData.stArrayData.ulArraySize, 1, _d_cBuffer);
         else
             M_SAIFatalError(E_uwSAI_InvalidSaveMode);
         break;
      case SAI_eTypePointer:
         if( (hListEntry->eFlags & SAI_ePlayerSaveTableValue) || (hListEntry->eFlags & SAI_eLevelSaveTableValue) )
         {
-            fwrite(&hListEntry->uData.stPointerData.uwBlocAndModuleID, 1, 2, p_File);
-            fwrite(&hListEntry->uData.stPointerData.p_vPointer,        1, 4, p_File);
+            fwrite(&hListEntry->uData.stPointerData.uwBlocAndModuleID, 1, 2, _d_cBuffer);
+            fwrite(&hListEntry->uData.stPointerData.p_vPointer,        1, 4, _d_cBuffer);
         }
         else if( (hListEntry->eFlags & SAI_ePlayerSaveCurrentValue) || (hListEntry->eFlags & SAI_eLevelSaveCurrentValue) )
         {
@@ -118,12 +120,12 @@ static unsigned char __cdecl fn_ucSaveGameTableValue(SAI_tdxHandleToListEntry hL
                 if( uwBlocId == 0xFFFF )
                     p_vPointer  = (void*)p_vPointer;
                 else
-                    p_vPointer  = (void*)( (long)p_vPointer - (long)p_vBeginBloc );
+                    p_vPointer  = (void*)( (intptr_t)p_vPointer - (intptr_t)p_vBeginBloc );
             }
             else
                 uwBlocId = 0xffff;
-            fwrite(&uwBlocId, 1, 2, p_File);
-            fwrite(&p_vPointer, 1, 4, p_File);
+            fwrite(&uwBlocId, 1, 2, _d_cBuffer);
+            fwrite(&p_vPointer, 1, 4, _d_cBuffer);
         }
         else
             M_SAIFatalError(E_uwSAI_InvalidSaveMode);
@@ -131,10 +133,10 @@ static unsigned char __cdecl fn_ucSaveGameTableValue(SAI_tdxHandleToListEntry hL
      case SAI_eType1:
         if( (hListEntry->eFlags & SAI_ePlayerSaveTableValue) || (hListEntry->eFlags & SAI_eLevelSaveTableValue) )
             fn_vWriteBit(hListEntry->uData.stBooleanData.ucCharData,
-                         hListEntry->uData.stBooleanData.ucBitPosition, p_File);
+                         hListEntry->uData.stBooleanData.ucBitPosition, _d_cBuffer);
         else if( (hListEntry->eFlags & SAI_ePlayerSaveCurrentValue) || (hListEntry->eFlags & SAI_eLevelSaveCurrentValue) )
             fn_vWriteBit(*(unsigned char *)hListEntry->p_vDataPointer,
-                         hListEntry->uData.stBooleanData.ucBitPosition, p_File);
+                         hListEntry->uData.stBooleanData.ucBitPosition, _d_cBuffer);
         else
             M_SAIFatalError(E_uwSAI_InvalidSaveMode);
         break;
@@ -153,7 +155,7 @@ unsigned char __cdecl fn_ucLoadGameTableValue(SAI_tdxHandleToListEntry hListEntr
     unsigned char bReturn = SAI_TRUE;
 
     if (!feof(p_File))
-    switch( hListEntry->eFlags & SAI_C_TypesFlags )
+    switch( hListEntry->eFlags & C_TypesFlags )
     {
      case SAI_eType8:
         fread(&hListEntry->uData.ucCharData, 1, 1, p_File);
@@ -189,7 +191,7 @@ unsigned char __cdecl fn_ucLoadGameTableValue(SAI_tdxHandleToListEntry hListEntr
 
 /* 0x0044ac10 */
 unsigned char __cdecl SAI_fn_ucLoadAllGameTableValues(
-    SAI_tdstInternalStructure *p_stInternalStructure, char *_p_cFileName, SAI_tdeFlags _eFlags)
+    struct SAI_tdstInternalStructure_ *p_stInternalStructure, char *_p_cBuffer, SAI_tdeFlags _eFlags)
 {
     SAI_tdxHandleToListEntry hListEntry = p_stInternalStructure->p_stFirstEntry;
     unsigned char            bReturn    = SAI_FALSE;
@@ -197,9 +199,9 @@ unsigned char __cdecl SAI_fn_ucLoadAllGameTableValues(
     char                     szTmpPath[260];
 
     sprintf(szTmpPath, "%s/TT.tmp", FIL_PC_fn_szGetTempPath());
-    FIL_PC_M_bDeleteFile(szTmpPath);
+    (void)FIL_PC_M_bDeleteFile(szTmpPath);
 
-    if (SAI_PC_fn_bDecodeFile(_p_cFileName, szTmpPath, 2) &&
+    if (CMP_PC_fn_bDecodeFile(_p_cBuffer, szTmpPath, 2) &&
         (p_File = fopen(szTmpPath, "rb")) != NULL)
     {
         fn_vResetBitstream();
@@ -213,7 +215,7 @@ unsigned char __cdecl SAI_fn_ucLoadAllGameTableValues(
         fclose(p_File);
         bReturn = SAI_TRUE;
     }
-    FIL_PC_M_bDeleteFile(szTmpPath);
+    (void)FIL_PC_M_bDeleteFile(szTmpPath);
     return bReturn;
 }
 

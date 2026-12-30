@@ -9,10 +9,10 @@
   "status": "released",
   "targets": ["Windows", "Linux"],
   "toolchain": "SDL3",
-  "approach": "Source port of the byte-matching decompilation of the retail Rayman2.exe, keeping the original engine structure.",
+  "approach": "Source port that started from the finished decompilation of the retail Rayman2.exe, keeping the original engine structure.",
   "maintainers": [{ "name": "Torisutan", "link": "https://github.com/Torisutan" }],
   "links": [{ "label": "Decompilation", "url": "https://github.com/Torisutan/rayman2-pc-decomp" }],
   "launchers": [{ "path": "recomplauncher.json", "in": "repo", "format": "RecompLauncher" }],
   "tags": ["sdl3", "widescreen", "high-fps", "gamepad"],
-  "notes": "Modern compilers, copy protection removed, original bugs fixed, widescreen, high frame rate with game logic at its own speed, gamepad with hotplug and rumble, own renderer, 32- and 64-bit Windows and Linux builds. Needs your own copy of the game (GOG release)."
+  "notes": "Modern compilers, copy protection removed, original bugs fixed, widescreen, high frame rate with game logic at its own speed, gamepad with hotplug and rumble, OpenGL and Vulkan renderers, 32- and 64-bit Windows and Linux builds. Needs your own copy of the game (GOG release)."
 }

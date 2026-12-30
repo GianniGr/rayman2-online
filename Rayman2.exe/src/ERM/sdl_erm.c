@@ -1,11 +1,10 @@
 /*
  =======================================================================================
   Name        : sdl_erm.c
-  Description : Error manager message box through SDL (USE_SDL)
+  Description : Error manager message box through SDL
 
-  The SDL counterpart of Erm_fn_iMessageBox in ERM/CpaError.c (its Win32 body is the
-  #else of a USE_SDL fence there), as the original engine keeps one Erm_fn_iMessageBox
-  per platform (its console builds print the title and the text and return 0).
+  Erm_fn_iMessageBox, of which the original engine keeps one per
+  platform (its console builds print the title and the text and return 0).
 
   The style and the result keep the Win32 message box encoding on every target: the
   callers pass the MB_* styles (declared per target, LDR/Specif/u_files.h on Linux, as
@@ -13,16 +12,17 @@
   values are decoded here as ERM_C_*.
 
   No request window: SDL shows the box from the calling thread, which is the engine's
-  only thread with USE_SDL. Should SDL fail to show it, the title and the text go to
+  only thread. Should SDL fail to show it, the title and the text go to
   stderr and the result is 0, as on the original's consoles.
  =======================================================================================
  */
-#ifdef USE_SDL
 
 #include <stdio.h>
 #include <SDL3/SDL.h>
 
 #include "ERM/CpaError.h"
+#include "GAM/GAM_errlog.h"
+#include "MMG/ErrMmg.h"
 
 /* style: buttons (low four bits) and icon (next four bits) */
 #define ERM_C_uiStyleButtons           0x0000000Fu
@@ -66,6 +66,68 @@ static const char *fn_szButtonText(int iResult)
     case ERM_C_iResultYes:    return "Yes";
     default:                  return "No";
     }
+}
+
+/*
+ ----------------------------------------------------------------------------------------
+  Description   : A module's name from its number. The modules get their numbers as they
+                  start; GLD keeps its own to itself.
+ ----------------------------------------------------------------------------------------
+ */
+extern unsigned char g_ucAIModuleId, g_ucCMPModuleId, g_ucFILModuleId, g_ucFONModuleId, g_ucGEOModuleId;
+extern unsigned char g_ucGameModuleId, g_ucGmtModuleId, g_ucIPTModuleId, g_ucMmgModuleId, g_ucRNDModuleId;
+extern unsigned char g_ucSAIModuleId, g_ucSndModuleId, g_ucTMPModuleId, g_ucTmrModuleId, g_ucVIGModuleId;
+
+static const char *fn_szModuleName(unsigned char ucModuleId)
+{
+    if (ucModuleId == g_ucErmModuleId)  return "Erm";
+    if (ucModuleId == g_ucMmgModuleId)  return "Mmg";
+    if (ucModuleId == g_ucSAIModuleId)  return "SAI";
+    if (ucModuleId == g_ucAIModuleId)   return "AI";
+    if (ucModuleId == g_ucGEOModuleId)  return "GEO";
+    if (ucModuleId == g_ucGameModuleId) return "Game";
+    if (ucModuleId == g_ucSndModuleId)  return "Snd";
+    if (ucModuleId == g_ucGmtModuleId)  return "Gmt";
+    if (ucModuleId == g_ucTMPModuleId)  return "TMP";
+    if (ucModuleId == g_ucFONModuleId)  return "FON";
+    if (ucModuleId == g_ucIPTModuleId)  return "IPT";
+    if (ucModuleId == g_ucFILModuleId)  return "FIL";
+    if (ucModuleId == g_ucVIGModuleId)  return "VIG";
+    if (ucModuleId == g_ucCMPModuleId)  return "CMP";
+    if (ucModuleId == g_ucRNDModuleId)  return "RND";
+    if (ucModuleId == g_ucTmrModuleId)  return "Tmr";
+    return "?";
+}
+
+/*
+ ----------------------------------------------------------------------------------------
+  Description   : A fatal error ends the game without a word (the original's error window
+                  is compiled out): its line in the log file. A warning only is kept: a
+                  module clears it before it raises its own fatal error (a full memory
+                  block is a warning of Mmg).
+ ----------------------------------------------------------------------------------------
+ */
+void Erm_fn_vLogError(unsigned char ucModuleId, unsigned short uwErrNum, int bFatal)
+{
+    static unsigned char  s_ucWarningModule = 0;
+    static unsigned short s_uwWarning = C_uwErmNoErr;
+    char                  szError[160];
+    int                   iLength;
+
+    if (!bFatal)
+    {
+        s_ucWarningModule = ucModuleId;
+        s_uwWarning = uwErrNum;
+        return;
+    }
+    iLength = SDL_snprintf(szError, sizeof(szError), "engine error %s %u", fn_szModuleName(ucModuleId), (unsigned)uwErrNum);
+    if (s_uwWarning != C_uwErmNoErr)
+    {
+        SDL_snprintf(szError + iLength, sizeof(szError) - (size_t)iLength, ", last warning %s %u%s",
+                     fn_szModuleName(s_ucWarningModule), (unsigned)s_uwWarning,
+                     s_ucWarningModule == g_ucMmgModuleId && s_uwWarning == E_uwMmgPbBLockFull ? " (memory block full)" : "");
+    }
+    GAM_fn_vLogFatalError(szError);
 }
 
 int Erm_fn_iMessageBox(char *_szText, char *_szTitle, unsigned int _uiStyle)
@@ -117,5 +179,3 @@ int Erm_fn_iMessageBox(char *_szText, char *_szTitle, unsigned int _uiStyle)
     }
     return iResult;
 }
-
-#endif /* USE_SDL */

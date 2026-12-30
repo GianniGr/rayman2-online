@@ -6,23 +6,23 @@
   The texture archive file (.ptx) holds the table of the textures already read
   (GLI_gs_aDEFTableOfTextureAlreadyRead) as 32-bit pointers into the level's images, the
   number of textures to create, the memory channels' table and one value; the engine reads it
-  into its tables and relocates the pointers (GLI/misc_trivial.c GLI_PC_fn_vLoadTexGlobalsTail,
+  into its tables and relocates the pointers (GLI/misc_trivial.c TEX_vLoadGlobales,
   ..Full). Here the pointers are read with the file's relocation table and each slot takes the
   native texture built from the same source (the table is a root: the fix's textures are read
   here before any object of the fix's that uses them).
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "GLI/GLI_globals.h"
+#include "GLI/Specif/PC_Globals.h"
 #include "GLI/Cache.h"
-#include "GLI/texture_lifecycle.h"
-#include "GLI/misc_trivial.h"
+#include "GLI/Texture.h"
+#include "GLI/Specif/PC_TexSna.h"
+#include "GLI.h"
 #include "GLI/Init_Gli.h"
-#include "MMG/SNA_reloc.h"
+#include "MMG/Specif/PC_SNAReloc.h"
 #include "MMG/SNA_wide.h"
 #include "GAM/Specif/WideLoad.h"
 
@@ -39,7 +39,7 @@ static unsigned long fn_ulRawDword(void)
 }
 
 /* In place of GLI_vEndofGeometricLoad (GLI/misc_trivial.c), at the same points of the fix's and the
-   level's loads: the texture archive file named by GLI_PC_fn_vSetTexArchiveFileName, with the
+   level's loads: the texture archive file named by TEX_SetNameOfBinaryFile, with the
    relocation table the engine's state names. */
 void GLI_fn_vWideLoadTextureArchive(void)
 {
@@ -55,9 +55,9 @@ void GLI_fn_vWideLoadTextureArchive(void)
     const char *szReport;
     FILE *p_stFile;
 
-    /* the full load (GLI_PC_fn_vLoadTexGlobalsFull) empties the tables first */
-    if (SNA_PC_g_bSaveLoadFix != 0)
-        GLI_PC_fn_vResetTextureSlotTables();
+    /* the full load (TEX_vLoadGlobalesFix) empties the tables first */
+    if (g_bSaveLoadFix != 0)
+        GLI_fn_vUnallocAllTextures();
     if (!SNA_fn_bWideOpenGpt(GLI_PC_g_aszTexArchiveFileName))
     {
         /* the file not on the disk: the engine's own load (it asks for the CD) */
@@ -66,9 +66,9 @@ void GLI_fn_vWideLoadTextureArchive(void)
     }
     ulTotal = fn_ulRawDword();
     ulCount = fn_ulRawDword();
-    /* the tail load (GLI_PC_fn_vLoadTexGlobalsTail) keeps the fix's slots before the level's */
-    ulFirst = SNA_PC_g_bSaveLoadFix == 0 ? ulTotal - ulCount : 0;
-    ulNbChannels = SNA_PC_g_bSaveLoadFix == 0 ? ulTotal : ulCount;
+    /* the tail load (TEX_vLoadGlobales) keeps the fix's slots before the level's */
+    ulFirst = g_bSaveLoadFix == 0 ? ulTotal - ulCount : 0;
+    ulNbChannels = g_bSaveLoadFix == 0 ? ulTotal : ulCount;
     for (ulIndex = 0; ulIndex < ulCount; ulIndex++)
     {
         ulValue = SNA_fn_ulWideGptLong(&bPointer);
@@ -89,14 +89,14 @@ void GLI_fn_vWideLoadTextureArchive(void)
         if (ulIndex < C_ulNbTextureSlots)
             GLI_gs_aDEFTableOfTextureMemoryChannels[ulIndex] = ulValue;
     }
-    GLI_PC_g_ulCurrentTextureMemoryChannel = fn_ulRawDword();
+    GLI_gsCurrentMemoryChannel = fn_ulRawDword();
     bOk = SNA_fn_bWideCloseGpt();
 
-    if (SNA_PC_g_bSaveLoadFix == 0)
+    if (g_bSaveLoadFix == 0)
         GLI_vComputeTextures();
-    if (SNA_g_pGptContext != NULL)
-        SNA_PC_vFreeGptTable(SNA_g_pGptContext);
-    SNA_g_pGptContext = NULL;
+    if (SNA_g_PTCRelocationTable != NULL)
+        SNA_fn_pFreeRelocationTable(SNA_g_PTCRelocationTable);
+    SNA_g_PTCRelocationTable = NULL;
 
     szReport = getenv("R2_WIDE_REPORT");
     if (szReport != NULL && (p_stFile = fopen(szReport, "a")) != NULL)
@@ -106,5 +106,3 @@ void GLI_fn_vWideLoadTextureArchive(void)
         fclose(p_stFile);
     }
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

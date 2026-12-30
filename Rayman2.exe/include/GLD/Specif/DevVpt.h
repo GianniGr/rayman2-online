@@ -21,3 +21,16 @@ typedef struct GLD_stDevice
     int                              lWriteInProgress;
     DWORD                            a7_dwPCReserved[7];
 } GLD_tdstDevice, *GLD_tdpstDevice;
+
+/* 0x420430 */
+struct GLD_stViewport * __cdecl GLD_pGetViewport(GLD_tdhDevice hDev, GLD_tdhViewport hOldVP);
+
+/* 0x420450 */
+struct GLD_stDevice * __cdecl GLD_pGetDevice(GLD_tdhDevice hDev);
+
+long __cdecl GLD_fn_lComputeWaitFrameForSmoothSynchro(long lMode);
+
+void __cdecl GLD_vSimulateFlipSynchroWithoutVSync(long lFrameCount);
+
+/* 0x00420360 */
+long __cdecl GLD_fn_bInitGLD(void);

@@ -1,12 +1,10 @@
 /*
  =======================================================================================
   Name        : MTH_Debug.c
-  Description : Out-of-line MTH functions of the C branch
+  Description : Out-of-line MTH functions
 
-  MTH3D_M_fn_vMulMatrixMatrixWithoutBufferORG is the matrix product the C branch of
-  MTH3D_M_vMulMatrixMatrixWithoutBuffer calls (MTH/MTH3dopt.h). The PC build takes the
-  asm branch and never calls it, so the retail exe has none; the targets without x86
-  inline assembly (MTH_C_DEV, MTH/MTH_def.h) need it. Body as in the original engine.
+  MTH3D_M_fn_vMulMatrixMatrixWithoutBufferORG is the matrix product
+  MTH3D_M_vMulMatrixMatrixWithoutBuffer calls (MTH/MTH3dopt.h). Body as in the original engine.
  =======================================================================================
  */
 #include "MTH/MTH3D.h"

@@ -1,7 +1,7 @@
 /*
  =======================================================================================
   Name        : HieBlend.c
-  Description : The display between two logic steps (RAYMAN2_HIGH_FRAMERATE)
+  Description : The display between two logic steps
 
   The logic runs at a fixed step and the display at its own rate, one step behind: each
   draw shows the world between the previous step and the current one. At the start of
@@ -17,30 +17,21 @@
   matrix, and the camera is the step's again when the send ends.
  =======================================================================================
  */
-#if defined(RAYMAN2_HIGH_FRAMERATE)
 
 #include <stddef.h>
 #include <string.h>
-#include "HIE/HIE_types.h"
+#include "SPO.h"
 #include "HIE/HieSpObj.h"
-#include "POS/POS_types.h"
-#include "HIE/HIE_globals.h"
+#include "POS.h"
 #include "GLD/GLD_Pub.h"
 #include "GLI/Vpt3D.h"
 #include "GAM/Actions/StdGame.h"
+#include "SCT/SctScene.h"
 
 /* The local matrices kept per step: a power of two, twice the superobjects of the dynamic world
    (the actors and the anim player's 512 channels) */
 #define HIE_C_lMaxBlendMatrix       2048
 #define HIE_M_lBlendIndex(_hSprObj) ((long)(((size_t)(_hSprObj) >> 4) & (HIE_C_lMaxBlendMatrix - 1)))
-
-/* Jumps, drawn whole (measured over the 75 parts of the regression run: steady motion of actors
-   and camera stays under 4 per step, teleports and camera cuts go from 4 to above 64). A move
-   above 4 is a jump; a turn of the camera above about 45 degrees in one step is a cut (trace
-   below 1 + 2 cos 45); an actor's turn above 120 degrees is taken whole by the blend itself. */
-#define HIE_C_xBlendMaxSqrMove      MTH_M_xFloatToReal(16.0f)
-#define HIE_C_xBlendCameraMinTrace  MTH_M_xFloatToReal(2.4f)
-#define HIE_C_xBlendActorMinTrace   MTH_C_ZERO
 
 typedef struct HIE_tdstBlendMatrix_
 {
@@ -183,6 +174,9 @@ void HIE_fn_vRestartBlend(void)
 {
     HIE_gs_bBlendStepDone = FALSE;
     HIE_gs_bBlendRestart = TRUE;
+#ifdef RAYMAN2_MODERN
+    SCT_fn_vForgetScene();
+#endif /* RAYMAN2_MODERN */
 }
 
 /*
@@ -336,6 +330,20 @@ static POS_tdstCompletePosition *HIE_fn_p_stBlendLocalMatrix(HIE_tdstSuperObject
 
 /*
  ----------------------------------------------------------------------------------------
+  Description   : The local matrix the main view's draw shows a superobject with: blended
+                  (into _p_stBuffer) between HIE_fn_bBeginBlend and HIE_fn_vEndBlend, else
+                  the step's
+ ----------------------------------------------------------------------------------------
+ */
+POS_tdstCompletePosition *HIE_fn_p_stGetDrawnLocalMatrix(HIE_tdstSuperObject *_hSprObj, POS_tdstCompletePosition *_p_stBuffer)
+{
+    POS_tdstCompletePosition *p_stDrawnMatrix = HIE_gs_bBlendActive ? HIE_fn_p_stBlendLocalMatrix(_hSprObj, _p_stBuffer) : NULL;
+
+    return p_stDrawnMatrix != NULL ? p_stDrawnMatrix : (POS_tdstCompletePosition *)_hSprObj->hLocalMatrix;
+}
+
+/*
+ ----------------------------------------------------------------------------------------
   Description   : HIE_fn_vPushOnCameraMatrixStack while the stack is blended: the step's
                   stack gets the local matrix as the original computes it, the drawn one
                   the local matrix blended from the previous step. FALSE: not blended,
@@ -362,6 +370,7 @@ ACP_tdxBool HIE_fn_bPushOnBlendedCameraMatrixStack(HIE_tdstSuperObject *_hSprObj
         p_stDrawnMatrix = (POS_tdstCompletePosition *)_hSprObj->hLocalMatrix;
     POS_fn_vMulMatrixMatrix(&HIE_g_a_stCameraMatrixStack[lTop], &HIE_g_a_stCameraMatrixStack[lTop - 1],
                             p_stDrawnMatrix);
+    HIE_fn_vSetDrawnMatrix(lTop, p_stDrawnMatrix);
     HIE_g_lNbMatrixInCameraStack++;
     g_p_stCurrentInCamCoordsMatrix = &HIE_g_a_stCameraMatrixStack[HIE_g_lNbMatrixInCameraStack - 1];
     return TRUE;
@@ -422,5 +431,3 @@ POS_tdstCompletePosition *HIE_fn_p_stGetBlendedCharacterMatrix(HIE_tdstSuperObje
         POS_fn_vCopyMatrix(_p_stBuffer, p_stCharacter);
     return _p_stBuffer;
 }
-
-#endif /* RAYMAN2_HIGH_FRAMERATE */

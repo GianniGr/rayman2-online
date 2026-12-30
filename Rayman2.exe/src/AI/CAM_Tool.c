@@ -1,30 +1,22 @@
+#include "COL/COL.h"
+#include "PO/POProto.h"
+#include "SND/SND.h"
 #include "AI/CAM_Tool.h"
-#include "GAM/cineinfo.h"
+#include "GAM/Actions/cineinfo.h"
 #include "GAM/ChanList.h"
-#include "GAM/GAM_types.h"
-#include "HIE/HIE_types.h"
-#include "POS/POS_types.h"
-#include "DNM/DNM_types.h"
+#include "GAM.h"
+#include "SPO.h"
+#include "POS.h"
+#include "MEC.h"
 #include "MTH/MTH3D.h"
 #include "MTH/MTH_flt.h"
-#include "MTH/MTH_xNeg.h"
 #include "AI/CAM_Base.h"
 #include <string.h>
-#include "AI/AI_globals.h"
-MTH_tdxReal CAM_fn_xComputeHorizontalAngle(MTH3D_tdstVector *_p_stOrgVector, MTH3D_tdstVector *_p_stDestVector, MTH3D_tdstVector *_p_stAxisZ); /* 0x00433390 */
-MTH_tdxReal CAM_fn_xComputeVerticalAngle(MTH3D_tdstVector *_p_stOrgVector, MTH3D_tdstVector *_p_stDestVector, MTH3D_tdstVector *_p_stAxisZ);   /* 0x004335C0 */
 #include "AI/AITools.h"
-void CAM_fn_vComputeCameraSystemAxis(DNM_tdstDynamics *_p_stDynamics, HIE_tdstSuperObject *_h_SupObj,
-	MTH3D_tdstVector *_p_stNewPosition, MTH3D_tdstVector *_p_stNewTarget,
-	MTH3D_tdstVector *_p_stAxisX, MTH3D_tdstVector *_p_stAxisY, MTH3D_tdstVector *_p_stAxisZ);
-void fn_vGetPersoSightAxisSystem(MS_tdxHandleToCineinfo _hCineinfo, MTH3D_tdstVector *_p_stSightAxis,
-	MTH3D_tdstVector *_p_stFirstComplementaryAxis, MTH3D_tdstVector *_p_stSecondComplementaryAxis);
 
 #include "MEC/DNMRepor.h"
 
 #include "MEC/ParsData.h"
-
-typedef int CAM_tdxCtxKnob0, CAM_tdxCtxKnob1, CAM_tdxCtxKnob2;
 
 #include "GAM/Actions/SectInfo.h"
 
@@ -32,13 +24,9 @@ typedef int CAM_tdxCtxKnob0, CAM_tdxCtxKnob1, CAM_tdxCtxKnob2;
 
 #include "MEC/dnmdynam.h"
 
-/* 0x00414420 */
-void CAM_fn_vAverageSpeed(MS_tdxHandleToCineinfo _hCineinfo, MTH_tdxReal xTimeWindow, MTH3D_tdstVector *p_result);
-
 #include "MEC/DNMSurSt.h"
 
 #include "GAM/PlayAnim.h"
-#include "GAM/cineinfo.h"
 
 extern char cRefAxisIsAlreadyComputed;
 extern char cNoDynChangeTheta;
@@ -46,14 +34,9 @@ extern char cNoDynChangeTheta;
 
 void CAM_memcpy(void *dest, void *src, long size)
 {
-#if defined(LINUX)
 	/* 4-byte integers (long has 8 bytes on x86_64 Linux) */
 	register int *psrc = (int*)src;
 	register int *pdest = (int*)dest;
-#else /* LINUX */
-	register long *psrc = (long*)src;
-	register long *pdest = (long*)dest;
-#endif /* LINUX */
 	register long lsize = size;
 	while(lsize >= 4)
 	{
@@ -102,7 +85,7 @@ void CAM_fn_vSetResetInternalFlag(
 }
 
 void CAM_fn_vForceCameraPos(
-	HIE_tdstSuperObject			*_hSuperObjCamera,
+	HIE_tdxHandleToSuperObject _hSuperObjCamera,
 	MTH3D_tdstVector			*_p_stPosition)
 {
 	DNM_tdstReport			*p_stReport;
@@ -118,7 +101,7 @@ void CAM_fn_vForceCameraPos(
 }
 
 void CAM_fn_vForceCameraTgt(
-	HIE_tdstSuperObject			*_hSuperObjCamera,
+	HIE_tdxHandleToSuperObject _hSuperObjCamera,
 	MTH3D_tdstVector			*_p_stPosition,
 	MTH3D_tdstVector			*_p_stRefAxisZ)
 {
@@ -177,7 +160,7 @@ ACP_tdxBool CAM_fn_bPersoIsMoving(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstV
 	return FALSE;
 }
 
-ACP_tdxBool CAM_fn_bPersoIsTurning(HIE_tdstSuperObject *_h_SuperObjPerso, MTH_tdxReal *_p_xAngularSpeed)
+ACP_tdxBool CAM_fn_bPersoIsTurning(HIE_tdxHandleToSuperObject _h_SuperObjPerso, MTH_tdxReal *_p_xAngularSpeed)
 {
 
 	MS_tdxHandleToDynam		h_Dynam;
@@ -211,7 +194,7 @@ ACP_tdxBool CAM_fn_bPersoIsTurning(HIE_tdstSuperObject *_h_SuperObjPerso, MTH_td
 	return FALSE;
 }
 
-ACP_tdxBool CAM_fn_bPersoOnFace(HIE_tdstSuperObject *_h_SuperObjPerso, MTH3D_tdstVector *_p_stNormal)
+ACP_tdxBool CAM_fn_bPersoOnFace(HIE_tdxHandleToSuperObject _h_SuperObjPerso, MTH3D_tdstVector *_p_stNormal)
 {
 
 	MS_tdxHandleToDynam		h_Dynam;
@@ -235,7 +218,7 @@ ACP_tdxBool CAM_fn_bPersoOnFace(HIE_tdstSuperObject *_h_SuperObjPerso, MTH3D_tds
 	return TRUE;
 }
 
-HIE_tdstSuperObject *CAM_fn_hGetFather(HIE_tdstSuperObject *_h_SuperObjPerso)
+HIE_tdxHandleToSuperObject CAM_fn_hGetFather(HIE_tdxHandleToSuperObject _h_SuperObjPerso)
 {
 	MS_tdxHandleToDynam			h_Dynam;
 	DNM_tdstDynamics			*p_stDynamics;
@@ -254,10 +237,6 @@ HIE_tdstSuperObject *CAM_fn_hGetFather(HIE_tdstSuperObject *_h_SuperObjPerso)
 
 	return DNM_M_hDynamicsGetPlatformSO(p_stDynamics);
 }
-
-typedef int CAM_Tool_CAM_fn_vComputeProjection_knob0,
-	CAM_Tool_CAM_fn_vComputeProjection_knob1,
-	CAM_Tool_CAM_fn_vComputeProjection_knob2;
 void CAM_fn_vComputeProjection(
 	MTH3D_tdstVector	*_p_sDestVector,
 	MTH3D_tdstVector	*_p_sSrcVector,
@@ -281,7 +260,6 @@ void CAM_fn_vComputeProjection(
 	}
 }
 
-#if defined(OPTIMIZED_FOR_PC_FLOATS_LIKE_X87)
 /* the retail compiler returns the arc cosine unrounded on the x87 stack (53 bits): the caller
  * rounds it once, at its store or in its own expression (MTH/MTH_def.h; docs/DEVIATIONS.md 68) */
 MTH_tdxReal CAM_fn_xComputeRotation(
@@ -293,43 +271,16 @@ MTH_tdxReal CAM_fn_xComputeRotation(
 }
 
 double CAM_fn_dComputeRotation(
-#else /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
-MTH_tdxReal CAM_fn_xComputeRotation(
-#endif /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
 	MTH3D_tdstVector	*_p_stDestVector,
 	MTH3D_tdstVector	*_p_stSrcVector,
 	MTH3D_tdstVector	*_p_stAxisVector)
 {
-#if defined(USE_20_BIT_FRACTIONS)
 
     MTH_tdxReal			xCos;
 
 	if( MTH3D_M_bIsNullVector(_p_stSrcVector) || MTH3D_M_bIsNullVector(_p_stDestVector) )
 		return MTH_C_ZERO;
 
-	if(_p_stAxisVector)
-	{
-		MTH3D_M_vCrossProductVector(_p_stAxisVector, _p_stSrcVector, _p_stDestVector);
-		if (!MTH3D_M_bIsNullVector(_p_stAxisVector))
-		{
-			MTH3D_M_vNormalizeVector(_p_stAxisVector, _p_stAxisVector);
-		}
-	}
-
-	xCos = (_p_stSrcVector->xX * _p_stDestVector->xX + _p_stSrcVector->xY * _p_stDestVector->xY +
-			_p_stSrcVector->xZ * _p_stDestVector->xZ + 8) >> 4;
-	xCos = (MTH_M_xACos20(xCos) + 128) >> 8;
-
-	return xCos;
-#else
-
-    MTH_tdxReal			xCos;
-	MTH_tdxReal			xDenom, xNumer;
-
-	if( MTH3D_M_bIsNullVector(_p_stSrcVector) || MTH3D_M_bIsNullVector(_p_stDestVector) )
-		return MTH_C_ZERO;
-
-#if defined(OPTIMIZED_FOR_PC_FLOATS_LIKE_X87)
 	/* the retail compiler keeps the dot product (y term first), both square lengths, their
 	 * product and its square root on the x87 stack (53 bits) and rounds only the cosine
 	 * (MTH/MTH_def.h; docs/DEVIATIONS.md 46) */
@@ -339,11 +290,6 @@ MTH_tdxReal CAM_fn_xComputeRotation(
 	                            + (double)_p_stSrcVector->xZ * _p_stSrcVector->xZ )
 	                          * ( (double)_p_stDestVector->xX * _p_stDestVector->xX + (double)_p_stDestVector->xY * _p_stDestVector->xY
 	                            + (double)_p_stDestVector->xZ * _p_stDestVector->xZ ) ) );
-#else /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
-	xDenom = MTH_M_xMul( MTH3D_M_xSqrVector( _p_stSrcVector ), MTH3D_M_xSqrVector( _p_stDestVector ) );
-	xNumer = MTH3D_M_xDotProductVector( _p_stSrcVector, _p_stDestVector );
-	xCos   = MTH_M_xDiv( xNumer, MTH_M_xSqrt( xDenom ) );
-#endif /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
 
 	if(_p_stAxisVector)
 	{
@@ -359,12 +305,7 @@ MTH_tdxReal CAM_fn_xComputeRotation(
     else if (MTH_M_bGreater(xCos,MTH_C_ONE))
         xCos =MTH_C_ONE;
 
-#if defined(OPTIMIZED_FOR_PC_FLOATS_LIKE_X87)
 	return acos((double)xCos);
-#else /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
-	return (MTH_M_xACos(xCos));
-#endif /* OPTIMIZED_FOR_PC_FLOATS_LIKE_X87 */
-#endif
 }
 
 /* 0x004739D0 */
@@ -379,8 +320,9 @@ ACP_tdxBool __cdecl CAM_fn_bEqualVectorWithEpsilon(MTH3D_tdstVector *_p_stVector
     xDist = MTH3D_M_xSqrVector(&stDiffVector);
 
     if (MTH_M_bGreater(xDist, MTH_M_xSqr(_xEpsilon)))
-        return 0;
-    return 1;
+        return FALSE;
+    else
+        return TRUE;
 }
 
 void CAM_fn_vCheckValidityOfComputedAngles(
@@ -442,14 +384,14 @@ MTH_tdxReal CAM_fn_xSetAngleInInterval02Pi(MTH_tdxReal _xAngle)
 }
 void CAM_fn_vGetPersoSightAxis(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVector *_p_stAxis,  MTH3D_tdstVector *_p_stAxisZ)
 {
+
 	MTH3D_tdstVector			stFirstComplementaryAxis;
 	MTH3D_tdstVector			stSecondComplementaryAxis;
 	POS_tdstCompletePosition	*p_stPersoGlobalMatrix;
 	MTH3D_tdstVector			stTmpVector1, stTmpVector2;
+
 	unsigned char						ucChannel;
-	HIE_tdstSuperObject			*hPerso;
-	MS_tdxHandleTo3dData		h3dData;
-	CHN_tdxHandleToChannelArray	hChannelList;
+	HIE_tdxHandleToSuperObject	hPerso;
 
 	hPerso = _p_stStruct->hCineinfoWork->hSuperObjectTargeted;
 
@@ -464,9 +406,7 @@ void CAM_fn_vGetPersoSightAxis(CAM_tdstUpdateCamera *_p_stStruct, MTH3D_tdstVect
 	if ((ucChannel = _p_stStruct->hCineinfoWork->cChannel) != C_ucUnknownChannel)
 	{
 
-		h3dData = M_GetMSHandle(hPerso, 3dData);
-		hChannelList = h3dData->hArrayOfChannels;
-		hPerso = hChannelList ? hChannelList[(unsigned int)(short)ucChannel].hSupObject : NULL;
+		hPerso = fn_hGetSuperObjectInChannel(fn_h3dDataGetChannelSOList(M_GetMSHandle(hPerso, 3dData)),(short) ucChannel);
 	}
 	p_stPersoGlobalMatrix = HIE_fn_hGetSuperObjectGlobalMatrix(hPerso);
 
@@ -626,7 +566,7 @@ void Cam_fn_vComputeMovingOnRail
 	}
 }
 
-void CAM_fn_vInitCameraStructure(HIE_tdstSuperObject *_hSuperObjPerso, CAM_tdstUpdateCamera *_p_stStruct)
+void CAM_fn_vInitCameraStructure(HIE_tdxHandleToSuperObject _hSuperObjPerso, CAM_tdstUpdateCamera *_p_stStruct)
 {
 
 	MS_tdxHandleToDynam			hDynam;
@@ -782,7 +722,10 @@ void CAM_fn_vSendParametersToParsing(CAM_tdstUpdateCamera *_p_stStruct)
 	}
 }
 
-void CAM_fn_vForceBestPosition(HIE_tdstSuperObject *_hCamera)
+/* 0x004A544C */
+extern char cCanTestStatic;
+
+void CAM_fn_vForceBestPosition(HIE_tdxHandleToSuperObject _hCamera)
 {
     MS_tdxHandleToCineinfo hCineinfo;
     CAM_tdstUpdateCamera stStruct;
@@ -793,7 +736,7 @@ void CAM_fn_vForceBestPosition(HIE_tdstSuperObject *_hCamera)
 
     cRefAxisIsAlreadyComputed = stStruct.hCineinfoWork->uwIAFlags & C_IAFlags_RefAxisIsAlreadyComputed ? 1 : 0;
     cNoDynChangeTheta = stStruct.hCineinfoWork->uwIAFlags & C_IAFlags_NoDynChangeTheta ? 1 : 0;
-    AI_CAM_gs_cCanTestStatic = 1;
+    cCanTestStatic = 1;
 
     CAM_fn_vComputeReferencePoint(&stStruct);
     CAM_fn_vComputeTarget(&stStruct);

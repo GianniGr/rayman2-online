@@ -1,26 +1,24 @@
 /*
  =======================================================================================
   Name        : sdl_mmg.c
-  Description : The MMG lock and the calling thread's id through SDL (USE_SDL)
+  Description : The MMG lock and the calling thread's id through SDL
 
-  The SDL counterpart of the critical section the PC build takes in Mmg_MCreateCriticalSection,
+  What the PC's critical section does in Mmg_MCreateCriticalSection,
   Mmg_MEnterCriticalSection, Mmg_MLeaveCriticalSection and Mmg_MDeleteCriticalSection
   (MMG/CpaMmg.h): an SDL mutex in g_csMmg (TypeCriticalSection, MMG/MMG_alloc.h). Like the
   critical section, it may be taken again by the thread that holds it.
 
-  MMG_PC_M_ulGetCurrentThreadId (MMG/MMG_pubaccess.h), GetCurrentThreadId on PC: SDL's id of
+  MMG_fn_ulGetCurrentThreadId (MMG/MMG_pubaccess.h), GetCurrentThreadId on PC: SDL's id of
   the calling thread, the system's thread id on Windows (the sound code still asks for its
   channel with GetCurrentThreadId; both give the same id, so the same channel).
  =======================================================================================
  */
-#ifdef USE_SDL
 
 #include <SDL3/SDL_mutex.h>
 #include <SDL3/SDL_thread.h>
 
-#include "MMG/MMG_alloc.h"
+#include "MMG/Specif/PC_CpaMmg.h"
 #include "MMG/CpaMmg.h"
-#include "MMG/MMG_pubaccess.h"
 
 /*
  ----------------------------------------------------------------------------------------
@@ -72,5 +70,3 @@ unsigned long __cdecl MMG_fn_ulGetCurrentThreadId(void)
 {
     return (unsigned long)SDL_GetCurrentThreadID();
 }
-
-#endif /* USE_SDL */

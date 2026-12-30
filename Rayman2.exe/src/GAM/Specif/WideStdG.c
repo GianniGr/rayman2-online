@@ -6,11 +6,10 @@
                 the original engine's console loader: GAM/Specif/u_LdStdG.c)
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* tdstStandardGame, retail layout (0x34 bytes) */
@@ -111,5 +110,3 @@ void GAM_fn_vWideCheckStandardGame(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, ucSaveMiscFlags);
     GAM_M_vWideCheckValue(p_stN, p_stE, ucTooFarLimit);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

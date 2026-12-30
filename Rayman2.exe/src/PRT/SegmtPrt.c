@@ -1,8 +1,13 @@
-#include "PRT/PRT_types.h"
+#include "acp_base.h"
+#include "MTH/MTH3D.h"
 #include "RND/RND.h"
-#include "MTH/MTH_flt.h"
-#include "MTH/MTH_xNeg.h"
-#include "GAM/GAM_globals.h"
+#include "MEC/MecBase.h"
+#include "GMT/GmtProto.h"
+#include "GEO.h"
+#include "GLI.h"
+#include "COL/COL.h"
+
+#include "PRT/SegmtPrt.h"
 
 /* 0x00446C40 */
 void PRT_fn_vGenerateSegmentParticle ( MTH3D_tdstVector *_p_stParticlePosition,
@@ -25,7 +30,7 @@ void PRT_fn_vGenerateSegmentParticle ( MTH3D_tdstVector *_p_stParticlePosition,
     RND_fn_xGetRealRandomValue ( 0, MTH_M_xNeg ( _p_stParticlesSource->xSpeedRange ), _p_stParticlesSource->xSpeedRange ),
     RND_fn_xGetRealRandomValue ( 0, MTH_M_xNeg ( _p_stParticlesSource->xSpeedRange ), _p_stParticlesSource->xSpeedRange ) );
 
-  MTH3D_M_vMulAddVector ( _p_stParticleSpeed, _p_stParticlesSource->xSpeed, &(_p_stParticlesSource->stNormal), &stSpeedVariation );
+  MTH3D_M_vMullAddVector ( _p_stParticleSpeed, _p_stParticlesSource->xSpeed, &(_p_stParticlesSource->stNormal), &stSpeedVariation );
   if ( (_p_stParticlesSource->ucLinkMode == PRT_C_ucRotationLink) || (_p_stParticlesSource->ucLinkMode == PRT_C_ucRotAndTransLink) )
   {
     POS_fn_vMulMatrixVector ( _p_stParticleSpeed, _p_stSourceMatrix, _p_stParticleSpeed );
@@ -110,7 +115,7 @@ void PRT_fn_vSourceGenerateSegmentParticle ( PRT_tdstParticlesSystem *_p_stParti
 
   if ( PRT_fn_bComputeParticlesGeneration ( _p_stParticlesSource ) )
   {
-    lNbParticlesToInject = MTH_M_xRealToLong ( MTH_M_xMul ( MTH_M_xLongToReal ( PRT_fn_xComputeNbParticlesToInject ( _p_stParticlesSource ) ), GAM_PC_g_xParticuleRate ) );
+    lNbParticlesToInject = MTH_M_xRealToLong ( MTH_M_xMul ( MTH_M_xLongToReal ( PRT_fn_xComputeNbParticlesToInject ( _p_stParticlesSource ) ), PRT_g_xNbParticlesFactor ) );
 
     if ( lNbParticlesToInject > 0 )
     {

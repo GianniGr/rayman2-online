@@ -11,11 +11,11 @@
   either a pointer (a slot of the block's table) or the value the engine created it with.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "GMT/GMT_types.h"
+#include "GMT/GmtProto.h"
+#include "GMT/GmtStruc.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* GMT_tdstGameMaterial, retail layout (0x10 bytes) */
@@ -107,5 +107,3 @@ void GMT_fn_vWideCheckCollideMaterial(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, wTypeOfZone);
     GAM_M_vWideCheckValue(p_stN, p_stE, xIdentifier);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

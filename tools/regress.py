@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Regression run: same input, same engine state hash per frame, in any build.
 
-The exe must be built with the harness (RAYMAN2_REGRESS: CMake option R2_REGRESS, on by default;
-tools/build_ref.py for the VC5 reference). See Rayman2.exe/src/app/regress.c for what is pinned
+The exe must be built with the harness (RAYMAN2_REGRESS: CMake option R2_REGRESS, on by default). See Rayman2.exe/src/app/regress.c for what is pinned
 and hashed.
 
   python tools/regress.py all EXE OUTDIR [--base BASEDIR] [--frames 900] [--levels A,B,...]
@@ -11,11 +10,11 @@ and hashed.
       --jobs N (suite, sweep, all): N game instances at once, each in a sandbox of its own
       (build/run_par/OUTDIR_K, tools/run.py R2_RUN_BOX) on a hidden desktop of its own; a sweep batch
       stays one launch, so the results are those of the serial run. Measured on a 4-core laptop: the
-      GL3 driver 162 s -> 110 s with 2 (3 gains nothing more); the DX6 driver gains nothing.
+      GL3 driver 162 s -> 110 s with 2 (3 gains nothing more).
   python tools/regress.py run EXE OUT [--level Morb_00] [--frames 1800] [--input SCRIPT]
-                                      [--record SCRIPT] [--slot N] [--timeout 300] [--dx6 | --gl3 | --vk]
+                                      [--record SCRIPT] [--slot N] [--timeout 300] [--gl3 | --vk]
       run EXE in the sandbox (tools/run.py) and write the per-frame hash file OUT
-  python tools/regress.py suite EXE OUTDIR [--only NAME ...] [--suite FILE] [--dx6 | --gl3 | --vk]
+  python tools/regress.py suite EXE OUTDIR [--only NAME ...] [--suite FILE] [--gl3 | --vk]
       run every scenario of tools/regress/suite.txt (level, frames, input script) into
       OUTDIR/NAME.txt
   python tools/regress.py sweep EXE OUTDIR [--levels A,B,...] [--frames 900] [--input SCRIPT]
@@ -40,14 +39,12 @@ Runs are as fast as the machine allows: the clock is virtual, and the driver's f
 the display's refresh) is skipped (--present N: every Nth frame; harness R2_REGRESS_PRESENT).
 Sound is off (sandbox Snd_Cpa.ini; --sound keeps it): it plays in real time, and at more than 60 fps
 the sprite effects that follow it would differ from run to run.
---dx6: the Direct3D 6 driver (docs/PLAYTEST.md DX6 keys) instead of the install's ubi.ini driver.
---gl3: the OpenGL 3.3 driver module (GliGL3vf.dll, built into DLL/ beside the exe), same mode.
---vk: the Vulkan driver module (GliVKvf.dll, built into DLL/ beside the exe), same mode; its
-device is the first discrete GPU (GLI_Device names none of them).
+--gl3: the OpenGL 3.3 renderer: the default.
+--vk: the Vulkan renderer (CMake R2_GLI_VK), same mode; its device is the first discrete GPU (GLI_Device names none of them).
 The display mode is part of the keys; --mode, given too, replaces it.
 
-On Linux (python3 there; EXE is build-linux/Release/Rayman2) the GL3 keys are always set: the
-module is the only renderer there. The sandbox is tools/run.py's (the user's cache folder).
+On Linux (python3 there; EXE is build-linux/Release/Rayman2) the sandbox is tools/run.py's (the user's cache folder).
+If Xvfb is installed, every game gets an invisible X server of its own (--window: the user's display).
 
 Exit code 0 = run complete / files identical.
 """
@@ -60,8 +57,6 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DX6_KEYS = [("GLI_DllFile", "GliDX6"), ("GLI_Dll", "DirectX6"), ("GLI_Driver", "display"),
-            ("GLI_Device", "Direct3D HAL"), ("GLI_Mode", "1 - 1920 x 1080 x 16")]
 GL3_KEYS = [("GLI_DllFile", "GliGL3"), ("GLI_Dll", "OpenGL3"), ("GLI_Driver", "display"),
             ("GLI_Device", "OpenGL 3.3"), ("GLI_Mode", "1 - 1920 x 1080 x 16")]
 VK_KEYS = [("GLI_DllFile", "GliVK"), ("GLI_Dll", "Vulkan"), ("GLI_Driver", "display"),
@@ -84,13 +79,11 @@ def rc_text(rc):
 def launch(a, out, env_add, timeout):
     """EXE in a fresh sandbox with the harness variables env_add; the exit code, None on timeout."""
     if run.WINDOWS and not os.environ.get("R2_RUN_BOX"):    # a worker leaves its siblings running
-        subprocess.run(["taskkill", "/F", "/IM", "Rayman2.exe"], capture_output=True)
-        time.sleep(0.5)
+        run.stop_box()
     exe = run.build_sandbox(os.path.abspath(a.exe))
     if not a.sound:
         sound_off()
-    for key, value in (DX6_KEYS if a.dx6 else VK_KEYS if a.vk else GL3_KEYS if a.gl3 or not run.WINDOWS
-                       else []):
+    for key, value in (VK_KEYS if a.vk else GL3_KEYS):
         run.set_ini(os.path.join(run.BOX, "ubi.ini"), key, value)
     for kv in a.ini:
         key, value = kv.split("=", 1)
@@ -99,9 +92,20 @@ def launch(a, out, env_add, timeout):
         run.set_mode(os.path.join(run.BOX, "ubi.ini"), a.mode)
     if os.path.exists(out):
         os.remove(out)
-    env = dict(os.environ, R2_REGRESS_OUT=out, R2_REGRESS_PRESENT=str(a.present), **env_add)
+    # the options and saves go through one TT.tmp in the temp folder: parallel workers sharing it read
+    # each other's half-written file (fn_bLoadGameOptions sizes a stack buffer by a field of it)
+    temp = os.path.join(run.BOX, "Temp")
+    os.makedirs(temp, exist_ok=True)
+    if a.shots:
+        folder, frames = a.shots
+        os.makedirs(folder, exist_ok=True)
+        env_add = dict(env_add, R2_REGRESS_SHOT=os.path.abspath(folder), R2_REGRESS_SHOT_FRAMES=frames)
+        a.present = 1
+        run.set_ini(os.path.join(run.BOX, "ubi.ini"), "VSync", "0")
+    env = dict(os.environ, R2_REGRESS_OUT=out, R2_REGRESS_PRESENT=str(a.present), TMP=temp, TEMP=temp, **env_add)
     if run.WINDOWS and not a.window:
         return launch_on_desktop(exe, run.BOX, env, timeout)
+    server = None if run.WINDOWS or a.window else private_display(env)
     p = subprocess.Popen([exe], cwd=run.BOX, env=env)
     try:
         return p.wait(timeout)
@@ -109,6 +113,56 @@ def launch(a, out, env_add, timeout):
         p.kill()
         p.wait()
         return None
+    finally:
+        if server:
+            server.terminate()
+            server.wait()
+
+
+def offer_screen_mode(env):
+    """Xvfb 26.1 offers one display mode, 1280x1024, whatever its screen size: the game then runs in
+    5:4 and places its 2D objects differently than in the reference (1920x1080). The mode of the
+    screen is added where it is missing."""
+    if not shutil.which("xrandr"):
+        print("regress: no xrandr, the virtual screen's mode is not checked", file=sys.stderr)
+        return
+
+    def xrandr(*args):
+        return subprocess.run(["xrandr", *args], env=env, capture_output=True, text=True)
+
+    listed = xrandr().stdout
+    if "1920x1080 " in listed:
+        return
+    output = next((x.split()[0] for x in listed.splitlines() if " connected" in x), None)
+    if output is None:
+        raise RuntimeError("Xvfb has no display output: %s" % listed)
+    xrandr("--newmode", "1920x1080", "148.5", "1920", "2008", "2052", "2200", "1080", "1084", "1089", "1125")
+    xrandr("--addmode", output, "1920x1080")
+    xrandr("--output", output, "--mode", "1920x1080")
+    if "1920x1080 " not in xrandr().stdout:
+        raise RuntimeError("the virtual screen does not take 1920x1080")
+
+
+def private_display(env):
+    """Linux: an invisible X server (Xvfb) of its own for this game, set in env; None if Xvfb is not
+    installed (the game then runs on the user's display). One per game: fullscreen games on one
+    server take the screen mode from each other, and all but one wait forever at the start."""
+    if not shutil.which("Xvfb"):
+        return None
+    r, w = os.pipe()
+    server = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen", "0", "1920x1080x24", "-nolisten", "tcp",
+                               "-noreset"], pass_fds=(w,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    os.close(w)
+    with os.fdopen(r) as f:
+        number = f.readline().strip()           # written once the server accepts connections
+    if not number:
+        server.wait()
+        raise RuntimeError("Xvfb did not start: exit %s" % server.returncode)
+    env.update(DISPLAY=":" + number, SDL_VIDEODRIVER="x11")
+    env.pop("WAYLAND_DISPLAY", None)
+    env.pop("XAUTHORITY", None)
+    offer_screen_mode(env)
+    return server
 
 
 def sound_off():
@@ -121,7 +175,10 @@ def sound_off():
     box = os.path.join(run.BOX, "DLL")
     if os.path.isjunction(box) or os.path.islink(box):
         target = os.path.realpath(box)
-        os.rmdir(box)                           # the link only
+        if os.path.islink(box):
+            os.remove(box)                      # Linux symlink: unlinked, as rmdir refuses it
+        else:
+            os.rmdir(box)                       # the link only
         run.mirror(box, target)
     ini = os.path.join(box, "Snd_Cpa.ini")
     data = open(ini, "rb").read()
@@ -233,8 +290,8 @@ def do_suite(a):
             continue
         r = argparse.Namespace(exe=a.exe, out=os.path.join(a.outdir, name + ".txt"), level=level,
                                frames=frames, input=script, record=None, timeout=a.timeout, mode=a.mode,
-                               dx6=a.dx6, gl3=a.gl3, vk=a.vk, window=a.window, present=a.present, sound=a.sound,
-                               ini=a.ini)
+                               gl3=a.gl3, vk=a.vk, window=a.window, present=a.present, sound=a.sound,
+                               ini=a.ini, shots=a.shots)
         rc |= do_run(r)
     return rc
 
@@ -341,9 +398,11 @@ def launch_argv(a):
     out = ["--timeout", str(a.timeout), "--present", str(a.present)]
     if a.mode:
         out += ["--mode", a.mode]
-    out += ["--" + f for f in ("dx6", "gl3", "vk", "window", "sound") if getattr(a, f)]
+    out += ["--" + f for f in ("gl3", "vk", "window", "sound") if getattr(a, f)]
     for kv in a.ini:
         out += ["--ini", kv]
+    if a.shots:
+        out += ["--shots", os.path.abspath(a.shots[0]), a.shots[1]]
     return out
 
 
@@ -525,14 +584,16 @@ def main():
     def launch_args(p, timeout):
         p.add_argument("--timeout", type=float, default=timeout)
         p.add_argument("--mode", help="display mode WxH (default: the install's ubi.ini, 1920x1080)")
-        p.add_argument("--dx6", action="store_true", help="the Direct3D 6 driver (docs/PLAYTEST.md DX6 keys)")
-        p.add_argument("--gl3", action="store_true", help="the OpenGL 3.3 driver module (DLL/GliGL3vf.dll beside the exe)")
-        p.add_argument("--vk", action="store_true", help="the Vulkan driver module (DLL/GliVKvf.dll beside the exe)")
+        p.add_argument("--gl3", action="store_true", help="the OpenGL 3.3 renderer (default)")
+        p.add_argument("--vk", action="store_true", help="the Vulkan renderer (R2_GLI_VK builds)")
         p.add_argument("--window", action="store_true", help="run on the user's desktop (runs are headless by default)")
         p.add_argument("--sound", action="store_true",
                        help="keep sound on (off by default: it plays in real time, see sound_off)")
         p.add_argument("--ini", action="append", default=[], metavar="KEY=VALUE",
                        help="set a key in the sandbox's ubi.ini (repeatable), e.g. a Port Options setting")
+        p.add_argument("--shots", nargs=2, metavar=("DIR", "FRAMES"),
+                       help="the pictures of these frames of every level (60,300-310) as DIR/LEVEL_FRAME.bmp; "
+                            "compare two folders with tools/shotdiff.py")
         p.add_argument("--jobs", type=int, default=1, metavar="N",
                        help="suite/sweep/all: N game instances at once, each in a sandbox of its own (default 1)")
         p.add_argument("--present", type=int, default=0, metavar="N",

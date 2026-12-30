@@ -1,17 +1,21 @@
-#include "PRT/PRT_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "MTH/MTH3D.h"
+#include "MTH/MTH2D.h"
+#include "GEO.h"
+#include "HDL/GmtHandl.h"
+#include "MEC/hMecMatC.h"
+#include "GMT/GmtProto.h"
+#include "GMT/GmtStruc.h"
+#include "GMT/GmtFunct.h"
+#include "POS.h"
+#include "PRT/PrtSrc.h"
+#include "PRT/PrtSyst.h"
 
-void PRT_fn_vSourceGeneratePointParticle ( PRT_tdstParticlesSystem *_p_stParticlesSystem,
-                                           PRT_tdstParticlesSource *_p_stParticlesSource,
-                                           POS_tdstCompletePosition *_p_stSourceMatrix,
-                                           MTH_tdxReal _xTimeT );
-void PRT_fn_vSourceGenerateSegmentParticle ( PRT_tdstParticlesSystem *_p_stParticlesSystem,
-                                             PRT_tdstParticlesSource *_p_stParticlesSource,
-                                             POS_tdstCompletePosition *_p_stSourceMatrix,
-                                             MTH_tdxReal _xTimeT );
-void PRT_fn_vSourceGenerateSpriteParticle ( PRT_tdstParticlesSystem *_p_stParticlesSystem,
-                                            PRT_tdstParticlesSource *_p_stParticlesSource,
-                                            POS_tdstCompletePosition *_p_stSourceMatrix,
-                                            MTH_tdxReal _xTimeT );
+#include "PRT/PointPrt.h"
+#include "PRT/SegmtPrt.h"
+#include "PRT/SprtPrt.h"
+#include "PRT/PrtMeca.h"
 
 void PRT_fn_vSourceGenerateParticle
 	(

@@ -15,6 +15,8 @@
 	 GLI_C_lNotHideWhatIsUnderWater|\
 	 GLI_C_lIsNotWired)
 
+extern POS_tdstCompletePosition *g_p_stCurrentInCamCoordsMatrix;
+
 /* 0x0045CDD0 */
 void fn_vSendOneModuleToViewPort(GLD_tdxHandleToViewportAttributes _hVpt,
                                  HIE_tdxHandleToSuperObject   _hSprObj ,

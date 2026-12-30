@@ -2,27 +2,26 @@
 #include <string.h>
 #include <stddef.h>
 #include "COL/CollGOCo.h"
-#include "GMT/GMT_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "HDL/GmtHandl.h"
+#include "MEC/hMecMatC.h"
+#include "GMT/GmtProto.h"
+#include "GMT/GmtStruc.h"
 #include "MTH/MTH3D.h"
 #include "MTH/MTH_flt.h"
-#include "DNM/DNM_types.h"
-#include "GAM/GAM_types.h"
-#include "GAM/GAM_globals.h"
+#include "MEC.h"
+#include "GAM.h"
 #include "MEC/MECTools.h"
 #include "GMT/GmtFunct.h"
 
 #define COL_M_hGetMechanicsMaterial(_hGameMat) \
     GMT_fn_hGetMechanicsMaterial((GMT_tdxHandleToGameMaterial)(_hGameMat))
 
-extern void __cdecl COL_fn_vNewStaticCollisionForCharacter(void *_hCharacter, void *_hSector,
-                                                           POS_tdstCompletePosition *_p_stStartMatrix,
-                                                           POS_tdstCompletePosition *_p_stEndMatrix);
-
-#define COL_PC_C_ucTypeZdm        1u
-#define COL_PC_C_wMobileObject    1
-
 COL_tdstCollisionCase COL_g_stCollisionCase[COL_C_xMaxNumberOfCollisions + 1]; /* 0x004F8C40 */
 COL_tdstCollisionCase *COL_g_stCollisionCaseReal = COL_g_stCollisionCase;
+
+COL_tdstGVForCollision COL_g_stGVForCol;   /* 0x004F6F80 */
 long COL_g_lNbElementsInTable = 75;
 
 extern long COL_g_lMaxNumberOfCollisions;
@@ -46,8 +45,8 @@ COL_fn_vAddInStaticCollisionTable(MTH_tdxReal       _xT,
                                   MTH3D_tdstVector *_p_stTranslation,
                                   MTH3D_tdstVector *_p_stHit,
                                   MTH3D_tdstVector *_p_stNormal,
-                                  void             *_hDynMat,
-                                  void             *_hStatMat,
+                                  GMT_tdxHandleToGameMaterial _hDynMat,
+                                  GMT_tdxHandleToGameMaterial _hStatMat,
                                   ACP_tdxIndex      _xDynamicGeomEntity,
                                   ACP_tdxIndex      _xStaticGeomEntity,
                                   void             *_p_vParameter1,
@@ -60,11 +59,11 @@ COL_fn_vAddInStaticCollisionTable(MTH_tdxReal       _xT,
     COL_tdstCollisionCase *p_stCollisionCase;
     GMT_tdxHandleToCollideMaterial hCollideMaterial;
 
-    hCollideMaterial = GMT_fn_hGetCollideMaterial((GMT_tdxHandleToGameMaterial)_hDynMat);
+    hCollideMaterial = GMT_fn_hGetCollideMaterial(_hDynMat);
     if ((hCollideMaterial != GMT_C_InvalidCollideMaterial) &&
         (GMT_fn_hGetCollideMaterialIdentifier(hCollideMaterial) & (1 << 3)))
     {
-        hCollideMaterial = GMT_fn_hGetCollideMaterial((GMT_tdxHandleToGameMaterial)_hStatMat);
+        hCollideMaterial = GMT_fn_hGetCollideMaterial(_hStatMat);
         if ((hCollideMaterial == GMT_C_InvalidCollideMaterial) ||
             ((GMT_fn_hGetCollideMaterialIdentifier(hCollideMaterial) & 4) != 4))
             return;
@@ -153,77 +152,3 @@ COL_fn_vAddInStaticCollisionTable(MTH_tdxReal       _xT,
 #include "GAM/Actions/CollSet.h"
 #include "GAM/Actions/SectInfo.h"
 #include "GAM/Collisio.h"
-long __cdecl COL_lHaveITakeSThgIntoTheMug(DNM_tdstMecObstacle *_a_stResultObstacle,
-                                          HIE_tdstSuperObject *_p_stSupObj,
-                                          POS_tdstCompletePosition *_p_stStartPosition,
-                                          POS_tdstCompletePosition *_p_stEndPosition)
-{
-    static MTH_tdxReal xSlideCoef   = MTH_C_ZERO;
-    static MTH_tdxReal xReboundCoef = MTH_C_ZERO;
-
-    ACP_tdxIndex i;
-    long lResult = 0;
-    long lParameter2 = 0;
-
-    if (GAM_g_ucIsEdInGhostMode && CAM_fn_bSuperObjectIsACamera(_p_stSupObj))
-    {
-        DNM_M_eObstacleSetType(&_a_stResultObstacle[0], 0);
-        return 0;
-    }
-
-    if (M_GetMSHandle (_p_stSupObj , CollSet) && CS_fn_hGetZdxList (COL_PC_C_ucTypeZdm , _p_stSupObj))
-    {
-        DNM_tdstMecObstacle *p_stCurrentResultObstacle;
-
-        COL_g_stCollisionCaseReal = (COL_tdstCollisionCase *)_a_stResultObstacle;
-        COL_g_lNbElementsInTable  = 0;
-
-        COL_fn_vNewStaticCollisionForCharacter (_p_stSupObj, fn_h_SectInfoGetCurrentSector(M_GetMSHandle(_p_stSupObj,SectInfo)), _p_stStartPosition, _p_stEndPosition);
-
-        for (i = 0, p_stCurrentResultObstacle = _a_stResultObstacle;
-             i < COL_g_lNbElementsInTable;
-             i++, p_stCurrentResultObstacle++)
-        {
-            lParameter2 = ((COL_tdstCollisionCase *)p_stCurrentResultObstacle)->sParameter2;
-
-            if ((lParameter2 & 0x1) == COL_PC_C_wMobileObject)
-                DNM_M_eObstacleSetType(p_stCurrentResultObstacle, DNM_ObsType_Mobile);
-            else
-                DNM_M_eObstacleSetType(p_stCurrentResultObstacle, DNM_ObsType_Scenery);
-
-            if (lParameter2 & 0x2)
-                DNM_M_eObstacleSetType(p_stCurrentResultObstacle,
-                    DNM_M_eObstacleGetType(p_stCurrentResultObstacle) | DNM_ObsType_DoubleEdge);
-
-            if (((COL_tdstCollisionCase *)p_stCurrentResultObstacle)->hStaticMaterial != NULL)
-            {
-                DNM_tdxHandleToMecMatCharacteristics hCollidedMechanicMaterial =
-                    COL_M_hGetMechanicsMaterial(
-                        (GMT_tdxHandleToGameMaterial)((COL_tdstCollisionCase *)p_stCurrentResultObstacle)->hStaticMaterial);
-
-                if (DNM_fn_bIsMatCharacteristicsValid(hCollidedMechanicMaterial))
-                {
-                    DNM_tdstMecMatCharacteristics *p_stMechanicMaterial =
-                        DNM_fn_p_stMecMatCharacteristicsGiveBackSemantic(hCollidedMechanicMaterial);
-
-                    DNM_M_xObstacleSetSlide(p_stCurrentResultObstacle, DNM_M_xMatCharacteristicsGetSlide(p_stMechanicMaterial));
-                    DNM_M_xObstacleSetRebound(p_stCurrentResultObstacle, DNM_M_xMatCharacteristicsGetRebound(p_stMechanicMaterial));
-                }
-                else
-                {
-                    DNM_M_xObstacleSetSlide(p_stCurrentResultObstacle, xSlideCoef);
-                    DNM_M_xObstacleSetRebound(p_stCurrentResultObstacle, xReboundCoef);
-                }
-            }
-            else
-            {
-                DNM_M_xObstacleSetSlide(p_stCurrentResultObstacle, xSlideCoef);
-                DNM_M_xObstacleSetRebound(p_stCurrentResultObstacle, xReboundCoef);
-            }
-
-            lResult = i + 1;
-        }
-    }
-
-    return lResult;
-}

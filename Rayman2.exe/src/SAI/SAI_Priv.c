@@ -26,43 +26,18 @@
 
 
 
-
-
-
-#include <string.h>
-
-#include "SAI/SAI.h"
-#include "ERM/CpaError.h"
-#include "SAI/ErmSai.h"
-#include "MMG/MMG_alloc.h"
-#include "MMG/MMG_pubaccess.h"
-#include "MMG/MMG_module.h"
-
-#include "MMG/MMG_globals.h"
-#include "MMG/CpaMmg.h"
+#include "SAI/SaiCPA.h"
 #include "SAI/MmgSai.h"
-
 /* a saved pointer as an address in an integer, as the original does with long: as wide as a
    pointer on Windows x64, where long keeps 4 bytes (docs/DEVIATIONS.md 81) */
-#if defined(WIN64)
-#define SAI_tdxAddress __int64
-#else /* WIN64 */
-#define SAI_tdxAddress long
-#endif /* WIN64 */
+#define SAI_tdxAddress intptr_t
 
+#include "SAI/ErmSai.h"
+#include "SAI/SAI_Enum.h"
+#include "SAI/SAI_Pub.h"
+#include "SAI/Sai_str.h"
+#include "SAI/Sai_Priv.h"
 
-
-
-
-
-
-
-
-
-
-
-/* 0x00403290 */
-void __cdecl AI_fn_vMemoryLogFile(void *p_vPointer, unsigned char ucAction, char *szFile, unsigned long ulLine);
 
 
 /* 0x0044a000 */
@@ -74,24 +49,15 @@ SAI_tdxHandleToListEntry __cdecl SAI_fn_hCreateAListEntry(void)
     SAI_tdxHandleToListEntry hListEntry;
 
 
-    Mmg_fn_v_SetModeAlloc(g_ucSAIModuleId, SAI_g_ucMemoryBlockUsed, 0);
-    hListEntry = (SAI_tdxHandleToListEntry)
-        fn_p_vGenAlloc(sizeof(SAI_tdstListEntry), 0);
-
-
-
-#line 73 "SAI_Priv.c"
-    AI_fn_vMemoryLogFile(hListEntry, 0, __FILE__, 15);
-
-    if (hListEntry == NULL)
-    {
+#line 15 "SAI_Priv.c"
+    M_SAIAlloc(hListEntry,SAI_tdxHandleToListEntry,sizeof(struct SAI_tdstListEntry_));
+    if (hListEntry==NULL)
         M_SAIFatalError(E_uwSAI_CreateAListEntry);
-    }
+    memset(hListEntry,0,sizeof(struct SAI_tdstListEntry_));
 
-    memset(hListEntry, 0, sizeof(SAI_tdstListEntry));
     hListEntry->ucMemoryLevel = SAI_g_ucMemoryBlockUsed;
 
-    return hListEntry;
+    return(hListEntry);
 }
 
 
@@ -105,33 +71,31 @@ SAI_tdxHandleToListEntry __cdecl SAI_fn_hCreateAListEntry(void)
 
 
 void __cdecl SAI_fn_vIsolateAllListEntryByMemoryLevel(
-    SAI_tdstInternalStructure *p_stInternalStructure, unsigned char ucMemoryLevel)
+    struct SAI_tdstInternalStructure_ *p_stInternalStructure, unsigned char ucMemoryLevel)
 {
-    SAI_tdstListEntry *p_stPreviousListEntry = NULL;
-    SAI_tdstListEntry *p_stListEntry         = p_stInternalStructure->p_stFirstEntry;
+ SAI_tdstListEntry * p_stPreviousListEntry = NULL;
+ SAI_tdstListEntry * p_stListEntry         = p_stInternalStructure -> p_stFirstEntry;
 
-    while (p_stListEntry)
+ while (p_stListEntry)
+ {
+    if (p_stListEntry -> ucMemoryLevel == ucMemoryLevel)
     {
-        if (p_stListEntry->ucMemoryLevel == ucMemoryLevel)
-        {
 
-            if (p_stPreviousListEntry)
-                p_stPreviousListEntry->p_stNextEntry = p_stListEntry->p_stNextEntry;
-            else
-                p_stInternalStructure->p_stFirstEntry = p_stListEntry->p_stNextEntry;
+        if (p_stPreviousListEntry)  p_stPreviousListEntry -> p_stNextEntry  = p_stListEntry -> p_stNextEntry;
+                              else  p_stInternalStructure -> p_stFirstEntry = p_stListEntry -> p_stNextEntry;
 
-            if (p_stListEntry->p_stNextEntry == NULL)
-                p_stInternalStructure->p_stLastEntry = p_stPreviousListEntry;
-        }
-        else
-            p_stPreviousListEntry = p_stListEntry;
+        if( p_stListEntry -> p_stNextEntry == NULL )
+          p_stInternalStructure->p_stLastEntry = p_stPreviousListEntry;
 
-        p_stListEntry = p_stListEntry->p_stNextEntry;
+
     }
+    else p_stPreviousListEntry = p_stListEntry;
 
 
-    Mmg_fn_vFreeBlock(ucMemoryLevel, g_ucSAIModuleId,
-                      g_a_p_stMmgModuleBlocksInfo[g_ucSAIModuleId]);
+    p_stListEntry = p_stListEntry -> p_stNextEntry;
+ }
+
+ Mmg_M_FreeBlock( SAI, ucMemoryLevel );
 }
 
 
@@ -145,29 +109,30 @@ void __cdecl SAI_fn_vIsolateAllListEntryByMemoryLevel(
 SAI_tdeFlags __cdecl SAI_fn_eVerifyFlags(SAI_tdeFlags eFlags)
 {
 
-    eFlags &= SAI_C_UserFlags;
+ eFlags&=C_UserFlags;
 
-    if ((eFlags & SAI_ePlayerSaveTableValue && eFlags & SAI_ePlayerSaveCurrentValue)
-     || (eFlags & SAI_eLevelSaveTableValue  && eFlags & SAI_eLevelSaveCurrentValue))
-    {
-        M_SAIFatalError(E_uwSAI_SaveTableAndCurrentValue);
-    }
+ if (  (eFlags&SAI_ePlayerSaveTableValue&&eFlags&SAI_ePlayerSaveCurrentValue)
+     ||(eFlags&SAI_eLevelSaveTableValue&&eFlags&SAI_eLevelSaveCurrentValue)
+    )
+  {
+    M_SAIFatalError(E_uwSAI_SaveTableAndCurrentValue);
+  }
 
-    if (eFlags & SAI_ePlayerSaveTableValue || eFlags & SAI_ePlayerSaveCurrentValue)
-        eFlags |= SAI_eInitWhenPlayerGameSavedLoaded;
+ if (eFlags&SAI_ePlayerSaveTableValue||eFlags&SAI_ePlayerSaveCurrentValue)
 
-    if (eFlags & SAI_eLevelSaveTableValue || eFlags & SAI_eLevelSaveCurrentValue)
-        eFlags |= SAI_eInitWhenLevelGameSavedLoaded;
+  eFlags|=SAI_eInitWhenPlayerGameSavedLoaded;
 
-    if (eFlags & SAI_ePlayerSaveCurrentValue || eFlags & SAI_eLevelSaveCurrentValue)
-    {
-        if (eFlags & (SAI_eInitWhenMapLoaded | SAI_eInitWhenReinitTheMap | SAI_eInitWhenPlayerDead))
-        {
-            M_SAIWarningError(E_uwSAI_SaveCurrentAndInitOther);
-        }
-    }
+ if (eFlags&SAI_eLevelSaveTableValue||eFlags&SAI_eLevelSaveCurrentValue)
 
-    return eFlags;
+  eFlags|=SAI_eInitWhenLevelGameSavedLoaded;
+
+ if (eFlags&SAI_ePlayerSaveCurrentValue||eFlags&SAI_eLevelSaveCurrentValue)
+ {
+  if (eFlags&(SAI_eInitWhenMapLoaded|SAI_eInitWhenReinitTheMap|SAI_eInitWhenPlayerDead))
+   M_SAIWarningError(E_uwSAI_SaveCurrentAndInitOther);
+ }
+
+ return(eFlags);
 }
 
 
@@ -176,21 +141,20 @@ SAI_tdeFlags __cdecl SAI_fn_eVerifyFlags(SAI_tdeFlags eFlags)
 
 
 SAI_tdxHandleToListEntry __cdecl fn_hSearchAnElementInList(
-    SAI_tdstInternalStructure *p_stInternalStructure,
+    struct SAI_tdstInternalStructure_ *p_stInternalStructure,
     void *p_vData, SAI_tdeFlags eUserFlags)
 {
-    SAI_tdxHandleToListEntry hListEntry = p_stInternalStructure->p_stFirstEntry;
+ SAI_tdxHandleToListEntry hListEntry = p_stInternalStructure -> p_stFirstEntry;;
 
-    while (hListEntry)
-    {
-        if (hListEntry->p_vDataPointer == p_vData &&
-            (hListEntry->eFlags & SAI_C_UserFlags) == eUserFlags)
-            return hListEntry;
+ while (hListEntry)
+ {
+  if (hListEntry->p_vDataPointer==p_vData&&(hListEntry->eFlags&C_UserFlags)==eUserFlags)
+   return(hListEntry);
 
-        hListEntry = hListEntry->p_stNextEntry;
-    }
+  hListEntry = hListEntry -> p_stNextEntry;
+ }
 
-    return NULL;
+ return(NULL);
 }
 
 
@@ -201,40 +165,49 @@ SAI_tdxHandleToListEntry __cdecl fn_hSearchAnElementInList(
 
 
 unsigned char __cdecl SAI_fn_bFreeAnElementFromList(
-    SAI_tdstInternalStructure *p_stInternalStructure, void *p_stData, SAI_tdeFlags eUserFlags)
+    struct SAI_tdstInternalStructure_ *p_stInternalStructure, void *p_stData, SAI_tdeFlags eUserFlags)
 {
-    SAI_tdstListEntry *p_stPreviousListEntry = NULL;
-    SAI_tdstListEntry *p_stListEntry         = p_stInternalStructure->p_stFirstEntry;
-    unsigned char      bFound                = SAI_FALSE;
+ SAI_tdstListEntry * p_stPreviousListEntry = NULL;
+ SAI_tdstListEntry * p_stListEntry         = p_stInternalStructure -> p_stFirstEntry;
+ unsigned char       bFound                = FALSE;
 
-    eUserFlags = SAI_fn_eVerifyFlags(eUserFlags);
+ eUserFlags = SAI_fn_eVerifyFlags(eUserFlags);
 
-    while (p_stListEntry)
+ while (p_stListEntry)
+ {
+    if (p_stListEntry -> p_vDataPointer == p_stData && (p_stListEntry -> eFlags & C_UserFlags) == eUserFlags)
     {
-        if (p_stListEntry->p_vDataPointer == p_stData &&
-            (p_stListEntry->eFlags & SAI_C_UserFlags) == eUserFlags)
-        {
-            bFound = SAI_TRUE;
-            break;
-        }
-
-        p_stPreviousListEntry = p_stListEntry;
-        p_stListEntry         = p_stListEntry->p_stNextEntry;
+        bFound = TRUE;
+        break;
     }
 
-    if (bFound)
-    {
+    p_stPreviousListEntry = p_stListEntry;
+    p_stListEntry         = p_stListEntry -> p_stNextEntry;
+ }
 
-        if (p_stPreviousListEntry)
-            p_stPreviousListEntry->p_stNextEntry = p_stListEntry->p_stNextEntry;
-        else
-            p_stInternalStructure->p_stFirstEntry = p_stListEntry->p_stNextEntry;
+ if (bFound)
+ {
 
-        if (p_stListEntry->p_stNextEntry == NULL)
-            p_stInternalStructure->p_stLastEntry = p_stPreviousListEntry;
-    }
 
-    return bFound;
+
+
+
+
+
+
+    if (p_stPreviousListEntry)  p_stPreviousListEntry -> p_stNextEntry  = p_stListEntry -> p_stNextEntry;
+                          else  p_stInternalStructure -> p_stFirstEntry = p_stListEntry -> p_stNextEntry;
+
+
+    if( p_stListEntry -> p_stNextEntry == NULL )
+      p_stInternalStructure->p_stLastEntry = p_stPreviousListEntry;
+
+
+
+
+ }
+
+ return bFound;
 }
 
 
@@ -243,7 +216,7 @@ unsigned char __cdecl SAI_fn_bFreeAnElementFromList(
 
 
 unsigned char __cdecl SAI_fn_bInsertAnElementInList(
-    SAI_tdstInternalStructure *p_stInternalStructure,
+    struct SAI_tdstInternalStructure_ *p_stInternalStructure,
     void *p_stData, unsigned long ulSizeOfData,
     SAI_tdeFlags eTypeOfData, SAI_tdeFlags eUserFlags)
 {
@@ -362,7 +335,7 @@ unsigned char __cdecl SAI_fn_bRestoreAnElementFromList(SAI_tdxHandleToListEntry 
     unsigned char bReturn = SAI_TRUE;
     void *p_vBeginBloc;
 
-    switch (hListEntry->eFlags & SAI_C_TypesFlags)
+    switch (hListEntry->eFlags & C_TypesFlags)
     {
      case SAI_eType8:
         *(char *)hListEntry->p_vDataPointer = hListEntry->uData.ucCharData;
@@ -404,7 +377,7 @@ unsigned char __cdecl SAI_fn_bRestoreAnElementFromList(SAI_tdxHandleToListEntry 
         break;
     }
 
-    return bReturn;
+    return(bReturn);
 }
 
 
@@ -413,7 +386,7 @@ unsigned char __cdecl SAI_fn_bRestoreAnElementFromList(SAI_tdxHandleToListEntry 
 
 
 unsigned char __cdecl SAI_fn_bInitAllTableWhen(
-    SAI_tdstInternalStructure *p_stInternalStructure, SAI_tdeFlags eUserFlags)
+    struct SAI_tdstInternalStructure_ *p_stInternalStructure, SAI_tdeFlags eUserFlags)
 {
     SAI_tdxHandleToListEntry hListEntry = p_stInternalStructure->p_stFirstEntry;
 
@@ -444,17 +417,4 @@ unsigned char __cdecl SAI_fn_ucComputeBitPosition(unsigned char _ucMask)
     }
 
     return 10;
-}
-
-
-
-/* 0x00403290 */
-
-
-void __cdecl SAI_fn_vMemoryLogFile(void *p_vPointer, unsigned char ucAction, char *szFile, unsigned long ulLine)
-{
-    (void)p_vPointer;
-    (void)ucAction;
-    (void)szFile;
-    (void)ulLine;
 }

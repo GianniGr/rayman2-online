@@ -8,8 +8,6 @@
 #ifndef __WIDELOAD_H__
 #define __WIDELOAD_H__
 
-#ifdef RAYMAN2_WIDE_LEVELS
-
 #include "MMG/SNA_wide.h"
 
 /* What a .gpt pointer is, in the engine's order of reading (GAM/Initeng.c) */
@@ -27,7 +25,7 @@ typedef enum GAM_tdeWideRoot_
     eWideRootInputStructure,        /* index: dword */
     eWideRootEntryElementArray,
     eWideRootFontGeneral,           /* index: dword */
-    eWideRootAnimStack,             /* index: the order of the reads (p_stA3dGeneral first) */
+    eWideRootAnimStack,             /* index: the order of the reads (p_stA3dGENERAL first) */
     /* the level's .gpt */
     eWideRootFixObject,             /* index: element of the fix object table */
     eWideRootFixObjectSuperObject,  /* index: element */
@@ -105,19 +103,19 @@ typedef enum GAM_tdeWideKind_
     eWideKindCharacter,         /* tdstEngineObject (the perso) */
     eWideKindStandardGame,      /* tdstStandardGame */
     eWideKind3dData,            /* tdst3dData */
-    eWideKindBrain,             /* AI_tdstBrain */
+    eWideKindBrain,             /* struct tdstBrain_ */
     eWideKindMind,              /* AI_tdstMind */
     eWideKindAIModel,           /* AI_tdstAIModel */
-    eWideKindScriptAI,          /* AI_tdstScriptAI */
-    eWideKindComport,           /* AI_tdstComport: one element of a script AI's array */
-    eWideKindTree,              /* AI_tdstTreeInterpret: a rule, a schedule, a macro's tree */
-    eWideKindNode,              /* AI_tdstNodeInterpret: one element of a tree's node list */
-    eWideKindMacro,             /* AI_tdstMacro */
-    eWideKindIntelligence,      /* AI_tdstIntelligence (intelligence or reflex) */
-    eWideKindActionTable,       /* AI_tdstActionTable */
-    eWideKindActionEntry,       /* AI_tdstActionTableEntry: one element of a table's array */
-    eWideKindDsgVar,            /* AI_tdstDsgVar: a model's designer variables */
-    eWideKindDsgMem,            /* AI_tdstDsgMem: a mind's designer variable memory */
+    eWideKindScriptAI,          /* tdstScriptAI */
+    eWideKindComport,           /* tdstComport: one element of a script AI's array */
+    eWideKindTree,              /* tdstTreeInterpret: a rule, a schedule, a macro's tree */
+    eWideKindNode,              /* tdstNodeInterpret: one element of a tree's node list */
+    eWideKindMacro,             /* tdstMacro */
+    eWideKindIntelligence,      /* tdstIntelligence (intelligence or reflex) */
+    eWideKindActionTable,       /* tdstActionTable */
+    eWideKindActionEntry,       /* tdstActionTableEntry: one element of a table's array */
+    eWideKindDsgVar,            /* tdstDsgVar: a model's designer variables */
+    eWideKindDsgMem,            /* tdstDsgMem: a mind's designer variable memory */
     eWideKindDsgBuffer,         /* a designer variable buffer (default, initial, current): checked by its owner */
     eWideKindFamily,            /* tdstFamily */
     eWideKindState,             /* tdstState */
@@ -189,13 +187,13 @@ typedef enum GAM_tdeWideKind_
     eWideKindAnimatedTextureNode, /* GLI_tdstAnimatedTextureNode: one element of a visual material's chain */
     eWideKindTexture,           /* GLI_tdstTexture */
     eWideKindEntryElement,      /* IPT_tdstEntryElement: one element of the input structure's array */
-    eWideKindLanguage,          /* FON_tdstLanguage: one element of the language array, or the common language */
+    eWideKindLanguage,          /* tdstLanguage: one element of the language array, or the common language */
     eWideKindObjectTypeElement, /* tdstObjectTypeElement: a family, model or personal type name */
     eWideKindAlwaysModel,       /* tdstAlwaysModelList: one element of the always models' list */
     eWideKindAlwaysMind,        /* a generated always's mind: a buffer until a creation fills it */
     eWideKindKeyAndPadDefine,   /* IPT_tdstKeyAndPadDefine: the key and pad name table, to its end record */
     eWideKindAlwaysActiveCharacter, /* tdstAlwaysActiveCharacter: one element of the engine structure's always-active list */
-    eWideKindListOfMacro,       /* AI_tdstListOfMacro: an AI model's macros (the macros an array of eWideKindMacro) */
+    eWideKindListOfMacro,       /* tdstListOfMacro: an AI model's macros (the macros an array of eWideKindMacro) */
     eWideKindCamera,            /* GLI_tdstCamera: the engine structure's and the viewport array's */
     eWideKindViewportArray,     /* tdstViewportManagement: the engine structure's array (CAM_Nb_Viewport) */
     eWideKindLanguageTable,     /* tdstLanguageStructure: the engine structure's table (copied) */
@@ -215,7 +213,7 @@ typedef enum GAM_tdeWideKind_
 } GAM_tdeWideKind;
 
 struct HIE_tdstSuperObject_;
-struct POS_tdstCompletePosition_;
+struct POS_stCompletePosition;
 struct tdstEngineObject_;
 struct tdstStandardGame_;
 struct tdst3dData_;
@@ -224,9 +222,9 @@ struct AI_tdstMind_;
 
 /* HIE/Specif/WideHie.c (the original's SPO/Specif/HieLoad.c) */
 extern struct HIE_tdstSuperObject_ *fn_h_LoadSuperObject(SNA_tdxWideAddress _xSuperObject);
-extern struct POS_tdstCompletePosition_ *fn_p_stLoadMatrix(SNA_tdxWideAddress _xMatrix);
+extern struct POS_stCompletePosition *fn_p_stLoadMatrix(SNA_tdxWideAddress _xMatrix);
 /* a matrix from its 0x58 retail bytes, given as 22 dwords */
-extern void HIE_fn_vWideMatrixFromDwords(struct POS_tdstCompletePosition_ *_p_stMatrix, const unsigned long *_a_ulDword);
+extern void HIE_fn_vWideMatrixFromDwords(struct POS_stCompletePosition *_p_stMatrix, const unsigned long *_a_ulDword);
 /* GAM/Specif/WideLvl.c (the original's GAM/Specif/LoadLvl.c) */
 extern struct tdstEngineObject_ *fn_p_stLoadCharacter(SNA_tdxWideAddress _xCharacter);
 extern struct tdst3dData_ *fn_h_Load3DData(SNA_tdxWideAddress _x3dData);
@@ -322,7 +320,7 @@ struct IPO_tdstInstanciatedPhysicalObject_;
 struct ISI_tdstRLI_;
 extern struct IPO_tdstInstanciatedPhysicalObject_ *fn_h_LoadInstanciatedPhysicalObject(SNA_tdxWideAddress _xInstanciatedPhysicalObject);
 struct GEO_tdstVisualSet_;
-extern struct ISI_tdstRLI_ *fn_h_LoadRLI(SNA_tdxWideAddress _xRLI, struct GEO_tdstVisualSet_ *_hVisualSet);
+extern struct ISI_tdstRLI_ *fn_h_LoadRLI(SNA_tdxWideAddress _xRLI);
 /* PO/Specif/WideVS.c, WideCS.c (the original's PO/Specif/VSLoad.c, CSLoad.c): visual sets and
    collide sets */
 struct GEO_tdstVisualSet_;
@@ -385,7 +383,7 @@ extern void GLI_fn_vWideLoadTextureArchive(void);
 typedef struct GAM_tdstWideMapLinkPos_
 {
     unsigned long                    ulKey;          /* entry + (sub-map << 16) */
-    struct POS_tdstCompletePosition_ *p_stPosition;
+    struct POS_stCompletePosition *p_stPosition;
     struct GAM_tdstWideMapLinkPos_   *p_stNext;
 } GAM_tdstWideMapLinkPos;
 extern GAM_tdstWideMapLinkPos *GAM_fn_p_stWideLoadMapLinkPosList(SNA_tdxWideAddress _xHead);
@@ -403,22 +401,22 @@ extern struct COL_tdstOctree_ *COL_fn_p_stWideLoadOctree(SNA_tdxWideAddress _xOc
 /* AI/Specif/WideRule.c (the original's AI/AIBase/Specif/u_RdRule.c): the mind, its model,
    scripts (behaviours, rules, schedules, node lists, macros), intelligence and reflex */
 struct AI_tdstAIModel_;
-struct AI_tdstMacro_;
+struct tdstMacro_;
 extern struct AI_tdstMind_ *fn_p_stLoadBrain(SNA_tdxWideAddress _xMind);
 extern struct AI_tdstAIModel_ *fn_pstLoadAIModel(SNA_tdxWideAddress _xAIModel);
-extern struct AI_tdstMacro_ *fn_p_stLoadMacro(SNA_tdxWideAddress _xMacro);
+extern struct tdstMacro_ *fn_p_stLoadMacro(SNA_tdxWideAddress _xMacro);
 /* the AI's own counts for the report: node parameters whose slot disagrees with the node
    type, action table parameter dwords that are slots */
 extern void AI_fn_vWideCounts(unsigned long *_p_ulNodeMismatches, unsigned long *_p_ulActionSlots);
 /* the model's field a designer variable memory's p_p_stDsgVar points at, from the field's
    source address (AI/Specif/WideRule.c) */
-struct AI_tdstDsgVar_;
-struct AI_tdstDsgMem_;
-extern struct AI_tdstDsgVar_ **AI_fn_p_p_stWideDsgVarField(SNA_tdxWideAddress _xField);
+struct tdstDsgVar_;
+struct tdstDsgMem_;
+extern struct tdstDsgVar_ **AI_fn_p_p_stWideDsgVarField(SNA_tdxWideAddress _xField);
 /* AI/Specif/WideDsg.c (the original's AI/AIBase/Specif/u_RdRule.c, u_DsgMem.c): a model's
    designer variables and a mind's memory at the native layout (docs/PLAN.md "64-bit data") */
-extern struct AI_tdstDsgVar_ *fn_pstLoadDsgVar(SNA_tdxWideAddress _xDsgVar);
-extern struct AI_tdstDsgMem_ *fn_p_stLoadDsgMem(SNA_tdxWideAddress _xDsgMem);
+extern struct tdstDsgVar_ *fn_pstLoadDsgVar(SNA_tdxWideAddress _xDsgVar);
+extern struct tdstDsgMem_ *fn_p_stLoadDsgMem(SNA_tdxWideAddress _xDsgMem);
 /* models whose zones met the 1-byte variables (none expected), since the last call */
 extern unsigned long AI_fn_ulWideDsgOverflows(void);
 
@@ -583,7 +581,5 @@ extern void WP_fn_vWideCheckArc(void *_p_vNative, void *_p_vEngine);
 extern void AI_fn_vWideCheckString(void *_p_vNative, void *_p_vEngine);
 extern void AI_fn_vWideCheckDsgVar(void *_p_vNative, void *_p_vEngine);
 extern void AI_fn_vWideCheckDsgMem(void *_p_vNative, void *_p_vEngine);
-
-#endif /* RAYMAN2_WIDE_LEVELS */
 
 #endif /* __WIDELOAD_H__ */

@@ -8,16 +8,17 @@
                 fn_p_stLoadBrain, fn_pstLoadAIModel, fn_pstLoadScriptAI, ...)
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <stddef.h>
 #include <string.h>
 
-#include "GAM/GAM_types.h"
-#include "AI/AI_types.h"
+#include "GAM.h"
+#include "AI.h"
+#include "AI/DsgMem.h"
 #include "AI/AI_Struc.h"
 #include "AI/EnumType.h"
 #include "AI/StrIntel.h"
+#include "AI/ActTable.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* AI_tdstMind, retail layout (0x14 bytes) */
@@ -35,27 +36,27 @@
 #define C_ulAIModelListOfMacro          0x0C
 #define C_ulAIModelSecondPassDone       0x10
 
-/* AI_tdstListOfMacro, retail layout (0x08 bytes) */
+/* tdstListOfMacro, retail layout (0x08 bytes) */
 #define C_ulListOfMacroMacro            0x00
 #define C_ulListOfMacroNbMacro          0x04
 
-/* AI_tdstScriptAI, retail layout (0x10 bytes) */
+/* tdstScriptAI, retail layout (0x10 bytes) */
 #define C_ulScriptAIComport             0x00
 #define C_ulScriptAINbComport           0x04
 #define C_ulScriptAINoComportInitDefault 0x08    /* a behaviour, held in an unsigned long */
 #define C_ulScriptAIActionTableNbEntry  0x0C
 
-/* AI_tdstComport, retail layout (0x0C bytes, the stride of a script AI's array) */
+/* tdstComport, retail layout (0x0C bytes, the stride of a script AI's array) */
 #define C_ulComportRules                0x00
 #define C_ulComportSchedule             0x04
 #define C_ulComportNbRules              0x08
 #define C_ulSizeofComport               0x0C
 
-/* AI_tdstTreeInterpret, retail layout (0x04 bytes) */
+/* tdstTreeInterpret, retail layout (0x04 bytes) */
 #define C_ulTreeNodeInterpret           0x00
 #define C_ulSizeofTree                  0x04
 
-/* AI_tdstNodeInterpret, retail layout (0x08 bytes) */
+/* tdstNodeInterpret, retail layout (0x08 bytes) */
 #define C_ulNodeParam                   0x00
 #define C_ulNodeNodeToSkip              0x04
 #define C_ulNodeDepth                   0x06
@@ -63,12 +64,12 @@
 #define C_ulSizeofNode                  0x08
 #define C_lMaxNodes                     100000  /* a node list ends with depth 0 */
 
-/* AI_tdstMacro, retail layout (0x08 bytes) */
+/* tdstMacro, retail layout (0x08 bytes) */
 #define C_ulMacroInitTree               0x00
 #define C_ulMacroCurrentTree            0x04
 #define C_ulSizeofMacro                 0x08
 
-/* AI_tdstIntelligence, retail layout (0x18 bytes) */
+/* tdstIntelligence, retail layout (0x18 bytes) */
 #define C_ulIntelligenceScriptAI        0x00    /* the model's field that holds the script AI */
 #define C_ulIntelligenceCurrentSchedule 0x04
 #define C_ulIntelligenceCurrentComport  0x08
@@ -76,15 +77,16 @@
 #define C_ulIntelligenceActionTable     0x10
 #define C_ulIntelligenceNoComportInit   0x14    /* a behaviour, held in an unsigned long */
 
-/* AI_tdstActionTable, retail layout (0x08 bytes) */
+/* tdstActionTable, retail layout (0x08 bytes) */
 #define C_ulActionTableEntry            0x00
 #define C_ulActionTableNbEntries        0x04
 #define C_ulActionTableNbEntriesUsed    0x05
 #define C_ulActionTableCurrentEntry     0x06
 #define C_ulActionTablePad              0x07
 
-/* AI_tdstActionTableEntry, retail layout (0x68 bytes) */
+/* tdstActionTableEntry, retail layout (0x68 bytes) */
 #define C_ulActionEntryParam            0x00
+#define C_ulSizeofActionParam           0x0C    /* tduGetSetParam, C_MAX_NB_PARAM of them */
 #define C_ulActionEntryNode             0x60
 #define C_ulActionEntryUsed             0x64
 #define C_ulActionEntryNumRule          0x65
@@ -140,7 +142,7 @@ static unsigned long fn_ulNodeKind(unsigned char ucType)
 /*----------------------------------------------------------------------------------------*/
 
 
-static void fn_vLoadNode(AI_tdstNodeInterpret *p_stNode, SNA_tdxWideAddress xNode)
+static void fn_vLoadNode(tdstNodeInterpret *p_stNode, SNA_tdxWideAddress xNode)
 {
     unsigned char bPointer;
     unsigned char bSlot;
@@ -226,15 +228,15 @@ static void fn_vLoadNode(AI_tdstNodeInterpret *p_stNode, SNA_tdxWideAddress xNod
 
 /* a tree's nodes, to the end node (depth 0); every node is remembered, as the intelligence
    and the action table point into the list */
-static AI_tdstNodeInterpret *fn_pstLoadNodeList(SNA_tdxWideAddress _xNode)
+static tdstNodeInterpret *fn_pstLoadNodeList(SNA_tdxWideAddress _xNode)
 {
-    AI_tdstNodeInterpret *d_stNode;
+    tdstNodeInterpret *d_stNode;
     long lNbNodes;
     long lNode;
 
     if (_xNode == 0)
         return NULL;
-    d_stNode = (AI_tdstNodeInterpret *)SNA_fn_p_vWideFind(_xNode, eWideKindNode);
+    d_stNode = (tdstNodeInterpret *)SNA_fn_p_vWideFind(_xNode, eWideKindNode);
     if (d_stNode != NULL)
         return d_stNode;
     for (lNbNodes = 1; lNbNodes < C_lMaxNodes; lNbNodes++)
@@ -242,7 +244,7 @@ static AI_tdstNodeInterpret *fn_pstLoadNodeList(SNA_tdxWideAddress _xNode)
         if (SNA_fn_ucWideReadByte(_xNode + C_ulSizeofNode * (lNbNodes - 1) + C_ulNodeDepth) == 0)
             break;
     }
-    d_stNode = (AI_tdstNodeInterpret *)SNA_fn_p_vWideAlloc(_xNode, (unsigned long)lNbNodes * sizeof(AI_tdstNodeInterpret));
+    d_stNode = (tdstNodeInterpret *)SNA_fn_p_vWideAlloc(_xNode, (unsigned long)lNbNodes * sizeof(tdstNodeInterpret));
     if (d_stNode == NULL)
         return NULL;
     for (lNode = 0; lNode < lNbNodes; lNode++)
@@ -253,16 +255,16 @@ static AI_tdstNodeInterpret *fn_pstLoadNodeList(SNA_tdxWideAddress _xNode)
 }
 
 /* a single tree: a schedule, a macro's tree */
-static AI_tdstTreeInterpret *fn_pstLoadRule(SNA_tdxWideAddress _xTree)
+static tdstTreeInterpret *fn_pstLoadRule(SNA_tdxWideAddress _xTree)
 {
-    AI_tdstTreeInterpret *p_stTree;
+    tdstTreeInterpret *p_stTree;
 
     if (_xTree == 0)
         return NULL;
-    p_stTree = (AI_tdstTreeInterpret *)SNA_fn_p_vWideFind(_xTree, eWideKindTree);
+    p_stTree = (tdstTreeInterpret *)SNA_fn_p_vWideFind(_xTree, eWideKindTree);
     if (p_stTree != NULL)
         return p_stTree;
-    p_stTree = (AI_tdstTreeInterpret *)SNA_fn_p_vWideAlloc(_xTree, sizeof(AI_tdstTreeInterpret));
+    p_stTree = (tdstTreeInterpret *)SNA_fn_p_vWideAlloc(_xTree, sizeof(tdstTreeInterpret));
     if (p_stTree == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xTree, eWideKindTree, p_stTree);
@@ -271,18 +273,18 @@ static AI_tdstTreeInterpret *fn_pstLoadRule(SNA_tdxWideAddress _xTree)
 }
 
 /* a behaviour's rules: an array of trees */
-static AI_tdstTreeInterpret *fn_pstLoadRulesList(SNA_tdxWideAddress _xTree, unsigned char _ucNbRules)
+static tdstTreeInterpret *fn_pstLoadRulesList(SNA_tdxWideAddress _xTree, unsigned char _ucNbRules)
 {
-    AI_tdstTreeInterpret *d_stTree;
+    tdstTreeInterpret *d_stTree;
     unsigned long ulRule;
     SNA_tdxWideAddress xTree;
 
     if (_xTree == 0 || _ucNbRules == 0)
         return fn_pstLoadRule(_xTree);
-    d_stTree = (AI_tdstTreeInterpret *)SNA_fn_p_vWideFind(_xTree, eWideKindTree);
+    d_stTree = (tdstTreeInterpret *)SNA_fn_p_vWideFind(_xTree, eWideKindTree);
     if (d_stTree != NULL)
         return d_stTree;
-    d_stTree = (AI_tdstTreeInterpret *)SNA_fn_p_vWideAlloc(_xTree, _ucNbRules * sizeof(AI_tdstTreeInterpret));
+    d_stTree = (tdstTreeInterpret *)SNA_fn_p_vWideAlloc(_xTree, _ucNbRules * sizeof(tdstTreeInterpret));
     if (d_stTree == NULL)
         return NULL;
     for (ulRule = 0; ulRule < _ucNbRules; ulRule++)
@@ -295,7 +297,7 @@ static AI_tdstTreeInterpret *fn_pstLoadRulesList(SNA_tdxWideAddress _xTree, unsi
     return d_stTree;
 }
 
-static AI_tdstComport *fn_p_stLoadComport(SNA_tdxWideAddress _xComport, AI_tdstComport *_p_stComport)
+static tdstComport *fn_p_stLoadComport(SNA_tdxWideAddress _xComport, tdstComport *_p_stComport)
 {
     _p_stComport->ucNbRules = SNA_fn_ucWideReadByte(_xComport + C_ulComportNbRules);
     _p_stComport->p_stRules = fn_pstLoadRulesList(SNA_fn_xWideReadPointer(_xComport + C_ulComportRules),
@@ -305,17 +307,17 @@ static AI_tdstComport *fn_p_stLoadComport(SNA_tdxWideAddress _xComport, AI_tdstC
 }
 
 /* a script AI's behaviours: an array; each one is remembered (nodes and intelligences name them) */
-static AI_tdstComport *fn_pstLoadComportList(SNA_tdxWideAddress _xComport, unsigned long _ulNbComport)
+static tdstComport *fn_pstLoadComportList(SNA_tdxWideAddress _xComport, unsigned long _ulNbComport)
 {
-    AI_tdstComport *d_stComport;
+    tdstComport *d_stComport;
     unsigned long ulComport;
 
     if (_xComport == 0 || _ulNbComport == 0)
         return NULL;
-    d_stComport = (AI_tdstComport *)SNA_fn_p_vWideFind(_xComport, eWideKindComport);
+    d_stComport = (tdstComport *)SNA_fn_p_vWideFind(_xComport, eWideKindComport);
     if (d_stComport != NULL)
         return d_stComport;
-    d_stComport = (AI_tdstComport *)SNA_fn_p_vWideAlloc(_xComport, _ulNbComport * sizeof(AI_tdstComport));
+    d_stComport = (tdstComport *)SNA_fn_p_vWideAlloc(_xComport, _ulNbComport * sizeof(tdstComport));
     if (d_stComport == NULL)
         return NULL;
     for (ulComport = 0; ulComport < _ulNbComport; ulComport++)
@@ -325,16 +327,16 @@ static AI_tdstComport *fn_pstLoadComportList(SNA_tdxWideAddress _xComport, unsig
     return d_stComport;
 }
 
-static AI_tdstScriptAI *fn_pstLoadScriptAI(SNA_tdxWideAddress _xScriptAI)
+static tdstScriptAI *fn_pstLoadScriptAI(SNA_tdxWideAddress _xScriptAI)
 {
-    AI_tdstScriptAI *p_stScriptAI;
+    tdstScriptAI *p_stScriptAI;
 
     if (_xScriptAI == 0)
         return NULL;
-    p_stScriptAI = (AI_tdstScriptAI *)SNA_fn_p_vWideFind(_xScriptAI, eWideKindScriptAI);
+    p_stScriptAI = (tdstScriptAI *)SNA_fn_p_vWideFind(_xScriptAI, eWideKindScriptAI);
     if (p_stScriptAI != NULL)
         return p_stScriptAI;
-    p_stScriptAI = (AI_tdstScriptAI *)SNA_fn_p_vWideAlloc(_xScriptAI, sizeof(AI_tdstScriptAI));
+    p_stScriptAI = (tdstScriptAI *)SNA_fn_p_vWideAlloc(_xScriptAI, sizeof(tdstScriptAI));
     if (p_stScriptAI == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xScriptAI, eWideKindScriptAI, p_stScriptAI);
@@ -350,20 +352,20 @@ static AI_tdstScriptAI *fn_pstLoadScriptAI(SNA_tdxWideAddress _xScriptAI)
 
 /* an AI model's macros (the original's console loader fills the model's list of macros): the
    list, then its array, every macro remembered first (a macro's trees may name another) */
-static AI_tdstListOfMacro *fn_p_stLoadListOfMacro(SNA_tdxWideAddress _xListOfMacro)
+static tdstListOfMacro *fn_p_stLoadListOfMacro(SNA_tdxWideAddress _xListOfMacro)
 {
-    AI_tdstListOfMacro *p_stListOfMacro;
-    AI_tdstMacro *d_stMacro;
+    tdstListOfMacro *p_stListOfMacro;
+    tdstMacro *d_stMacro;
     SNA_tdxWideAddress xMacro;
     SNA_tdxWideAddress xArray;
     unsigned long ulMacro;
 
     if (_xListOfMacro == 0)
         return NULL;
-    p_stListOfMacro = (AI_tdstListOfMacro *)SNA_fn_p_vWideFind(_xListOfMacro, eWideKindListOfMacro);
+    p_stListOfMacro = (tdstListOfMacro *)SNA_fn_p_vWideFind(_xListOfMacro, eWideKindListOfMacro);
     if (p_stListOfMacro != NULL)
         return p_stListOfMacro;
-    p_stListOfMacro = (AI_tdstListOfMacro *)SNA_fn_p_vWideAlloc(_xListOfMacro, sizeof(AI_tdstListOfMacro));
+    p_stListOfMacro = (tdstListOfMacro *)SNA_fn_p_vWideAlloc(_xListOfMacro, sizeof(tdstListOfMacro));
     if (p_stListOfMacro == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xListOfMacro, eWideKindListOfMacro, p_stListOfMacro);
@@ -374,10 +376,10 @@ static AI_tdstListOfMacro *fn_p_stLoadListOfMacro(SNA_tdxWideAddress _xListOfMac
         p_stListOfMacro->p_stMacro = fn_p_stLoadMacro(xArray);
         return p_stListOfMacro;
     }
-    d_stMacro = (AI_tdstMacro *)SNA_fn_p_vWideFind(xArray, eWideKindMacro);
+    d_stMacro = (tdstMacro *)SNA_fn_p_vWideFind(xArray, eWideKindMacro);
     if (d_stMacro == NULL)
     {
-        d_stMacro = (AI_tdstMacro *)SNA_fn_p_vWideAlloc(xArray, p_stListOfMacro->ucNbMacro * sizeof(AI_tdstMacro));
+        d_stMacro = (tdstMacro *)SNA_fn_p_vWideAlloc(xArray, p_stListOfMacro->ucNbMacro * sizeof(tdstMacro));
         if (d_stMacro == NULL)
             return p_stListOfMacro;
         for (ulMacro = 0; ulMacro < p_stListOfMacro->ucNbMacro; ulMacro++)
@@ -418,7 +420,7 @@ AI_tdstAIModel *fn_pstLoadAIModel(SNA_tdxWideAddress _xAIModel)
 
 /* the model's field a designer variable memory's p_p_stDsgVar points at (fn_p_stAllocDsgMem:
    the model's p_stDsgVar), from the field's source address */
-AI_tdstDsgVar **AI_fn_p_p_stWideDsgVarField(SNA_tdxWideAddress _xField)
+tdstDsgVar **AI_fn_p_p_stWideDsgVarField(SNA_tdxWideAddress _xField)
 {
     AI_tdstAIModel *p_stAIModel;
 
@@ -428,16 +430,16 @@ AI_tdstDsgVar **AI_fn_p_p_stWideDsgVarField(SNA_tdxWideAddress _xField)
     return p_stAIModel == NULL ? NULL : &p_stAIModel->p_stDsgVar;
 }
 
-AI_tdstMacro *fn_p_stLoadMacro(SNA_tdxWideAddress _xMacro)
+tdstMacro *fn_p_stLoadMacro(SNA_tdxWideAddress _xMacro)
 {
-    AI_tdstMacro *p_stMacro;
+    tdstMacro *p_stMacro;
 
     if (_xMacro == 0)
         return NULL;
-    p_stMacro = (AI_tdstMacro *)SNA_fn_p_vWideFind(_xMacro, eWideKindMacro);
+    p_stMacro = (tdstMacro *)SNA_fn_p_vWideFind(_xMacro, eWideKindMacro);
     if (p_stMacro != NULL)
         return p_stMacro;
-    p_stMacro = (AI_tdstMacro *)SNA_fn_p_vWideAlloc(_xMacro, sizeof(AI_tdstMacro));
+    p_stMacro = (tdstMacro *)SNA_fn_p_vWideAlloc(_xMacro, sizeof(tdstMacro));
     if (p_stMacro == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xMacro, eWideKindMacro, p_stMacro);
@@ -452,7 +454,7 @@ AI_tdstMacro *fn_p_stLoadMacro(SNA_tdxWideAddress _xMacro)
 
 /* the model's field an intelligence's p_p_stScriptAI points at (fn_p_stAllocIntelligence:
    the intelligence's or the reflex's script AI), from the field's source address */
-static AI_tdstScriptAI **fn_p_p_stScriptAIField(SNA_tdxWideAddress xField)
+static tdstScriptAI **fn_p_p_stScriptAIField(SNA_tdxWideAddress xField)
 {
     AI_tdstAIModel *p_stAIModel;
 
@@ -467,36 +469,36 @@ static AI_tdstScriptAI **fn_p_p_stScriptAIField(SNA_tdxWideAddress xField)
     return NULL;
 }
 
-static AI_tdstActionTable *fn_p_stLoadActionTable(SNA_tdxWideAddress _xActionTable)
+static tdstActionTable *fn_p_stLoadActionTable(SNA_tdxWideAddress _xActionTable)
 {
-    AI_tdstActionTable *p_stActionTable;
-    AI_tdstActionTableEntry *d_stEntry;
+    tdstActionTable *p_stActionTable;
+    tdstActionTableEntry *d_stEntry;
     SNA_tdxWideAddress xEntries;
     SNA_tdxWideAddress xEntry;
     unsigned long ulEntry;
+    unsigned long ulParam;
     unsigned long ulByte;
 
     if (_xActionTable == 0)
         return NULL;
-    p_stActionTable = (AI_tdstActionTable *)SNA_fn_p_vWideFind(_xActionTable, eWideKindActionTable);
+    p_stActionTable = (tdstActionTable *)SNA_fn_p_vWideFind(_xActionTable, eWideKindActionTable);
     if (p_stActionTable != NULL)
         return p_stActionTable;
-    p_stActionTable = (AI_tdstActionTable *)SNA_fn_p_vWideAlloc(_xActionTable, sizeof(AI_tdstActionTable));
+    p_stActionTable = (tdstActionTable *)SNA_fn_p_vWideAlloc(_xActionTable, sizeof(tdstActionTable));
     if (p_stActionTable == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xActionTable, eWideKindActionTable, p_stActionTable);
     p_stActionTable->ucNbEntries = SNA_fn_ucWideReadByte(_xActionTable + C_ulActionTableNbEntries);
     p_stActionTable->ucNbEntriesUsed = SNA_fn_ucWideReadByte(_xActionTable + C_ulActionTableNbEntriesUsed);
     p_stActionTable->ucCurrentEntry = SNA_fn_ucWideReadByte(_xActionTable + C_ulActionTableCurrentEntry);
-    p_stActionTable->_ucPad = SNA_fn_ucWideReadByte(_xActionTable + C_ulActionTablePad);
     xEntries = SNA_fn_xWideReadPointer(_xActionTable + C_ulActionTableEntry);
     if (xEntries == 0 || p_stActionTable->ucNbEntries == 0)
         return p_stActionTable;
-    d_stEntry = (AI_tdstActionTableEntry *)SNA_fn_p_vWideFind(xEntries, eWideKindActionEntry);
+    d_stEntry = (tdstActionTableEntry *)SNA_fn_p_vWideFind(xEntries, eWideKindActionEntry);
     if (d_stEntry == NULL)
     {
-        d_stEntry = (AI_tdstActionTableEntry *)SNA_fn_p_vWideAlloc(xEntries,
-                        p_stActionTable->ucNbEntries * sizeof(AI_tdstActionTableEntry));
+        d_stEntry = (tdstActionTableEntry *)SNA_fn_p_vWideAlloc(xEntries,
+                        p_stActionTable->ucNbEntries * sizeof(tdstActionTableEntry));
         if (d_stEntry == NULL)
             return p_stActionTable;
         for (ulEntry = 0; ulEntry < p_stActionTable->ucNbEntries; ulEntry++)
@@ -505,11 +507,17 @@ static AI_tdstActionTable *fn_p_stLoadActionTable(SNA_tdxWideAddress _xActionTab
             SNA_fn_bWideRemember(xEntry, eWideKindActionEntry, &d_stEntry[ulEntry]);
             /* the parameters are written by the actions at run time; a slot among them is
                counted (the report: no pointer is widened here) */
-            for (ulByte = 0; ulByte < sizeof(d_stEntry[ulEntry].a_ucActionParamBlob); ulByte++)
+            for (ulParam = 0; ulParam < C_MAX_NB_PARAM; ulParam++)
             {
-                d_stEntry[ulEntry].a_ucActionParamBlob[ulByte] = SNA_fn_ucWideReadByte(xEntry + C_ulActionEntryParam + ulByte);
-                if (ulByte % 4 == 0 && SNA_fn_bWideIsSlot(xEntry + C_ulActionEntryParam + ulByte))
-                    gs_ulActionSlots++;
+                unsigned char *p_ucParam = (unsigned char *)&d_stEntry[ulEntry].stActionParam.a_uParam[ulParam];
+                SNA_tdxWideAddress xParam = xEntry + C_ulActionEntryParam + C_ulSizeofActionParam * ulParam;
+
+                for (ulByte = 0; ulByte < C_ulSizeofActionParam; ulByte++)
+                {
+                    p_ucParam[ulByte] = SNA_fn_ucWideReadByte(xParam + ulByte);
+                    if (ulByte % 4 == 0 && SNA_fn_bWideIsSlot(xParam + ulByte))
+                        gs_ulActionSlots++;
+                }
             }
             SNA_fn_vWideLoadRef(&d_stEntry[ulEntry].p_stNode, sizeof(void *),
                                 SNA_fn_xWideReadPointer(xEntry + C_ulActionEntryNode), eWideKindNode);
@@ -524,16 +532,16 @@ static AI_tdstActionTable *fn_p_stLoadActionTable(SNA_tdxWideAddress _xActionTab
 }
 
 /* an intelligence or a reflex: after the mind's model (its p_p_stScriptAI points into it) */
-static AI_tdstIntelligence *fn_p_stLoadIntelligence(SNA_tdxWideAddress _xIntelligence)
+static tdstIntelligence *fn_p_stLoadIntelligence(SNA_tdxWideAddress _xIntelligence)
 {
-    AI_tdstIntelligence *p_stIntelligence;
+    tdstIntelligence *p_stIntelligence;
 
     if (_xIntelligence == 0)
         return NULL;
-    p_stIntelligence = (AI_tdstIntelligence *)SNA_fn_p_vWideFind(_xIntelligence, eWideKindIntelligence);
+    p_stIntelligence = (tdstIntelligence *)SNA_fn_p_vWideFind(_xIntelligence, eWideKindIntelligence);
     if (p_stIntelligence != NULL)
         return p_stIntelligence;
-    p_stIntelligence = (AI_tdstIntelligence *)SNA_fn_p_vWideAlloc(_xIntelligence, sizeof(AI_tdstIntelligence));
+    p_stIntelligence = (tdstIntelligence *)SNA_fn_p_vWideAlloc(_xIntelligence, sizeof(tdstIntelligence));
     if (p_stIntelligence == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xIntelligence, eWideKindIntelligence, p_stIntelligence);
@@ -621,8 +629,8 @@ void AI_fn_vWideCheckAIModel(void *_p_vNative, void *_p_vEngine)
 
 void AI_fn_vWideCheckListOfMacro(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstListOfMacro *p_stN = (AI_tdstListOfMacro *)_p_vNative;
-    AI_tdstListOfMacro *p_stE = (AI_tdstListOfMacro *)_p_vEngine;
+    tdstListOfMacro *p_stN = (tdstListOfMacro *)_p_vNative;
+    tdstListOfMacro *p_stE = (tdstListOfMacro *)_p_vEngine;
 
     GAM_M_vWideCheckPointer(p_stN, p_stE, p_stMacro, eWideKindMacro);
     GAM_M_vWideCheckValue(p_stN, p_stE, ucNbMacro);
@@ -630,8 +638,8 @@ void AI_fn_vWideCheckListOfMacro(void *_p_vNative, void *_p_vEngine)
 
 void AI_fn_vWideCheckScriptAI(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstScriptAI *p_stN = (AI_tdstScriptAI *)_p_vNative;
-    AI_tdstScriptAI *p_stE = (AI_tdstScriptAI *)_p_vEngine;
+    tdstScriptAI *p_stN = (tdstScriptAI *)_p_vNative;
+    tdstScriptAI *p_stE = (tdstScriptAI *)_p_vEngine;
 
     GAM_M_vWideCheckPointer(p_stN, p_stE, p_stComport, eWideKindComport);
     GAM_M_vWideCheckValue(p_stN, p_stE, ulNbComport);
@@ -641,8 +649,8 @@ void AI_fn_vWideCheckScriptAI(void *_p_vNative, void *_p_vEngine)
 
 void AI_fn_vWideCheckComport(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstComport *p_stN = (AI_tdstComport *)_p_vNative;
-    AI_tdstComport *p_stE = (AI_tdstComport *)_p_vEngine;
+    tdstComport *p_stN = (tdstComport *)_p_vNative;
+    tdstComport *p_stE = (tdstComport *)_p_vEngine;
 
     GAM_M_vWideCheckPointer(p_stN, p_stE, p_stRules, eWideKindTree);
     GAM_M_vWideCheckPointer(p_stN, p_stE, p_stSchedule, eWideKindTree);
@@ -651,16 +659,16 @@ void AI_fn_vWideCheckComport(void *_p_vNative, void *_p_vEngine)
 
 void AI_fn_vWideCheckTree(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstTreeInterpret *p_stN = (AI_tdstTreeInterpret *)_p_vNative;
-    AI_tdstTreeInterpret *p_stE = (AI_tdstTreeInterpret *)_p_vEngine;
+    tdstTreeInterpret *p_stN = (tdstTreeInterpret *)_p_vNative;
+    tdstTreeInterpret *p_stE = (tdstTreeInterpret *)_p_vEngine;
 
     GAM_M_vWideCheckPointer(p_stN, p_stE, p_stNodeInterpret, eWideKindNode);
 }
 
 void AI_fn_vWideCheckNode(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstNodeInterpret *p_stN = (AI_tdstNodeInterpret *)_p_vNative;
-    AI_tdstNodeInterpret *p_stE = (AI_tdstNodeInterpret *)_p_vEngine;
+    tdstNodeInterpret *p_stN = (tdstNodeInterpret *)_p_vNative;
+    tdstNodeInterpret *p_stE = (tdstNodeInterpret *)_p_vEngine;
     unsigned long ulKind;
 
     GAM_M_vWideCheckValue(p_stN, p_stE, uwNodeToSkip);
@@ -688,8 +696,8 @@ void AI_fn_vWideCheckString(void *_p_vNative, void *_p_vEngine)
 
 void AI_fn_vWideCheckMacro(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstMacro *p_stN = (AI_tdstMacro *)_p_vNative;
-    AI_tdstMacro *p_stE = (AI_tdstMacro *)_p_vEngine;
+    tdstMacro *p_stN = (tdstMacro *)_p_vNative;
+    tdstMacro *p_stE = (tdstMacro *)_p_vEngine;
 
     GAM_M_vWideCheckPointer(p_stN, p_stE, p_stInitTree, eWideKindTree);
     GAM_M_vWideCheckPointer(p_stN, p_stE, p_stCurrentTree, eWideKindTree);
@@ -697,9 +705,9 @@ void AI_fn_vWideCheckMacro(void *_p_vNative, void *_p_vEngine)
 
 void AI_fn_vWideCheckIntelligence(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstIntelligence *p_stN = (AI_tdstIntelligence *)_p_vNative;
-    AI_tdstIntelligence *p_stE = (AI_tdstIntelligence *)_p_vEngine;
-    AI_tdstScriptAI **p_p_stExpected;
+    tdstIntelligence *p_stN = (tdstIntelligence *)_p_vNative;
+    tdstIntelligence *p_stE = (tdstIntelligence *)_p_vEngine;
+    tdstScriptAI **p_p_stExpected;
 
     /* a field of the model: the native model's field at the engine's source address */
     p_p_stExpected = p_stE->p_p_stScriptAI == NULL ? NULL
@@ -716,27 +724,24 @@ void AI_fn_vWideCheckIntelligence(void *_p_vNative, void *_p_vEngine)
 
 void AI_fn_vWideCheckActionTable(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstActionTable *p_stN = (AI_tdstActionTable *)_p_vNative;
-    AI_tdstActionTable *p_stE = (AI_tdstActionTable *)_p_vEngine;
+    tdstActionTable *p_stN = (tdstActionTable *)_p_vNative;
+    tdstActionTable *p_stE = (tdstActionTable *)_p_vEngine;
 
     GAM_M_vWideCheckPointer(p_stN, p_stE, p_stEntry, eWideKindActionEntry);
     GAM_M_vWideCheckValue(p_stN, p_stE, ucNbEntries);
     GAM_M_vWideCheckValue(p_stN, p_stE, ucNbEntriesUsed);
     GAM_M_vWideCheckValue(p_stN, p_stE, ucCurrentEntry);
-    GAM_M_vWideCheckValue(p_stN, p_stE, _ucPad);
 }
 
 void AI_fn_vWideCheckActionEntry(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstActionTableEntry *p_stN = (AI_tdstActionTableEntry *)_p_vNative;
-    AI_tdstActionTableEntry *p_stE = (AI_tdstActionTableEntry *)_p_vEngine;
+    tdstActionTableEntry *p_stN = (tdstActionTableEntry *)_p_vNative;
+    tdstActionTableEntry *p_stE = (tdstActionTableEntry *)_p_vEngine;
 
-    GAM_M_vWideCheckValue(p_stN, p_stE, a_ucActionParamBlob);
+    GAM_M_vWideCheckValue(p_stN, p_stE, stActionParam);
     GAM_M_vWideCheckPointer(p_stN, p_stE, p_stNode, eWideKindNode);
     GAM_M_vWideCheckValue(p_stN, p_stE, bUsed);
     GAM_M_vWideCheckValue(p_stN, p_stE, ucNumRule);
     GAM_M_vWideCheckValue(p_stN, p_stE, bUseDefaultActionReturn);
     GAM_M_vWideCheckValue(p_stN, p_stE, ucNewActionReturn);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

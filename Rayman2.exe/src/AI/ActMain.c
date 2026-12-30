@@ -1,15 +1,20 @@
-#include "AI/MetaAction.h"
+#include "AI.h"
+#include "AI/ActConst.h"
+#include "AI/CFast.h"
+#include "AI/ConvAct.h"
+#include "AI/Action.h"
+#include "AI/ProtAct.h"
 #include "AI/ActParam.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/PlayAnim.h"
 
 #include "GAM/PlayAnim/PlayAnim.h"
 
 /* 0x0048CCC0 */
-AI_tdstNodeInterpret *__cdecl fn_p_stExecuteActionInit(HIE_tdstSuperObject *p_SuperObjPerso,
-                                                       AI_tdstNodeInterpret *p_stTree)
+tdstNodeInterpret *__cdecl fn_p_stExecuteActionInit(HIE_tdxHandleToSuperObject p_SuperObjPerso,
+                                                       tdstNodeInterpret *p_stTree)
 {
-    struct tdstState_ *h_WantedState;
+    tdxHandleToState	h_WantedState;
 
     p_stTree = fn_p_stDefaultActionInit(p_SuperObjPerso, p_stTree);
     h_WantedState = fn_xGetActionParamStateValue(0, p_SuperObjPerso);
@@ -25,24 +30,25 @@ AI_tdstNodeInterpret *__cdecl fn_p_stExecuteActionInit(HIE_tdstSuperObject *p_Su
 }
 
 /* 0x0048CD30 */
-unsigned char __cdecl fn_ucExecuteAction(HIE_tdstSuperObject *p_SuperObjPerso)
+tducActionReturn __cdecl fn_ucExecuteAction(HIE_tdxHandleToSuperObject p_SuperObjPerso)
 {
-    struct tdstState_ *h_WantedState = fn_xGetActionParamStateValue(1, p_SuperObjPerso);
+	tdxHandleToState h_WantedState = fn_xGetActionParamStateValue(1, p_SuperObjPerso);
 
-    if (fn_lGetActionParamlValue(0, p_SuperObjPerso) == 0)
-        return C_DefaultMetaActionFinished;
+	if (fn_lGetActionParamlValue(0, p_SuperObjPerso) == 0)
+		return C_DefaultMetaActionFinished;
 
-    if (!PLA_fn_bTestCurrentAction(p_SuperObjPerso, h_WantedState))
-        return C_DefaultMetaActionFinished;
+	if (!PLA_fn_bTestCurrentAction(p_SuperObjPerso, h_WantedState))
+	{
+		return C_DefaultMetaActionFinished;
+	}
 
-    if (PLA_fn_bTestIfEndOfAction(p_SuperObjPerso))
-        return C_DefaultMetaActionFinished;
-
-    return C_DefaultMetaActionNotFinished;
+	if (PLA_fn_bTestIfEndOfAction(p_SuperObjPerso))
+		return C_DefaultMetaActionFinished;
+	return C_DefaultMetaActionNotFinished;
 }
 
 /* 0x0048CD80 */
-unsigned char __cdecl fn_ucWaitEndOfAction(HIE_tdstSuperObject *p_SuperObjPerso)
+tducActionReturn __cdecl fn_ucWaitEndOfAction(HIE_tdxHandleToSuperObject p_SuperObjPerso)
 {
     if (PLA_fn_bTestIfEndOfAction(p_SuperObjPerso))
         return C_DefaultMetaActionFinished;
@@ -50,7 +56,7 @@ unsigned char __cdecl fn_ucWaitEndOfAction(HIE_tdstSuperObject *p_SuperObjPerso)
 }
 
 /* 0x0048CDA0 */
-unsigned char __cdecl fn_ucWaitEndOfAnim(HIE_tdstSuperObject *p_SuperObjPerso)
+tducActionReturn __cdecl fn_ucWaitEndOfAnim(HIE_tdxHandleToSuperObject p_SuperObjPerso)
 {
     if (PLA_fn_bTestIfEndOfAnim(p_SuperObjPerso))
         return C_DefaultMetaActionFinished;
@@ -58,30 +64,25 @@ unsigned char __cdecl fn_ucWaitEndOfAnim(HIE_tdstSuperObject *p_SuperObjPerso)
 }
 
 /* 0x0048CDC0 */
-AI_tdstNodeInterpret *__cdecl fn_p_stFrozenWaitInit(HIE_tdstSuperObject *p_SuperObjPerso,
-                                                    AI_tdstNodeInterpret *p_stTree)
+tdstNodeInterpret *__cdecl fn_p_stFrozenWaitInit(HIE_tdxHandleToSuperObject p_SuperObjPerso,
+                                                    tdstNodeInterpret *p_stTree)
 {
-    long lTimer;
 
     p_stTree = fn_p_stDefaultActionInit(p_SuperObjPerso, p_stTree);
 
-    lTimer = fn_lGetActionParamlValue(0, p_SuperObjPerso);
-
     fn_vSetActionParamlValue(0, p_SuperObjPerso,
-        g_stEngineStructure.stEngineTimer.ulCurrentTimerCount + lTimer);
+        g_stEngineStructure.stEngineTimer.ulCurrentTimerCount + fn_lGetActionParamlValue(0, p_SuperObjPerso));
 
     return p_stTree;
 }
 
 /* 0x0048CE00 */
-unsigned char __cdecl fn_ucFrozenWait(HIE_tdstSuperObject *p_SuperObjPerso)
+tducActionReturn __cdecl fn_ucFrozenWait(HIE_tdxHandleToSuperObject p_SuperObjPerso)
 {
-    unsigned char ucReturn;
+	tducActionReturn ucReturn ;
 
-    ucReturn = (g_stEngineStructure.stEngineTimer.ulCurrentTimerCount
-                < (unsigned long) fn_lGetActionParamlValue(0, p_SuperObjPerso))
-        ? C_DefaultMetaActionNotFinished
-        : C_DefaultMetaActionFinished;
-
-    return ucReturn;
+	ucReturn = (g_stEngineStructure.stEngineTimer.ulCurrentTimerCount < (unsigned long) fn_lGetActionParamlValue(0, p_SuperObjPerso))
+		? C_DefaultMetaActionNotFinished
+		: C_DefaultMetaActionFinished ;
+	return 	ucReturn ;
 }

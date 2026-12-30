@@ -1,0 +1,8 @@
+#ifndef SND_SPECIF_PC_SNDLDBIN_H
+#define SND_SPECIF_PC_SNDLDBIN_H
+
+/* 0x00454370 */
+
+/* 0x00454380 */
+
+#endif

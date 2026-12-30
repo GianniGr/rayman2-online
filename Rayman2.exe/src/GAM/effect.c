@@ -1,14 +1,12 @@
-#include "GAM/GAM_types.h"
-#include "HIE/HIE_types.h"
-#include "POS/POS_types.h"
+#include "GAM.h"
+#include "SPO.h"
+#include "POS.h"
 #include "MTH/MTH3D.h"
 #include "GAM/effect.h"
+#include "GAM/Specif/PC_Effect.h"
 
-#include "GAM/MSPrtSrc.h"
+#include "GAM/Actions/MSPrtSrc.h"
 #include "GAM/Actions/SectInfo.h"
-
-/* 0x0042DE30 */
-extern void *__cdecl fn_hMSPrtSrcGetWaterStreakGenerator(void *h_MSPrtSrc);
 
 extern ACP_tdxBool __cdecl fn_bIsCharacterCrossingASurfaceOfWater(HIE_tdstSuperObject *_hCharacter, MTH3D_tdstVector *_p_stVector);
 /* 0x0040C3F0 */
@@ -45,7 +43,7 @@ void __cdecl fn_vGenerateFoamInStreak(tdstWaterStreakEffect *_hWaterStreak, long
     unsigned long ulNow;
     tdstWaterFoam *p_stFoam;
 
-    ulNow = GAM_g_ulAccumulatedTime;
+    ulNow = g_stEngineStructure.stEngineTimer.ulCurrentTimerCount;
     if ((_hWaterStreak->ulLastTimeOfShift - ulNow) <= (unsigned long)_hWaterStreak->lTimeBetweenTwoShifts)
         return;
     _hWaterStreak->ulLastTimeOfShift = ulNow;
@@ -66,24 +64,32 @@ void __cdecl fn_vGenerateFoamInStreak(tdstWaterStreakEffect *_hWaterStreak, long
 }
 
 /* 0x0040C450 */
-void __cdecl fn_vWaterStreakEffect(void *_p_stViewportAttr, void *_hCharacter, long _lDrawMask)
+void __cdecl fn_vWaterStreakEffect(GLD_tdstViewportAttributes *_p_stViewportAttr, HIE_tdxHandleToSuperObject _hCharacter, long _lDrawMask)
 {
-    void *hMSPrtSrc;
-    tdstWaterStreakEffect *hWaterStreak;
-    long lElapsedTime;
-    MTH3D_tdstVector stV;
+   GAM_tdxHandleToWaterStreakEffect hWaterStreak;
+   long lElapsedTime;
+   MTH3D_tdstVector stV;
 
-    hMSPrtSrc = M_GetMSHandle((HIE_tdstSuperObject *)_hCharacter, MSPrtSrc);
-    if (hMSPrtSrc != 0)
-    {
-        hWaterStreak = (tdstWaterStreakEffect *)fn_hMSPrtSrcGetWaterStreakGenerator(hMSPrtSrc);
-        if (hWaterStreak == 0)
-            return;
-        lElapsedTime = GAM_g_ulUsefulDeltaTime;
-        if (fn_bIsCharacterCrossingASurfaceOfWater((HIE_tdstSuperObject *)_hCharacter, &stV))
-            fn_vGenerateFoamInStreak(hWaterStreak, lElapsedTime, &stV);
-        fn_vTreatWaterStreak(hWaterStreak, lElapsedTime);
-    }
+   if( M_GetMSHandle(_hCharacter,MSPrtSrc) )
+   {
+      hWaterStreak = fn_hMSPrtSrcGetWaterStreakGenerator( M_GetMSHandle(_hCharacter,MSPrtSrc) );
+      if( !hWaterStreak )
+         return;
+
+      lElapsedTime = g_stEngineStructure.stEngineTimer.ulUsefulDeltaTime;
+
+      if( fn_bIsCharacterCrossingASurfaceOfWater(_hCharacter,&stV) )
+      {
+
+         fn_vGenerateFoamInStreak(hWaterStreak,lElapsedTime,&stV);
+      }
+
+      fn_vTreatWaterStreak(hWaterStreak,lElapsedTime);
+   }
+}
+
+void fn_vInitWaterStreakEffect(void)
+{
 }
 static ACP_tdxIndex     gs_a2a6_xUV[2][6] = { {0,1,3,1,2,3}, {1,0,2,0,3,2} }; /* 0x0049F868 */
 static ACP_tdxIndex     gs_a4a2_xChangeSign[4][2] = { { 0, 0}, { 1, 0}, { 0, 1}, { 1,0} }; /* 0x0049F880 */
@@ -112,7 +118,7 @@ void __cdecl fn_v_FootPath_ReInit(tdstFootPath *_hFootPath)
 }
 
 /* 0x0040C4F0 */
-void __cdecl fn_v_FootPath_Add(void *_hCharacter, ACP_tdxIndex _xFootPrintType)
+void __cdecl fn_v_FootPath_Add(HIE_tdxHandleToSuperObject _hCharacter, ACP_tdxIndex _xFootPrintType)
 {
     void *hMSPrtSrc = M_GetMSHandle((HIE_tdstSuperObject *)_hCharacter, MSPrtSrc);
 
@@ -124,39 +130,117 @@ void __cdecl fn_v_FootPath_Add(void *_hCharacter, ACP_tdxIndex _xFootPrintType)
     }
 }
 
-/* 0x0040C530 */
+#include "GEO.h"
+#include "GMT/GmtFunct.h"
+#include <string.h>
 void __cdecl fn_v_FootPath_Compute(HIE_tdstSuperObject *_hCharacter, ACP_tdxIndex _xType)
 {
-    tdstFootPath *hFootPath;
-    POS_tdstCompletePosition *hMatrix;
-    MTH3D_tdstVector stPos, stI, stJ, stK, stT1, stT2;
+    long                             eType;
+    tdstFootPath                    *hFootPath;
+    HIE_tdstSuperObject             *hSector;
+    POS_tdstCompletePosition        *hMatrix;
+    MTH3D_tdstVector                 stVectorI, stVectorJ, stVectorK, stPos, stPicked, stPoint;
+    ACP_tdxIndex                     xHit = FALSE;
+    MTH3D_tdstVector                 a4_stPoint[4];
+    GEO_tdstGeometricObject         *hObject = NULL;
+    ACP_tdxIndex                     xElement = 0;
+    GMT_tdxHandleToGameMaterial      hGameMaterial;
+    GMT_tdxHandleToCollideMaterial   hCollideMaterial;
+    ACP_tdxIndex                     xI, xLevel, xSrcFace, xDstFace;
+    GEO_tdstElementIndexedTriangles *hSrcElement, *hDstElement;
+    MTH3D_tdstVector                *p_stDstPoint;
 
     hFootPath = (tdstFootPath *)fn_hMSPrtSrcGetFootPath(M_GetMSHandle(_hCharacter, MSPrtSrc));
-    fn_h_SectInfoGetCurrentSector(M_GetMSHandle(_hCharacter, SectInfo));
+    hSector = fn_h_SectInfoGetCurrentSector(M_GetMSHandle(_hCharacter, SectInfo));
     hMatrix = HIE_fn_hGetSuperObjectGlobalMatrix(_hCharacter);
 
     POS_fn_vGetTranslationVector(hMatrix, &stPos);
-    POS_fn_vGetRotationMatrix(hMatrix, &stI, &stJ, &stK);
-    POS_fn_vRotateVector(&stK, hMatrix, &hFootPath->a2_stOffset[_xType]);
-    MTH3D_M_vAddVector(&stPos, &stPos, &stK);
+    POS_fn_vGetRotationMatrix(hMatrix, &stVectorI, &stVectorJ, &stVectorK);
+    POS_fn_vRotateVector(&stVectorK, hMatrix, &hFootPath->a2_stOffset[_xType]);
+    MTH3D_M_vAddVector(&stPos, &stPos, &stVectorK);
     stPos.xZ = stPos.xZ + gs_fSPZ;
 
-    MTH3D_M_vMulScalarVectorC(&stI, hFootPath->a2_xScale[0], &stI);
-    MTH3D_M_vMulScalarVectorC(&stJ, hFootPath->a2_xScale[1], &stJ);
-    if (gs_a4a2_xChangeSign[0][0])
-        MTH3D_M_vNegVectorC(&stI, &stI);
-    if (gs_a4a2_xChangeSign[0][1])
-        MTH3D_M_vNegVectorC(&stJ, &stJ);
+    MTH3D_M_vMulScalarVectorC(&stVectorI, hFootPath->a2_xScale[0], &stVectorI);
+    MTH3D_M_vMulScalarVectorC(&stVectorJ, hFootPath->a2_xScale[1], &stVectorJ);
 
-    MTH3D_M_vAddVector(&stT1, &stI, &stJ);
-    MTH3D_M_vAddVector(&stT1, &stT1, &stPos);
-    MTH3D_M_vAddVector(&stT2, &stT1, &gs_stPicking);
+    for (xI = 0; xI < 4; xI++)
+    {
+        if (gs_a4a2_xChangeSign[xI][0])
+            MTH3D_M_vNegVectorC(&stVectorI, &stVectorI);
+        if (gs_a4a2_xChangeSign[xI][1])
+            MTH3D_M_vNegVectorC(&stVectorJ, &stVectorJ);
+
+        MTH3D_M_vAddVector(&stPoint, &stVectorI, &stVectorJ);
+        MTH3D_M_vAddVector(&stPoint, &stPoint, &stPos);
+        MTH3D_M_vAddVector(&stPicked, &stPoint, &gs_stPicking);
+        if (!xHit)
+            break;
+        if (hFootPath->xConsiderMaterial)
+        {
+            hGameMaterial = NULL;
+            eType = GEO_xGetElementType(hObject, xElement);
+            if (eType == GEO_C_xElementIndexedTriangles)
+                GEO_vGetGameMaterialOfIndexedTriangles(hObject, xElement, &hGameMaterial);
+            if (hGameMaterial == NULL)
+                break;
+            hCollideMaterial = GMT_fn_hGetCollideMaterial(hGameMaterial);
+            if (hCollideMaterial == GMT_C_InvalidCollideMaterial)
+                break;
+            if (!(GMT_fn_hGetCollideMaterialIdentifier(hCollideMaterial) & hFootPath->xConsiderMaterial))
+                break;
+        }
+        a4_stPoint[xI].xZ += gs_fDeltaZ;
+    }
+
+    if (xI == 4)
+    {
+
+        for (xLevel = hFootPath->xNumberOfAlphaLevels - 2; xLevel >= 0; xLevel--)
+        {
+            if (hFootPath->a8_xNextFaces[xLevel] < hFootPath->a8_xNumberOfFaces[xLevel])
+            {
+                hSrcElement = (GEO_tdstElementIndexedTriangles *)hFootPath->a8_hGeomObj[xLevel]->d_stListOfElements[0];
+                xSrcFace = hFootPath->a8_xNextFaces[xLevel];
+                hDstElement = (GEO_tdstElementIndexedTriangles *)hFootPath->a8_hGeomObj[xLevel + 1]->d_stListOfElements[0];
+                xDstFace = hFootPath->a8_xNextFaces[xLevel + 1];
+                p_stDstPoint = &hFootPath->a8_hGeomObj[xLevel + 1]->d_stListOfPoints[hFootPath->a8_xNextFaces[xLevel + 1] * 2];
+
+                memcpy(p_stDstPoint,
+                       &hFootPath->a8_hGeomObj[xLevel]->d_stListOfPoints[hFootPath->a8_xNextFaces[xLevel] * 2],
+                       4 * sizeof(MTH3D_tdstVector));
+                for (xI = 0; xI < 4; xI++)
+                    p_stDstPoint[xI].xZ -= 0.001f;
+                memcpy(&hDstElement->d_stListOfFacesTripledIndexUV[xDstFace],
+                       &hSrcElement->d_stListOfFacesTripledIndexUV[xSrcFace], 2 * sizeof(GEO_tdstTripledIndex));
+
+                hFootPath->a8_xNextFaces[xLevel + 1] += 2;
+                if (hFootPath->a8_xNextFaces[xLevel + 1] > hFootPath->a8_xNumberOfFaces[xLevel + 1])
+                {
+                    hDstElement->xNbFaces = hFootPath->a8_xNextFaces[xLevel + 1];
+                    hFootPath->a8_xNumberOfFaces[xLevel + 1] = hFootPath->a8_xNextFaces[xLevel + 1];
+                }
+                if (hFootPath->a8_xNextFaces[xLevel + 1] == hFootPath->a8_xMaxNumberOfFaces[xLevel + 1])
+                    hFootPath->a8_xNextFaces[xLevel + 1] = 0;
+            }
+        }
+
+        hDstElement = (GEO_tdstElementIndexedTriangles *)hFootPath->a8_hGeomObj[0]->d_stListOfElements[0];
+        xDstFace = hFootPath->a8_xNextFaces[0];
+        memcpy(&hFootPath->a8_hGeomObj[0]->d_stListOfPoints[hFootPath->a8_xNextFaces[0] * 2], a4_stPoint, sizeof(a4_stPoint));
+        memcpy(&hDstElement->d_stListOfFacesTripledIndexUV[xDstFace], gs_a2a6_xUV[_xType], sizeof(gs_a2a6_xUV[0]));
+        hFootPath->a8_xNextFaces[0] += 2;
+        if (hFootPath->a8_xNextFaces[0] > hFootPath->a8_xNumberOfFaces[0])
+        {
+            hDstElement->xNbFaces = hFootPath->a8_xNextFaces[0];
+            hFootPath->a8_xNumberOfFaces[0] = hFootPath->a8_xNextFaces[0];
+        }
+        if (hFootPath->a8_xNextFaces[0] == hFootPath->a8_xMaxNumberOfFaces[0])
+            hFootPath->a8_xNextFaces[0] = 0;
+    }
 }
-
-#include "GEO/GEO_types.h"
 
 /* 0x00455060 */
 ACP_tdxBool __cdecl fn_bIsCharacterCrossingASurfaceOfWater(HIE_tdstSuperObject *_hCharacter, MTH3D_tdstVector *_p_stVector)
 {
-    return 0;
+    return FALSE;
 }

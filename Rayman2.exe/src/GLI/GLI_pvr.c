@@ -15,7 +15,6 @@
   block. Checked texture by texture on the whole disc by tools/dc_tex_check.py.
  =======================================================================================
  */
-#ifdef RAYMAN2_DREAMCAST_LEVELS
 
 #include <string.h>
 
@@ -220,5 +219,3 @@ int GLI_fn_bDecodePvr(const unsigned char *p_ucTexture, long lSize, unsigned lon
     }
     return 1;
 }
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */

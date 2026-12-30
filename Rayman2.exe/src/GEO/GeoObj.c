@@ -1,12 +1,12 @@
-#include "GEO/GEO_types.h"
+#include "MEC.h"
+#include "GEO.h"
 #include "GEO/GeoObj.h"
 #include "GEO/Element.h"
 #include "GEO/GeoMem.h"
-#include "TMP/TmpMem.h"
+#include "TMP/Tmp_Ext.h"
 #include "MTH/MTH3D.h"
 #include "GMT/GmtFunct.h"
 #include <string.h>
-#pragma intrinsic(memcpy)
 
 #include "GEO/Fmd.h"
 
@@ -44,7 +44,9 @@ void GEO_xComputeObjectNormals(GEO_tdstGeometricObject *p_stObj)
     p_stVertex     = p_stObj->d_stListOfPointsNormals;
     p_stLastVertex = p_stVertex + p_stObj->xNbPoints;
     for (; p_stVertex < p_stLastVertex; p_stVertex++)
-        MTH3D_M_vNullVector(p_stVertex);
+        {
+            MTH3D_M_vNullVector ( p_stVertex );
+        }
 
     for (xIndex = 0; xIndex < p_stObj->xNbElements; xIndex++) {
         if (p_stObj->d_xListOfElementsTypes[xIndex] == GEO_C_xElementIndexedTriangles) {
@@ -129,47 +131,52 @@ void GEO_xComputeIndexUsedByElements(GEO_tdstGeometricObject *p_stObj)
 
     for (xIndex = 0; xIndex < p_stObj->xNbElements; xIndex++) {
         if (p_stObj->d_xListOfElementsTypes[xIndex] == GEO_C_xElementIndexedTriangles) {
-            p_stLocalElement = (GEO_tdstElementIndexedTriangles *)p_stObj->d_stListOfElements[xIndex];
+            p_stLocalElement = ((GEO_tdstElementIndexedTriangles *)p_stObj->d_stListOfElements[xIndex]);
 
-            memset(aDEF_ulCountBuffer, 0, ((p_stObj->xNbPoints + 7) >> 3));
+            memset( (unsigned char *)aDEF_ulCountBuffer , 0 , ((p_stObj->xNbPoints+7) >> 3) );
 
-            for (xTriangleIndex = 0; xTriangleIndex < p_stLocalElement->xNbFaces; xTriangleIndex++) {
-                xObjIndex = p_stLocalElement->d_stListOfFacesTripled[xTriangleIndex].a3_xIndex[0];
-                aDEF_ulCountBuffer[xObjIndex >> 3] |= (unsigned char)(1 << (xObjIndex & 7));
-                xObjIndex = p_stLocalElement->d_stListOfFacesTripled[xTriangleIndex].a3_xIndex[1];
-                aDEF_ulCountBuffer[xObjIndex >> 3] |= (unsigned char)(1 << (xObjIndex & 7));
-                xObjIndex = p_stLocalElement->d_stListOfFacesTripled[xTriangleIndex].a3_xIndex[2];
-                aDEF_ulCountBuffer[xObjIndex >> 3] |= (unsigned char)(1 << (xObjIndex & 7));
+            for (xTriangleIndex = 0; xTriangleIndex < p_stLocalElement->xNbFaces; xTriangleIndex++ )
+            {
+                xObjIndex = (p_stLocalElement->d_stListOfFacesTripled + xTriangleIndex)->a3_xIndex[0];
+                *(aDEF_ulCountBuffer + (xObjIndex >> 3)) |= (1 << (xObjIndex & 0x00000007));
+                xObjIndex = (p_stLocalElement->d_stListOfFacesTripled + xTriangleIndex)->a3_xIndex[1];
+                *(aDEF_ulCountBuffer + (xObjIndex >> 3)) |= (1 << (xObjIndex & 0x00000007));
+                xObjIndex = (p_stLocalElement->d_stListOfFacesTripled + xTriangleIndex)->a3_xIndex[2];
+                *(aDEF_ulCountBuffer + (xObjIndex >> 3)) |= (1 << (xObjIndex & 0x00000007));
             }
 
             p_stLocalElement->xNumberOfIndexsUsed = 0;
-            for (xObjIndex = 0; xObjIndex < (((unsigned long)p_stObj->xNbPoints) + 7) >> 3; xObjIndex++) {
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x01) p_stLocalElement->xNumberOfIndexsUsed++;
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x02) p_stLocalElement->xNumberOfIndexsUsed++;
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x04) p_stLocalElement->xNumberOfIndexsUsed++;
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x08) p_stLocalElement->xNumberOfIndexsUsed++;
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x10) p_stLocalElement->xNumberOfIndexsUsed++;
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x20) p_stLocalElement->xNumberOfIndexsUsed++;
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x40) p_stLocalElement->xNumberOfIndexsUsed++;
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x80) p_stLocalElement->xNumberOfIndexsUsed++;
+            for (xObjIndex = 0; xObjIndex < (((unsigned long)p_stObj->xNbPoints)+7) >> 3; xObjIndex ++ )
+            {
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x01) p_stLocalElement->xNumberOfIndexsUsed++;
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x02) p_stLocalElement->xNumberOfIndexsUsed++;
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x04) p_stLocalElement->xNumberOfIndexsUsed++;
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x08) p_stLocalElement->xNumberOfIndexsUsed++;
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x10) p_stLocalElement->xNumberOfIndexsUsed++;
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x20) p_stLocalElement->xNumberOfIndexsUsed++;
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x40) p_stLocalElement->xNumberOfIndexsUsed++;
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x80) p_stLocalElement->xNumberOfIndexsUsed++;
             }
 
             if (p_stLocalElement->xNumberOfIndexsUsed == p_stObj->xNbPoints)
                 continue;
 
-            GEO_M_CPAMalloc(p_stLocalElement->d_stListOfIndexUsedByThisElement, ACP_tdxIndex *,
-                sizeof(ACP_tdxIndex) * p_stLocalElement->xNumberOfIndexsUsed, E_uwGEONotEnoughtMemory);
+            GEO_M_CPAMalloc ( p_stLocalElement->d_stListOfIndexUsedByThisElement,
+                ACP_tdxIndex *,
+                sizeof(ACP_tdxIndex)*p_stLocalElement->xNumberOfIndexsUsed,
+                E_uwGEONotEnoughtMemory );
 
             xIndexCounter = 0;
-            for (xObjIndex = 0; xObjIndex < (((unsigned long)p_stObj->xNbPoints) + 7) >> 3; xObjIndex++) {
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x01) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 0);
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x02) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 1);
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x04) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 2);
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x08) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 3);
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x10) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 4);
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x20) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 5);
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x40) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 6);
-                if (aDEF_ulCountBuffer[xObjIndex] & 0x80) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 7);
+            for (xObjIndex = 0; xObjIndex < (((unsigned long)p_stObj->xNbPoints)+7) >> 3; xObjIndex ++ )
+            {
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x01) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 0);
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x02) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 1);
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x04) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 2);
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x08) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 3);
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x10) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 4);
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x20) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 5);
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x40) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 6);
+                if (*(aDEF_ulCountBuffer + xObjIndex) & 0x80) p_stLocalElement->d_stListOfIndexUsedByThisElement[xIndexCounter++] = (ACP_tdxIndex)(xObjIndex*8 + 7);
             }
         }
     }
@@ -179,7 +186,7 @@ void GEO_xComputeIndexUsedByElements(GEO_tdstGeometricObject *p_stObj)
 ACP_tdxHandleOfObject GEO_hAllocGeometricObject(
     ACP_tdxIndex xNbPoints, ACP_tdxIndex xNbElements)
 {
-    GEO_tdstGeometricObject *p_stObjectToCreate;
+    GEO_tdstGeometricObject *p_stObjectToCreate = NULL;
 
     GEO_M_CPAMalloc(p_stObjectToCreate, GEO_tdstGeometricObject *,
         sizeof(GEO_tdstGeometricObject), E_uwGEONotEnoughtMemory);
@@ -232,8 +239,6 @@ void GEO_vInitGeometricObject(
     ACP_tdxIndex xNbPoints, ACP_tdxIndex xNbElements)
 {
     ACP_tdxIndex xInitCount;
-
-    (void)xNbPoints;
 
     for (xInitCount = 0; xInitCount < xNbElements; xInitCount++)
         p_stObjectToCreate->d_xListOfElementsTypes[xInitCount] = GEO_C_xElementNULL;
@@ -354,13 +359,15 @@ void GEO_vComputeObjectListOfPointsMaterial(ACP_tdxHandleOfObject hObject)
                  xDataElementIndex < p_stElementFaceMapDescriptors->xNbFaces;
                  xDataElementIndex++)
             {
-                GEO_tdstFaceMapTriangle *p_stFace =
-                    p_stElementFaceMapDescriptors->d_stListOfFacesQuadrupled + xDataElementIndex;
                 GMT_tdxHandleToGameMaterial hMaterial;
-                GEO_xGetFaceMapDescriptorGameMaterial(p_stFace->hFaceMapDescriptor, &hMaterial);
+                GEO_xGetFaceMapDescriptorGameMaterial(
+                    (p_stElementFaceMapDescriptors->d_stListOfFacesQuadrupled + xDataElementIndex)->hFaceMapDescriptor,
+                    &hMaterial);
                 for (xPointIndex = 0; xPointIndex < 3; xPointIndex++)
                 {
-                    xGlobalPointIndex = p_stFace->stFaceTripled.a3_xIndex[xPointIndex];
+                    xGlobalPointIndex =
+                        (p_stElementFaceMapDescriptors->d_stListOfFacesQuadrupled + xDataElementIndex)
+                            ->stFaceTripled.a3_xIndex[xPointIndex];
                     if (hObject->d_hListOfPointsMaterial)
                         *((GMT_tdxHandleToGameMaterial *)hObject->d_hListOfPointsMaterial + xGlobalPointIndex) = hMaterial;
                 }
@@ -444,7 +451,7 @@ void GEO_vEndModifyObject(ACP_tdxHandleOfObject hObject)
 
     hObject->xBoudingSphereCenter = hObject->d_stListOfPoints[0];
     hObject->xBoudingSphereRadius = 0.0f;
-    GEO_xComputeObjectSphereBox(                   /* 0x0041ba30 */
+    GEO_fn_vAddObjectToSphere(                   /* 0x0041ba30 */
         hObject, &hObject->xBoudingSphereCenter, &hObject->xBoudingSphereRadius);
 }
 
@@ -456,7 +463,7 @@ void GEO_vEndModifyObject2(ACP_tdxHandleOfObject hObject)
 
     hObject->xBoudingSphereCenter = hObject->d_stListOfPoints[0];
     hObject->xBoudingSphereRadius = 0.0f;
-    GEO_xComputeObjectSphereBox(                   /* 0x0041ba30 */
+    GEO_fn_vAddObjectToSphere(                   /* 0x0041ba30 */
         hObject, &hObject->xBoudingSphereCenter, &hObject->xBoudingSphereRadius);
 }
 
@@ -496,145 +503,145 @@ ACP_tdxHandleOfObject GEO_fn_hTransformTableOfObjectInOneObjectForGAM(
    ACP_tdxHandleOfObject * a_hTableOfGeoObj,
    ACP_tdxIndex xNbOfgEOoBJ)
 {
-    ACP_tdxIndex                        xNbPoints,xNbP;
-    GEO_tdstElementPoints               * p_stEPSource,* p_stEPTarget;
-    ACP_tdxIndex                        * p_xIPSource ,* p_xIPTarget, *p_xIPSourceEnd;
-    GEO_tdstElementSpheres              * p_stESSource,* p_stESTarget;
-    GEO_tdstIndexedSphere               * p_stISSource,* p_stISTarget, *p_stISSourceEnd;
-    GEO_tdstElementAlignedBoxes         * p_stEBSource,* p_stEBTarget;
-    GEO_tdstIndexedAlignedBox           * p_stIBSource,* p_stIBTarget, *p_stIBSourceEnd;
-    GEO_tdstElementCones                * p_stECSource,* p_stECTarget;
-    GEO_tdstIndexedCone                 * p_stICSource,* p_stICTarget, *p_stICSourceEnd;
-    ACP_tdxHandleOfObject               *p_hGeoObjInTableAtIndex, *p_hGeoObjInTableEnd;
-    void                                **p_hCurrentElementTarget, **p_hCurrentElementTargetEnd;
-    ACP_tdxIndex                        xNbSubElt, *p_xCurrentElementTypeTarget;
-    unsigned long                       ulSize, ulSizeVector, ulSizeCone, ulSizeSphere, ulSizeBox;
+	ACP_tdxIndex                        xNbPoints,xNbP;
+	GEO_tdstElementPoints               * p_stEPSource,* p_stEPTarget;
+	ACP_tdxIndex                        * p_xIPSource ,* p_xIPTarget, *p_xIPSourceEnd;
+	GEO_tdstElementSpheres              * p_stESSource,* p_stESTarget;
+	GEO_tdstIndexedSphere               * p_stISSource,* p_stISTarget, *p_stISSourceEnd;
+	GEO_tdstElementAlignedBoxes         * p_stEBSource,* p_stEBTarget;
+	GEO_tdstIndexedAlignedBox           * p_stIBSource,* p_stIBTarget, *p_stIBSourceEnd;
+	GEO_tdstElementCones                * p_stECSource,* p_stECTarget;
+	GEO_tdstIndexedCone                 * p_stICSource,* p_stICTarget, *p_stICSourceEnd;
+	ACP_tdxHandleOfObject               *p_hGeoObjInTableAtIndex, *p_hGeoObjInTableEnd;
+	void                                **p_hCurrentElementTarget, **p_hCurrentElementTargetEnd;
+	ACP_tdxIndex                        xNbSubElt, *p_xCurrentElementTypeTarget;
+	unsigned long                       ulSize, ulSizeVector, ulSizeCone, ulSizeSphere, ulSizeBox;
 
-    p_hCurrentElementTarget = _hGeoObj->d_stListOfElements;
-    p_stESSource    = (GEO_tdstElementSpheres *)*p_hCurrentElementTarget++;
-    p_stEBSource    = (GEO_tdstElementAlignedBoxes *)*p_hCurrentElementTarget++;
-    p_stECSource    = (GEO_tdstElementCones *)*p_hCurrentElementTarget++;
-    p_stEPSource    = (GEO_tdstElementPoints *)*p_hCurrentElementTarget;
+	p_hCurrentElementTarget = _hGeoObj->d_stListOfElements;
+	p_stESSource    = (GEO_tdstElementSpheres *)*p_hCurrentElementTarget++;
+	p_stEBSource    = (GEO_tdstElementAlignedBoxes *)*p_hCurrentElementTarget++;
+	p_stECSource    = (GEO_tdstElementCones *)*p_hCurrentElementTarget++;
+	p_stEPSource    = (GEO_tdstElementPoints *)*p_hCurrentElementTarget;
 
-    p_stISSource    = p_stESSource -> d_stListOfSpheres;
-    p_stIBSource    = p_stEBSource -> d_stListOfAlignedBoxes;
-    p_stICSource    = p_stECSource -> d_stListOfCones;
-    p_xIPSource     = p_stEPSource -> d_xListOfPointIndex;
+	p_stISSource    = p_stESSource -> d_stListOfSpheres;
+	p_stIBSource    = p_stEBSource -> d_stListOfAlignedBoxes;
+	p_stICSource    = p_stECSource -> d_stListOfCones;
+	p_xIPSource     = p_stEPSource -> d_xListOfPointIndex;
 
-    xNbPoints       = 0;
-    p_stESSource -> xNbSpheres      = 0;
-    p_stEBSource -> xNbAlignedBoxes = 0;
-    p_stECSource -> xNbCones        = 0;
-    p_stEPSource -> xNbPoints       = 0;
+	xNbPoints       = 0;
+	p_stESSource -> xNbSpheres      = 0;
+	p_stEBSource -> xNbAlignedBoxes = 0;
+	p_stECSource -> xNbCones        = 0;
+	p_stEPSource -> xNbPoints       = 0;
 
-    ulSizeVector = sizeof(MTH3D_tdstVector);
-    ulSizeSphere = sizeof( GEO_tdstIndexedSphere );
-    ulSizeCone   = sizeof( GEO_tdstIndexedCone);
-    ulSizeBox    = sizeof( GEO_tdstIndexedAlignedBox );
+	ulSizeVector = sizeof(MTH3D_tdstVector);
+	ulSizeSphere = sizeof( GEO_tdstIndexedSphere );
+	ulSizeCone   = sizeof( GEO_tdstIndexedCone);
+	ulSizeBox    = sizeof( GEO_tdstIndexedAlignedBox );
 
-    p_hGeoObjInTableAtIndex = a_hTableOfGeoObj;
-    p_hGeoObjInTableEnd     = p_hGeoObjInTableAtIndex + xNbOfgEOoBJ;
-    for( ; p_hGeoObjInTableAtIndex < p_hGeoObjInTableEnd ; p_hGeoObjInTableAtIndex++ )
+	p_hGeoObjInTableAtIndex = a_hTableOfGeoObj;
+	p_hGeoObjInTableEnd     = p_hGeoObjInTableAtIndex + xNbOfgEOoBJ;
+	for( ; p_hGeoObjInTableAtIndex < p_hGeoObjInTableEnd ; p_hGeoObjInTableAtIndex++ )
 	{
-        xNbP = ( *p_hGeoObjInTableAtIndex ) -> xNbPoints;
-        ulSize = ulSizeVector * xNbP;
+		xNbP = ( *p_hGeoObjInTableAtIndex ) -> xNbPoints;
+		ulSize = ulSizeVector * xNbP;
 		if(ulSize!=0)
 		{
-        memcpy( _hGeoObj -> d_stListOfPoints + xNbPoints,        (*p_hGeoObjInTableAtIndex) -> d_stListOfPoints,        ulSize );
-        memcpy( _hGeoObj -> d_stListOfPointsNormals + xNbPoints, (*p_hGeoObjInTableAtIndex) -> d_stListOfPointsNormals, ulSize );
+		memcpy( _hGeoObj -> d_stListOfPoints + xNbPoints,        (*p_hGeoObjInTableAtIndex) -> d_stListOfPoints,        ulSize );
+		memcpy( _hGeoObj -> d_stListOfPointsNormals + xNbPoints, (*p_hGeoObjInTableAtIndex) -> d_stListOfPointsNormals, ulSize );
 
-        p_hCurrentElementTarget     = (*p_hGeoObjInTableAtIndex)->d_stListOfElements;
-        p_hCurrentElementTargetEnd  = p_hCurrentElementTarget + (ACP_tdxIndex)((*p_hGeoObjInTableAtIndex) -> xNbElements);
-        p_xCurrentElementTypeTarget = (*p_hGeoObjInTableAtIndex)->d_xListOfElementsTypes;
+		p_hCurrentElementTarget     = (*p_hGeoObjInTableAtIndex)->d_stListOfElements;
+		p_hCurrentElementTargetEnd  = p_hCurrentElementTarget + (ACP_tdxIndex)((*p_hGeoObjInTableAtIndex) -> xNbElements);
+		p_xCurrentElementTypeTarget = (*p_hGeoObjInTableAtIndex)->d_xListOfElementsTypes;
 
-        for( ; p_hCurrentElementTarget < p_hCurrentElementTargetEnd ; p_hCurrentElementTarget++,p_xCurrentElementTypeTarget++ )
+		for( ; p_hCurrentElementTarget < p_hCurrentElementTargetEnd ; p_hCurrentElementTarget++,p_xCurrentElementTypeTarget++ )
 		{
-            switch( *p_xCurrentElementTypeTarget )
+			switch( *p_xCurrentElementTypeTarget )
 			{
 			case GEO_C_xElementSpheres:
 				p_stESTarget = (GEO_tdstElementSpheres*)*p_hCurrentElementTarget;
-                p_stISTarget = ((GEO_tdstElementSpheres*)*p_hCurrentElementTarget) -> d_stListOfSpheres;
-                xNbSubElt    = ((GEO_tdstElementSpheres*)*p_hCurrentElementTarget) -> xNbSpheres;
-                memcpy( p_stISSource, p_stISTarget, ulSizeSphere * xNbSubElt );
-                if( xNbPoints )
-                {
-                    p_stISSourceEnd = p_stISSource + xNbSubElt;
-                    for( ; p_stISSource < p_stISSourceEnd ; p_stISSource++ )
-                    {
-                        p_stISSource -> xCenterPoint += xNbPoints;
-                    }
-                }
-                else
-                {
-                    p_stISSource += xNbSubElt;
-                }
-                p_stESSource -> xNbSpheres += xNbSubElt;
+				p_stISTarget = ((GEO_tdstElementSpheres*)*p_hCurrentElementTarget) -> d_stListOfSpheres;
+				xNbSubElt    = ((GEO_tdstElementSpheres*)*p_hCurrentElementTarget) -> xNbSpheres;
+				memcpy( p_stISSource, p_stISTarget, ulSizeSphere * xNbSubElt );
+				if( xNbPoints )
+				{
+					p_stISSourceEnd = p_stISSource + xNbSubElt;
+					for( ; p_stISSource < p_stISSourceEnd ; p_stISSource++ )
+					{
+						p_stISSource -> xCenterPoint += xNbPoints;
+					}
+				}
+				else
+				{
+					p_stISSource += xNbSubElt;
+				}
+				p_stESSource -> xNbSpheres += xNbSubElt;
 				break;
 
 			case GEO_C_xElementAlignedBoxes:
 				p_stEBTarget = (GEO_tdstElementAlignedBoxes *)*p_hCurrentElementTarget;
-                p_stIBTarget = ((GEO_tdstElementAlignedBoxes *)*p_hCurrentElementTarget) -> d_stListOfAlignedBoxes;
-                xNbSubElt    = ((GEO_tdstElementAlignedBoxes *)*p_hCurrentElementTarget) -> xNbAlignedBoxes;
-                memcpy( p_stIBSource, p_stIBTarget, ulSizeBox * xNbSubElt );
-                if( xNbPoints )
-                {
-                    p_stIBSourceEnd = p_stIBSource + xNbSubElt;
-                    for ( ; p_stIBSource < p_stIBSourceEnd ; p_stIBSource++ )
-                    {
-                        p_stIBSource -> xMinPoint += xNbPoints;
-                        p_stIBSource -> xMaxPoint += xNbPoints;
-                    }
-                }
-                else
-                {
-                    p_stIBSource += xNbSubElt;
-                }
-                p_stEBSource -> xNbAlignedBoxes += xNbSubElt;
+				p_stIBTarget = ((GEO_tdstElementAlignedBoxes *)*p_hCurrentElementTarget) -> d_stListOfAlignedBoxes;
+				xNbSubElt    = ((GEO_tdstElementAlignedBoxes *)*p_hCurrentElementTarget) -> xNbAlignedBoxes;
+				memcpy( p_stIBSource, p_stIBTarget, ulSizeBox * xNbSubElt );
+				if( xNbPoints )
+				{
+					p_stIBSourceEnd = p_stIBSource + xNbSubElt;
+					for ( ; p_stIBSource < p_stIBSourceEnd ; p_stIBSource++ )
+					{
+						p_stIBSource -> xMinPoint += xNbPoints;
+						p_stIBSource -> xMaxPoint += xNbPoints;
+					}
+				}
+				else
+				{
+					p_stIBSource += xNbSubElt;
+				}
+				p_stEBSource -> xNbAlignedBoxes += xNbSubElt;
 				break;
 
 			case GEO_C_xElementCones:
 				p_stECTarget = (GEO_tdstElementCones *)*p_hCurrentElementTarget;
-                p_stICTarget = ((GEO_tdstElementCones *)*p_hCurrentElementTarget) -> d_stListOfCones;
-                xNbSubElt    = ((GEO_tdstElementCones *)*p_hCurrentElementTarget) -> xNbCones;
-                memcpy( p_stICSource, p_stICTarget, ulSizeCone * xNbSubElt );
-                if( xNbPoints )
-                {
-                    p_stICSourceEnd = p_stICSource + xNbSubElt;
-                    for ( ; p_stICSource < p_stICSourceEnd ; p_stICSource++ )
-                    {
-                        p_stICSource -> xTopPoint   += xNbPoints;
-                        p_stICSource -> xBasePoint  += xNbPoints;
-                    }
-                }
-                else
-                {
-                    p_stICSource += xNbSubElt;
-                }
-                p_stECSource -> xNbCones += xNbSubElt;
+				p_stICTarget = ((GEO_tdstElementCones *)*p_hCurrentElementTarget) -> d_stListOfCones;
+				xNbSubElt    = ((GEO_tdstElementCones *)*p_hCurrentElementTarget) -> xNbCones;
+				memcpy( p_stICSource, p_stICTarget, ulSizeCone * xNbSubElt );
+				if( xNbPoints )
+				{
+					p_stICSourceEnd = p_stICSource + xNbSubElt;
+					for ( ; p_stICSource < p_stICSourceEnd ; p_stICSource++ )
+					{
+						p_stICSource -> xTopPoint   += xNbPoints;
+						p_stICSource -> xBasePoint  += xNbPoints;
+					}
+				}
+				else
+				{
+					p_stICSource += xNbSubElt;
+				}
+				p_stECSource -> xNbCones += xNbSubElt;
 				break;
 
 			case GEO_C_xElementPoints:
-                p_stEPTarget = ((GEO_tdstElementPoints *)*p_hCurrentElementTarget);
+				p_stEPTarget = ((GEO_tdstElementPoints *)*p_hCurrentElementTarget);
 
-                p_stEPSource -> xFatness  = p_stEPTarget -> xFatness;
-                p_stEPSource -> hMaterial = p_stEPTarget -> hMaterial;
+				p_stEPSource -> xFatness  = p_stEPTarget -> xFatness;
+				p_stEPSource -> hMaterial = p_stEPTarget -> hMaterial;
 
-                p_xIPTarget = p_stEPTarget -> d_xListOfPointIndex;
-                xNbSubElt   = p_stEPTarget -> xNbPoints;
-                p_xIPSourceEnd = p_xIPSource + xNbSubElt;
-                for ( ; p_xIPSource < p_xIPSourceEnd ; p_xIPTarget++,p_xIPSource++ )
-                {
-                    *p_xIPSource = (*p_xIPTarget) + xNbPoints;
+				p_xIPTarget = p_stEPTarget -> d_xListOfPointIndex;
+				xNbSubElt   = p_stEPTarget -> xNbPoints;
+				p_xIPSourceEnd = p_xIPSource + xNbSubElt;
+				for ( ; p_xIPSource < p_xIPSourceEnd ; p_xIPTarget++,p_xIPSource++ )
+				{
+					*p_xIPSource = (*p_xIPTarget) + xNbPoints;
 										if ( _hGeoObj->d_hListOfPointsMaterial )
-                    ((GMT_tdxHandleToGameMaterial *)_hGeoObj->d_hListOfPointsMaterial)[ *p_xIPSource ] = p_stEPTarget -> hMaterial;
-                }
-                p_stEPSource -> xNbPoints += xNbSubElt;
+					_hGeoObj->d_hListOfPointsMaterial[ *p_xIPSource ] = p_stEPTarget -> hMaterial;
+				}
+				p_stEPSource -> xNbPoints += xNbSubElt;
 				break;
 
 			}
 
 		}
-        xNbPoints += xNbP;
+		xNbPoints += xNbP;
    }
    }
    _hGeoObj->xNbPoints = xNbPoints;
@@ -717,31 +724,42 @@ void GEO_vCreateObjectListOfParallelBox(
     ACP_tdxHandleOfObject hObject,
     ACP_tdxIndex          xNumberOfParallelBoxes)
 {
-    ACP_tdxIndex xIndex;
-    hObject->xNbParallelBoxes = xNumberOfParallelBoxes;
-    if (hObject->xNbParallelBoxes == 0) return;
-    if (hObject->d_stListOfParallelBoxes != NULL) return;
-    GEO_M_CPAMalloc(hObject->d_stListOfParallelBoxes, GEO_tdstParallelBox *,
-        sizeof(GEO_tdstParallelBox) * hObject->xNbParallelBoxes, E_uwGEONotEnoughtMemory);
-    for (xIndex = 0; xIndex < hObject->xNbParallelBoxes; xIndex++) {
+  ACP_tdxIndex xIndex;
 
-        hObject->d_stListOfParallelBoxes[xIndex].stMinPoint.xZ =
-            hObject->d_stListOfParallelBoxes[xIndex].stMinPoint.xY =
-            hObject->d_stListOfParallelBoxes[xIndex].stMinPoint.xX = MTH_C_InfinitPlus;
-        hObject->d_stListOfParallelBoxes[xIndex].stMaxPoint.xZ =
-            hObject->d_stListOfParallelBoxes[xIndex].stMaxPoint.xY =
-            hObject->d_stListOfParallelBoxes[xIndex].stMaxPoint.xX = MTH_C_InfinitMinus;
-    }
+  hObject -> xNbParallelBoxes = xNumberOfParallelBoxes;
+
+  if ( hObject -> xNbParallelBoxes == 0 )
+	return;
+
+  if ( hObject -> d_stListOfParallelBoxes != NULL )
+	return;
+
+  GEO_M_CPAMalloc ( hObject -> d_stListOfParallelBoxes,
+					GEO_tdstParallelBox *,
+					sizeof(GEO_tdstParallelBox) * hObject -> xNbParallelBoxes,
+					E_uwGEONotEnoughtMemory );
+
+  for ( xIndex = 0 ; xIndex < hObject -> xNbParallelBoxes ; xIndex ++ )
+  {
+	  MTH3D_M_vFillVector( & ( hObject -> d_stListOfParallelBoxes [ xIndex ] . stMinPoint ), MTH_C_InfinitPlus  );
+	  MTH3D_M_vFillVector( & ( hObject -> d_stListOfParallelBoxes [ xIndex ] . stMaxPoint ), MTH_C_InfinitMinus );
+  }
 }
 
 void GEO_vComputeObjectListOfParallelBox(ACP_tdxHandleOfObject hObject)
 {
-    ACP_tdxIndex xIndex;
-    if (hObject->xNbParallelBoxes == 0) return;
-    if (hObject->d_stListOfParallelBoxes == NULL)
-        GEO_vCreateObjectListOfParallelBox(hObject, hObject->xNbParallelBoxes);
-    for (xIndex = 0; xIndex < hObject->xNbParallelBoxes; xIndex++)
-        GEO_vComputeObjectParallelBox(hObject, xIndex);
+  ACP_tdxIndex xIndex;
+
+  if ( hObject -> xNbParallelBoxes == 0 )
+	return;
+
+  if ( hObject -> d_stListOfParallelBoxes == NULL )
+	GEO_vCreateObjectListOfParallelBox( hObject , hObject -> xNbParallelBoxes );
+
+  for ( xIndex = 0 ; xIndex < hObject -> xNbParallelBoxes ; xIndex ++ )
+  {
+	  GEO_vComputeObjectParallelBox( hObject, xIndex );
+  }
 }
 
 /* 0x0045dc60 */
@@ -749,32 +767,38 @@ GEO_tdxHandleToParallelBox GEO_hGetParallelBox(
     ACP_tdxHandleOfObject hObject,
     ACP_tdxIndex          xParallelBox)
 {
-    if (xParallelBox < hObject->xNbParallelBoxes)
-        return hObject->d_stListOfParallelBoxes + xParallelBox;
-    return NULL;
+	if( xParallelBox < hObject -> xNbParallelBoxes )
+		return hObject -> d_stListOfParallelBoxes + xParallelBox;
+	else
+		return NULL;
 }
 
 ACP_tdxIndex GEO_xGetParallelBoxIndexOfElement(
     ACP_tdxHandleOfObject hObject,
-    ACP_tdxIndex          xIndexOfElement)
+    ACP_tdxIndex          xIndexElement)
 {
-    switch (hObject->d_xListOfElementsTypes[xIndexOfElement]) {
+    switch (hObject->d_xListOfElementsTypes[xIndexElement]) {
     case GEO_C_xElementIndexedTriangles:
-        return ((GEO_tdstElementIndexedTriangles *)(hObject->d_stListOfElements[xIndexOfElement]))->xIndexOfParallelBox;
+        return ((GEO_tdstElementIndexedTriangles *)(hObject->d_stListOfElements[xIndexElement]))->xIndexOfParallelBox;
     case GEO_C_xElementFaceMapDescriptors:
-        return ((GEO_tdstElementFaceMapDescriptors *)(hObject->d_stListOfElements[xIndexOfElement]))->xIndexOfParallelBox;
+        return ((GEO_tdstElementFaceMapDescriptors *)(hObject->d_stListOfElements[xIndexElement]))->xIndexOfParallelBox;
     case GEO_C_xElementTMeshes:
-        return ((GEO_tdstElementTMeshes *)(hObject->d_stListOfElements[xIndexOfElement]))->xIndexOfParallelBox;
+        return ((GEO_tdstElementTMeshes *)(hObject->d_stListOfElements[xIndexElement]))->xIndexOfParallelBox;
     case GEO_C_xElementPoints:
-        return ((GEO_tdstElementPoints *)(hObject->d_stListOfElements[xIndexOfElement]))->xIndexOfParallelBox;
+        return ((GEO_tdstElementPoints *)(hObject->d_stListOfElements[xIndexElement]))->xIndexOfParallelBox;
+    break;
     case GEO_C_xElementLines:
-        return ((GEO_tdstElementLines *)(hObject->d_stListOfElements[xIndexOfElement]))->xIndexOfParallelBox;
+        return ((GEO_tdstElementLines *)(hObject->d_stListOfElements[xIndexElement]))->xIndexOfParallelBox;
     case GEO_C_xElementSprites:
     case GEO_C_xElementSpheres:
-    case GEO_C_xElementAlignedBoxes:
+    return ((GEO_tdstElementSpheres*)			 ( hObject -> d_stListOfElements[ xIndexElement ] )) -> xIndexOfParallelBox;
+    break;
+case GEO_C_xElementAlignedBoxes:
+    return ((GEO_tdstElementAlignedBoxes*)		 ( hObject -> d_stListOfElements[ xIndexElement ] )) -> xIndexOfParallelBox;
+    break;
     case GEO_C_xElementCones:
 
-        return ((GEO_tdstElementSpheres *)(hObject->d_stListOfElements[xIndexOfElement]))->xIndexOfParallelBox;
+        return ((GEO_tdstElementCones*)				 ( hObject -> d_stListOfElements[ xIndexElement ] )) -> xIndexOfParallelBox;
     case 10:
         return GEO_C_xNoParallelBox;
     case 11:
@@ -784,190 +808,47 @@ ACP_tdxIndex GEO_xGetParallelBoxIndexOfElement(
     }
 }
 
-void GEO_xGetFaceMapDescriptorGameMaterial(ACP_tdxHandleOfFMD hFmd, GMT_tdxHandleToGameMaterial *p_hMaterial)
+ACP_tdxBool GEO_bIsLookAt(GEO_tdstGeometricObject *p_stObj)
 {
-    *p_hMaterial = hFmd->hMaterial;
+    return (ACP_tdxBool)p_stObj->ulType;
 }
+#include "GLI/Vpt3D.h"
+#include "POS/PosProto.h"
 
-/* 0x0041faa0 */
-void GEO_fn_vUpdateMinMaxBoxWithPoint(
-    MTH3D_tdstVector *p_stMinPoint,
-    MTH3D_tdstVector *p_stMaxPoint,
-    MTH3D_tdstVector *p_stPoint)
+void GEO_vTurnLookAt ( GEO_tdstGeometricObject *p_stObj,
+                                         GLD_tdxHandleToViewportAttributes hVpt,
+                                         POS_tdstCompletePosition * p_stCurrentMatrix)
 {
-    MTH3D_tdstVector *p_stPointToTest = p_stPoint;
+    struct GLD_tdstViewportAttributes_ *p_stVptAttrib = hVpt;
+    POS_tdstCompletePosition stCamInv;
+    MTH3D_tdstVector stUp, stDir, stRight;
+    MTH_tdxReal xNorm;
 
-    if( p_stPointToTest->xX < p_stMinPoint->xX )
-    {
-        p_stMinPoint->xX = p_stPointToTest->xX;
+    POS_fn_vInvertIsoMatrix(&stCamInv,
+        &((GLI_tdstSpecificAttributesFor3D *) p_stVptAttrib->p_vSpecificToXD)->p_stCam->stMatrix);
+
+    /* 0x41DAF3 */
+    stDir.xX = stCamInv.stTranslationVectorPriv.xX - p_stCurrentMatrix->stTranslationVectorPriv.xX;
+    stDir.xY = stCamInv.stTranslationVectorPriv.xY - p_stCurrentMatrix->stTranslationVectorPriv.xY;
+    stDir.xZ = stCamInv.stTranslationVectorPriv.xZ - p_stCurrentMatrix->stTranslationVectorPriv.xZ;
+    MTH3D_M_vNormalizeVector(&stDir, &stDir);
+
+    if (p_stObj->ulType & GEO_C_SemiLookAt) {
+        POS_fn_vGetRotationMatrixCol2(p_stCurrentMatrix, &stUp);
+    } else {
+        stUp.xX = stCamInv.stTransformMatrixPriv.stCol_1.xX;
+        stUp.xY = stCamInv.stTransformMatrixPriv.stCol_1.xY;
+        stUp.xZ = stCamInv.stTransformMatrixPriv.stCol_1.xZ;
     }
-    else if( p_stPointToTest->xX > p_stMaxPoint->xX )
-    {
-        p_stMaxPoint->xX = p_stPointToTest->xX;
-    }
-    if( MTH3D_M_xGetYofVector( p_stPointToTest ) < MTH3D_M_xGetYofVector( p_stMinPoint ) )
-    {
-        MTH3D_M_vSetYofVector( p_stMinPoint,  MTH3D_M_xGetYofVector( p_stPointToTest ) );
-    }
-    else if( MTH3D_M_xGetYofVector( p_stPointToTest ) > MTH3D_M_xGetYofVector( p_stMaxPoint ) )
-    {
-        MTH3D_M_vSetYofVector( p_stMaxPoint,  MTH3D_M_xGetYofVector( p_stPointToTest ) );
-    }
-    if( MTH3D_M_xGetZofVector( p_stPointToTest ) < MTH3D_M_xGetZofVector( p_stMinPoint ) )
-    {
-        MTH3D_M_vSetZofVector( p_stMinPoint,  MTH3D_M_xGetZofVector( p_stPointToTest ) );
-    }
-    else if( MTH3D_M_xGetZofVector( p_stPointToTest ) > MTH3D_M_xGetZofVector( p_stMaxPoint ) )
-    {
-        MTH3D_M_vSetZofVector( p_stMaxPoint,  MTH3D_M_xGetZofVector( p_stPointToTest ) );
-    }
-}
 
-void GEO_vComputeObjectParallelBox(
-    ACP_tdxHandleOfObject hObject,
-    ACP_tdxIndex          xParallelBox)
-{
-    GEO_tdstElementIndexedTriangles     *p_stETIT;
-    GEO_tdstElementPoints               *p_stEIP;
-    GEO_tdstElementLines                *p_stEL;
-    GEO_tdstElementSpheres              *p_stES;
-    GEO_tdstElementAlignedBoxes         *p_stEAB;
-    GEO_tdstElementCones                *p_stEC;
-    GEO_tdstElementSprite               *p_stESt;
-    GEO_tdstElementFaceMapDescriptors   *p_stEFMD;
-    ACP_tdxIndex                        xIndexElement , xIndexInElement;
-    MTH3D_tdstVector                    *p_stMinPoint , *p_stMaxPoint;
-    GEO_tdxHandleToParallelBox          hParallelBox;
-    BOOL                                bInit;
+    /* 0x41DB80 */
+    MTH3D_M_vCrossProductVector(&stRight, &stUp, &stDir);
 
-    bInit = FALSE;
-    hParallelBox = GEO_hGetParallelBox( hObject, xParallelBox );
-
-    if( hParallelBox == NULL )  return;
-
-    p_stMinPoint = & hParallelBox -> stMinPoint;
-    p_stMaxPoint = & hParallelBox -> stMaxPoint;
-
-    for ( xIndexElement = 0 ; xIndexElement < hObject -> xNbElements ; xIndexElement++ )
-    {
-        if( GEO_xGetParallelBoxIndexOfElement( hObject, xIndexElement ) == xParallelBox )
-        {
-            switch ( hObject -> d_xListOfElementsTypes[ xIndexElement ] )
-            {
-            case GEO_C_xElementIndexedTriangles:
-                p_stETIT = (GEO_tdstElementIndexedTriangles*) ( hObject -> d_stListOfElements[ xIndexElement ] );
-                if( !bInit && p_stETIT -> xNbFaces )
-                {
-                    MTH3D_M_vCopyVector( p_stMinPoint, hObject -> d_stListOfPoints + p_stETIT -> d_stListOfFacesTripled [ 0 ] . a3_xIndex[0] );
-                    MTH3D_M_vCopyVector( p_stMaxPoint, hObject -> d_stListOfPoints + p_stETIT -> d_stListOfFacesTripled [ 0 ] . a3_xIndex[0] );
-                    bInit = TRUE;
-                }
-                for ( xIndexInElement = 0 ; xIndexInElement < p_stETIT -> xNbFaces ; xIndexInElement++ )
-                {
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stETIT -> d_stListOfFacesTripled [ xIndexInElement ] . a3_xIndex[0] );
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stETIT -> d_stListOfFacesTripled [ xIndexInElement ] . a3_xIndex[1] );
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stETIT -> d_stListOfFacesTripled [ xIndexInElement ] . a3_xIndex[2] );
-                }
-                break;
-
-            case GEO_C_xElementFaceMapDescriptors:
-                p_stEFMD = (GEO_tdstElementFaceMapDescriptors*) ( hObject -> d_stListOfElements[ xIndexElement ] );
-                if( !bInit && p_stEFMD -> xNbFaces )
-                {
-                    MTH3D_M_vCopyVector( p_stMinPoint, hObject -> d_stListOfPoints + p_stEFMD -> d_stListOfFacesQuadrupled [ 0 ] . stFaceTripled . a3_xIndex[0] );
-                    MTH3D_M_vCopyVector( p_stMaxPoint, hObject -> d_stListOfPoints + p_stEFMD -> d_stListOfFacesQuadrupled [ 0 ] . stFaceTripled . a3_xIndex[0] );
-                    bInit = TRUE;
-                }
-                for ( xIndexInElement = 0 ; xIndexInElement < p_stEFMD -> xNbFaces ; xIndexInElement++ )
-                {
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEFMD -> d_stListOfFacesQuadrupled [ xIndexInElement ] . stFaceTripled . a3_xIndex[0] );
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEFMD -> d_stListOfFacesQuadrupled [ xIndexInElement ] . stFaceTripled . a3_xIndex[1] );
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEFMD -> d_stListOfFacesQuadrupled [ xIndexInElement ] . stFaceTripled . a3_xIndex[2] );
-                }
-                break;
-            case GEO_C_xElementSprites:
-                p_stESt = (GEO_tdstElementSprite*) ( hObject -> d_stListOfElements[ xIndexElement ] );
-
-                if( !bInit && p_stESt -> xNbSprites )
-                {
-                    MTH3D_M_vCopyVector( p_stMinPoint, hObject -> d_stListOfPoints + p_stESt -> d_stListOfSprites [ 0 ] . xCenterPoint );
-                    MTH3D_M_vCopyVector( p_stMaxPoint, hObject -> d_stListOfPoints + p_stESt -> d_stListOfSprites [ 0 ] . xCenterPoint );
-                    bInit = TRUE;
-                }
-                for ( xIndexInElement = 0 ; xIndexInElement < p_stESt -> xNbSprites ; xIndexInElement++ )
-                {
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stESt -> d_stListOfSprites [ xIndexInElement ] . xCenterPoint );
-                }
-                break;
-            case GEO_C_xElementPoints:
-                p_stEIP = (GEO_tdstElementPoints*) ( hObject -> d_stListOfElements[ xIndexElement ] );
-                if( !bInit && p_stEIP -> xNbPoints )
-                {
-                    MTH3D_M_vCopyVector( p_stMinPoint, hObject -> d_stListOfPoints + p_stEIP -> d_xListOfPointIndex [ 0 ] );
-                    MTH3D_M_vCopyVector( p_stMaxPoint, hObject -> d_stListOfPoints + p_stEIP -> d_xListOfPointIndex [ 0 ] );
-                    bInit = TRUE;
-                }
-                for ( xIndexInElement = 0 ; xIndexInElement < p_stEIP -> xNbPoints ; xIndexInElement++ )
-                {
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEIP -> d_xListOfPointIndex [ xIndexInElement ] );
-                }
-                break;
-            case GEO_C_xElementLines:
-                p_stEL = (GEO_tdstElementLines*) ( hObject -> d_stListOfElements[ xIndexElement ] );
-                if( !bInit && p_stEL -> xNbLines )
-                {
-                    MTH3D_M_vCopyVector( p_stMinPoint, hObject -> d_stListOfPoints + p_stEL -> d_stListOfLineIndex [ 0 ] . a2_xIndex[ 0 ] );
-                    MTH3D_M_vCopyVector( p_stMaxPoint, hObject -> d_stListOfPoints + p_stEL -> d_stListOfLineIndex [ 0 ] . a2_xIndex[ 0 ] );
-                    bInit = TRUE;
-                }
-                for ( xIndexInElement = 0 ; xIndexInElement < p_stEL -> xNbLines ; xIndexInElement++ )
-                {
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEL -> d_stListOfLineIndex [ xIndexInElement ] . a2_xIndex[ 0 ] );
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEL -> d_stListOfLineIndex [ xIndexInElement ] . a2_xIndex[ 1 ] );
-                }
-                break;
-            case GEO_C_xElementSpheres:
-                p_stES = (GEO_tdstElementSpheres*) ( hObject -> d_stListOfElements[ xIndexElement ] );
-                if( !bInit && p_stES -> xNbSpheres )
-                {
-                    MTH3D_M_vCopyVector( p_stMinPoint, hObject -> d_stListOfPoints + p_stES -> d_stListOfSpheres [ 0 ] . xCenterPoint );
-                    MTH3D_M_vCopyVector( p_stMaxPoint, hObject -> d_stListOfPoints + p_stES -> d_stListOfSpheres [ 0 ] . xCenterPoint );
-                    bInit = TRUE;
-                }
-                for ( xIndexInElement = 0 ; xIndexInElement < p_stES -> xNbSpheres ; xIndexInElement++ )
-                {
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stES -> d_stListOfSpheres [ xIndexInElement ] . xCenterPoint );
-                }
-                break;
-            case GEO_C_xElementAlignedBoxes:
-                p_stEAB = (GEO_tdstElementAlignedBoxes*) ( hObject -> d_stListOfElements[ xIndexElement ] );
-                if( !bInit && p_stEAB -> xNbAlignedBoxes )
-                {
-                    MTH3D_M_vCopyVector( p_stMinPoint, hObject -> d_stListOfPoints + p_stEAB -> d_stListOfAlignedBoxes [ 0 ] . xMinPoint );
-                    MTH3D_M_vCopyVector( p_stMaxPoint, hObject -> d_stListOfPoints + p_stEAB -> d_stListOfAlignedBoxes [ 0 ] . xMinPoint );
-                    bInit = TRUE;
-                }
-                for ( xIndexInElement = 0 ; xIndexInElement < p_stEAB -> xNbAlignedBoxes ; xIndexInElement++ )
-                {
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEAB -> d_stListOfAlignedBoxes [ xIndexInElement ] . xMinPoint );
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEAB -> d_stListOfAlignedBoxes [ xIndexInElement ] . xMaxPoint );
-                }
-                break;
-            case GEO_C_xElementCones:
-                p_stEC = (GEO_tdstElementCones*) ( hObject -> d_stListOfElements[ xIndexElement ] );
-                if( !bInit && p_stEC -> xNbCones )
-                {
-                    MTH3D_M_vCopyVector( p_stMinPoint, hObject -> d_stListOfPoints + p_stEC -> d_stListOfCones [ 0 ] . xTopPoint );
-                    MTH3D_M_vCopyVector( p_stMaxPoint, hObject -> d_stListOfPoints + p_stEC -> d_stListOfCones [ 0 ] . xTopPoint );
-                    bInit = TRUE;
-                }
-                for ( xIndexInElement = 0 ; xIndexInElement < p_stEC -> xNbCones ; xIndexInElement++ )
-                {
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEC -> d_stListOfCones [ xIndexInElement ] . xTopPoint );
-                    GEO_fn_vUpdateMinMaxBoxWithPoint( p_stMinPoint, p_stMaxPoint, hObject -> d_stListOfPoints + p_stEC -> d_stListOfCones [ xIndexInElement ] . xBasePoint );
-                }
-                break;
-            }
-        }
+    xNorm = MTH3D_M_xNormVector(&stRight);
+    if (xNorm > MTH_C_ZERO) {
+        xNorm = MTH_C_ONE / xNorm;
+        MTH3D_M_vMulScalarVector(&stRight, xNorm, &stRight);
+        MTH3D_M_vCrossProductVector(&stDir, &stRight, &stUp);
+        POS_fn_vSetRotationMatrix(p_stCurrentMatrix, &stDir, &stRight, &stUp);
     }
 }

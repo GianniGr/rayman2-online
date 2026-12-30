@@ -12,12 +12,7 @@
 
 #include "SNDinc.h"
 
-#ifndef NO_ACP_SOUND
-#if defined(_DLL_COMPILATION_MODE)
-#include "snddll.h"
-#else
 #include "sndthrd.h"
-#endif
 #include "sndres.h"
 #define DLLWAV_MODULE
 #include "sndxd.h"
@@ -250,10 +245,6 @@ SND_tdxHandle FUN_10006310(tduRefRes res,SoundParam *par,long prio,SND_td_pfn_vS
 	return C_PLAY_FAILED;
 }
 
-void FUN_10006500(SND_tdxHandle voice)
-{
-}
-
 SndBool FUN_10006510(SND_tdxHandle voice,SoundParam *par)
 {
 	SoundParam *pPar;
@@ -318,11 +309,6 @@ int FUN_10006640(SND_tdstInitStruct *pInitStruct)
 	return C_INIT_OK;
 }
 
-SndBool FUN_10006670(void)
-{
-	return TRUE;
-}
-
 void FUN_10006680(void)
 {
 	SND_pc_tdstStream *pStream;
@@ -343,11 +329,6 @@ SndReal FUN_100066c0(SND_tdxHandle voice)
 			return SND_fn_rGetPosBufferSxd(((SND_pc_tdstStream *)voice)->id_buffer);
 		return -2;
 	}
-	return -1;
-}
-
-SndReal FUN_100066f0(SND_tdxHandle voice)
-{
 	return -1;
 }
 
@@ -383,13 +364,6 @@ void FUN_10006700(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem,void *pt
 	}
 }
 
-SndBool FUN_100067e0(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem)
-{
-	FUN_10006700(disk,mem,NULL);
-	mem->eStorage = 0;
-	return TRUE;
-}
-
 SndBool FUN_10006810(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem,char *pDataBloc)
 {
 	FUN_10006700(disk,mem,NULL);
@@ -402,10 +376,3 @@ void FUN_10006830(tdstBlockResourceMem *mem)
 	mem->eType = 0;
 }
 
-SndBool FUN_10006840(tduRefRes res,unsigned char ucVolume)
-{
-	res.pstPtr->ucVolume = ucVolume;
-	return TRUE;
-}
-
-#endif

@@ -7,12 +7,11 @@
                 console loader: GAM/Specif/u_LdCine.c, fn_vLoadCineInfo)
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "GAM/GAM_types.h"
-#include "GAM/cineinfo.h"
+#include "GAM.h"
+#include "GAM/Actions/cineinfo.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* tdstCineinfo, retail layout (0x180 bytes) */
@@ -249,5 +248,3 @@ void CAM_fn_vWideCheckInternalCineinfo(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, cChannel);
     GAM_M_vWideCheckValue(p_stN, p_stE, bIsActive);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

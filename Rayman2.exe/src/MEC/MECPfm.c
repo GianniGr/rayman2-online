@@ -1,45 +1,41 @@
-#include "ACP/ACP_types.h"
-#include "DNM/DNM_types.h"
-#include "POS/POS_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "MEC.h"
+#include "POS.h"
 #include "MTH/MTH3D.h"
-#include "HIE/HIE_types.h"
+#include "SPO.h"
+#include "SPO/HieExt.h"
 #include "HIE/HieSpObj.h"
 #include "MEC/MECTools.h"
-#include "MEC/MEC.h"
+#include "MEC/MecBase.h"
 #include "MEC/MECPfm.h"
 
 #include "MEC/DNMSurSt.h"
 
-#ifndef HIE_fn_bIsSuperObjectValid
-#define HIE_fn_bIsSuperObjectValid(_hSO)  ((_hSO) != (HIE_tdstSuperObject *)0)
-#endif
-
 #include "GAM/Actions/StdGame.h"
-
-#ifndef HIE_fn_vInvalidateSuperObject
-#define HIE_fn_vInvalidateSuperObject(_pp)  (*(_pp) = (struct HIE_tdstSuperObject_ *)0)
-#endif
 
 #include "GAM/GameEng.h"
 
-void __cdecl MEC_fn_vUpdatePlatform (DNM_tdstDynamics *p_stDynamic, HIE_tdstSuperObject *hSupObj, POS_tdxHandleToPosition hPreviousReferenceMatrix, POS_tdxHandleToPosition hInvPreviousReferenceMatrix )
+void __cdecl MEC_fn_vUpdatePlatform (DNM_tdstDynamics *p_stDynamic, HIE_tdxHandleToSuperObject hSupObj, POS_tdxHandleToPosition hPreviousReferenceMatrix, POS_tdxHandleToPosition hInvPreviousReferenceMatrix )
 {
 	POS_tdxHandleToPosition hCurrentMatrix;
-	HIE_tdstSuperObject *hChild;
+	HIE_tdxHandleToSuperObject hChild;
+	DNM_tdxHandleToMecIdentityCard hIdCard;
+	ACP_tdxIndex i;
 
 	hCurrentMatrix = DNM_M_p_stDynamicsGetCurrentMatrix (p_stDynamic);
 
-	for (hChild = hSupObj->hFirstElementDyn; hChild != (HIE_tdstSuperObject *)0; hChild = hChild->hNextBrotherDyn)
+	HIE_M_ForEachChildOf (hSupObj,hChild,i)
 	{
 		DNM_tdstDynamics* p_stChildDynamic;
 
-		if (hChild->ulTypeOfLinkedObject == HIE_C_ulActor)
+		if (HIE_fn_ulGetSuperObjectType(hChild)==HIE_C_ulActor)
 		{
 
 			p_stChildDynamic = fn_p_stDynamGetDynamicsSO (hChild);
 			if (p_stChildDynamic)
 			{
-				void *hIdCard = DNM_M_pDynamicsGetCurrentIdCard (p_stChildDynamic);
+				hIdCard = DNM_M_pDynamicsGetCurrentIdCard (p_stChildDynamic);
 
 				if (hIdCard)
 				{
@@ -51,11 +47,11 @@ void __cdecl MEC_fn_vUpdatePlatform (DNM_tdstDynamics *p_stDynamic, HIE_tdstSupe
 	}
 }
 
-ACP_tdxBool __cdecl MEC_fn_vBasePlatformManagement ( DNM_tdstDynamics *p_stDynamic, HIE_tdstSuperObject *hSupObj )
+ACP_tdxBool __cdecl MEC_fn_vBasePlatformManagement ( struct DNM_stDynamics *p_stDynamic, HIE_tdxHandleToSuperObject hSupObj )
 {
 	DNM_tdstMecObstacle* p_stObstacle;
-	HIE_tdstSuperObject *hGeomSuperObject;
-	HIE_tdstSuperObject *hObstacleSuperObject;
+	HIE_tdxHandleToSuperObject hGeomSuperObject;
+	HIE_tdxHandleToSuperObject hObstacleSuperObject;
 
 	if (!MEC_fn_bIsBaseMechanic(p_stDynamic)) return FALSE;
 
@@ -84,7 +80,7 @@ ACP_tdxBool __cdecl MEC_fn_vBasePlatformManagement ( DNM_tdstDynamics *p_stDynam
 			{
 				if (fn_bStandardGameIsAPlatform(hObstacleSuperObject))
 				{
-					if (fn_bStandardGameIsAPlatform(hSupObj)) return FALSE;
+					if (fn_bStandardGameIsAPlatform(hSupObj)   ) return FALSE;
 					if (MEC_fn_bIsPlatform(p_stDynamic))
 					{
 						if (DNM_M_hDynamicsGetPlatformSO(p_stDynamic)==hObstacleSuperObject) return FALSE;
@@ -107,7 +103,7 @@ ACP_tdxBool __cdecl MEC_fn_vBasePlatformManagement ( DNM_tdstDynamics *p_stDynam
 }
 
 /* 0x0043D950 */
-void __cdecl MEC_fn_vSetPlatformLink (DNM_tdstDynamics *p_stDynamic, HIE_tdstSuperObject *hSupObj, HIE_tdstSuperObject *hFatherSupObj)
+void __cdecl MEC_fn_vSetPlatformLink (struct DNM_stDynamics *p_stDynamic, HIE_tdxHandleToSuperObject hSupObj, HIE_tdxHandleToSuperObject hFatherSupObj)
 {
 	if (DNM_M_bDynamicsIsLockPlatform (p_stDynamic)) return;
 	DNM_M_vDynamicsSetPlatformSO (p_stDynamic, hFatherSupObj);
@@ -116,29 +112,29 @@ void __cdecl MEC_fn_vSetPlatformLink (DNM_tdstDynamics *p_stDynamic, HIE_tdstSup
 }
 
 /* 0x0043DA00 */
-void __cdecl MEC_fn_vCutPlatformLink (DNM_tdstDynamics *p_stDynamic, HIE_tdstSuperObject *hSupObj)
+void __cdecl MEC_fn_vCutPlatformLink (struct DNM_stDynamics *p_stDynamic, HIE_tdxHandleToSuperObject hSupObj)
 {
 	if (DNM_M_bDynamicsIsLockPlatform (p_stDynamic)) return;
 	HIE_fn_vInvalidateSuperObject (&DNM_M_hDynamicsGetPlatformSO (p_stDynamic));
 	fn_vReputCharacterSuperObjectAtTheWorld (hSupObj);
 }
 
-void __cdecl MEC_fn_vForcePlatformLink (DNM_tdstDynamics *p_stDynamic, HIE_tdstSuperObject *hSupObj, HIE_tdstSuperObject *hFatherSupObj)
+void __cdecl MEC_fn_vForcePlatformLink (struct DNM_stDynamics *p_stDynamic, HIE_tdxHandleToSuperObject hSupObj, HIE_tdxHandleToSuperObject hFatherSupObj)
 {
 	MEC_fn_vSetPlatformLink ( p_stDynamic, hSupObj, hFatherSupObj);
 	DNM_M_bDynamicsSetLockPlatform (p_stDynamic, TRUE);
 }
 
 /* 0x0043DA60 */
-void __cdecl MEC_fn_vFreePlatformLink (DNM_tdstDynamics *p_stDynamic, HIE_tdstSuperObject *hSupObj)
+void __cdecl MEC_fn_vFreePlatformLink (struct DNM_stDynamics *p_stDynamic, HIE_tdxHandleToSuperObject hSupObj)
 {
 	DNM_M_bDynamicsSetLockPlatform (p_stDynamic, FALSE);
 	MEC_fn_vCutPlatformLink ( p_stDynamic, hSupObj );
 }
 
 void __cdecl MEC_fn_vDynamicComputeAbsoluteMatrix (
-	DNM_tdstDynamics *p_stDynamic,
-	HIE_tdstSuperObject *hSupObj,
+	struct DNM_stDynamics *p_stDynamic,
+	HIE_tdxHandleToSuperObject hSupObj,
 	POS_tdxHandleToPosition hPreviousMatrix,
 	POS_tdxHandleToPosition hInvPreviousMatrix,
 	POS_tdxHandleToPosition hCurrentMatrix )

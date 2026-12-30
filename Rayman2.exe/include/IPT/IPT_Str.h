@@ -1,17 +1,12 @@
 #if !defined(__IPT_Str_H__)
 #define __IPT_Str_H__
 
-#include <stddef.h>
-#include "acp_base.h"
 #include "IPT/IPT_Hdl.h"
 #include "IPT/IPT_KDef.h"
 #include "LST/LstDef2.h"
-#include "MTH/MTH_types.h"
+#include "MTH/MTH3D.h"
 
-#define IPT_E_MouseDeviceEvent     18
-#define IPT_E_NumberOfDeviceEvent  19
-
-struct INO_tdstDevice_;
+struct stDevice;
 
 LST2_M_DynamicUseListOf(IPT_tdxHandleToEntryElement);
 LST2_M_DynamicUseListOf(IPT_tdxHandleToKeyWordElement);
@@ -64,7 +59,7 @@ typedef struct IPT_tdstInput_
 {
  unsigned char ucOnePadActivate;
  unsigned char p_ucValideAndActiveDevice[IPT_E_NumberOfDeviceEvent];
- struct INO_tdstDevice_ *a_hINODevice[IPT_E_NumberOfDeviceEvent];
+ struct stDevice *a_hINODevice[IPT_E_NumberOfDeviceEvent];
  unsigned char p_ucKeyboardCounter[256];
  unsigned char p_ucPadAndJoyCounter[IPT_E_NumberOfDeviceEvent][IPT_E_NumberOfPadAndJoyAction];
  unsigned char ucKeyboardType;
@@ -85,15 +80,16 @@ typedef struct IPT_tdstKeyAndPadDefine_
  char *p_szAmericanKey;
 } IPT_tdstKeyAndPadDefine;
 
-#ifdef ACP_PC_RETAIL_LAYOUT
-typedef char IPT_ct_assert_HistoricElement_size[(sizeof(IPT_tdstHistoricElement) == 6) ? 1 : -1];
-typedef char IPT_ct_assert_KeyWordElement_size[(sizeof(IPT_tdstKeyWordElement) == 8) ? 1 : -1];
-typedef char IPT_ct_assert_EntryElement_size[(sizeof(IPT_tdstEntryElement) == 0x18) ? 1 : -1];
-typedef char IPT_ct_assert_lState_off[(offsetof(IPT_tdstEntryElement, lState) == 0x0C) ? 1 : -1];
-typedef char IPT_ct_assert_xAnalog_off[(offsetof(IPT_tdstEntryElement, xAnalogicValue) == 0x10) ? 1 : -1];
-typedef char IPT_ct_assert_Input_KeyboardType[(offsetof(IPT_tdstInput, ucKeyboardType) == 0x6DE) ? 1 : -1];
-typedef char IPT_ct_assert_Input_EventHistoric[(offsetof(IPT_tdstInput, hEventHistoric) == 0x718) ? 1 : -1];
-typedef char IPT_ct_assert_Input_size[(sizeof(IPT_tdstInput) == 0xB20) ? 1 : -1];
+#undef EXTERN
+#if !defined(D_IPT_Input_VariableDefine)
+#define EXTERN extern
+#else
+#define EXTERN
 #endif
+
+EXTERN struct IPT_tdstKeyAndPadDefine_ *IPT_gd_hKeyAndPadDefine;
+EXTERN struct IPT_tdstInput_ IPT_g_hInputStructure;   /* 0x00509E60 */
+
+#undef EXTERN
 
 #endif

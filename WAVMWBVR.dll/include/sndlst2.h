@@ -62,49 +62,7 @@
 
 #endif
 
-#ifdef SNDLST2_StaticIsSemiOptimised
-
-#define SNDLST2_C_StaticInvalid				                  SNDLST2_C_StaticInvalid
-#define SNDLST2_M_StaticGetMember(handle, member)		    SNDLST2_M_ArrayGetMember(SemiOpt, handle, member)
-#define SNDLST2_M_StaticSetMember(handle, member, value)	SNDLST2_M_ArraySetMember(SemiOpt, handle, member, value)
-#define SNDLST2_M_StaticAnchorTo(TypeElement)						SNDLST2_M_ArrayAnchorTo(SemiOpt, TypeElement)
-#define SNDLST2_M_StaticUseListOf(TypeElement)				    SNDLST2_M_ArrayUseListOf(SemiOpt, TypeElement)
-#define SNDLST2_M_StaticParentDeclaration(TypeElement)		SNDLST2_M_DoubleLinkParentDeclaration(SemiOpt, TypeElement)
-#define SNDLST2_M_StaticAnchorDeclaration(TypeElement)		SNDLST2_M_DoubleLinkAnchorDeclaration(SemiOpt, TypeElement)
-#define SNDLST2_M_StaticGetFirstElement(hAnchor)		      SNDLST2_M_ArrayGetFirstElement(SemiOpt, hAnchor)
-#define SNDLST2_M_StaticGetNumberOfElements(hAnchor)	    SNDLST2_M_ArrayGetNumberOfElements(SemiOpt, hAnchor)
-#define SNDLST2_M_StaticSetFirstElement(hAnchor, value)	SNDLST2_M_ArraySetFirstElement(SemiOpt, hAnchor, value)
-#define SNDLST2_M_StaticSetNumberOfElements(hAnchor, value)	          SNDLST2_M_ArraySetNumberOfElements(SemiOpt, hAnchor, value)
-#define SNDLST2_M_StaticElementDeclaration(TypeElement)  SNDLST2_M_DoubleLinkElementDeclaration(SemiOpt, TypeElement)
-#define SNDLST2_M_StaticChildDeclaration(TypeElement,TypeParent)       SNDLST2_M_DoubleLinkChildDeclaration(SemiOpt, TypeElement,TypeParent)
-#define SNDLST2_M_StaticGetNextElement(_hElement)		    SNDLST2_M_ArrayGetNextElement(SemiOpt, _hElement)
-#define SNDLST2_M_StaticGetPrevElement(_hElement)		    SNDLST2_M_ArrayGetPrevElement(SemiOpt, _hElement)
-#define SNDLST2_M_StaticGetNthBrother(hFirstElement, hElement, k, i)		SNDLST2_M_ArrayGetNthBrother(SemiOpt, hFirstElement, hElement, k, i)
-#define SNDLST2_M_StaticForEachElementOf(_hAnchor, _hElement, _i)		  SNDLST2_M_ArrayForEachElementOf(SemiOpt, _hAnchor, _hElement, _i)
-#define SNDLST2_M_StaticGetElementNumber(_hAnchor, _hElement, _k, _i)	SNDLST2_M_ArrayGetElementNumber(SemiOpt, _hAnchor, _hElement, _k, _i)
-#define SNDLST2_M_StaticWhatElementNumber(_hElement0,_hAnchor, _i)	    SNDLST2_M_ArrayWhatElementNumber(SemiOpt, _hElement0,_hAnchor, _i)
-#define SNDLST3_M_StaticWhatElementNumber(_hElement0,_hAnchor, _hIterator, _i)	    SNDLST3_M_ArrayWhatElementNumber(SemiOpt, _hElement0,_hAnchor, _hIterator, _i)
-
-#define SNDLST2_M_StaticInitElement(hElement)						  SNDLST2_M_DoubleLinkInitElement(SemiOpt, hElement)
-#define SNDLST2_M_StaticAddTail(hAnchor, hElement)				  SNDLST2_M_DoubleLinkAddTail(SemiOpt, hAnchor, hElement)
-#define SNDLST2_M_StaticAddHead(hAnchor, hElement)				  SNDLST2_M_DoubleLinkAddHead(SemiOpt, hAnchor, hElement)
-#define SNDLST2_M_StaticIsolate(hElement)							    SNDLST2_M_DoubleLinkIsolate(SemiOpt, hElement)
-#define SNDLST2_M_StaticInsertBetween(hElement,hPrevElement,hNextElement)	SNDLST2_M_DoubleLinkInsertBetween(SemiOpt, hElement,hPrevElement,hNextElement)
-
-#define SNDLST2_M_StaticConvert(_hAnchor, _dTab, _ulSize, _hDest, _hSrc, _i)   \
-{                                                                           \
-  _hDest=_dTab;                                                             \
-  SNDLST2_M_DoubleLinkForEachElementOf(SemiOpt, _hAnchor, _hSrc, _i)           \
-  {                                                                         \
-    memcpy(_hDest, _hSrc, _ulSize);                                         \
-    _hDest++;                                                               \
-  }                                                                         \
-  SNDLST2_M_StaticSetFirstElement(_hAnchor, _dTab);                            \
-}
-
-#endif
-
-#if !defined(SNDLST2_StaticIsOptimised)&&!defined(SNDLST2_StaticIsSemiOptimised)
+#if !defined(SNDLST2_StaticIsOptimised)
 
 #define SNDLST2_C_StaticInvalid									        SNDLST2_C_DoubleLinkInvalid
 #define SNDLST2_M_StaticGetMember(handle, member)				SNDLST2_M_DoubleLinkGetMember(Sta, handle, member)

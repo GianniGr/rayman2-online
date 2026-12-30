@@ -1,0 +1,6 @@
+#ifndef SND_SPECIF_PC_SNDPLAY_H
+#define SND_SPECIF_PC_SNDPLAY_H
+
+/* 0x004585B0 */
+
+#endif

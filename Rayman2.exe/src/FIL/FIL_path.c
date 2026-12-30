@@ -1,9 +1,9 @@
 /*
  =======================================================================================
   Name        : FIL_path.c
-  Description : The temp folder in C-ANSI file mode (FILE_MODE_C_WIN95 not set)
+  Description : The temp folder in C-ANSI file mode
 
-  GetTempPathA on the C runtime, behind FIL_PC_M_ulGetTempPath (FIL/FIL_pc.h). The engine
+  GetTempPathA on the C runtime, behind FIL_fn_ulGetTempPath (FIL/FIL_pc.h). The engine
   asks once at start (GAM_init.c) and the saves write their TT.tmp there. The folder is
   the first of the variables TMP, TEMP (both set on Windows; GetTempPathA reads TMP, then
   TEMP) and TMPDIR (POSIX) that is set, else /tmp. Unlike GetTempPathA no separator is
@@ -17,9 +17,8 @@
 #include <string.h>
 #include "SND/snddef.h"
 
-#ifndef FILE_MODE_C_WIN95
 
-#include "FIL/FIL_pc.h"
+#include "FIL/Specif/PC_Ini.h"
 
 unsigned long __cdecl FIL_fn_ulGetTempPath(unsigned long ulSize, char *szOut)
 {
@@ -45,4 +44,3 @@ unsigned long __cdecl FIL_fn_ulGetTempPath(unsigned long ulSize, char *szOut)
     return ulLen;
 }
 
-#endif /* FILE_MODE_C_WIN95 */

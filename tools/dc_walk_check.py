@@ -14,13 +14,11 @@ arrays). The script nodes rebuilt must be exactly the console's own node list in
 The PC's single link lists get their links: each element's next brother is the next element of
 its array (0 for the last), each anchor's last element is first + (count - 1) elements.
 
-  python tools/dc_walk_check.py DCDATA [LEVEL ...]          MSVC 5.0 (paths from local.json)
-  python3 tools/dc_walk_check.py DCDATA [LEVEL ...] --gcc   gcc -m32 (Linux)
+  python3 tools/dc_walk_check.py DCDATA [LEVEL ...]          Linux or WSL; needs gcc -m32
 
 LEVEL defaults to MENU and MORB_00 (the levels whose structures the walk covers completely so
 far; docs/PLAN.md "Advanced settings and Dreamcast levels"). DCDATA is the folder of the player's
-own Dreamcast disc; nothing of it is written. Exit code 0 when every level passes. Run the
-MSVC 5.0 build outside a VS shell.
+own Dreamcast disc; nothing of it is written. Exit code 0 when every level passes.
 """
 import argparse
 import bisect
@@ -31,14 +29,15 @@ import struct
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import build  # noqa: E402
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXE_DIR = os.path.join(ROOT, "Rayman2.exe")
+INC = os.path.join(EXE_DIR, "include")
 
-SRC = os.path.join(build.ROOT, "tools", "dc_walk_check")
-GAM_C = [os.path.join(build.EXE_DIR, "src", "GAM", "Specif", n)
+SRC = os.path.join(ROOT, "tools", "dc_walk_check")
+GAM_C = [os.path.join(EXE_DIR, "src", "GAM", "Specif", n)
          for n in ("DCLoad.c", "DCWalk.c", "DCConv.c")]
-WALK_H = os.path.join(build.INC, "GAM", "Specif", "DCWalk.h")
-OUT = os.path.join(build.BUILD, "dc_walk_check")
+WALK_H = os.path.join(INC, "GAM", "Specif", "DCWalk.h")
+OUT = os.path.join(ROOT, "build", "dc_walk_check")
 
 # Per rebuilt kind: Dreamcast size, PC size, moves (Dreamcast offset, PC offset, size). From the
 # PC structures (AI_tdstNodeInterpret, AI_tdstComport, tdstStandardGame, tdstFamily, tdstState,
@@ -207,35 +206,23 @@ def visit_kinds():
     return {n: i for i, n in enumerate(names)}
 
 
-def run(cmd, env=None):
-    p = subprocess.run(cmd, cwd=OUT, env=env, capture_output=True, text=True, errors="replace")
+def run(cmd):
+    p = subprocess.run(cmd, cwd=OUT, capture_output=True, text=True, errors="replace")
     if p.returncode:
         print(" ".join(cmd))
         print((p.stdout + p.stderr).strip()[-3000:])
         sys.exit("build failed")
 
 
-def build_vc5(a):
-    env = build.env(a, "vc5sp3")
-    cl = build.cl_exe(a, "vc5sp3")
-    base = ["/nologo", "/c", "/O2", "/W3", "/I" + build.INC, "/DRAYMAN2_DREAMCAST_LEVELS"]
-    objs = []
-    for src in GAM_C + [os.path.join(SRC, "check.c"), os.path.join(SRC, "engine.c")]:
-        obj = os.path.splitext(os.path.basename(src))[0] + ".obj"
-        run([cl] + base + ["/Fo" + obj, src], env)
-        objs.append(obj)
-    exe = os.path.join(OUT, "dc_walk_check.exe")
-    run([os.path.join(a.vc5, "bin", "link.exe"), "/NOLOGO", "/OUT:" + exe] + objs, env)
-    return exe
-
-
-def build_gcc():
+def build_check():
     exe = os.path.join(OUT, "dc_walk_check")
     # the C runtime's file calls (MMG/SNA_file.c), as the Linux build
-    run(["gcc", "-m32", "-O2", "-Wall", "-I" + build.INC, "-DRAYMAN2_DREAMCAST_LEVELS", "-DLINUX",
-         "-DUSE_SDL", "-DRAYMAN2_NO_PROTECTION", "-D__cdecl=__attribute__((cdecl))", "-o", exe,
+    run(["gcc", "-m32", "-O2", "-Wall", "-I" + INC, "-DRAYMAN2_DREAMCAST_LEVELS", "-DLINUX",
+         "-D__cdecl=__attribute__((cdecl))", "-o", exe,
          os.path.join(SRC, "check.c"), os.path.join(SRC, "engine.c"),
-         os.path.join(build.EXE_DIR, "src", "MMG", "SNA_file.c")] + GAM_C)
+         os.path.join(EXE_DIR, "src", "LDR", "Specif", "U_script.c"),
+         os.path.join(EXE_DIR, "src", "LDR", "Specif", "U_files.c"),
+         os.path.join(EXE_DIR, "src", "MMG", "SNA_file.c")] + GAM_C)
     return exe
 
 
@@ -555,14 +542,12 @@ def check_level(exe, d, level, language):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    build.add_path_args(ap)
     ap.add_argument("dcdata")
     ap.add_argument("levels", nargs="*", default=["MENU", "MORB_00"])
     ap.add_argument("--language", default="ENGLISH")
-    ap.add_argument("--gcc", action="store_true", help="gcc -m32 (Linux)")
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
-    exe = build_gcc() if a.gcc else build_vc5(build.resolve_paths(a, need=("vc5",)))
+    exe = build_check()
     results = [check_level(exe, a.dcdata, lv, a.language) for lv in a.levels]
     sys.exit(0 if all(results) else 1)
 

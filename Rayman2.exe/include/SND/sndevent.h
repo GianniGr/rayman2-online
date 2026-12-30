@@ -2,14 +2,6 @@
 #define SND_SNDEVENT_H
 
 #include "SND/sndtype.h"
-#ifndef SND_SNDRES_H
-
-typedef union _tduRefRes tduRefRes;
-union _tduRefRes {
-	tdxId Id;
-	void   *pstPtr;
-};
-#endif
 
 typedef enum {
         EVT_INVALID,

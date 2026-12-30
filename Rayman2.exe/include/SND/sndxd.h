@@ -1,7 +1,7 @@
 #ifndef SND_SNDXD_H
 #define SND_SNDXD_H
 
-#include "SND/sndparam_pc.h"
+#include "SND/sndres.h"
 
 SND_tdxHandle		SND_CALL SND_fn_lPlaySxd(tduRefRes res,SoundParam *par,long prio,SND_td_pfn_vSoundCallback fn_callback,SND_tdxHandle par_callback);
 

@@ -1,11 +1,12 @@
 #ifndef RAYMAN2_AI_CAM_BASE_H
 #define RAYMAN2_AI_CAM_BASE_H
 
-#include "MTH/MTH_types.h"
 #include "MTH/MTH3D.h"
-#include "HIE/HIE_types.h"
-#include "DNM/DNM_types.h"
-#include "GAM/cineinfo.h"
+#include "SPO.h"
+#include "MEC.h"
+#include "GAM/Actions/cineinfo.h"
+
+extern char cJustBetterPos;
 
 typedef struct CAM_tdstComputedPosition_
 {
@@ -59,12 +60,17 @@ typedef struct CAM_tdstUpdateCamera_
 #define CONSTANT_NOBETTERPOS	(CAM_g_stCameraConstants.wFlags & 0x0020)
 #define CONSTANT_NODISTVIS		(CAM_g_stCameraConstants.wFlags & 0x0040)
 
+/* 0x00483BE0 */
+extern void			CAM_fn_vComputeRefAxis(CAM_tdstUpdateCamera *, MTH3D_tdstVector *);
+
 void CAM_fn_vComputeTarget(CAM_tdstUpdateCamera *_p_stStruct);   /* 0x004840A0 */
 /* 0x00484540 */
 extern void			CAM_fn_vComputeRealWantedPos(CAM_tdstUpdateCamera *);
 
 extern void			CAM_fn_vComputeMovePos(CAM_tdstUpdateCamera *);
 extern void			CAM_fn_vComputeMovePosWithDynTheta(CAM_tdstUpdateCamera *);
+
+extern void			CAM_fn_vUpdateGeneralCamera(CAM_tdstUpdateCamera *);
 void CAM_fn_vComputeReferencePoint(CAM_tdstUpdateCamera *_p_stStruct);   /* 0x00483F90 */
 
 #include "MEC/dnmcame.h"

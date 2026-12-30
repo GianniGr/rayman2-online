@@ -9,33 +9,31 @@
                 u_DsgMem.c)
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <stddef.h>
 #include <string.h>
 
-#include "GAM/GAM_types.h"
-#include "AI/AI_types.h"
+#include "GAM.h"
+#include "AI.h"
 #include "AI/AI_Struc.h"
-#include "AI/DsgVarTable.h"
 #include "AI/DsgMem.h"
 #include "AI/List.h"
 #include "GAM/Specif/WideLoad.h"
 
-/* AI_tdstDsgVar, retail layout (0x10 bytes) */
+/* tdstDsgVar, retail layout (0x10 bytes) */
 #define C_ulDsgVarDefaultInit           0x00
 #define C_ulDsgVarInfo                  0x04
 #define C_ulDsgVarSize                  0x08
 #define C_ulDsgVarNbDsgVar              0x0C
 
-/* AI_tdstDsgVarInfo, retail layout (0x10 bytes) */
+/* tdstDsgVarInfo, retail layout (0x10 bytes) */
 #define C_ulDsgVarInfoOffsetInDsgMem    0x00
 #define C_ulDsgVarInfoDsgVarTypeId      0x04
 #define C_ulDsgVarInfoSaveType          0x08
 #define C_ulDsgVarInfoInitType          0x0C
 #define C_ulSizeofDsgVarInfo            0x10
 
-/* AI_tdstDsgMem, retail layout (0x0C bytes) */
+/* tdstDsgMem, retail layout (0x0C bytes) */
 #define C_ulDsgMemDsgVar                0x00
 #define C_ulDsgMemBufferInit            0x04
 #define C_ulDsgMemBuffer                0x08
@@ -102,9 +100,9 @@ static unsigned long fn_ulAlignOfDsgVar(tdeDsgVarTypeId eType, unsigned long ulS
    arrays' max sizes: zones by alignment, largest first, declaration order inside a zone, the
    super-object variables last in their zone; 1-byte variables from the end of the buffer
    downward. The size counts every array as a vector array (the retail size). */
-static unsigned long fn_ulLayoutDsgVar(AI_tdstDsgVar *p_stDsgVar, const unsigned char *a_ucMaxSize)
+static unsigned long fn_ulLayoutDsgVar(tdstDsgVar *p_stDsgVar, const unsigned char *a_ucMaxSize)
 {
-    AI_tdstDsgVarInfo *p_stInfo;
+    tdstDsgVarInfo *p_stInfo;
     tdeDsgVarTypeId eType;
     unsigned long ulTotal = 0;
     unsigned long ulTop;
@@ -243,7 +241,7 @@ static void fn_vLoadDsgVarValue(char *p_cValue, SNA_tdxWideAddress xValue, tdeDs
 
 /* a buffer of a model's variables (default, initial or current), from its source address and
    the model's retail info (the source offsets) */
-static char *fn_p_cLoadDsgMemBuffer(SNA_tdxWideAddress xBuffer, AI_tdstDsgVar *p_stDsgVar, SNA_tdxWideAddress xInfo)
+static char *fn_p_cLoadDsgMemBuffer(SNA_tdxWideAddress xBuffer, tdstDsgVar *p_stDsgVar, SNA_tdxWideAddress xInfo)
 {
     char *p_cBuffer;
     unsigned char ucVar;
@@ -268,10 +266,10 @@ static char *fn_p_cLoadDsgMemBuffer(SNA_tdxWideAddress xBuffer, AI_tdstDsgVar *p
 /* the model's declaration and the mind's memory                                           */
 /*----------------------------------------------------------------------------------------*/
 
-AI_tdstDsgVar *fn_pstLoadDsgVar(SNA_tdxWideAddress _xDsgVar)
+tdstDsgVar *fn_pstLoadDsgVar(SNA_tdxWideAddress _xDsgVar)
 {
-    AI_tdstDsgVar *p_stDsgVar;
-    AI_tdstDsgVarInfo *p_stInfo;
+    tdstDsgVar *p_stDsgVar;
+    tdstDsgVarInfo *p_stInfo;
     SNA_tdxWideAddress xInfo;
     SNA_tdxWideAddress xDefault;
     unsigned char a_ucMaxSize[256];
@@ -280,10 +278,10 @@ AI_tdstDsgVar *fn_pstLoadDsgVar(SNA_tdxWideAddress _xDsgVar)
 
     if (_xDsgVar == 0)
         return NULL;
-    p_stDsgVar = (AI_tdstDsgVar *)SNA_fn_p_vWideFind(_xDsgVar, eWideKindDsgVar);
+    p_stDsgVar = (tdstDsgVar *)SNA_fn_p_vWideFind(_xDsgVar, eWideKindDsgVar);
     if (p_stDsgVar != NULL)
         return p_stDsgVar;
-    p_stDsgVar = (AI_tdstDsgVar *)SNA_fn_p_vWideAlloc(_xDsgVar, sizeof(AI_tdstDsgVar));
+    p_stDsgVar = (tdstDsgVar *)SNA_fn_p_vWideAlloc(_xDsgVar, sizeof(tdstDsgVar));
     if (p_stDsgVar == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xDsgVar, eWideKindDsgVar, p_stDsgVar);
@@ -295,8 +293,8 @@ AI_tdstDsgVar *fn_pstLoadDsgVar(SNA_tdxWideAddress _xDsgVar)
         p_stDsgVar->ucNbDsgVar = 0;
         return p_stDsgVar;
     }
-    p_stDsgVar->p_stDsgVarInfo = (AI_tdstDsgVarInfo *)SNA_fn_p_vWideAlloc(
-        xInfo, p_stDsgVar->ucNbDsgVar * sizeof(AI_tdstDsgVarInfo));
+    p_stDsgVar->p_stDsgVarInfo = (tdstDsgVarInfo *)SNA_fn_p_vWideAlloc(
+        xInfo, p_stDsgVar->ucNbDsgVar * sizeof(tdstDsgVarInfo));
     if (p_stDsgVar->p_stDsgVarInfo == NULL)
     {
         p_stDsgVar->ucNbDsgVar = 0;
@@ -323,20 +321,20 @@ AI_tdstDsgVar *fn_pstLoadDsgVar(SNA_tdxWideAddress _xDsgVar)
 
 /* the mind's memory: the model's variables (a pointer to the model's field), the initial and
    current buffers (the original's fn_p_stAllocDsgMem, fn_vLoadInstanceDsgVar) */
-AI_tdstDsgMem *fn_p_stLoadDsgMem(SNA_tdxWideAddress _xDsgMem)
+tdstDsgMem *fn_p_stLoadDsgMem(SNA_tdxWideAddress _xDsgMem)
 {
-    AI_tdstDsgMem *p_stDsgMem;
+    tdstDsgMem *p_stDsgMem;
     SNA_tdxWideAddress xField;
     SNA_tdxWideAddress xDsgVar;
     SNA_tdxWideAddress xInfo;
-    AI_tdstDsgVar *p_stDsgVar;
+    tdstDsgVar *p_stDsgVar;
 
     if (_xDsgMem == 0)
         return NULL;
-    p_stDsgMem = (AI_tdstDsgMem *)SNA_fn_p_vWideFind(_xDsgMem, eWideKindDsgMem);
+    p_stDsgMem = (tdstDsgMem *)SNA_fn_p_vWideFind(_xDsgMem, eWideKindDsgMem);
     if (p_stDsgMem != NULL)
         return p_stDsgMem;
-    p_stDsgMem = (AI_tdstDsgMem *)SNA_fn_p_vWideAlloc(_xDsgMem, sizeof(AI_tdstDsgMem));
+    p_stDsgMem = (tdstDsgMem *)SNA_fn_p_vWideAlloc(_xDsgMem, sizeof(tdstDsgMem));
     if (p_stDsgMem == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xDsgMem, eWideKindDsgMem, p_stDsgMem);
@@ -436,7 +434,7 @@ static void fn_vCheckDsgVarValue(char *p_cN, char *p_cE, tdeDsgVarTypeId eType)
 }
 
 /* a buffer: the pointer through the memo, then each variable at the engine's offset */
-static void fn_vCheckDsgMemBuffer(char *p_cN, char *p_cE, AI_tdstDsgVar *p_stDsgVarE, const char *szField)
+static void fn_vCheckDsgMemBuffer(char *p_cN, char *p_cE, tdstDsgVar *p_stDsgVarE, const char *szField)
 {
     unsigned char ucVar;
     unsigned long ulOffset;
@@ -453,8 +451,8 @@ static void fn_vCheckDsgMemBuffer(char *p_cN, char *p_cE, AI_tdstDsgVar *p_stDsg
 
 void AI_fn_vWideCheckDsgVar(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstDsgVar *p_stN = (AI_tdstDsgVar *)_p_vNative;
-    AI_tdstDsgVar *p_stE = (AI_tdstDsgVar *)_p_vEngine;
+    tdstDsgVar *p_stN = (tdstDsgVar *)_p_vNative;
+    tdstDsgVar *p_stE = (tdstDsgVar *)_p_vEngine;
     unsigned char ucVar;
 
     GAM_M_vWideCheckValue(p_stN, p_stE, ucNbDsgVar);
@@ -473,10 +471,10 @@ void AI_fn_vWideCheckDsgVar(void *_p_vNative, void *_p_vEngine)
 
 void AI_fn_vWideCheckDsgMem(void *_p_vNative, void *_p_vEngine)
 {
-    AI_tdstDsgMem *p_stN = (AI_tdstDsgMem *)_p_vNative;
-    AI_tdstDsgMem *p_stE = (AI_tdstDsgMem *)_p_vEngine;
-    AI_tdstDsgVar **p_p_stExpected;
-    AI_tdstDsgVar *p_stDsgVarE;
+    tdstDsgMem *p_stN = (tdstDsgMem *)_p_vNative;
+    tdstDsgMem *p_stE = (tdstDsgMem *)_p_vEngine;
+    tdstDsgVar **p_p_stExpected;
+    tdstDsgVar *p_stDsgVarE;
 
     /* a field of the model: the native model's field at the engine's source address */
     p_p_stExpected = p_stE->p_p_stDsgVar == NULL ? NULL
@@ -488,5 +486,3 @@ void AI_fn_vWideCheckDsgMem(void *_p_vNative, void *_p_vEngine)
     fn_vCheckDsgMemBuffer(p_stN->p_cDsgMemBufferInit, p_stE->p_cDsgMemBufferInit, p_stDsgVarE, "p_cDsgMemBufferInit");
     fn_vCheckDsgMemBuffer(p_stN->p_cDsgMemBuffer, p_stE->p_cDsgMemBuffer, p_stDsgVarE, "p_cDsgMemBuffer");
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

@@ -9,7 +9,7 @@
 
     M_DEFINE_CONDITION(eCond_IsInComport							,"EstDansComportement"				,"ACT_IsInComport"                 ,"Cond_IsInComport"					,fn_p_stMiscCondition	,USE_PERSO_INTELL_COMPORT_PARAM,  NOT_ULTRA_ABLE  )
     M_DEFINE_CONDITION(eCond_IsInReflexComport					,"EstDansComportementReflexe"		,"ACT_IsInReflexComport"           ,"Cond_IsInReflexComport"			,fn_p_stMiscCondition	,USE_PERSO_REFLEX_COMPORT_PARAM,  NOT_ULTRA_ABLE  )
-	M_DEFINE_CONDITION(eCond_IsInAction								,"EstDansAction"					,"ACT_IsInAction"                  ,"Cond_IsInAction"					,fn_p_stMiscCondition	,USE_ACTION_PARAM,  NOT_ULTRA_ABLE  ) /* 0x0048B620 */
+	M_DEFINE_CONDITION(eCond_IsInAction								,"EstDansAction"					,"ACT_IsInAction"                  ,"Cond_IsInAction"					,fn_p_stCheckAnimEnd	,USE_ACTION_PARAM,  ULTRA_ABLE  ) /* 0x0048B620 */
 	M_DEFINE_CONDITION(eCond_ChangeActionEnable						,"ChangeActionPossible"				,"ACT_ChangeActionEnable"          ,"Cond_ChangeActionEnable"			,fn_p_stMiscCondition	,USE_ACTION_PARAM,  NOT_ULTRA_ABLE  )
 	M_DEFINE_CONDITION(eCond_EngineReinitRequested					,"ReinitMoteurDemande"				,"ReinitMoteurDemande"          ,"Cond_EngineReinitRequested"			,fn_p_stMiscCondition	, USE_NO_PARAM ,  NOT_ULTRA_ABLE  )
 	NU_M_DEFINE_CONDITION(eCond_IsThereMechEvent					,"EvenementMecanique"				,"MEC__IsThereMechEvent"           ,"Cond_IsThereMechEvent"			,fn_p_stMiscCondition	,USE_ADDR_LONG_PARAM,  NOT_ULTRA_ABLE  )
@@ -60,11 +60,7 @@
 	NU_M_DEFINE_CONDITION(eCond_PersoHasOneOfTheCapabilities		,"Caps_PersoAUneDesCapacites"		,"CAPS_PersoHasOneOfTheCapabilities","Cond_PersoHasOneOfTheCapabilities",fn_p_stCheckCapabilities, USE_CAPS_PARAM,                    ULTRA_ABLE)
 	NU_M_DEFINE_CONDITION(eCond_PersoHasTheCapabilityNumber			,"Caps_PersoALaCapaciteNumero"		,"CAPS_PersoHasTheCapabilityNumber" ,"Cond_PersoHasTheCapabilityNumber"	,fn_p_stCheckCapabilities, USE_CONSTANT_PARAM,                ULTRA_ABLE)
 
-#ifndef D_THROW_MGT
 	NU_M_DEFINE_CONDITION(eCond_MagnetIsActivated					,"Magnet_EstActif"					,"MAGNET_IsMagnetActivated"       ,"Cond_IsMagnetActivated"			,fn_p_stMagnetActivated,   USE_NO_PARAM,                    ULTRA_ABLE)
-#else
-	NU_M_DEFINE_CONDITION(eCond_MagnetIsActivated					,"Magnet_EstActif"					,"MAGNET_IsMagnetActivated"       ,"Cond_IsMagnetActivated"			,fn_p_stDummyCondition,				USE_NO_PARAM,                    ULTRA_ABLE)
-#endif
 
     NU_M_DEFINE_CONDITION(eCond_NEstPasEnCollisionAvecMap                  ,"ACT_NEstPasEnCollisionAvecMap"                 ,"ACT_IsNotInCollWithMap"          ,"Cond_IsNotInCollWithMap"          ,fn_p_stIsCollisionFlag,  USE_NO_PARAM,  ULTRA_ABLE)
     NU_M_DEFINE_CONDITION(eCond_NEstPasEnCollisionAvecProjectile           ,"ACT_NEstPasEnCollisionAvecProjectiles"         ,"ACT_IsNotInCollWithProj"         ,"Cond_IsNotInCollWithProj"         ,fn_p_stIsCollisionFlag,  USE_NO_PARAM,  ULTRA_ABLE)
@@ -84,8 +80,4 @@
     M_DEFINE_CONDITION(eCond_IsInStereoMode							,"SOUND_IsInStereoMode"			,"SOUND_IsInStereoMode"			,"Cond_IsInStereoMode"		,fn_p_stIsInStereoMode,			  USE_NO_PARAM,  NOT_ULTRA_ABLE)
     M_DEFINE_CONDITION(eCond_IsMusicPlaying							,"SOUND_IsMusicPlaying"			,"SOUND_IsMusicPlaying"			,"Cond_IsMusicPlaying"		,fn_p_stIsMusicPlaying,			  USE_NO_PARAM,  NOT_ULTRA_ABLE)
 
-#if defined(U64) || defined(NITRO)
-   M_DEFINE_CONDITION(eCond_IsShapnessMax							,"VID_IsShapnessMax"			,"VID_IsShapnessMax"			,"Cond_IsShapnessMax"		,fn_p_stIsIsShapnessMax,			  USE_NO_PARAM,  NOT_ULTRA_ABLE)
-#else
-   M_DEFINE_CONDITION(eCond_IsShapnessMax							,"VID_IsShapnessMax"			,"VID_IsShapnessMax"			,"Cond_IsShapnessMax"		,fn_p_stDummyCondition,				  USE_NO_PARAM,  NOT_ULTRA_ABLE)
-#endif
+   M_DEFINE_CONDITION(eCond_IsShapnessMax							,"VID_IsShapnessMax"			,"VID_IsShapnessMax"			,"Cond_IsShapnessMax"		,fn_p_stIsIsShapnessMax,			  USE_NO_PARAM,  NOT_ULTRA_ABLE) /* 0x0048BBB0 */

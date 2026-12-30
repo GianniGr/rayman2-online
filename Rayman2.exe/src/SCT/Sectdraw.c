@@ -1,25 +1,42 @@
+#include "SPO/HieExt.h"
 #include <malloc.h>
 #include "GLI/light.h"
+#include "GLI/Specif/PC_Light.h"
+#include "GEO/Culling.h"
+#include "GEO/GeoBdVol.h"
 #include "MTH/MTH3D.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/Actions/StdGame.h"
-#include "GMT/GMT_types.h"
+#include "acp_base.h"
+#include "HDL/HDL.h"
+#include "HDL/GmtHandl.h"
+#include "MEC/hMecMatC.h"
+#include "GMT/GmtProto.h"
+#include "GMT/GmtStruc.h"
+#include "GMT/GmtFunct.h"
 #include "SCT/Sector.h"
 #include "SCT/SectExt.h"
 #include "GAM/STRUCTUR/Engmode.h"
 #include "HIE/HieSpObj.h"
+#include "SPO/HieDraw.h"
 #include "PRF.h"
 #include "GLI/Object.h"
 #include "SPO/HieMtStk.h"
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
-#include "SHW/ShwLevel.h"
-#endif /* RAYMAN2_ADVANCED_SETTINGS */
 
 #define GEO_C_lCullingOut_PC 0x00
 
+/* 0x004A1FB4 */
+static BOOL bNotCreateDefaultMaterial = TRUE;
+
+/* 0x0044ADB0 */
+void SCT_fn_vInitMaterialForGoThrough(void)
+{
+	bNotCreateDefaultMaterial = TRUE;
+}
+
 /* 0x0044ADC0 */
 void SECT_fn_vSendDynamicLightsOfASector(
-	void	*_p_stVpt,
+	struct GLD_tdstViewportAttributes_	*_p_stVpt,
 	SECT_tdxHandleOfSectorObject _hSectorObject,
 	long _lCullingResult)
 {
@@ -40,9 +57,9 @@ void SECT_fn_vSendDynamicLightsOfASector(
 }
 
 /* 0x0044ADF0 */
-void __cdecl SECT_fn_vSendDynamicLightsFromWhereIAmToViewport(
-	void	*_p_stVpt,
-	HIE_tdstSuperObject *_hSprObjSector)
+void SECT_fn_vSendDynamicLightsFromWhereIAmToViewport(
+	struct GLD_tdstViewportAttributes_ *_p_stVpt,
+	HIE_tdxHandleToSuperObject _hSprObjSector)
 {
 	SECT_tdxHandleOfSectorObject					hSectorObject;
 	SECT_tdxHandleOfElementLstGraphicInteraction	hGraphicInteractionChild;
@@ -61,14 +78,14 @@ void __cdecl SECT_fn_vSendDynamicLightsFromWhereIAmToViewport(
 }
 
 /* 0x0044AE30 */
-short __cdecl SECT_fn_xSendStaticLightsToViewportForChar(
-	void	*_p_stVpt, HIE_tdstSuperObject *_hSprObjSector,
+ACP_tdxIndex __cdecl SECT_fn_xSendStaticLightsToViewportForChar(
+	struct GLD_tdstViewportAttributes_	*_p_stVpt, HIE_tdxHandleToSuperObject _hSprObjSector,
 	long _lCullingResult)
 {
 	ACP_tdxIndex							xI, xNotAdd = 0;
 	SECT_tdxHandleOfSectorObject			hSectorObject;
 	SECT_tdxHandleOfElementLstStaticLights	hStaticLightsElement;
-	void									*hStaticLight;
+	struct GLI_tdstLight_					*hStaticLight;
 
 	hSectorObject = (SECT_tdxHandleOfSectorObject)HIE_fn_hGetSuperObjectObject(_hSprObjSector);
 
@@ -87,8 +104,8 @@ short __cdecl SECT_fn_xSendStaticLightsToViewportForChar(
 
 /* 0x0044AE80 */
 void __cdecl SECT_fn_vSendFogToViewport(
-		void *_p_stVpt,
-		HIE_tdstSuperObject *_hSprObjSector)
+		struct GLD_tdstViewportAttributes_ *_p_stVpt,
+		HIE_tdxHandleToSuperObject _hSprObjSector)
 {
 	if (GLI_cGlobalFogIsOn)
 	{
@@ -100,15 +117,15 @@ void __cdecl SECT_fn_vSendFogToViewport(
 		ACP_tdxIndex							xI;
 		SECT_tdxHandleOfSectorObject			hSectorObject = (SECT_tdxHandleOfSectorObject)HIE_fn_hGetSuperObjectObject(_hSprObjSector);
 		SECT_tdxHandleOfElementLstStaticLights	hStaticLightsElement;
-		GEO_tdstColor stColor;
-		void *hStaticLight;
+		struct GEO_tdstColor_ stColor;
+		struct GLI_tdstLight_ *hStaticLight;
 
 		LST2_M_StaticForEachElementOf(&hSectorObject->stListOfStaticLights, hStaticLightsElement, xI)
 		{
 			hStaticLight = hStaticLightsElement->hStaticLights;
 			if ( GLI_lGetLightType(hStaticLight) == GLI_C_lFogLight )
 			{
-				GLI_vFogGetColor(hStaticLight, &stColor);
+				GLI_xGetLightColor(hStaticLight, &stColor);
 
 				GLI_vSetFog2(
 					GLI_fn_xFogGetBlendNear(hStaticLight),
@@ -129,8 +146,11 @@ void __cdecl SECT_fn_vSendFogToViewport(
 #define SCT_PC_C_xBorderEpsilon 0.01f
 
 /* 0x0044AF30 */
-long SCT_fn_lSendSectorToViewportStatic(void *_p_stAbsolutePositionOfCamera, void *_p_stVpt,
-                                        HIE_tdstSuperObject *_hSprObjSector, long _lDrawMask)
+long SCT_fn_lSendSectorToViewportStatic(
+		MTH3D_tdstVector					*_p_stAbsolutePositionOfCamera,
+		struct GLD_tdstViewportAttributes_	*_p_stVpt,
+		HIE_tdxHandleToSuperObject			_hSprObjSector ,
+		long								_lDrawMask)
 {
 	SECT_tdxHandleOfSectorObject			hSectorObject;
 	MTH3D_tdstVector						*p_stBdvMinPoint;
@@ -139,14 +159,28 @@ long SCT_fn_lSendSectorToViewportStatic(void *_p_stAbsolutePositionOfCamera, voi
 	MTH3D_tdstVector						*p_stBorderMaxPoint;
 	long									lCullingResult = GEO_C_lCullingOut;
 	MTH3D_tdstVector						stDeltaMin, stDeltaMax;
-	MTH_tdxReal								xNorm1;
 
-	hSectorObject = (SECT_tdxHandleOfSectorObject)HIE_fn_hGetSuperObjectObject(_hSprObjSector);
+	hSectorObject =(SECT_tdxHandleOfSectorObject)HIE_fn_hGetSuperObjectObject(_hSprObjSector);
+
+	/* FIX(BUGS.md#55): every moving light may reach the scenery, not those that reached the last actor drawn */
+	GLI_vResetTableOfActiveLightsForChar(1);
+
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplay , PRF_C_pvMisc);
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplaySpecific , PRF_C_pvMisc);
 
 	SECT_fn_vSendFogToViewport(_p_stVpt, _hSprObjSector);
 
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplaySpecific , PRF_C_pvMisc);
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplay , PRF_C_pvMisc);
+
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
+
 	{
 		GEO_tdxHandleToParallelBox hParallelBox = (GEO_tdxHandleToParallelBox) HIE_fn_hGetSuperObjectBoundingVolume(_hSprObjSector);
+
+		PRF_fn_vSetIndependantVariable( PRF_C_ulIdpDynOrSta, PRF_C_ulStatic );
+		PRF_fn_vSetIndependantVariable( PRF_C_ulIdpDisplayedObjects, 0 );
 
 		p_stBorderMinPoint = SECT_fn_p_stGetMinPointInBorder(hSectorObject);
 		p_stBorderMaxPoint = SECT_fn_p_stGetMaxPointInBorder(hSectorObject);
@@ -162,28 +196,14 @@ long SCT_fn_lSendSectorToViewportStatic(void *_p_stAbsolutePositionOfCamera, voi
 			{
 
 				PRF_fn_vStartChrono(PRF_C_ulFctStaticWorld, _hSprObjSector);
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
-				{
-				/* the scenery lit by its lights in place of its RLI (SCT/Specif/SectLgt.c) */
-				long lDrawMask = _lDrawMask;
-				ACP_tdxIndex xNbMapLights = SECT_fn_xSendStaticLightsToViewportForMap(_p_stVpt, _hSprObjSector, &lDrawMask);
-
-				SECT_fn_vActivateMovingLights();	/* the luminous actors' lights (SCT/Specif/SectMov.c) */
-
-				HIE_fn_vSendStaticWorldToViewport(_p_stVpt, _hSprObjSector, lDrawMask, lCullingResult);
-				if (xNbMapLights)
-					GLI_vPopLightsInViewport(_p_stVpt, (unsigned long)xNbMapLights);
-				}
-#else
 				HIE_fn_vSendStaticWorldToViewport(_p_stVpt, _hSprObjSector, _lDrawMask, lCullingResult);
-#endif /* RAYMAN2_ADVANCED_SETTINGS */
 				PRF_fn_vStopChrono(PRF_C_ulFctStaticWorld, _hSprObjSector);
 			}
 
 			MTH3D_M_vSubVector(&stDeltaMin, p_stBorderMinPoint, p_stBdvMinPoint);
 			MTH3D_M_vSubVector(&stDeltaMax, p_stBorderMaxPoint, p_stBdvMaxPoint);
 
-			if (!(MTH_M_bIsNullWithEpsilon((xNorm1 = (MTH_M_xAbs(stDeltaMin.xX) + MTH_M_xAbs(stDeltaMin.xY)) + MTH_M_xAbs(stDeltaMin.xZ)), SCT_PC_C_xBorderEpsilon) &&
+			if (!(MTH_M_bIsNullWithEpsilon(MTH3D_M_xNorm1Vector(&stDeltaMin), SCT_PC_C_xBorderEpsilon) &&
 				  MTH_M_bIsNullWithEpsilon(MTH3D_M_xNorm1Vector(&stDeltaMax), SCT_PC_C_xBorderEpsilon)))
 			{
 				long lMinInOut, lMaxInOut;
@@ -228,18 +248,14 @@ long SCT_fn_lSendSectorToViewportStatic(void *_p_stAbsolutePositionOfCamera, voi
 	return lCullingResult;
 }
 
-/* 0x0044B1B0 */
-extern unsigned char GAM_g_bInGameMenu;
-#include "GLI/light.h"
-extern void __cdecl GEO_vSetZFar(float xZ);
-extern void __cdecl GEO_vSetZFarTransparencyZone(float xZ);                        extern void __cdecl SHW_fn_vDrawShadow(void *p_stVpt, void *p_stSuperObject,
-                                                       void *p_stSectorSuperObject,
-                                                       unsigned long ulDrawMask);
+#include "SHW/ShwFunct.h"
 
 #include "GLI/GLI_Defn.h"
 
-void __cdecl SCT_fn_vSendSectorToViewportDynamic(void *_p_stAbsolutePositionOfCamera, void *_p_stVpt,
-                                                 HIE_tdstSuperObject *_hSprObjSector, long _lDrawMask,
+extern ACP_tdxBool g_bInGameMenu;
+
+void __cdecl SCT_fn_vSendSectorToViewportDynamic(MTH3D_tdstVector *_p_stAbsolutePositionOfCamera, struct GLD_tdstViewportAttributes_ *_p_stVpt,
+                                                 HIE_tdxHandleToSuperObject _hSprObjSector, long _lDrawMask,
                                                  long _lCullingResult)
 {
 	ACP_tdxIndex xI, xNbLights;
@@ -249,7 +265,7 @@ void __cdecl SCT_fn_vSendSectorToViewportDynamic(void *_p_stAbsolutePositionOfCa
 	long lDrawmaskOfCharacter;
 	unsigned long ulCustomBits ;
 
-	if (_lCullingResult == GEO_C_lCullingOut && !GAM_g_bInGameMenu) {
+	if (_lCullingResult == GEO_C_lCullingOut && !g_bInGameMenu) {
 
 		LST2_M_DynamicForEachElementOf(&(hSectorObject->stListOfCharacters), hCharacter, xI)
 		{
@@ -258,12 +274,29 @@ void __cdecl SCT_fn_vSendSectorToViewportDynamic(void *_p_stAbsolutePositionOfCa
 	}
 
 	GLI_vResetTableOfActiveLightsForChar(1);
+
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
 	xNbLights = 0;
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
+
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplay , PRF_C_pvMisc);
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplaySpecific , PRF_C_pvMisc);
+
 	SECT_fn_vSendFogToViewport(_p_stVpt, _hSprObjSector);
+
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplaySpecific , PRF_C_pvMisc);
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplay , PRF_C_pvMisc);
+
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
+
 	if ((_lDrawMask & GLI_C_lIsUseStaticLights) && (HIE_fn_lGetSuperObjectDrawMask(_hSprObjSector) & GLI_C_lIsUseStaticLights))
 	{
 		xNbLights=SECT_fn_xSendStaticLightsToViewportForChar(_p_stVpt, _hSprObjSector, _lCullingResult);
 	}
+
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
 	GEO_vSetZFar( fn_xGetSectorZFar( _hSprObjSector ) );
 	GEO_vSetZFarTransparencyZone( MTH_C_ZERO );
 
@@ -273,26 +306,21 @@ void __cdecl SCT_fn_vSendSectorToViewportDynamic(void *_p_stAbsolutePositionOfCa
 		lDrawmaskOfCharacter = HIE_fn_lGetSuperObjectDrawMask(hCharacterSO);
 		ulCustomBits = fn_ulStandardGameGetCustomBitsSO(hCharacterSO) ;
 
-		if ((!GAM_g_bInGameMenu) || (ulCustomBits & GAM_C_CustBitUnfreezable))
+		if ((!g_bInGameMenu) || (ulCustomBits & GAM_C_CustBitUnfreezable))
 
 		if ( lDrawmaskOfCharacter & GLI_C_lDrawNothing )
 		{
 			PRF_fn_vStartChrono(PRF_C_ulFctCharacters, hCharacterSO);
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
-			SHW_fn_vSetShadowCaster(hCharacterSO);	/* the drawn actors' shadow (SHW/ShwLevel.h) */
-			SECT_fn_vMarkMovingLightTexture();		/* the colour of its light (SCT/Specif/SectMov.c) */
-#endif /* RAYMAN2_ADVANCED_SETTINGS */
 			HIE_fn_vSendCharacterToViewport(
 				_p_stVpt,
 				hCharacterSO,
 				lDrawmaskOfCharacter & _lDrawMask,
 				_lCullingResult
 				);
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
-			SHW_fn_vSetShadowCaster(NULL);
-			SECT_fn_vNoteMovingLightTexture(hCharacterSO);
-#endif /* RAYMAN2_ADVANCED_SETTINGS */
 			PRF_fn_vStopChrono(PRF_C_ulFctCharacters, hCharacterSO);
+
+			PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
+			PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvShadow );
 
 			if ( ulCustomBits & GAM_C_CustBitActorHasShadow )
 			{
@@ -300,41 +328,59 @@ void __cdecl SCT_fn_vSendSectorToViewportDynamic(void *_p_stAbsolutePositionOfCa
 				SHW_fn_vDrawShadow(_p_stVpt,hCharacterSO,_hSprObjSector,_lDrawMask);
 				PRF_fn_vStopChrono(PRF_C_ulFctShadow, hCharacterSO);
 			}
+			PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvShadow );
+			PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
 		}
 	}
 
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
+
 	if(xNbLights)
 		GLI_vPopLightsInViewport(_p_stVpt,(unsigned long) xNbLights);
+
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
 }
 
 /* 0x0044B2E0 */
-void SCT_fn_vSendSectorWhereIAmToViewport(void *_p_stAbsolutePositionOfCamera, void *_p_stVpt,
-                                          void *_hSprObjSector, long _lDrawMask)
+void SCT_fn_vSendSectorWhereIAmToViewport(
+	MTH3D_tdstVector *_p_stAbsolutePositionOfCamera,
+  struct GLD_tdstViewportAttributes_ *_p_stVpt,
+  HIE_tdxHandleToSuperObject _hSprObjSector ,
+  long _lDrawMask
+)
 {
 	ACP_tdxIndex									xI;
 	SECT_tdxHandleOfSectorObject					hSectorObject;
 	SECT_tdxHandleOfElementLstGraphicInteraction	hGraphicInteractionChild;
 	long											*a_lCullingResultArray;
 
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
+
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplay, PRF_C_pvDisplaySendSector );
+
 	hSectorObject = (SECT_tdxHandleOfSectorObject)HIE_fn_hGetSuperObjectObject(_hSprObjSector);
 
 	a_lCullingResultArray = alloca(sizeof(long) * (LST2_M_StaticGetNumberOfElements(&(hSectorObject->stListOfSectorsInGraphicInteraction)) +1 ));
 
 	SECT_fn_vSendDynamicLightsFromWhereIAmToViewport(_p_stVpt, _hSprObjSector);
-#if defined(RAYMAN2_ADVANCED_SETTINGS)
-	/* the luminous actors' lights (SCT/Specif/SectMov.c) */
-	SECT_fn_vSendMovingLightsToViewport(_p_stVpt, (MTH3D_tdstVector *)_p_stAbsolutePositionOfCamera, _hSprObjSector);
-#endif /* RAYMAN2_ADVANCED_SETTINGS */
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
 	HIE_fn_bInitCameraMatrixStack(_p_stVpt);
 
-	if (!GAM_g_bInGameMenu)
+	/* FIX(BUGS.md#43): the in-game menu sends no static sector: its results were left to chance */
+	for (xI = 0; xI <= LST2_M_StaticGetNumberOfElements(&(hSectorObject->stListOfSectorsInGraphicInteraction)); xI++)
+		a_lCullingResultArray[xI] = GEO_C_lCullingIntersect;
+
+	if (!g_bInGameMenu)
 	{
 
 		a_lCullingResultArray[0] = SCT_fn_lSendSectorToViewportStatic(_p_stAbsolutePositionOfCamera,_p_stVpt,_hSprObjSector,_lDrawMask);
 
 	}
 
-	if (!GAM_g_bInGameMenu)
+	if (!g_bInGameMenu)
 	{
 
 	LST2_M_StaticForEachElementOf(&(hSectorObject->stListOfSectorsInGraphicInteraction),hGraphicInteractionChild,xI)
@@ -353,7 +399,7 @@ void SCT_fn_vSendSectorWhereIAmToViewport(void *_p_stAbsolutePositionOfCamera, v
 	LST2_M_StaticForEachElementOf(&(hSectorObject->stListOfSectorsInGraphicInteraction),hGraphicInteractionChild,xI)
 	{
 
-		if ((GAM_g_bInGameMenu) || ( !( (g_stEngineStructure.cCameraMode != C_CamModeLook) && (hGraphicInteractionChild->cDisplayMode == C_SECT_ModeLookOnly) ) ))
+		if ((g_bInGameMenu) || ( !( (g_stEngineStructure.cCameraMode != C_CamModeLook) && (hGraphicInteractionChild->cDisplayMode == C_SECT_ModeLookOnly) ) ))
 		{
 				SCT_fn_vSendSectorToViewportDynamic(_p_stAbsolutePositionOfCamera,
 													_p_stVpt,
@@ -363,5 +409,13 @@ void SCT_fn_vSendSectorWhereIAmToViewport(void *_p_stAbsolutePositionOfCamera, v
 		}
 	}
 
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
+
 	GLI_vClearListOfLightInViewport (_p_stVpt);
+
+	PRF_fn_vStopChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvLight );
+	PRF_fn_vStartChrono( PRF_C_ulFctDisplayCommon, PRF_C_pvSendToViewPort );
+
+  PRF_fn_vStopChrono( PRF_C_ulFctDisplay, PRF_C_pvDisplaySendSector );
 }

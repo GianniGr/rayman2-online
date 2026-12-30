@@ -1,9 +1,7 @@
 #ifndef _SNDADPCM_PC_H_
 #define _SNDADPCM_PC_H_
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#include <SDL3/SDL_mutex.h>
 
 #define SND_pc_C_lNbVoicesADPCM			30		/* 0x100E67D8 */
 #define SND_pc_C_lNbThemeVoicesADPCM	1		/* 0x100E66F0 */
@@ -12,13 +10,8 @@ extern "C" {
 
 /* The .apm header and the decoder state are the file's 4-byte fields (the header is read from
    the file as it is, the sample data follow it): long is 8 bytes on LP64 (Linux x86_64) */
-#if defined(LINUX)
 typedef int						SND_pc_tdxLongADPCM;
 typedef unsigned int			SND_pc_tdxULongADPCM;
-#else /* LINUX */
-typedef long					SND_pc_tdxLongADPCM;
-typedef unsigned long			SND_pc_tdxULongADPCM;
-#endif /* LINUX */
 
 typedef struct SND_pc_tdstDecoderStateADPCM_
 {
@@ -94,16 +87,14 @@ void	SND_pc_fn_vMixVoiceADPCM(long *p_lMix,long *p_lMixEnd,long *p_lDecoded,SND_
 void	SND_pc_fn_vDecodeMonoADPCM(unsigned long ulNbSamples,char **pp_cSrc,long **pp_lDest,SND_pc_tdstDecoderStateADPCM *p_stState);
 void	SND_pc_fn_vDecodeStereoADPCM(unsigned long ulNbSamples,char **pp_cSrc,long **pp_lDest,SND_pc_tdstDecoderStateADPCM *p_stState);
 
-void	SND_pc_fn_vInitializeCriticalSectionADPCM(SND_pc_tdstCriticalSection *p_stCriticalSection);
-void	SND_pc_fn_vDeleteCriticalSectionADPCM(SND_pc_tdstCriticalSection *p_stCriticalSection);
-void	SND_pc_fn_vEnterCriticalSectionADPCM(SND_pc_tdstCriticalSection *p_stCriticalSection);
-void	SND_pc_fn_vLeaveCriticalSectionADPCM(SND_pc_tdstCriticalSection *p_stCriticalSection);
+void	SND_pc_fn_vInitializeCriticalSectionADPCM(SDL_Mutex **p_stCriticalSection);
+void	SND_pc_fn_vDeleteCriticalSectionADPCM(SDL_Mutex **p_stCriticalSection);
+void	SND_pc_fn_vEnterCriticalSectionADPCM(SDL_Mutex **p_stCriticalSection);
+void	SND_pc_fn_vLeaveCriticalSectionADPCM(SDL_Mutex **p_stCriticalSection);
 long	SND_pc_fn_lOpenStreamADPCM(char *szFileName,SND_pc_tdstVoiceADPCM *p_stVoice,SND_pc_tdstHeaderADPCM **pp_stHeader);
 long	SND_pc_fn_lCloseStreamADPCM(SND_pc_tdstVoiceADPCM *p_stVoice);
 long	FUN_10001150(unsigned long ulNbSamples,SND_pc_tdstVoiceADPCM *p_stVoice);
 void	SND_pc_fn_vSetVolumePanADPCM(SND_pc_tdstVoiceADPCM *p_stVoice,long lVolume,long lPan);
-SndBool	SND_pc_fn_bIsReverseStereoADPCM(void);
-void	SND_pc_fn_vApplyReverseStereoADPCM(SndBool bActive);
 void	FUN_100012f0(SND_pc_tdstVoiceADPCM *p_stVoice,SndReal rDuration);
 long	FUN_10001360(void);
 long	FUN_100013a0(tdstBlockResourceMem *p_stRes,SampleParam *par,SND_td_pfn_vSoundCallback fn_callback,SND_tdxHandle par_callback,tdstBlockResourceMem *p_stNextRes,SND_pc_tdstVoiceADPCM ***ppp_stHandle,unsigned long ulTime);
@@ -146,37 +137,12 @@ void	SND_pc_fn_vResumeADPCM(SND_tdxHandle voice);
 SndBool	SND_pc_fn_bIsResourceLoopingADPCM(tduRefRes res);
 SndReal	SND_pc_fn_rGetPosADPCM(SND_tdxHandle voice);
 SndReal	SND_pc_fn_rGetLengthADPCM(SND_tdxHandle voice);
-unsigned char SND_pc_fn_ucGetSoundVolumeADPCM(void);
-void	SND_pc_fn_vSetReverseStereoADPCM(SndBool active);
-SndBool	SND_pc_fn_bGetReverseStereoADPCM(void);
 int		SND_pc_fn_iInitADPCM(SND_tdstInitStruct *pInitStruct);
-SndBool	SND_pc_fn_bGetStereoADPCM(void);
-SndBool	SND_pc_fn_bTestInitADPCM(void);
 void	SND_pc_fn_vDesInitADPCM(void);
-SND_tdxHandle	SND_pc_fn_lCreateNewBufferADPCM(unsigned long nb_samples,unsigned short uwResolution,unsigned short uwNbChannels,unsigned long ulFreq,SampleParam* par,td_pfn_vRefreshBufferClient callback,SND_tdxHandle user_id);
-SndReal	SND_pc_fn_rGetPosBufferADPCM(SND_tdxHandle id_buffer);
-SND_tdxHandle	SND_pc_fn_lCreateNewBufferExADPCM(SND_tdstFormat* pformat,SND_tdstCallback* pCallback,SoundParam* par,SND_tdxHandle user_id);
-long	SND_pc_fn_lGetPosBufferExADPCM(SND_tdxHandle id_buffer);
-long	SND_pc_fn_lPushBufferExADPCM(SND_tdxHandle id_buffer,SND_tdstStackBuffer* pStack);
-void	SND_pc_fn_vSetSoundVolumeADPCM(unsigned char vol);
-void	SND_pc_fn_vSetStereoADPCM(SndBool active);
-void	SND_pc_fn_vSetEffectADPCM(long num);
-void	SND_pc_fn_vSetParamBufferADPCM(SND_tdxHandle id_buffer,SampleParam *par);
-void	SND_pc_fn_vDeleteBufferADPCM(SND_tdxHandle id_buffer);
 void	SND_pc_fn_vReleaseDriverADPCM(void);
 void	SND_pc_fn_vRestoreDriverADPCM(void);
-void	SND_pc_fn_vGetTargetLabelADPCM(char* name,int nb_char);
-void	SND_pc_fn_vSetupTargetADPCM(void);
-void	SND_pc_fn_vSynchroADPCM(void);
-void	SND_pc_fn_vPauseBufferADPCM(SND_tdxHandle id_buffer);
-void	SND_pc_fn_vResumeBufferADPCM(SND_tdxHandle id_buffer);
-void	*SND_pc_fn_pvGetPtrBufferADPCM(SND_tdxHandle id_buffer);
-SndBool	SND_pc_fn_bIsResLoadedADPCM(tdstBlockResourceMem *mem);
 SndBool	SND_pc_fn_bCanFreeDataADPCM(void);
-SndBool	SND_pc_fn_bCanSetupTargetADPCM(void);
-SndBool	SND_pc_fn_bLoadResScriptADPCM(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem);
 SndBool	SND_pc_fn_bLoadResBinaryADPCM(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem,char *pDataBloc);
-SndBool	SND_pc_fn_bLoadResScriptAndConvertToWAVADPCM(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem);
 SndBool	SND_pc_fn_bLoadResBinaryAndConvertToWAVADPCM(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem,char *pDataBloc);
 void	SND_pc_fn_vUnLoadResADPCM(tdstBlockResourceMem *mem);
 SND_tdxHandle	SND_pc_fn_lPlayTransitionADPCM(tduRefRes FirstRes,tduRefRes NextRes,SND_td_pfn_vSoundCallback transition_callback,SND_tdxHandle param_callback,SampleParam *par);
@@ -186,15 +152,8 @@ SndBool	SND_pc_fn_bDoTransitionWithFadeADPCM(SND_tdxHandle voice,tduRefRes new_r
 void	SND_pc_fn_vStopTransitionADPCM(SND_tdxHandle voice);
 void	SND_pc_fn_vPauseTransitionADPCM(SND_tdxHandle voice);
 void	SND_pc_fn_vResumeTransitionADPCM(SND_tdxHandle voice);
-SndBool	SND_pc_fn_bCheckVersionResourceADPCM(tdstBlockResourceDisk *disk);
 long	SND_pc_fn_lGetNbVoiceWishedADPCM(void);
-SndBool	SND_pc_fn_bSetResourceStaticVolumeADPCM(tduRefRes res,unsigned char ucVolume);
 
-#if defined(_DLL_COMPILATION_MODE)
-void SND_DllInitEntryPoints_StaticFunctions(HMODULE hModule);
-void SND_pc_DllInitEntryPoints_SxdFunctions(HMODULE hModule);
-extern HMODULE SND_pc_hWavModule;
-#endif
 
 void SND_CALL SND_fn_vParam3Dto2D(SoundParam *par3D,SampleParam *par2D);
 SND_tdxHandle SND_CALL SND_fn_lCreateNewBufferExSxd(SND_tdstFormat* pformat,SND_tdstCallback* pCallback,SoundParam* par,SND_tdxHandle user_id);
@@ -202,9 +161,5 @@ void SND_CALL SND_fn_vDeleteBufferSxd(SND_tdxHandle id_buffer);
 void SND_CALL SND_fn_vPauseBufferSxd(SND_tdxHandle id_buffer);
 void SND_CALL SND_fn_vResumeBufferSxd(SND_tdxHandle id_buffer);
 void SND_CALL SND_fn_vConvertResDiskToMemSxd(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem,void *ptrBegin);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

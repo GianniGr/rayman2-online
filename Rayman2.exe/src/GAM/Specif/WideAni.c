@@ -14,13 +14,11 @@
   stack's reset position) from the level's .gpt.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <stdlib.h>
 #include <string.h>
 
-#include "GAM/A3d.h"
-#include "GAM/a3x_mem.h"
+#include "GAM/PlayAnim/Interpol/a3x_mem.h"
 #include "GAM/STRUCTUR/Anim_s.h"
 #include "GAM/STRUCTUR/State.h"
 #include "GAM/Specif/WideLoad.h"
@@ -90,7 +88,7 @@ static const unsigned long gs_a_ulStackElement[eStackNbMax] =
 
 static void **const gs_a_p_vStack[eStackNbMax] =
 {
-    (void **)&p_stA3dGeneral, (void **)&p_stSpeedVectors, (void **)&p_stAngularSpeedQuats, (void **)&p_stHierarchies,
+    (void **)&p_stA3dGENERAL, (void **)&p_a3_xVectors, (void **)&p_a4_xQuaternions, (void **)&p_stHierarchies,
     (void **)&p_stNTTO, (void **)&p_stOnlyFrames, (void **)&p_stChannels, (void **)&p_stFrames, (void **)&p_stFramesKF,
     (void **)&p_stKeyFrames, (void **)&p_stEvents, (void **)&p_stMorphData
 };
@@ -104,11 +102,12 @@ M_vWideAssertStackElement(MTH3D_tdstVector, 0x0C);
 M_vWideAssertStackElement(tdstCouple, 0x04);
 M_vWideAssertStackElement(tdstNTTO, 0x06);
 M_vWideAssertStackElement(tdstOnlyFrame, 0x0A);
-M_vWideAssertStackElement(tdstA3dFrame, 0x02);
+M_vWideAssertStackElement(tdstFrame, 0x02);
+M_vWideAssertStackElement(tdstFrameKF, 0x04);
 M_vWideAssertStackElement(tdstKeyFrame, 0x24);
 M_vWideAssertStackElement(tdstMorphData, 0x08);
 
-/* tdstA3dChannel, retail layout (0x10 bytes) */
+/* tdstChannel, retail layout (0x10 bytes) */
 #define C_ulChannelNumberOfKeys         0x00
 #define C_ulChannelChannelNumber        0x02
 #define C_ulChannelNumOfLocalPivotPos   0x04
@@ -130,7 +129,7 @@ static unsigned long fn_ulGet32(const unsigned char *p_ucData)
 /* elements of a stack (not the events) from the images' bytes into the engine's stack */
 void GAM_fn_vWideCopyStackPart(long _lStack, unsigned long _ulFirst, const unsigned char *_p_ucSource, unsigned long _ulCount)
 {
-    tdstA3dChannel *p_stChannel;
+    tdstChannel *p_stChannel;
     unsigned long ulElement;
 
     if (_lStack < 0 || _lStack >= eStackNbMax || _lStack == eStackEvents || *gs_a_p_vStack[_lStack] == NULL || _p_ucSource == NULL)
@@ -175,7 +174,7 @@ unsigned char GAM_fn_bWideLoadAnimStacks(const SNA_tdxWideAddress *_a_xStack)
             continue;
         /* the native element is at least the images' (the channel is wider on LP64) */
         *gs_a_p_vStack[lStack] = calloc(tdstStacks[lStack].ulMaxPos,
-                                        lStack == eStackChannels ? sizeof(tdstA3dChannel) : gs_a_ulStackElement[lStack]);
+                                        lStack == eStackChannels ? sizeof(tdstChannel) : gs_a_ulStackElement[lStack]);
         if (*gs_a_p_vStack[lStack] == NULL)
             return 0;
         ulBytes = tdstStacks[lStack].ulStackPos * gs_a_ulStackElement[lStack];
@@ -346,5 +345,3 @@ void GAM_fn_vWideCheckAnim(void *_p_vNative, void *_p_vEngine)
         GAM_M_vWideCheckValue(p_stEventN, p_stEventE, uwChannelNumber);
     }
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

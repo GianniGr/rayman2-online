@@ -2,11 +2,7 @@
 #error You should define M_DEFINE_FUNCTION accordingly before including this file !
 #endif
 
-#if defined(_AI_EXCLUDE_NEVER_USED_)
-	#define NU_M_DEFINE_FUNCTION(a,b,english,c,d,e,f,g)
-#else
 	#define NU_M_DEFINE_FUNCTION	M_DEFINE_FUNCTION
-#endif
 
 	M_DEFINE_FUNCTION(eFunc_GetPersoAbsolutePosition	,"ACT_PositionAbsoluePerso"			,"ACT_GetPersoAbsolutePosition"    ,"Func_GetPersoAbsolutePosition"	,fn_p_stGetPersoAbsolutePosition,USE_NO_PARAM,USE_VECTOR_PARAM,   ULTRA_ABLE  )
 	M_DEFINE_FUNCTION(eFunc_GetMyAbsolutePosition		,"ACT_MaPositionAbsolue"			,"ACT_GetMyAbsolutePosition"       ,"Func_GetMyAbsolutePosition"		,fn_p_stGetMyAbsolutePosition,USE_NO_PARAM,USE_VECTOR_PARAM,   NOT_ULTRA_ABLE  )
@@ -69,17 +65,10 @@
 	M_DEFINE_FUNCTION(eFunc_VecteurLocalToGlobal		,"VEC_VecteurLocalToGlobal"			,"VEC_VectorLocalToGlobal"         ,"Func_VectorLocalToGlobal"			,fn_p_stLocalToGlobal,USE_VECTOR_PARAM,USE_VECTOR_PARAM,ULTRA_ABLE)
 	M_DEFINE_FUNCTION(eFunc_VecteurGlobalToLocal		,"VEC_VecteurGlobalToLocal"			,"VEC_VectorGlobalToLocal"         ,"Func_VectorGlobalToLocal"			,fn_p_stGlobalToLocal,USE_VECTOR_PARAM,USE_VECTOR_PARAM,ULTRA_ABLE)
 
-#ifndef D_THROW_MGT
 	NU_M_DEFINE_FUNCTION(eFunc_GetMagnetStrength		,"Magnet_GetStrength"				,"MAGNET_GetStrength"              ,"Func_MAGNETGetStrength"			,MGT_fn_p_stGetInfo,	USE_NO_PARAM,USE_REAL_PARAM,		  ULTRA_ABLE  )
 	NU_M_DEFINE_FUNCTION(eFunc_GetMagnetFar				,"Magnet_GetFar"					,"MAGNET_GetFar"                   ,"Func_MAGNETGetFar"				,MGT_fn_p_stGetInfo,	USE_NO_PARAM,USE_REAL_PARAM,		  ULTRA_ABLE  )
 	NU_M_DEFINE_FUNCTION(eFunc_GetMagnetNear			,"Magnet_GetNear"					,"MAGNET_GetNear"                  ,"Func_MAGNETGetNear"				,MGT_fn_p_stGetInfo,	USE_NO_PARAM,USE_REAL_PARAM,		  ULTRA_ABLE  )
 	NU_M_DEFINE_FUNCTION(eFunc_GetMagnetDuration		,"Magnet_GetDuration"				,"MAGNET_GetDuration"              ,"Func_MAGNETGetDuration"			,MGT_fn_p_stGetInfo,	USE_NO_PARAM,USE_CONSTANT_PARAM,	  ULTRA_ABLE  )
-#else
-	NU_M_DEFINE_FUNCTION(eFunc_GetMagnetStrength		,"Magnet_GetStrength"				,"MAGNET_GetStrength"              ,"Func_MAGNETGetStrength"			,fn_p_stDummyFunction,	USE_NO_PARAM,USE_REAL_PARAM,		  ULTRA_ABLE  )
-	NU_M_DEFINE_FUNCTION(eFunc_GetMagnetFar				,"Magnet_GetFar"					,"MAGNET_GetFar"                   ,"Func_MAGNETGetFar"				,fn_p_stDummyFunction,	USE_NO_PARAM,USE_REAL_PARAM,		  ULTRA_ABLE  )
-	NU_M_DEFINE_FUNCTION(eFunc_GetMagnetNear			,"Magnet_GetNear"					,"MAGNET_GetNear"                  ,"Func_MAGNETGetNear"				,fn_p_stDummyFunction,	USE_NO_PARAM,USE_REAL_PARAM,		  ULTRA_ABLE  )
-	NU_M_DEFINE_FUNCTION(eFunc_GetMagnetDuration		,"Magnet_GetDuration"				,"MAGNET_GetDuration"              ,"Func_MAGNETGetDuration"			,fn_p_stDummyFunction,	USE_NO_PARAM,USE_CONSTANT_PARAM,	  ULTRA_ABLE  )
-#endif
 
 	NU_M_DEFINE_FUNCTION(eFunc_SPO_GetDrawFlag			,"SPO_GetDrawFlag"					,"SPO_GetDrawFlag"                 ,"Func_SPO_GetDrawFlag"				,fn_p_st_SPO_GetDrawFlag,USE_SUPEROBJECT_PARAM USE_CONSTANT_PARAM,	USE_CONSTANT_PARAM,   NOT_ULTRA_ABLE  )
 

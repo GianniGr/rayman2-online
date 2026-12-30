@@ -1,10 +1,16 @@
 #include "COL/OctreeGO.h"
 #include "COL/Box.h"
-#include "INT/Inters.h"
+#include "COL/Inters.h"
 #include "MTH/MTH3D.h"
 
-static ACP_tdxIndex COL_g_xDepth;          /* 0x004FAAB8 */
-static ACP_tdxIndex COL_g_xSelectedDepth;  /* 0x004FAABA */
+/* 0x4FAAB8 */
+ACP_tdxIndex COL_g_xDepth;
+ACP_tdxIndex COL_g_xSelectedDepth;
+
+long COL_g_lFacesTagCounter;
+
+/* 0x004faabc */
+long *COL_g_d_lTaggedFacesTable;
 
 void __cdecl
 COL_fn_vExploreRecursiveOctreeWithBox(COL_tdpstOctreeNode  p_stNodeToBeExplored,
@@ -13,38 +19,39 @@ COL_fn_vExploreRecursiveOctreeWithBox(COL_tdpstOctreeNode  p_stNodeToBeExplored,
                                       COL_tdpstOctreeNode *d_pstSelectedNode,
                                       ACP_tdxIndex        *p_xNumberOfSelectedNodes)
 {
-    COL_g_xDepth++;
+  COL_g_xDepth++;
 
-    if (INT_fn_bIntersectBoxWithBox(p_stMinSituation, p_stMaxSituation,
-                                    &p_stNodeToBeExplored->stMinPart,
-                                    &p_stNodeToBeExplored->stMaxPart))
+  if ( INT_fn_bIntersectBoxWithBox ( p_stMinSituation, p_stMaxSituation,
+                                     &(p_stNodeToBeExplored->stMinPart), &(p_stNodeToBeExplored->stMaxPart) ) )
+  {
+
+    if ( p_stNodeToBeExplored->p_pstChildList != NULL )
     {
-        if (p_stNodeToBeExplored->p_pstChildList != NULL)
-        {
-            COL_fn_vExploreRecursiveOctreeWithBox(p_stNodeToBeExplored->p_pstChildList[0], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes);
-            COL_fn_vExploreRecursiveOctreeWithBox(p_stNodeToBeExplored->p_pstChildList[1], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes);
-            COL_fn_vExploreRecursiveOctreeWithBox(p_stNodeToBeExplored->p_pstChildList[2], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes);
-            COL_fn_vExploreRecursiveOctreeWithBox(p_stNodeToBeExplored->p_pstChildList[3], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes);
-            COL_fn_vExploreRecursiveOctreeWithBox(p_stNodeToBeExplored->p_pstChildList[4], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes);
-            COL_fn_vExploreRecursiveOctreeWithBox(p_stNodeToBeExplored->p_pstChildList[5], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes);
-            COL_fn_vExploreRecursiveOctreeWithBox(p_stNodeToBeExplored->p_pstChildList[6], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes);
-            COL_fn_vExploreRecursiveOctreeWithBox(p_stNodeToBeExplored->p_pstChildList[7], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes);
-        }
-        else
-        {
-            if (p_stNodeToBeExplored->d_xFaceIndexList != NULL)
-            {
-                if (*p_xNumberOfSelectedNodes < COL_C_xMaxSelectedNodes)
-                {
-                    d_pstSelectedNode[*p_xNumberOfSelectedNodes] = p_stNodeToBeExplored;
-                    (*p_xNumberOfSelectedNodes)++;
-                    COL_g_xSelectedDepth = COL_g_xDepth;
-                }
-            }
-        }
-    }
 
-    COL_g_xDepth--;
+      COL_fn_vExploreRecursiveOctreeWithBox ( p_stNodeToBeExplored->p_pstChildList[COL_C_xXMinYMinZMin], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes );
+      COL_fn_vExploreRecursiveOctreeWithBox ( p_stNodeToBeExplored->p_pstChildList[COL_C_xXMinYMinZMax], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes );
+      COL_fn_vExploreRecursiveOctreeWithBox ( p_stNodeToBeExplored->p_pstChildList[COL_C_xXMinYMaxZMin], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes );
+      COL_fn_vExploreRecursiveOctreeWithBox ( p_stNodeToBeExplored->p_pstChildList[COL_C_xXMinYMaxZMax], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes );
+      COL_fn_vExploreRecursiveOctreeWithBox ( p_stNodeToBeExplored->p_pstChildList[COL_C_xXMaxYMinZMin], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes );
+      COL_fn_vExploreRecursiveOctreeWithBox ( p_stNodeToBeExplored->p_pstChildList[COL_C_xXMaxYMinZMax], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes );
+      COL_fn_vExploreRecursiveOctreeWithBox ( p_stNodeToBeExplored->p_pstChildList[COL_C_xXMaxYMaxZMin], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes );
+      COL_fn_vExploreRecursiveOctreeWithBox ( p_stNodeToBeExplored->p_pstChildList[COL_C_xXMaxYMaxZMax], p_stMinSituation, p_stMaxSituation, d_pstSelectedNode, p_xNumberOfSelectedNodes );
+    }
+    else
+    {
+      if ( p_stNodeToBeExplored->d_xFaceIndexList != NULL )
+      {
+
+        if ( *p_xNumberOfSelectedNodes < COL_C_xMaxSelectedNodes )
+        {
+          d_pstSelectedNode[*p_xNumberOfSelectedNodes] = p_stNodeToBeExplored;
+          (*p_xNumberOfSelectedNodes) ++;
+          COL_g_xSelectedDepth = COL_g_xDepth;
+        }
+      }
+    }
+  }
+  COL_g_xDepth--;
 }
 
 void __cdecl

@@ -1,13 +1,16 @@
-#include "GEO/GEO_types.h"
+#include "GEO.h"
 #include "GEO/GeoObj.h"
 #include "MTH/MTH_flt.h"
 #include "MTH/MTH3D.h"
-#include "POS/POS_types.h"
-#include "HIE/HIE_types.h"
-#include "MMG/MMG_alloc.h"
+#include "POS.h"
+#include "SPO.h"
+#include "SPO/HieDraw.h"
+#include "MMG/CpaMmg.h"
 #include "GEO/GeoMem.h"
-#include "GEO/GEO_globals.h"
+#include "GEO/MMGGEO.h"
 #include "GLD/GLD_Pub.h"
+#include "GEO/Culling.h"
+#include "GEO/GeoBdVol.h"
 #include "GLI/Vpt3D.h"
 #include "POS/PosProto.h"
 #include "HDL/HDL.h"
@@ -15,6 +18,9 @@
 static MTH_tdxReal				        GEO_g_xZFar;
 static MTH_tdxReal				        GEO_g_xZFarTransparencyZone = MTH_M_xLongToReal(10);
 static MTH_tdxReal                     GEO_g_xOoZFarTransparencyZone = MTH_M_xConstFloatToReal(0.1f);
+
+float GEO_g_xZFarTransparencyLevel;
+
 /* 0x4a71a8 */
 static MTH3D_tdstVector gs_stGlobalNormPlaneLeft;
 static MTH3D_tdstVector gs_stGlobalNormPlaneRight;
@@ -22,282 +28,6 @@ static MTH3D_tdstVector gs_stGlobalNormPlaneUp;
 static MTH3D_tdstVector gs_stGlobalNormPlaneDown;
 static MTH3D_tdstVector gs_stGlobalNormPlaneNear;
 static MTH3D_tdstVector gs_stCameraPosInGlobal;
-
-#include "GEO/GeoSprit.h"
-
-void POS_fn_vGetRotationMatrixCol2(POS_tdstCompletePosition *_hMatrix, MTH3D_tdstVector *_p_stCol2);
-
-/* 0x0041B4F0 */
-void __cdecl GEO_fn_vAddObjectToBox(GEO_tdstGeometricObject *p_stObj, POS_tdstCompletePosition *p_stMatrix,
-                                                     float *p_xMax, float *p_xMin)
-{
-    float  *pfPoint;
-    float  *pfM;
-    float  *pfSpriteSize;
-    GEO_tdstElementSprite *piSpriteSet;
-    float  *pfSpritePt;
-    float   fX, fY;
-    float   fRadius;
-    float   fScale;
-    MTH3D_tdstVector stPt;
-    MTH3D_tdstVector stSp;
-    int     iPoint;
-    int     iElem;
-    int     iOffset;
-    int     iSprite;
-
-    pfPoint = (float *)p_stObj->d_stListOfPoints;
-    iPoint = 0;
-    if (0 < (short)p_stObj->xNbPoints) {
-        pfM = (float *)&p_stMatrix->stTransformMatrix;
-        do {
-            MTH3D_M_vMulMatrixVector(&stPt, (MTH3D_tdstMatrix *)pfM, (MTH3D_tdstVector *)pfPoint);
-            if (stPt.xX < p_xMin[0]) {
-                p_xMin[0] = stPt.xX;
-            }
-            if (p_xMax[0] < stPt.xX) {
-                p_xMax[0] = stPt.xX;
-            }
-            if (stPt.xY < p_xMin[1]) {
-                p_xMin[1] = stPt.xY;
-            }
-            if (p_xMax[1] < stPt.xY) {
-                p_xMax[1] = stPt.xY;
-            }
-            if (stPt.xZ < p_xMin[2]) {
-                p_xMin[2] = stPt.xZ;
-            }
-            if (p_xMax[2] < stPt.xZ) {
-                p_xMax[2] = stPt.xZ;
-            }
-            iPoint = iPoint + 1;
-            pfPoint = pfPoint + 3;
-        } while (iPoint < (short)p_stObj->xNbPoints);
-    }
-
-    iElem = 0;
-    if (0 < p_stObj->xNbElements) {
-        do {
-            if (p_stObj->d_xListOfElementsTypes[iElem] == GEO_C_xElementSprites) {
-                piSpriteSet = (GEO_tdstElementSprite *)p_stObj->d_stListOfElements[iElem];
-                iSprite = 0;
-                if (0 < piSpriteSet->xNbSprites) {
-                    pfM = (float *)&p_stMatrix->stTransformMatrix;
-                    iOffset = 0;
-                    do {
-                        pfSpriteSize = &((GEO_tdstIndexedSprite *)((char *)piSpriteSet->d_stListOfSprites + iOffset))->hSprite->d_xSizeOfSprite->xX;
-                        fX = pfSpriteSize[0];
-                        fY = pfSpriteSize[1];
-                        fScale = POS_fn_xGetMaxScale(p_stMatrix);
-                        pfSpritePt = (float *)(p_stObj->d_stListOfPoints +
-                                               ((GEO_tdstIndexedSprite *)((char *)piSpriteSet->d_stListOfSprites + iOffset))->xCenterPoint);
-                        fRadius = MTH_M_xSqrt(fY * fY + fX * fX) * 0.5f * fScale;
-                        {
-                            float  tX;
-                            float  tY;
-                            float  tZ;
-                            float  lo;
-                            float  hi;
-                            MTH3D_M_vMulMatrixVector(&stSp, (MTH3D_tdstMatrix *)pfM, (MTH3D_tdstVector *)pfSpritePt);
-                            tX = stSp.xX;
-                            tY = stSp.xY;
-                            tZ = stSp.xZ;
-                            lo = tX - fRadius;
-                            if (p_xMin[0] < lo) {
-                                lo = p_xMin[0];
-                            }
-                            p_xMin[0] = lo;
-                            lo = tY - fRadius;
-                            if (p_xMin[1] < lo) {
-                                lo = p_xMin[1];
-                            }
-                            p_xMin[1] = lo;
-                            lo = tZ - fRadius;
-                            if (p_xMin[2] < lo) {
-                                lo = p_xMin[2];
-                            }
-                            p_xMin[2] = lo;
-                            hi = tX + fRadius;
-                            if (hi < p_xMax[0]) {
-                                hi = p_xMax[0];
-                            }
-                            p_xMax[0] = hi;
-                            hi = tY + fRadius;
-                            if (hi < p_xMax[1]) {
-                                hi = p_xMax[1];
-                            }
-                            p_xMax[1] = hi;
-                            hi = tZ + fRadius;
-                            if (hi < p_xMax[2]) {
-                                hi = p_xMax[2];
-                            }
-                            p_xMax[2] = hi;
-                        }
-                        iOffset = iOffset + 0x2c;
-                        iSprite = iSprite + 1;
-                    } while (iSprite < piSpriteSet->xNbSprites);
-                }
-            }
-            iElem = iElem + 1;
-        } while (iElem < p_stObj->xNbElements);
-    }
-}
-
-/* 0x0041b7c0 */
-void GEO_xMergeSpheres(
-    MTH3D_tdstVector *p_stOutCenter, MTH_tdxReal *p_xOutRadius,
-    MTH3D_tdstVector *p_stCenterA,   MTH_tdxReal  xRadiusA,
-    MTH3D_tdstVector *p_stCenterB,   MTH_tdxReal  xRadiusB)
-{
-    MTH3D_tdstVector stDiff;
-    MTH_tdxReal xDist, xT;
-
-    MTH3D_M_vSubVector(&stDiff, p_stCenterA, p_stCenterB);
-    xDist = MTH_M_xSqrt(MTH3D_M_xDotProductVector(&stDiff, &stDiff));
-
-    if (xDist + xRadiusA <= xRadiusB) {
-        MTH3D_M_vCopyVector(p_stOutCenter, p_stCenterB);
-        *p_xOutRadius = xRadiusB;
-        return;
-    }
-    if (xDist + xRadiusB < xRadiusA) {
-        MTH3D_M_vCopyVector(p_stOutCenter, p_stCenterA);
-        *p_xOutRadius = xRadiusA;
-        return;
-    }
-
-    xT = (1.0f - (xRadiusA - xRadiusB) / xDist) * 0.5f;
-    MTH3D_M_vLinearInterpolVector(p_stOutCenter, p_stCenterA, p_stCenterB, xT);
-    *p_xOutRadius = (xRadiusA + xDist + xRadiusB) * 0.5f;
-}
-
-/* 0x0041b8f0 */
-void GEO_xGrowSphereWithPoint(
-    MTH3D_tdstVector *p_stOutCenter, MTH_tdxReal *p_xOutRadius,
-    MTH3D_tdstVector *p_stInCenter,  MTH_tdxReal  xInRadius,
-    MTH3D_tdstVector *p_stPoint)
-{
-    MTH3D_tdstVector stDiff;
-    MTH_tdxReal xDist, xT;
-
-    MTH3D_M_vSubVector(&stDiff, p_stInCenter, p_stPoint);
-    xDist = MTH_M_xSqrt(MTH3D_M_xDotProductVector(&stDiff, &stDiff));
-
-    if (xDist <= xInRadius) {
-        MTH3D_M_vCopyVector(p_stOutCenter, p_stInCenter);
-        *p_xOutRadius = xInRadius;
-        return;
-    }
-
-    xT = (1.0f - xInRadius / xDist) * 0.5f;
-    MTH3D_M_vLinearInterpolVector(p_stOutCenter, p_stInCenter, p_stPoint, xT);
-    *p_xOutRadius = (xDist + xInRadius) * 0.5f;
-}
-
-typedef int Culling_GEO_xComputeSpriteRadius_knob0, Culling_GEO_xComputeSpriteRadius_knob1;
-void GEO_xComputeSpriteRadius(GEO_tdstIndexedSprite *p_stSprite, MTH_tdxReal *p_xOutRadius)
-{
-    MTH2D_tdstVector *p_xDimA = p_stSprite->hSprite->d_xSizeOfSprite;
-    MTH2D_tdstVector *p_xDimB = p_stSprite->hSprite->d_xDisplacementOfSprite;
-    MTH_tdxReal xW = (p_xDimA->xX + p_xDimB->xX) * p_stSprite->stSize.xX;
-    MTH_tdxReal xH = (p_xDimB->xY + p_xDimA->xY) * p_stSprite->stSize.xY;
-
-    *p_xOutRadius = MTH_M_xSqrt(xW * xW + xH * xH);
-}
-
-void GEO_xComputeObjectSphereBox(
-    GEO_tdstGeometricObject *p_stObj,
-    MTH3D_tdstVector        *p_stCenter,
-    MTH_tdxReal             *p_xRadius)
-{
-    ACP_tdxIndex xPoint, xEl, xSub;
-
-    for (xPoint = 0; xPoint < p_stObj->xNbPoints; xPoint++)
-        GEO_xGrowSphereWithPoint(p_stCenter, p_xRadius,
-            p_stCenter, *p_xRadius, p_stObj->d_stListOfPoints + xPoint);
-
-    for (xEl = 0; xEl < p_stObj->xNbElements; xEl++) {
-        if (p_stObj->d_xListOfElementsTypes[xEl] == GEO_C_xElementSprites) {
-            GEO_tdstElementSprite *p_stEl =
-                (GEO_tdstElementSprite *)p_stObj->d_stListOfElements[xEl];
-            for (xSub = 0; xSub < p_stEl->xNbSprites; xSub++) {
-                MTH3D_tdstVector stElCenter;
-                MTH_tdxReal      xElRadius;
-                ACP_tdxIndex     xCenterPoint;
-
-                GEO_xComputeSpriteRadius(&p_stEl->d_stListOfSprites[xSub], &xElRadius);
-                xCenterPoint = p_stEl->d_stListOfSprites[xSub].xCenterPoint;
-                stElCenter = p_stObj->d_stListOfPoints[xCenterPoint];
-                GEO_xMergeSpheres(p_stCenter, p_xRadius,
-                    p_stCenter, *p_xRadius, &stElCenter, xElRadius);
-            }
-        }
-        else if (p_stObj->d_xListOfElementsTypes[xEl] == GEO_C_xElementSpheres) {
-            GEO_tdstElementSpheres *p_stEl =
-                (GEO_tdstElementSpheres *)p_stObj->d_stListOfElements[xEl];
-            for (xSub = 0; xSub < p_stEl->xNbSpheres; xSub++) {
-                MTH3D_tdstVector stElCenter;
-                MTH_tdxReal      xElRadius;
-                ACP_tdxIndex     xCenterPoint;
-
-                xCenterPoint = p_stEl->d_stListOfSpheres[xSub].xCenterPoint;
-                stElCenter = p_stObj->d_stListOfPoints[xCenterPoint];
-                xElRadius  = p_stEl->d_stListOfSpheres[xSub].xRadius;
-                GEO_xMergeSpheres(p_stCenter, p_xRadius,
-                    p_stCenter, *p_xRadius, &stElCenter, xElRadius);
-            }
-        }
-    }
-}
-
-ACP_tdxBool GEO_bIsLookAt(GEO_tdstGeometricObject *p_stObj)
-{
-    return (ACP_tdxBool)p_stObj->ulType;
-}
-void GEO_vTurnLookAt(
-    GEO_tdstGeometricObject  *p_stObj,
-    void                     *hVpt,
-    POS_tdstCompletePosition *p_stCurrentMatrix)
-{
-    struct GLD_tdstViewportAttributes_ *p_stVptAttrib = hVpt;
-    POS_tdstCompletePosition stCamInv;
-    MTH3D_tdstVector stDir, stUp, stRight, stNewDir;
-    float fScale;
-
-    POS_fn_vInvertIsoMatrix(&stCamInv,
-        &((GLI_tdstSpecificAttributesFor3D *) p_stVptAttrib->p_vSpecificToXD)->p_stCam->stMatrix);
-
-    MTH3D_M_vSubVector(&stDir, &stCamInv.stTranslationVector, &p_stCurrentMatrix->stTranslationVector);
-
-    fScale = MTH_M_xInvSqrt(MTH3D_M_xDotProductVector(&stDir, &stDir));
-    MTH3D_M_vMulScalarVector(&stDir, fScale, &stDir);
-
-    if (p_stObj->ulType & 2) {
-        POS_fn_vGetRotationMatrixCol2(p_stCurrentMatrix, &stUp);
-    } else {
-        stUp.xX = stCamInv.stTransformMatrix.stCol_1.xX;
-        stUp.xY = stCamInv.stTransformMatrix.stCol_1.xY;
-        stUp.xZ = stCamInv.stTransformMatrix.stCol_1.xZ;
-    }
-
-    stRight.xX = stUp.xY * stDir.xZ - stUp.xZ * stDir.xY;
-    stRight.xY = stUp.xZ * stDir.xX - stUp.xX * stDir.xZ;
-    stRight.xZ = stUp.xX * stDir.xY - stUp.xY * stDir.xX;
-
-    fScale = MTH_M_xSqrt(stRight.xX*stRight.xX + stRight.xY*stRight.xY + stRight.xZ*stRight.xZ);
-    if (MTH_C_ZERO < fScale) {
-        fScale = MTH_C_ONE / fScale;
-        stRight.xX *= fScale;
-        stRight.xY *= fScale;
-        stRight.xZ *= fScale;
-
-        stNewDir.xX = stRight.xY * stUp.xZ - stRight.xZ * stUp.xY;
-        stNewDir.xY = stRight.xZ * stUp.xX - stRight.xX * stUp.xZ;
-        stNewDir.xZ = stRight.xX * stUp.xY - stRight.xY * stUp.xX;
-
-        POS_fn_vSetRotationMatrix(p_stCurrentMatrix, &stNewDir, &stRight, &stUp);
-    }
-}
 
 MTH_tdxReal GEO_xGetZFar(void)
 {
@@ -340,14 +70,10 @@ long GEO_lMainCullingSphere
   GLI_tdstSpecificAttributesFor3D	*p_stSpecifAttrib3D;
 	MTH3D_tdstVector				stCenter;
 	GLI_tdxHandleToCamera			hCamera;
-#ifdef RAYMAN2_FIX_BUGS
 	/* FIX(BUGS.md#2) */
 	/* only set below when the near result is not known yet, read by the far test either way;
 	   retail then reads the bits of p_stMatrix, a tiny positive float: not beyond the far plane */
 	MTH_tdxReal						xDotProduct = MTH_C_EpsilonPlus;
-#else
-	MTH_tdxReal						xDotProduct;
-#endif /* RAYMAN2_FIX_BUGS */
 
 	if (!POS_fn_ulIsNotScaledMatrix ( p_stMatrix ))
 	{
@@ -364,7 +90,7 @@ long GEO_lMainCullingSphere
 
 	if ( !(_lCullingResult & GEO_C_lCullingNear) )
 	{
-		if ( MTH_M_bLess(MTH_M_xAdd(stCenter.xZ, xRadius), hCamera->xNear ))
+		if (MTH_M_bLess(MTH_M_xAdd(stCenter.xZ, xRadius), hCamera->xNear ))
 		{
 			return GEO_C_lCullingOut;
 		}
@@ -413,6 +139,7 @@ long GEO_lMainCullingSphere
 	if ( !(_lCullingResult & GEO_C_lCullingLeft) )
 	{
 		xDotProduct = MTH3D_M_xDotProductVector(&stCenter, &hCamera->stNormPlaneRight);
+		/* 0x41EFC9 */
 		if (MTH_M_bGreater(xDotProduct, MTH_M_xAdd(xRadius, hCamera->xDistPlaneLeft)))
 		{
 			return GEO_C_lCullingOut;
@@ -465,28 +192,25 @@ long GEO_lMainCullingSphere
 	return _lCullingResult;
 }
 
-void GEO_fn_vComputeCameraParametersForCulling(void *p_stVpt, MTH_tdxReal _xZFar)
+void GEO_fn_vComputeCameraParametersForCulling(GLD_tdstViewportAttributes *p_stVpt, MTH_tdxReal _xZFar)
 {
-    struct GLD_tdstViewportAttributes_ *p_stVptAttrib = p_stVpt;
     POS_tdstCompletePosition stMatrixInverse;
     GLI_tdxHandleToCamera   hCamera;
     MTH3D_tdstMatrix        *p_stMatrix;
 
-    hCamera = ((GLI_tdstSpecificAttributesFor3D *) p_stVptAttrib->p_vSpecificToXD)->p_stCam;
+    hCamera = ((GLI_tdstSpecificAttributesFor3D *) p_stVpt->p_vSpecificToXD)->p_stCam;
 
-#if defined(RAYMAN2_HIGH_FRAMERATE)
     /* the culling sees the step's camera, not the blended one drawn (HIE/HieBlend.c) */
     if (HIE_fn_p_stGetStepViewCameraMatrix() != NULL)
         POS_fn_vInvertIsoMatrix(&stMatrixInverse, HIE_fn_p_stGetStepViewCameraMatrix());
     else
-#endif /* RAYMAN2_HIGH_FRAMERATE */
     POS_fn_vInvertIsoMatrix(&stMatrixInverse, &hCamera->stMatrix);
-    p_stMatrix = &stMatrixInverse.stTransformMatrix;
+    p_stMatrix = &stMatrixInverse.stTransformMatrixPriv;
 
     MTH3D_M_vSetVectorElements(&gs_stCameraPosInGlobal, MTH_C_ZERO, MTH_C_ZERO, MTH_C_MinusONE);
     MTH3D_M_vMulMatrixVector(&gs_stGlobalNormPlaneNear, p_stMatrix, &gs_stCameraPosInGlobal);
 
-    MTH3D_M_vCopyVector(&gs_stCameraPosInGlobal, &stMatrixInverse.stTranslationVector);
+    MTH3D_M_vCopyVector(&gs_stCameraPosInGlobal, &stMatrixInverse.stTranslationVectorPriv);
 
     MTH3D_M_vMulMatrixVector(&gs_stGlobalNormPlaneLeft, p_stMatrix, &hCamera->stNormPlaneRight);
 
@@ -500,23 +224,20 @@ void GEO_fn_vComputeCameraParametersForCulling(void *p_stVpt, MTH_tdxReal _xZFar
 }
 
 long GEO_lCullingSphere(
-    void                    *p_stVpt,
+    GLD_tdstViewportAttributes *p_stVpt,
     MTH3D_tdstVector        *p_stSphereCenter,
     MTH_tdxReal              xRadius,
     POS_tdstCompletePosition *p_stMatrix,
     long                     _lCullingresult)
 {
-    struct GLD_tdstViewportAttributes_ *p_stVptAttrib = p_stVpt;
     POS_tdstCompletePosition stCombined;
-#if defined(RAYMAN2_HIGH_FRAMERATE)
     /* the culling sees the step's camera, not the blended one drawn (HIE/HieBlend.c) */
     if (HIE_fn_p_stGetStepViewCameraMatrix() != NULL)
         POS_fn_vMulMatrixMatrix(&stCombined, HIE_fn_p_stGetStepViewCameraMatrix(), p_stMatrix);
     else
-#endif /* RAYMAN2_HIGH_FRAMERATE */
     POS_fn_vMulMatrixMatrix(
         &stCombined,
-        &((GLI_tdstSpecificAttributesFor3D *) p_stVptAttrib->p_vSpecificToXD)->p_stCam->stMatrix,
+        &((GLI_tdstSpecificAttributesFor3D *) p_stVpt->p_vSpecificToXD)->p_stCam->stMatrix,
         p_stMatrix);
     return GEO_lMainCullingSphere(
         p_stVpt, p_stSphereCenter, xRadius,
@@ -524,31 +245,28 @@ long GEO_lCullingSphere(
 }
 
 long GEO_lCullingSphereNoMMM(
-    void                    *p_stVpt,
-    MTH3D_tdstVector        *p_stShereCenter,
+    GLD_tdstViewportAttributes *p_stVpt,
+    MTH3D_tdstVector        *p_stSphereCenter,
     MTH_tdxReal              xRadius,
     POS_tdstCompletePosition *p_stMatrix,
-    long                     _lCullingresult)
+    long                     _lCullingResult)
 {
-    return GEO_lMainCullingSphere(
-        p_stVpt, p_stShereCenter, xRadius,
-        HIE_hRetrieveCurrentMatrix(), p_stMatrix, _lCullingresult);
+	return GEO_lMainCullingSphere(p_stVpt,p_stSphereCenter,xRadius,HIE_hRetrieveCurrentMatrix(),p_stMatrix,_lCullingResult);
 }
 
 long GEO_lCullingBox(
-	void								*p_stVpt,
+	GLD_tdstViewportAttributes	*p_stVpt,
 	MTH3D_tdstVector			*p_stMin,
 	MTH3D_tdstVector			*p_stMax,
 	long						_lCullingResult)
 {
 
 	MTH3D_tdstVector				stMinWithCamera, stMaxWithCamera;
-	MTH_tdxReal						xCompute, xValue0, xValue1, xValue2, xValue3, xValue4, xValue5;
-	struct GLD_tdstViewportAttributes_	*p_stVptAttrib = p_stVpt;
+	MTH_tdxReal						xCompute = 0.0f, xValue0, xValue1, xValue2, xValue3, xValue4, xValue5;
 	GLI_tdxHandleToCamera			hCamera;
 	ACP_tdxBool						bComputed = FALSE;
 
-	hCamera = ((GLI_tdstSpecificAttributesFor3D *) p_stVptAttrib->p_vSpecificToXD)->p_stCam;
+	hCamera = ((GLI_tdstSpecificAttributesFor3D *) p_stVpt->p_vSpecificToXD)->p_stCam;
 
 	MTH3D_M_vSubVector( &stMinWithCamera, p_stMin, &gs_stCameraPosInGlobal );
 	MTH3D_M_vSubVector( &stMaxWithCamera, p_stMax, &gs_stCameraPosInGlobal );
@@ -636,7 +354,8 @@ long GEO_lCullingBox(
 		xValue5 = MTH_M_xMul(stMaxWithCamera.xZ, gs_stGlobalNormPlaneLeft.xZ);
 
 		xCompute = MTH_M_xMin(xValue0, xValue3) + MTH_M_xMin(xValue1, xValue4) + MTH_M_xMin(xValue2, xValue5);
-		if ( MTH_M_bGreater(xCompute, hCamera->xDistPlaneLeft ))
+		/* 0x41F72A */
+		if (MTH_M_bGreater(xCompute, hCamera->xDistPlaneLeft ))
 		{
 			return GEO_C_lCullingOut;
 		}
@@ -716,5 +435,3 @@ long GEO_lCullingBox(
 
 	return _lCullingResult;
 }
-#pragma optimize("y", off)
-#pragma optimize("", on)

@@ -10,12 +10,11 @@
   that the brothers of a child list are all built when their links are set.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "HIE/HIE_types.h"
-#include "POS/POS_types.h"
+#include "SPO.h"
+#include "POS.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* HIE_tdstSuperObject, retail layout (0x48 bytes) */
@@ -68,13 +67,13 @@ static void fn_vVectorFromDwords(MTH3D_tdstVector *p_stVector, const unsigned lo
 void HIE_fn_vWideMatrixFromDwords(POS_tdstCompletePosition *_p_stMatrix, const unsigned long *_a_ulDword)
 {
     _p_stMatrix->ulType = _a_ulDword[0];
-    fn_vVectorFromDwords(&_p_stMatrix->stTranslationVector, _a_ulDword + 1);
-    fn_vVectorFromDwords(&_p_stMatrix->stRotationMatrix.stCol_0, _a_ulDword + 4);
-    fn_vVectorFromDwords(&_p_stMatrix->stRotationMatrix.stCol_1, _a_ulDword + 7);
-    fn_vVectorFromDwords(&_p_stMatrix->stRotationMatrix.stCol_2, _a_ulDword + 10);
-    fn_vVectorFromDwords(&_p_stMatrix->stTransformMatrix.stCol_0, _a_ulDword + 13);
-    fn_vVectorFromDwords(&_p_stMatrix->stTransformMatrix.stCol_1, _a_ulDword + 16);
-    fn_vVectorFromDwords(&_p_stMatrix->stTransformMatrix.stCol_2, _a_ulDword + 19);
+    fn_vVectorFromDwords(&_p_stMatrix->stTranslationVectorPriv, _a_ulDword + 1);
+    fn_vVectorFromDwords(&_p_stMatrix->stRotationMatrixPriv.stCol_0, _a_ulDword + 4);
+    fn_vVectorFromDwords(&_p_stMatrix->stRotationMatrixPriv.stCol_1, _a_ulDword + 7);
+    fn_vVectorFromDwords(&_p_stMatrix->stRotationMatrixPriv.stCol_2, _a_ulDword + 10);
+    fn_vVectorFromDwords(&_p_stMatrix->stTransformMatrixPriv.stCol_0, _a_ulDword + 13);
+    fn_vVectorFromDwords(&_p_stMatrix->stTransformMatrixPriv.stCol_1, _a_ulDword + 16);
+    fn_vVectorFromDwords(&_p_stMatrix->stTransformMatrixPriv.stCol_2, _a_ulDword + 19);
 }
 
 POS_tdstCompletePosition *fn_p_stLoadMatrix(SNA_tdxWideAddress _xMatrix)
@@ -310,9 +309,9 @@ void HIE_fn_vWideCheckMatrix(void *_p_vNative, void *_p_vEngine)
     POS_tdstCompletePosition *p_stE = (POS_tdstCompletePosition *)_p_vEngine;
 
     GAM_M_vWideCheckValue(p_stN, p_stE, ulType);
-    GAM_M_vWideCheckValue(p_stN, p_stE, stTranslationVector);
-    GAM_M_vWideCheckValue(p_stN, p_stE, stRotationMatrix);
-    GAM_M_vWideCheckValue(p_stN, p_stE, stTransformMatrix);
+    GAM_M_vWideCheckValue(p_stN, p_stE, stTranslationVectorPriv);
+    GAM_M_vWideCheckValue(p_stN, p_stE, stRotationMatrixPriv);
+    GAM_M_vWideCheckValue(p_stN, p_stE, stTransformMatrixPriv);
 }
 
 void HIE_fn_vWideCheckParallelBox(void *_p_vNative, void *_p_vEngine)
@@ -323,5 +322,3 @@ void HIE_fn_vWideCheckParallelBox(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, stMinPoint);
     GAM_M_vWideCheckValue(p_stN, p_stE, stMaxPoint);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

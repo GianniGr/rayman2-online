@@ -3,141 +3,53 @@
 Milestones of this fork. The detailed plan, its rules and measurements are in [PLAN.md](PLAN.md);
 this page is the overview. Milestone numbers are not release numbers: the last column names the
 release that shipped a milestone or a large part of it ([CHANGELOG.md](../CHANGELOG.md)). Order can
-change when measurements say so. Latest release: v0.6.3 (2026-12-11).
+change when measurements say so. Latest release: v0.8.1 (2026-12-28).
 
 | Milestone | Content | Status | Released in |
 |---|---|---|---|
 | v0.1 | Modern Windows build, protection removed, DPI aware, widescreen | **done** | v0.1.0 - v0.1.2 |
-| v0.2 | Cleanup and original bugs fixed | mostly done | v0.1.1 - v0.2.0 |
-| v0.3 | Solid codebase, portability inventory | in progress | |
-| v0.4 | Own sound drivers (no retail sound DLLs) | in progress: drivers can be linked in (`R2_SND_LINKED`), built in on Windows x64 | v0.5.0 (x64) |
+| v0.2 | Cleanup and original bugs fixed | **done** (2026-12-25) | v0.1.1 - v0.2.0 |
+| v0.3 | Solid codebase, portability inventory | **done** (2026-12-25) | v0.7.0 |
+| v0.4 | Own sound drivers (no retail sound DLLs) | **done** (2026-12-24: part of the exe on every system) | v0.5.0 (x64), v0.7.0 |
 | v0.5 | Platform layer and own renderer (no retail DLLs at all) | mostly done: SDL backends, OpenGL 3.3 renderer (standard since v0.4.0), Linux, 64-bit | v0.2.0 (Linux), v0.4.0, v0.5.0 (64-bit) |
 | v0.6 | Frame rate decoupled from game logic | **done** (2026-12-09) | v0.6.0 |
-| v1.0 | Windows (32- and 64-bit) and Linux | builds released; per-target baselines open | v0.5.0 |
+| v1.0 | Windows (32- and 64-bit) and Linux | builds released; all play identically (2026-12-25) | v0.5.0, v0.7.0 |
+| cleanup | Code cleanup without new features: dead console and editor code, always-on options, DirectX 6 and the Windows sound backends; strict compiler warnings, one build description, the renderer switchable while the game runs | **done** (2026-12-25) | v0.7.0 |
 | later | macOS | in scope, postponed | |
 | later | Advanced settings menu (now "Port Options"; replaces the website entry) | **done** (2026-11-29; its Dreamcast switch waits for the reading below) | v0.3.0 |
+| later | Port Options in pages: display, graphics, lighting, effects; with the renderer, Moving lights and Bloom | **done** (2026-12-25) | v0.8.0 |
+| later | Loading without stutter | music, saving, level changes and the start done (2026-12-26); a test on a slow machine open | v0.8.1 |
 | later | Language screen only at the first start | **done** (2026-11-29) | v0.3.0 |
 | later | Gamepad hotplug | **done** (2026-12-09) | v0.6.0 |
 | later | Gamepad rumble | **done** (2026-12-09) | v0.6.0 |
-| later | Homebrew ports (PSP, Wii U) | open | |
-| later | Vulkan renderer: GPU transform and lighting, physics for particles and debris, ray and path tracing | first step done (Vulkan driver module, 2026-12-09); GPU transform and lighting done (2026-12-11); rest planned (2026-12-07; physics 2026-12-09) | v0.6.0 (build option) |
+| later | Homebrew ports (PSP, Wii U, the first Xbox) | open | |
+| later | Vulkan renderer: the original's look, transform and lighting on the GPU | **done** (2026-12-25) | v0.7.0 |
+| later | Original and modern apart: the lighting extras leave the original renderer | **done** (2026-12-28) | |
+| later | Modern renderer beside the original one: lights per pixel, shadows, materials, probes, effects | open | |
+| later | Path traced renderer | open, after the modern renderer | |
 | later | Reading the Dreamcast level files | inventory done (2026-11-29), loading open | |
 
-## v0.1: modern build (done)
-CMake build with current MSVC, copy protection removed at the source, `ubi.ini` from the game
-folder, regression harness, DPI awareness, widescreen (Hor+ 3D, 4:3 UI). See
-[CHANGELOG.md](../CHANGELOG.md).
-
-## v0.2: cleanup and bug fixes (PLAN Phases 2-3)
-Left: delete the excluded protection code; the widescreen window tests. Everything else below
-is done.
-- Exclude the remaining unreferenced protection code, then delete the excluded code.
-  Exclusion done (2026-11-23); deletion still to do.
-- clang-cl builds every file (inline asm it rejects, prototype mismatches).
-  Done (2026-11-23): 225 of 225; the clang-cl exe runs the regression (PLAN Phase 1).
-- Original engine bugs catalogued in `docs/BUGS.md` and fixed one per commit (`RAYMAN2_FIX_BUGS`).
-  First pass done (2026-11-23): 6 fixed, the uninitialised-read leads settled; open leads listed there.
-- Faster loading: the loading screen waited for a synchronised screen flip at every progress step.
-  Done (2026-11-23, `RAYMAN2_FAST_LOADING`): level loads 0.8-1.4 s -> 0.4 s.
-- Widescreen: test the windowed/fullscreen switch, window resizing and 21:9.
-- Own icon and manifest for the modern build, so it no longer takes its resources from the GOG
-  exe (the VC5 reference build keeps them, they are part of the byte match).
-  Done (2026-11-23): `src/app/Rayman2.rc` with an original icon generated by `tools/make_icon.py`
-  and the retail DPI settings; `local.json` needs only `vc6` for this build.
-
-## v0.3: solid codebase (PLAN Phase 4)
-Next. A first playtest of the SDL and Win32 builds is done (`docs/PLAYTEST.md`); its open
-finding (save slots) is part of this milestone.
-- A wider regression first: several levels and recorded input, so input and gameplay are
-  covered, not only the first frames of one level without input. Everything below is measured
-  against it.
-- Warnings cleaned at a high level, static analysis, AddressSanitizer runs of the regression
-  sequence.
-- Math: the original engine's C branch beside its x86 asm is selected per target (asm only on
-  32-bit x86), each target checked against its own baseline.
-- Remaining raw struct offsets and casts replaced by typed fields, first the engine globals the
-  renderer driver reads (the prerequisite for an own renderer).
-- `docs/PORTABILITY.md`: every endianness, pointer-size and packing assumption, where it is made.
-- Save slots: the slot copy and sort functions compared with the retail game.
-
-## v0.4: sound (PLAN "Sound")
-The game-side `SND` module stays. The sample driver (`WAVMWBVR.dll`, software mixer, 3D samples,
-output) is decompiled upstream; it is linked into the exe, gets a C branch beside its MMX mixer and
-an SDL audio output beside waveOut. The ADPCM stream driver (`.apm`, music and voices) follows,
-decompiled or written from the format. Checked against the retail DLLs by comparing the mixed
-output of a scripted scene.
-
-## v0.5: platform layer and renderer (PLAN Phase 5)
-- Backends behind the engine's existing seams: renderer (`GLI_DRV`), input (`INO`), files (`FIL`),
-  timers (`TMR`), plus window, events and threads (today in `GAM/pc_winmain.c`).
-- An in-tree OpenGL / GLES renderer; no retail DLL needed any more.
-- Backend library (decided 2026-11-24): SDL3 on Windows, Linux, macOS and PSP; SDL2 on Wii U.
-- First step done (2026-11-24): the decompiled Direct3D 6 renderer is linked into the exe and
-  selected by `ubi.ini` like a DLL; other renderers still load from the `DLL` folder.
-- Done on Windows (2026-11-24/25, build option `R2_USE_SDL`): window, events and the engine loop
-  on one thread, input (keyboard, mouse, gamepads), timers and locks through SDL; level data,
-  ini files and memory through the C runtime; shared code calls module-owned names instead of
-  the Win32 API, in the original engine's style. The SDL build still calls 49 Win32 functions,
-  37 of them in sound (v0.4); the rest are save slots, a few single calls and the Direct3D 6
-  driver itself.
-- Open: the own OpenGL renderer (after the typed fields of v0.3), the remaining single calls,
-  the first non-Windows build.
-- 64-bit x86 build.
-
-## v0.6: frame rate decoupled from game logic
-**Done (2026-12-09), on by default (`R2_HIGH_FRAMERATE`).** The logic runs at a fixed 60 Hz step;
-the display draws between steps with actor, camera and animation positions blended, at any refresh
-rate. Port Options: vertical sync on or off, frame limit (30, 60, 90, 120, 144, unlimited).
-Particles and effects are processed once per step and not blended. The regression runs are
-unchanged with one draw per step. Below this line: the plan as it was written.
-
-Before, the engine ran one logic step per displayed frame: `fn_vActualizeEngineClock` measures the
-frame time and `fn_ulDetermineUsefulDT` rounds it to a whole number of frame lengths (1 to 8), and
-the flip waits for the display. Goal: the logic keeps the original step, and the display runs at
-any refresh rate, drawing positions interpolated between the last two logic steps.
-- The logic step is fixed at 1/60 s (retail on a 60 Hz display; today it follows the display's
-  refresh), so the regression run is unchanged by construction.
-- Inventory first: everything the draw path reads that moves per step (actor matrices, camera,
-  particles, animations, texture and sinus effects) and what the step changes outside the
-  hashed state.
-- Display side: interpolate transforms per drawn frame, decide what is not interpolated (UI,
-  cycling textures), and make the flip and frame pacing independent of the step.
-- Plan and measurements: PLAN, "Display: frame rate decoupled from game logic" (29.11.2026).
-
-## Later: Vulkan renderer
-A second renderer beside the existing ones: transform and lighting on the GPU, then higher
-fidelity up to ray and path tracing (x64, FSR); a render thread after ray tracing (2026-12-11:
-it would save only about 0.2 ms a frame today). A GPU physics step simulates what is
-only drawn: particles and debris that bounce and settle on the level, parts thrown off enemies
-and objects; it never feeds the game logic, so the game plays exactly as before. The first step, a Vulkan driver of the
-existing interface, is done (2026-12-09: CMake `R2_GLI_VK`, same picture as OpenGL); so is the
-second, transform and lighting of the level's elements on the GPU with the same picture
-(2026-12-11, test builds with the wide level loader); the rest
-follows Phase 4, the x64 builds and v0.6. Plan: PLAN, "Vulkan renderer" (07.12.2026).
+How the finished milestones were reached: [history/PLAN_full.md](history/PLAN_full.md).
 
 ## v1.0: desktop platforms
-Windows (32- and 64-bit) and Linux from one source, each checked against its own regression
-baseline. macOS is in scope but comes after v1.0.
+Windows (32- and 64-bit) and Linux from one source. The regression run of the 32-bit Windows build is the
+one reference for all of them. macOS is in scope but comes after v1.0.
 
-## Later: gamepad rumble
-The PC game has no rumble: the exe declares DirectInput's force-feedback interface but never
-creates an effect (checked in the decompiled code, 24.11.2026). The Dreamcast version starts its
-Jump Pack from the level scripts: 136 calls (24 in Rayman's behaviours: helicopter, hits, rocket
-barrel, death, falls; 112 in level actors of 20 levels: planks, nets, bridges, the rideable shell,
-the trampoline web), each with frequency, power and a stop flag; one request vibrates up to
-0.75 s. The PC data has none of them. Decided (2026-12-09): the Dreamcast calls are carried over
-to the PC's matching behaviours, with the Dreamcast's code around them where it added some.
-Rumble is a fork feature behind its own define, off in the regression build, sent through the
-input backend's gamepad (SDL's rumble call), switched on and off in Port Options. Plan and
-measurements: PLAN, "Gamepad rumble: inventory".
+## Loading without stutter
+On slow machines the picture stops while something loads. A test that slows down file reads (12 ms for each
+open or seek, 20 ms per MB) showed where. With it, the next piece of music no longer holds up the picture,
+the save question takes 0.09 s instead of 1.3 s, a level change waits 2.6 s instead of 6.5 s for the disk and
+the start 2.7 s instead of 8.1 s (2026-12-26). The game plays the same, and the buffers stay small for
+systems with little memory. Open: a test on a slow machine; loading a save, which copies all of its files.
 
-## Later: advanced settings menu
-The main menu's entry that opens the Rayman 2 website is replaced by an "Advanced settings" page
-for the fork's own options, so they can be changed in game instead of only in `ubi.ini`. Candidates,
-as they arrive: widescreen, fast loading, bug fixes on/off. (The `ubi.ini` and save location is
-decided by a `portable.txt` in the game folder instead, PLAN "User folder".)
-Inventory first: where the menu pages and the website entry are defined (exe or level data), and
-how a new page stores its values.
+## Later: Vulkan renderer
+Two paths side by side. The original's look, on OpenGL and Vulkan, with transform and lighting on the GPU, stays as
+it is. A modern renderer is built beside it (Vulkan, 64-bit), and a path traced one after that; the lighting extras
+of v0.7.0 and v0.8.0, which were built onto the original path, are removed (2026-12-28). A GPU physics step simulates what is
+only drawn: particles and debris that bounce and settle on the level, parts thrown off enemies
+and objects; it never feeds the game logic, so the game plays exactly as before. The first step, a Vulkan driver of the
+existing interface, is done (2026-12-09: CMake `R2_GLI_VK`, same picture as OpenGL); so are transform and
+lighting of the level's elements on the GPU (64-bit builds). Open: PLAN, "Vulkan renderer".
 
 ## Later: Dreamcast level files
 The engine reads the PC release's level files. Goal: also load the levels of the Dreamcast
@@ -146,9 +58,9 @@ format (container, relocation, textures, sound banks), and whether each differen
 load time or converted offline. Nothing about the format is assumed until measured.
 
 ## Later: homebrew ports
-PSP (memory budget to measure first) and Wii U (big-endian data: swap at load time or convert
-offline).
+PSP and the first Xbox (memory budget to measure first), and Wii U (big-endian data: swap at load
+time or convert offline).
 
 ## Open decisions
 - Big-endian data: swap at load time or convert offline.
-- License: none so far, same as upstream.
+- License: none so far, as the decompilation.

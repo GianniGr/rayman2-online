@@ -12,8 +12,6 @@
 #ifndef SND_SPECIF_WIDEBNK_H
 #define SND_SPECIF_WIDEBNK_H
 
-#if defined(RAYMAN2_WIDE_LEVELS)
-
 #include "SND/sndres.h"
 #include "SND/sndfile.h"
 
@@ -26,7 +24,5 @@ unsigned char *SND_fn_p_ucWideBankRead(tdhSndFile _hFile, tdstSndBankHead *_p_st
 /* Builds the events, resources and arrays of the image after the head _p_stData holds (its
    size: _p_stData->ulOffsetMPEG), list anchors as addresses; frees the image */
 SndBool SND_fn_bWideBankConvert(unsigned char *_p_ucRetail, tdstSndBankHead *_p_stData);
-
-#endif /* RAYMAN2_WIDE_LEVELS */
 
 #endif /* SND_SPECIF_WIDEBNK_H */

@@ -80,18 +80,9 @@
 	M_DEFINE_PROCEDURE(eProc_ChangePersoSighting	    ,"ACT_ChangeViseePerso"				,"ACT_ChangeActorSighting"          ,"Proc_ChangePersoSighting"         ,fn_p_stChangePersoHorizSighting, USE_VECTOR_PARAM,   ULTRA_ABLE  )
 	M_DEFINE_PROCEDURE(eProc_PlayDemo                   ,"DEM_JoueDemo"                     ,"DEM_PlayDemo"                     ,"Proc_PlayDemo"                    ,fn_p_stPlayDemo            , USE_STRING_PARAM USE_STRING_PARAM USE_BOOLEAN_PARAM USE_STRING_PARAM,       NOT_ULTRA_ABLE  )
 
-#if !defined(U64) && !defined(NITRO)
-
 	M_DEFINE_PROCEDURE(eProc_InitKeyBoardDirections     ,"PAD_InitKeyBoardDirections"		,"PAD_InitKeyBoardDirections"       ,"PAD_InitKeyBoardDirections"       ,fn_p_stInitKeyBoardDirections, USE_BUTTON_PARAM USE_BUTTON_PARAM USE_BUTTON_PARAM USE_BUTTON_PARAM USE_BUTTON_PARAM,  NOT_ULTRA_ABLE   )
 	M_DEFINE_PROCEDURE(eProc_PadSetCenterposition	    ,"PAD_SetCenterPosition"			,"PAD_SetCenterPosition"            ,"PAD_SetCenterPosition"            ,fn_p_stSetCenterPosition,	USE_NO_PARAM,  NOT_ULTRA_ABLE)
 	M_DEFINE_PROCEDURE(eProc_PadSetMaximalValues	    ,"PAD_SetMaximalValues"				,"PAD_SetMaximalValues"             ,"PAD_SetMaximalValues"             ,fn_p_stSetMaximalValues,	USE_NO_PARAM,  NOT_ULTRA_ABLE)
-#else
-
-	M_DEFINE_PROCEDURE(eProc_InitKeyBoardDirections     ,"PAD_InitKeyBoardDirections"		,"PAD_InitKeyBoardDirections"       ,"PAD_InitKeyBoardDirections"       ,fn_p_stDummy, USE_BUTTON_PARAM USE_BUTTON_PARAM USE_BUTTON_PARAM USE_BUTTON_PARAM USE_BUTTON_PARAM,  NOT_ULTRA_ABLE   )
-	M_DEFINE_PROCEDURE(eProc_PadSetCenterposition	    ,"PAD_SetCenterPosition"			,"PAD_SetCenterPosition"            ,"PAD_SetCenterPosition"            ,fn_p_stDummy,	USE_NO_PARAM,  NOT_ULTRA_ABLE)
-	NU_M_DEFINE_PROCEDURE(eProc_PadSetMaximalValues	    ,"PAD_SetMaximalValues"				,"PAD_SetMaximalValues"             ,"PAD_SetMaximalValues"             ,fn_p_stDummy,	USE_NO_PARAM,  NOT_ULTRA_ABLE)
-
-#endif
 
     M_DEFINE_PROCEDURE(eProc_ChangeTooFarLimit		    ,"ACT_FixeLimiteEloignement"		,"ACT_ChangeTooFarLimit"            ,"Proc_ChangeTooFarLimit"		    ,fn_p_stSetTooFarLimit,			USE_CONSTANT_PARAM,   ULTRA_ABLE  )
     M_DEFINE_PROCEDURE(eProc_ChangeTransparencyZone     ,"ACT_FixeZoneTransparence"			,"ACT_ChangeTransparencyZone"       ,"Proc_ChangeTransparencyZone"      ,fn_p_stSetTransparencyZone,	USE_CONSTANT_PARAM	USE_CONSTANT_PARAM,   ULTRA_ABLE  )

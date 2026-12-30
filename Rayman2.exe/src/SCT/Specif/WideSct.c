@@ -15,7 +15,6 @@
   WideVmt.c); the sound events stay deferred with the sound events.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <stddef.h>
 #include <string.h>
@@ -489,5 +488,3 @@ void SECT_fn_vWideCheckSoundEvent(void *_p_vNative, void *_p_vEngine)
     /* the sound event: checked after the engine's .snd load (GAM_fn_vWideCheckSoundEvents) */
     GAM_M_vWideCheckPointer(p_stN, p_stE, hNextBrotherSLk, eWideKindSectSoundEvent);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

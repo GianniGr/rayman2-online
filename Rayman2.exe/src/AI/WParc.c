@@ -18,15 +18,11 @@
 
 
 
-
-
-
-
-
-#include "AI/AI_types.h"
+#include "AI.h"
 #include "AI/AI_Proto.h"
 #include "AI/StrIntel.h"
 #include "AI/WParc.h"
+#include "AI/AIMacros.h"
 
 
 
@@ -39,15 +35,10 @@ WP_tdHandleOfListOfArc __cdecl WPARCLST_fn_hInit(void)
 {
     WP_tdHandleOfListOfArc hList;
 
-
-    hList = (WP_tdHandleOfListOfArc)AI_fn_p_vTrueAlloc(sizeof(WP_tdstListOfArc));
 #line 61 ".\\AIBase\\WParc.c"
-    AI_fn_vMemoryLogFile(hList, 0, __FILE__, __LINE__);
-    fn_vErrorOnAIAlloc();
+    M_AIAlloc(hList, WP_tdHandleOfListOfArc, sizeof(WP_tdstListOfArc));
 
-    if (hList) {
-        LST2_M_DynamicInitAnchor(&hList->m_hArc);
-    }
+    if (hList) LST2_M_DynamicInitAnchor(&hList->m_hArc) ;
     return (hList);
 }
 
@@ -69,13 +60,8 @@ void __cdecl WPARCLST_fn_vDestroy(WP_tdHandleOfListOfArc hList)
             WPARC_fn_vDestroyArc(hElement);
         }
 
-
-
 #line 93 ".\\AIBase\\WParc.c"
-        AI_fn_vMemoryLogFile(hList, AI_C_ActionFree, __FILE__, __LINE__);
-        AI_fn_vTrueFree(hList);
-        fn_vErrorOnAIFree();
-        hList = NULL;
+        M_AIFree(hList);
     }
 }
 
@@ -222,11 +208,8 @@ WP_tdHandleOfArc __cdecl WPARC_CreateArc(WP_tdhGraphNode hNode, long lWeight,
 {
     WP_tdHandleOfArc hNewArc;
 
-
-    hNewArc = (WP_tdHandleOfArc)AI_fn_p_vTrueAlloc(sizeof(WP_tdstWayArc));
 #line 284 ".\\AIBase\\WParc.c"
-    AI_fn_vMemoryLogFile(hNewArc, 0, __FILE__, __LINE__);
-    fn_vErrorOnAIAlloc();
+    M_AIAlloc(hNewArc, WP_tdHandleOfArc, sizeof(WP_tdstWayArc));
 
     if (hNewArc) {
         LST2_M_DynamicInitElement(hNewArc);
@@ -247,12 +230,7 @@ WP_tdHandleOfArc __cdecl WPARC_CreateArc(WP_tdhGraphNode hNode, long lWeight,
 void __cdecl WPARC_fn_vDestroyArc(WP_tdHandleOfArc hArc)
 {
     if (hArc) {
-
-
 #line 308 ".\\AIBase\\WParc.c"
-        AI_fn_vMemoryLogFile(hArc, AI_C_ActionFree, __FILE__, __LINE__);
-        AI_fn_vTrueFree(hArc);
-        fn_vErrorOnAIFree();
-        hArc = NULL;
+        M_AIFree(hArc);
     }
 }

@@ -12,20 +12,20 @@
   pointers, each text a string copied to its terminator.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
-#include "FON/FON_types.h"
+#include "FON/FonPub.h"
+#include "FON/fonfont.h"
 #include "GAM/Specif/WideLoad.h"
 
-/* FON_tdstLanguage, retail layout (0x08 bytes, the stride of the language array) */
+/* tdstLanguage, retail layout (0x08 bytes, the stride of the language array) */
 #define C_ulLanguageTextsArray          0x00
 #define C_ulLanguageMaxNumberOfTexts    0x04
 #define C_ulLanguageNumberOfTexts       0x06
 #define C_ulSizeofLanguage              0x08
 
-static void fn_vFillLanguage(FON_tdstLanguage *_p_stLanguage, SNA_tdxWideAddress _xLanguage)
+static void fn_vFillLanguage(tdstLanguage *_p_stLanguage, SNA_tdxWideAddress _xLanguage)
 {
     char **d_szText;
     void **d_p_vOld;
@@ -47,16 +47,16 @@ static void fn_vFillLanguage(FON_tdstLanguage *_p_stLanguage, SNA_tdxWideAddress
 }
 
 /* a language the array does not hold */
-static FON_tdstLanguage *fn_p_stLoadLanguage(SNA_tdxWideAddress _xLanguage)
+static tdstLanguage *fn_p_stLoadLanguage(SNA_tdxWideAddress _xLanguage)
 {
-    FON_tdstLanguage *p_stLanguage;
+    tdstLanguage *p_stLanguage;
 
     if (_xLanguage == 0)
         return NULL;
-    p_stLanguage = (FON_tdstLanguage *)SNA_fn_p_vWideFind(_xLanguage, eWideKindLanguage);
+    p_stLanguage = (tdstLanguage *)SNA_fn_p_vWideFind(_xLanguage, eWideKindLanguage);
     if (p_stLanguage != NULL)
         return p_stLanguage;
-    p_stLanguage = (FON_tdstLanguage *)SNA_fn_p_vWideAlloc(_xLanguage, sizeof(FON_tdstLanguage));
+    p_stLanguage = (tdstLanguage *)SNA_fn_p_vWideAlloc(_xLanguage, sizeof(tdstLanguage));
     if (p_stLanguage == NULL)
         return NULL;
     SNA_fn_bWideRemember(_xLanguage, eWideKindLanguage, p_stLanguage);
@@ -67,14 +67,14 @@ static FON_tdstLanguage *fn_p_stLoadLanguage(SNA_tdxWideAddress _xLanguage)
 void FON_fn_vWideLoadLanguages(SNA_tdxWideAddress _xLanguageArray, unsigned long _ulNbLanguages,
                                SNA_tdxWideAddress _xCommonLanguage)
 {
-    FON_tdstLanguage *d_stLanguage;
+    tdstLanguage *d_stLanguage;
     unsigned long ulLanguage;
 
     if (_xLanguageArray != 0 && _ulNbLanguages != 0
         && SNA_fn_p_vWideFind(_xLanguageArray, eWideKindLanguage) == NULL)
     {
-        d_stLanguage = (FON_tdstLanguage *)SNA_fn_p_vWideAlloc(_xLanguageArray,
-                                                              _ulNbLanguages * sizeof(FON_tdstLanguage));
+        d_stLanguage = (tdstLanguage *)SNA_fn_p_vWideAlloc(_xLanguageArray,
+                                                              _ulNbLanguages * sizeof(tdstLanguage));
         if (d_stLanguage == NULL)
             return;
         for (ulLanguage = 0; ulLanguage < _ulNbLanguages; ulLanguage++)
@@ -92,13 +92,11 @@ void FON_fn_vWideLoadLanguages(SNA_tdxWideAddress _xLanguageArray, unsigned long
 
 void FON_fn_vWideCheckLanguage(void *_p_vNative, void *_p_vEngine)
 {
-    FON_tdstLanguage *p_stN = (FON_tdstLanguage *)_p_vNative;
-    FON_tdstLanguage *p_stE = (FON_tdstLanguage *)_p_vEngine;
+    tdstLanguage *p_stN = (tdstLanguage *)_p_vNative;
+    tdstLanguage *p_stE = (tdstLanguage *)_p_vEngine;
 
     GAM_M_vWideCheckValue(p_stN, p_stE, uwMaxNumberOfTexts);
     GAM_M_vWideCheckValue(p_stN, p_stE, uwNumberOfTexts);
     GAM_fn_vWideCheckPointers((void **)p_stN->d_pTextsArray, (void **)p_stE->d_pTextsArray, p_stE->uwNumberOfTexts,
                               eWideKindString, "d_pTextsArray");
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

@@ -19,7 +19,6 @@
   them at the copies: the next element of the same array, and an anchor's last element.
  =======================================================================================
  */
-#ifdef RAYMAN2_DREAMCAST_LEVELS
 
 #include <stdlib.h>
 #include <string.h>
@@ -63,7 +62,7 @@ typedef struct tdstConvKind_
     GAM_tdeDCVisit eArrayOf;
 } tdstConvKind;
 
-/* AI_tdstNodeInterpret: parameter, node to skip, depth, type; the Dreamcast node has a
+/* tdstNodeInterpret: parameter, node to skip, depth, type; the Dreamcast node has a
    dword after the parameter, the console's function field (filled at load for the nodes
    LEVEL.TMP lists: exactly the walked nodes). A condition's, function's or procedure's
    number becomes the PC's row */
@@ -116,7 +115,7 @@ static const tdstScriptRow gs_a_stProcedureRow[] =
 #define C_ucTypeCondition   1
 #define C_ucTypeFunction    3
 #define C_ucTypeProcedure   4
-/* AI_tdstComport: rules, schedule, rule count; the Dreamcast behaviour has a dword before
+/* tdstComport: rules, schedule, rule count; the Dreamcast behaviour has a dword before
    the count */
 static const tdstMove gs_a_stMoveComport[] =
 {
@@ -793,5 +792,3 @@ void fn_vDCConvertMatrix(const unsigned char *p_ucOld, unsigned char *p_ucNew)
         memcpy(p_ucNew + gs_a_stMoveMatrix[lMove].uwNew, p_ucOld + gs_a_stMoveMatrix[lMove].uwOld,
                gs_a_stMoveMatrix[lMove].uwSize);
 }
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */

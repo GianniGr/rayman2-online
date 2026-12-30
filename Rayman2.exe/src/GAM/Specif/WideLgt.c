@@ -9,15 +9,14 @@
   list comes through the sector's loader (SCT/Specif/WideSct.c).
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
 #define D_MSLight_StructureDefine
 
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "MTH/MTH3D.h"
-#include "GAM/MSlight.h"
+#include "GAM/Actions/MSlight.h"
 #include "GAM/Specif/WideLoad.h"
 
 /* tdstMSLight, retail layout (0x40 bytes) */
@@ -106,5 +105,3 @@ void GAM_fn_vWideCheckMSLight(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckValue(p_stN, p_stE, ucSecondRLI);
     GAM_M_vWideCheckValue(p_stN, p_stE, ucBlendPercent);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

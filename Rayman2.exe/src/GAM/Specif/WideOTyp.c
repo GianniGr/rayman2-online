@@ -13,7 +13,6 @@
   engine's read, so each element's father is the engine's anchor.
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <stdlib.h>
 #include <string.h>
@@ -118,5 +117,3 @@ void GAM_fn_vWideCheckObjectTypeElement(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckPointer(p_stN, p_stE, szName, eWideKindString);
     GAM_M_vWideCheckValue(p_stN, p_stE, ucElementPriority);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */

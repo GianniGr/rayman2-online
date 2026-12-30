@@ -1,75 +1,84 @@
-#include "GAM/GAM_types.h"
-#include "MMG/MMG_alloc.h"
+#include "GAM.h"
+#include "MMG/Specif/PC_DscFile.h"
 
 #include "MMG/CpaMmg.h"
+#include "GAM/STRUCTUR/MemGame.h"
+#include "GAM/ErrGame.h"
 
 /* 0x004077A0 */
 void __cdecl fn_vFirstInitGameMemory(void)
 {
-    Mmg_fn_v_InitMmg(g_ucGameModuleId, 2, 0x186a0);
+    Mmg_M_InitMmg(Game);
     Mmg_fn_cCheckAlignmentValidity();
 }
-#include "GAM/GAM_globals.h"
 
-/* 0x004077c0 */
-void __cdecl GAM_fn_vSetGameMemoryInFix(void)
+void fn_vLastDesinitGameMemory(void)
 {
-    GAM_g_ucHLMMemoryBlock = 0;
 }
-#include "GAM/GAM_globals.h"
 
-void __cdecl GAM_fn_vSetGameMemoryInLevel(void)
-{
-    GAM_g_ucHLMMemoryBlock = 1;
-}
+#include "GAM/ZeMem.h"
 #include "ERM/CpaError.h"
-#include "GAM/ErrGame.h"
 #include "GAM/Macros.h"
 
-/* 0x004077E0 */
-void *__cdecl fnp_vGameMallocInHLM(unsigned int ulSize)
+void GAM_fn_vSetGameMemoryInFix(void)
 {
-    void *pMem;
-
-    if (ulSize == 0) {
-        M_GameFatalError(E_uwGameGameMallocBadSize);
-    }
-    if (GAM_g_ucHLMMemoryBlock > 1) {
-        M_GameFatalError(E_uwGameGameMallocBadBlock);
-    }
-    Mmg_fn_v_SetModeAlloc(g_ucGameModuleId, GAM_g_ucHLMMemoryBlock, 0);
-    pMem = fn_p_vGenAlloc(ulSize, 0);
-    if (pMem == NULL) {
-        M_GameFatalError(E_uwGameGameMallocAlloc);
-    }
-    memset(pMem, 0, ulSize);
-    return pMem;
+	GAM_g_ucHLMMemoryBlock  = (unsigned char)E_ucGameFixMemory;
 }
 
-void __cdecl fn_vGameFreeInHLM(void *p_vObject)
+void GAM_fn_vSetGameMemoryInLevel(void)
 {
-    if (p_vObject == (void *)0)
-    {
-        M_GameInformationError(E_uwGameGameFreeNullPointer);
-        return;
-    }
-    Mmg_fn_v_SetModeAlloc(g_ucGameModuleId, GAM_g_ucHLMMemoryBlock, 0);
-    fn_vGenFree(p_vObject, 0);
+	GAM_g_ucHLMMemoryBlock  = (unsigned char)E_ucGameLevelMemory;
 }
-#include "GLI/texture_lifecycle.h"
+
+void *fnp_vGameMallocInHLM(unsigned long ulSize)
+{
+	void *p_vPointer = NULL;
+
+	if (ulSize==0)
+	{
+		M_GameFatalError(E_uwGameGameMallocBadSize);
+	}
+
+	if (GAM_g_ucHLMMemoryBlock>E_ucLastMemoryBlock)
+	{
+		M_GameFatalError(E_uwGameGameMallocBadBlock);
+	}
+
+	Mmg_M_SetModeAlloc4Ch(Game,(unsigned char)GAM_g_ucHLMMemoryBlock,C_ucMmgDefaultChannel);
+
+	if( (p_vPointer = Mmg_fn_p_vAlloc4Ch(ulSize,C_ucMmgDefaultChannel)) == NULL )
+		M_GameFatalError(E_uwGameGameMallocAlloc);
+
+	memset(p_vPointer,0,ulSize);
+
+	return (p_vPointer);
+}
+
+void __cdecl fn_vGameFreeInHLM(void *p_vPointer)
+{
+	if (p_vPointer==NULL)
+	{
+		M_GameInformationError(E_uwGameGameFreeNullPointer);
+
+		return;
+
+	}
+
+	Mmg_M_SetModeAlloc4Ch(Game,(unsigned char)GAM_g_ucHLMMemoryBlock,C_ucMmgDefaultChannel);
+	Mmg_fn_vFree4Ch(p_vPointer,C_ucMmgDefaultChannel);
+}
+#include "TEX.H"
 #include "GEO/GeoMem.h"
 #include "AI/AI_Proto.h"
 #include "SAI/Sai_main.h"
-#include "GAM/STRUCTUR/MemGame.h"
-#include "GAM/ZeMem.h"
 
 /* 0x00407920 */
 void fn_vFreeLevelAllowedMemory(void)
 {
 unsigned char i;
 
-    GLI_PC_fn_vUnloadTexturesOfKey(2);
-    if (SNA_PC_fn_ucGetLoadType() == 0)
+    GLI_TEX_vKillMemoryChannel(2);
+    if (SNA_fn_ucGetLoadType() == 0)
     {
         for (i = E_ucFirstLevelMemoryBlock ; i <= E_ucLastLevelMemoryBlock ; i++)
         {
@@ -82,7 +91,7 @@ unsigned char i;
         fn_vDeleteAILevelMemory();
         SAI_fn_vDeleteLevelMemory();
     }
-    else if (SNA_PC_fn_ucGetLoadType() == 1)
+    else if (SNA_fn_ucGetLoadType() == 1)
     {
         SAI_fn_vFreeLevelMemory();
     }

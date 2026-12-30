@@ -3,15 +3,8 @@
 #define DLLWAV_MODULE
 #include "sndxd.h"
 
-#if defined(_DLL_COMPILATION_MODE)
-#include "snddll.h"
-#else
 #include "sndvect.h"
 #include "sndspace.h"
-#ifdef USE_DBG_MODULE
-#include "snddbg.h"
-#endif
-#endif
 
 #include "sndres.h"
 #include "sndxdwav.h"
@@ -241,7 +234,6 @@ SND_tdxHandle SND_CALL SND_fn_lPlaySxd(tduRefRes res,SoundParam *par,long prio,S
 {
     SND_tdxHandle   ret;
     sample_actif    *sample;
-	SampleParam		par2D;
 
 	switch (res.pstPtr->uRes.stSample.eZip)
 	{
@@ -251,12 +243,6 @@ SND_tdxHandle SND_CALL SND_fn_lPlaySxd(tduRefRes res,SoundParam *par,long prio,S
 		else
 			ret=SND_fn_lPlaySxdWave(res,par,prio,fn_callback,par_callback);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vParam3Dto2D(par,&par2D);
-		ret=SND_fn_lPlayMPEG(res,&par2D,prio,fn_callback,par_callback);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		ret=FUN_10007930(SND_pc_hVirtualModuleADPCM,res,par,prio,fn_callback,par_callback);
 		break;
@@ -275,33 +261,9 @@ SND_tdxHandle SND_CALL SND_fn_lPlaySxd(tduRefRes res,SoundParam *par,long prio,S
         return C_PLAY_FAILED;
 }
 
-void SND_CALL SND_fn_vRemoveCallbackSxd(SND_tdxHandle voice)
-{
-	switch (((sample_actif*)voice)->eZip)
-	{
-	case SAMPLE_PCM:
-		if (((sample_actif*)voice)->bStream)
-			FUN_10006500(((sample_actif*)voice)->lVoice);
-		else
-			SND_fn_vRemoveCallbackSxdWave(((sample_actif*)voice)->lVoice);
-		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vRemoveCallbackMPEG(((sample_actif*)voice)->lVoice);
-		break;
-#endif
-	case SAMPLE_ADPCM:
-		FUN_10007ac0(SND_pc_hVirtualModuleADPCM,(struct _SND_pc_tdstVirtualVoice *)((sample_actif*)voice)->lVoice);
-		break;
-	default:
-		SND_M_DisplayError(E_uwSndInvalidStaticParamForResource,"");
-	}
-}
-
 SndBool SND_CALL SND_fn_bSetParamSxd(SND_tdxHandle voice,SoundParam *par)
 {
     SndBool ret;
-	SampleParam par2D;
 
 	switch (((sample_actif*)voice)->eZip)
 	{
@@ -311,12 +273,6 @@ SndBool SND_CALL SND_fn_bSetParamSxd(SND_tdxHandle voice,SoundParam *par)
 		else
 			ret=SND_fn_bSetParamSxdWave(((sample_actif*)voice)->lVoice,par);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vParam3Dto2D(par,&par2D);
-		ret=SND_fn_bSetParamMPEG(((sample_actif*)voice)->lVoice,&par2D);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		ret=FUN_10007af0(SND_pc_hVirtualModuleADPCM,(struct _SND_pc_tdstVirtualVoice *)((sample_actif*)voice)->lVoice,par);
 		break;
@@ -343,11 +299,6 @@ SndBool SND_CALL SND_fn_bTestIsPlayingSxd(SND_tdxHandle voice)
 		else
 			ret=SND_fn_bTestIsPlayingSxdWave(((sample_actif*)voice)->lVoice);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		ret=SND_fn_bTestIsPlayingMPEG(((sample_actif*)voice)->lVoice);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		ret=FUN_10007b90(SND_pc_hVirtualModuleADPCM,(struct _SND_pc_tdstVirtualVoice *)((sample_actif*)voice)->lVoice);
 		break;
@@ -372,11 +323,6 @@ void SND_CALL SND_fn_vStopSxd(SND_tdxHandle voice)
 		else
 			SND_fn_vStopSxdWave(((sample_actif*)voice)->lVoice);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vStopMPEG(((sample_actif*)voice)->lVoice);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		FUN_10007c10(SND_pc_hVirtualModuleADPCM,(struct _SND_pc_tdstVirtualVoice *)((sample_actif*)voice)->lVoice);
 		break;
@@ -397,11 +343,6 @@ void SND_CALL SND_fn_vPauseSxd(SND_tdxHandle voice)
 		else
 			SND_fn_vPauseSxdWave(((sample_actif*)voice)->lVoice);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vPauseMPEG(((sample_actif*)voice)->lVoice);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		FUN_10007c80(SND_pc_hVirtualModuleADPCM,(struct _SND_pc_tdstVirtualVoice *)((sample_actif*)voice)->lVoice);
 		break;
@@ -420,11 +361,6 @@ void SND_CALL SND_fn_vResumeSxd(SND_tdxHandle voice)
 		else
 			SND_fn_vResumeSxdWave(((sample_actif*)voice)->lVoice);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vResumeMPEG(((sample_actif*)voice)->lVoice);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		FUN_10007ca0(SND_pc_hVirtualModuleADPCM,(struct _SND_pc_tdstVirtualVoice *)((sample_actif*)voice)->lVoice);
 		break;
@@ -446,34 +382,6 @@ void SND_CALL SND_fn_vConvertResDiskToMemSxd(tdstBlockResourceDisk *disk,tdstBlo
 	}
 }
 
-/* 0x1000BAD0 */
-SndBool SND_CALL SND_fn_bLoadResScriptSxd(tdstBlockResourceDisk *disk,tdstBlockResourceMem *mem)
-{
-	mem->uRes.stSample.eZip=disk->uRes.stSample.eZip;
-	switch (disk->uRes.stSample.eZip)
-	{
-	case SAMPLE_PCM:
-	case SAMPLE_AIFF:
-		if (disk->uRes.stSample.bStream)
-			return FUN_100067e0(disk,mem);
-		else
-			return SND_fn_bLoadResScriptSxdWave(disk,mem);
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		return SND_fn_bLoadResScriptMPEG(disk,mem);
-#endif
-	case SAMPLE_ADPCM:
-	case SAMPLE_ADPCM_TO_CONVERT:
-		if (SND_fn_b3DOneShootShouldBeConvertedSxdWave() && (disk->uRes.stSample.uwNbChannels==1))
-			return SND_fn_bLoadResScriptAndConvertToWAVSxdADPCM(disk,mem);
-		else
-			return SND_fn_bLoadResScriptSxdADPCM(disk,mem);
-	default:
-		SND_M_DisplayError(E_uwSndInvalidStaticParamForResource,"");
-		return FALSE;
-	}
-}
-
 SndBool SND_CALL SND_fn_bLoadResBinarySxd(tdstBlockResourceDisk* disk,tdstBlockResourceMem* mem,char* data)
 {
 	mem->uRes.stSample.eZip=disk->uRes.stSample.eZip;
@@ -484,10 +392,6 @@ SndBool SND_CALL SND_fn_bLoadResBinarySxd(tdstBlockResourceDisk* disk,tdstBlockR
 			return FUN_10006810(disk,mem,data);
 		else
 			return(SND_fn_bLoadResBinarySxdWave(disk,mem,data));
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		return SND_fn_bLoadResBinaryMPEG(disk,mem,data);
-#endif
 	case SAMPLE_ADPCM:
 	case SAMPLE_ADPCM_TO_CONVERT:
 		if (SND_fn_b3DOneShootShouldBeConvertedSxdWave() && (disk->uRes.stSample.uwNbChannels==1))
@@ -510,35 +414,11 @@ void SND_CALL SND_fn_vUnLoadResSxd(tdstBlockResourceMem* mem)
 		else
 			SND_fn_vUnLoadResSxdWave(mem);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vUnLoadResMPEG(mem);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		SND_fn_vUnLoadResSxdADPCM(mem);
 		break;
 	default:
 		SND_M_DisplayError(E_uwSndInvalidStaticParamForResource,"");
-	}
-}
-
-/* 0x1000BC90 */
-SndBool SND_CALL SND_fn_bIsResLoadedSxd(tdstBlockResourceMem *mem)
-{
-	switch (mem->uRes.stSample.eZip)
-	{
-	case SAMPLE_PCM:
-		return SND_fn_bIsResLoadedSxdWave(mem);
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		return SND_fn_bIsResLoadedMPEG(mem);
-#endif
-	case SAMPLE_ADPCM:
-		return SND_fn_bIsResLoadedSxdADPCM(mem);
-	default:
-		SND_M_DisplayError(E_uwSndInvalidStaticParamForResource,"");
-		return FALSE;
 	}
 }
 
@@ -567,10 +447,6 @@ SndReal SND_CALL SND_fn_rGetPosSxd(SND_tdxHandle voie)
 			return FUN_100066c0(((sample_actif*)voie)->lVoice);
 		else
 			return SND_fn_rGetPosSxdWave(((sample_actif*)voie)->lVoice);
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		return SND_fn_rGetPosMPEG(((sample_actif*)voie)->lVoice);
-#endif
 	case SAMPLE_ADPCM:
 		return FUN_10007cd0(SND_pc_hVirtualModuleADPCM,(struct _SND_pc_tdstVirtualVoice *)((sample_actif*)voie)->lVoice);
 	default:
@@ -578,60 +454,6 @@ SndReal SND_CALL SND_fn_rGetPosSxd(SND_tdxHandle voie)
 		return -1;
 	}
 }
-
-SndReal SND_CALL SND_fn_rGetLengthSxd(SND_tdxHandle voie)
-{
-	switch (((sample_actif*)voie)->eZip)
-	{
-	case SAMPLE_PCM:
-		if (((sample_actif*)voie)->bStream)
-			return FUN_100066f0(((sample_actif*)voie)->lVoice);
-		else
-			return SND_fn_rGetLengthSxdWave(((sample_actif*)voie)->lVoice);
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		return SND_fn_rGetLengthMPEG(((sample_actif*)voie)->lVoice);
-#endif
-	case SAMPLE_ADPCM:
-		return FUN_10007cf0(SND_pc_hVirtualModuleADPCM,(struct _SND_pc_tdstVirtualVoice *)((sample_actif*)voie)->lVoice);
-	default:
-		SND_M_DisplayError(E_uwSndInvalidStaticParamForResource,"");
-		return -1;
-	}
-}
-
-/* 0x1000BE00 */
-SndBool SND_CALL SND_fn_bCheckVersionResourceSxd(tdstBlockResourceDisk* disk)
-{
-	switch (disk->uRes.stSample.eZip)
-	{
-	case SAMPLE_PCM:
-		return SND_fn_bCheckVersionResourceSxdWave(disk);
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		return SND_fn_bCheckVersionResourceMPEG(disk);
-#endif
-	case SAMPLE_ADPCM:
-		return SND_fn_bCheckVersionResourceSxdADPCM(disk);
-	default:
-		SND_M_DisplayError(E_uwSndInvalidStaticParamForResource,"");
-		return FALSE;
-	}
-}
-
-#ifdef SUPERVISATER
-void SND_CALL SND_fn_vSetSoundVolumeSxd(unsigned char vol)
-{
-	SND_fn_vSetSoundVolumeSxdWave(vol);
-}
-#endif
-
-#ifdef SUPERVISATER
-unsigned char SND_CALL SND_fn_ucGetSoundVolumeSxd(void)
-{
-	return SND_fn_ucGetSoundVolumeSxdWave();
-}
-#endif
 
 /* 0x1000BE70 */
 void SND_CALL SND_fn_vSetStereoSxd(SndBool active)
@@ -643,34 +465,11 @@ SndBool SND_CALL SND_fn_bGetStereoSxd(void)
 	return FALSE;
 }
 
-void SND_CALL SND_fn_vSetReverseStereoSxd(SndBool active)
-{
-	SND_fn_vSetReverseStereoSxdWave(active);
-	SND_fn_vSetReverseStereoSxdADPCM(active);
-}
-
-SndBool SND_CALL SND_fn_bGetReverseStereoSxd(void)
-{
-	return SND_fn_bGetReverseStereoSxdWave();
-}
-
 int SND_CALL SND_fn_iInitSxd(SND_tdstInitStruct *pInitStruct)
 {
     int ret;
 	SND_pc_tdstVirtualVoiceFunctions stFunctions;
 
-#if defined(_DLL_COMPILATION_MODE)
-    SND_DllInitEntryPoints_StaticFunctions((HMODULE)pInitStruct->hProcessInstance );
-#ifndef DISABLE_MPEG
-	SND_DllInitEntryPoints_MpegFunctions(SND_hMpegModule);
-#endif
-	/* 0x1000BEC0 */
-	SND_pc_DllInitEntryPoints_AdpcmFunctions(SND_pc_hAdpcmModule);
-#ifndef DISABLE_RECORD
-	SND_DllInitEntryPoints_RecordFunctions(SND_hRecordModule);
-#endif
-	SND_DllInitEntryPoints_DbgFunctions(SND_hDbgModule);
-#endif
 
 	g_iNbMicrosSxd=0;
     SNDLST2_M_DynamicInitAnchor(&micros_sxd.pList);
@@ -679,9 +478,6 @@ int SND_CALL SND_fn_iInitSxd(SND_tdstInitStruct *pInitStruct)
     if ((ret=SND_fn_iInitSxdWave(pInitStruct))==C_INIT_OK)
 	{
 		FUN_10006640(pInitStruct);
-#ifndef DISABLE_MPEG
-		SND_fn_iInitMPEG(pInitStruct);
-#endif
 		SND_fn_iInitSxdADPCM(pInitStruct);
 		SND_pc_fn_iCreateTransitionLock(pInitStruct);
 	}
@@ -696,33 +492,16 @@ int SND_CALL SND_fn_iInitSxd(SND_tdstInitStruct *pInitStruct)
 	stFunctions.pfn_vRemoveCallback=SND_fn_vRemoveCallbackSxdADPCM;
 	stFunctions.pfn_bTestIsPlaying=SND_fn_bTestIsPlayingSxdADPCM;
 	SND_pc_hVirtualModuleADPCM=FUN_10007d10(SND_fn_lGetNbVoiceWishedSxdADPCM(),&stFunctions);
-#ifdef SUPERVISATER
-	dbgSND_fn_vInitListesSxdVirtual(SND_pc_hVirtualModuleADPCM,"Virtual voice for ADPCM");
-#endif
 
     return ret;
-}
-
-/* 0x1000BFE0 */
-SndBool SND_CALL SND_fn_bTestInitSxd(void)
-{
-	return SND_fn_bTestInitSxdWave();
 }
 
 void SND_CALL SND_fn_vDesInitSxd(void)
 {
 	FUN_10007dd0(SND_pc_hVirtualModuleADPCM);
 	SND_fn_vDesInitSxdADPCM();
-#ifndef DISABLE_MPEG
-	SND_fn_vDesInitMPEG();
-#endif
 	FUN_10006680();
     SND_fn_vDesInitSxdWave();
-}
-
-/* 0x1000C020 */
-void FUN_1000c020(void)
-{
 }
 
 void SND_CALL SND_fn_vSetEffectSxd(long num)
@@ -818,24 +597,6 @@ void SND_pc_fn_vPauseStackBuffer(SND_tdxHandle id_buffer);
 void SND_pc_fn_vResumeStackBuffer(SND_tdxHandle id_buffer);
 long SND_pc_fn_lGetPosStackBuffer(SND_tdxHandle id_buffer);
 
-SND_tdxHandle SND_CALL SND_fn_lCreateNewBufferSxd(unsigned long nb_samples,unsigned short uwResolution,unsigned short uwNbChannels,unsigned long ulFreq,SoundParam* par,td_pfn_vRefreshBufferClient callback,SND_tdxHandle user_id)
-{
-	SND_tdstFormat		stFormat;
-	SND_tdstCallback	stCallback;
-
-	memset(&stFormat,0,sizeof(stFormat));
-	stFormat.uFormat.stPCM.ulNbSamples=nb_samples;
-	stFormat.uFormat.stPCM.uwResolution=uwResolution;
-	stFormat.uFormat.stPCM.uwNbChannels=uwNbChannels;
-	stFormat.uFormat.stPCM.ulFreq=ulFreq;
-	memset(&stCallback,0,sizeof(stCallback));
-	stCallback.eType=BUFFER_ASYNCHRONE;
-	stCallback.uCallback.CallbackASynchrone=callback;
-	stFormat.eZip=SAMPLE_PCM;
-
-	return SND_fn_lCreateNewBufferExSxd(&stFormat,&stCallback,par,user_id);
-}
-
 void SND_CALL SND_fn_vSetParamBufferSxd(SND_tdxHandle id_buffer,SoundParam *par)
 {
 	if (id_buffer!=C_PLAY_FAILED)
@@ -880,13 +641,6 @@ void SND_CALL SND_fn_vResumeBufferSxd(SND_tdxHandle id_buffer)
 	}
 }
 
-void* SND_CALL SND_fn_pvGetPtrBufferSxd(SND_tdxHandle id_buffer)
-{
-	if ((id_buffer!=C_PLAY_FAILED) && (((SND_pc_tdstBufferSxd*)id_buffer)->eType!=BUFFER_STACK))
-		return SND_fn_pvGetPtrBufferSxdWave(((SND_pc_tdstBufferSxd*)id_buffer)->lIdBuffer);
-	return NULL;
-}
-
 SndReal SND_CALL SND_fn_rGetPosBufferSxd(SND_tdxHandle id_buffer)
 {
 	if (id_buffer!=C_PLAY_FAILED)
@@ -928,18 +682,6 @@ SND_tdxHandle SND_CALL SND_fn_lCreateNewBufferExSxd(SND_tdstFormat* pformat,SND_
 	return C_PLAY_FAILED;
 }
 
-long SND_CALL SND_fn_lGetPosBufferExSxd(SND_tdxHandle id_buffer)
-{
-	if (id_buffer!=C_PLAY_FAILED)
-	{
-		if (((SND_pc_tdstBufferSxd*)id_buffer)->eType==BUFFER_STACK)
-			return SND_pc_fn_lGetPosStackBuffer(((SND_pc_tdstBufferSxd*)id_buffer)->lIdBuffer);
-		else
-			return SND_fn_lGetPosBufferExSxdWave(((SND_pc_tdstBufferSxd*)id_buffer)->lIdBuffer);
-	}
-	return -1;
-}
-
 long SND_CALL SND_fn_lPushBufferExSxd(SND_tdxHandle id_buffer,SND_tdstStackBuffer* pStack)
 {
 	if (id_buffer!=C_PLAY_FAILED)
@@ -952,18 +694,10 @@ typedef struct {
     SND_tdxHandle		lVoice;
 } transition;
 
-/* 0x1000C4E0 */
-SND_tdxHandle SND_CALL SND_fn_lPlayTransitionSxd(tduRefRes FirstRes,tduRefRes NextRes,SND_td_pfn_vSoundCallback transition_callback,SoundParam* par)
-{
-	return C_PLAY_FAILED;
-}
-
 /* 0x1000C4F0 */
 SND_tdxHandle SND_CALL SND_fn_lPlayTransitionExSxd(tduRefRes FirstRes,tduRefRes NextRes,SND_td_pfn_vSoundCallback transition_callback,SND_tdxHandle param_callback,SoundParam* par)
 {
 	transition	*pTransition;
-	SampleParam	par2D;
-	SampleParam	*pPar2D;
 
 	pTransition=SND_fn_pvMallocSndEx(E_ucSndBlockMain,sizeof(transition));
 	switch (FirstRes.pstPtr->uRes.stSample.eZip)
@@ -972,18 +706,6 @@ SND_tdxHandle SND_CALL SND_fn_lPlayTransitionExSxd(tduRefRes FirstRes,tduRefRes 
 		pTransition->lVoice=FUN_10006d30(FirstRes,NextRes,transition_callback,param_callback,par);
 		pTransition->eZip=FirstRes.pstPtr->uRes.stSample.eZip;
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		pPar2D=(SampleParam*)par;
-		if (par!=NULL)
-		{
-			SND_fn_vParam3Dto2D(par,&par2D);
-			pPar2D=&par2D;
-		}
-		pTransition->lVoice=SND_fn_lPlayTransitionMPEG(FirstRes,NextRes,transition_callback,param_callback,pPar2D);
-		pTransition->eZip=FirstRes.pstPtr->uRes.stSample.eZip;
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		pTransition->lVoice=SND_fn_lPlayTransitionSxdADPCM(FirstRes,NextRes,transition_callback,param_callback,par);
 		pTransition->eZip=FirstRes.pstPtr->uRes.stSample.eZip;
@@ -1001,24 +723,11 @@ SND_tdxHandle SND_CALL SND_fn_lPlayTransitionExSxd(tduRefRes FirstRes,tduRefRes 
 
 SndBool SND_CALL SND_fn_bSetParamTransitionSxd(SND_tdxHandle voice,SoundParam *par)
 {
-	SampleParam	par2D;
-	SampleParam	*pPar2D;
 
 	switch (((transition*)voice)->eZip)
 	{
 	case SAMPLE_PCM:
 		return FUN_10006ec0(((transition*)voice)->lVoice,par);
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		if (par==NULL)
-			pPar2D=NULL;
-		else
-		{
-			SND_fn_vParam3Dto2D(par,&par2D);
-			pPar2D=&par2D;
-		}
-		return SND_fn_bSetParamTransitionMPEG(((transition*)voice)->lVoice,pPar2D);
-#endif
 	case SAMPLE_ADPCM:
 		return SND_fn_bSetParamTransitionSxdADPCM(((transition*)voice)->lVoice,par);
 	default:
@@ -1033,10 +742,6 @@ SndBool SND_CALL SND_fn_bSetNextTransitionSxd(SND_tdxHandle voice,tduRefRes new_
 	{
 	case SAMPLE_PCM:
 		return FUN_10006f10(((transition*)voice)->lVoice,new_res);
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		return SND_fn_bSetNextTransitionMPEG(((transition*)voice)->lVoice,new_res);
-#endif
 	case SAMPLE_ADPCM:
 		return SND_fn_bSetNextTransitionSxdADPCM(((transition*)voice)->lVoice,new_res);
 	default:
@@ -1051,10 +756,6 @@ SndBool SND_CALL SND_fn_bDoTransitionWithFadeSxd(SND_tdxHandle voice,tduRefRes n
 	{
 	case SAMPLE_PCM:
 		return FUN_10006fa0(((transition*)voice)->lVoice,new_res);
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		return SND_fn_bDoTransitionWithFadeMPEG(((transition*)voice)->lVoice,new_res);
-#endif
 	case SAMPLE_ADPCM:
 		return SND_fn_bDoTransitionWithFadeSxdADPCM(((transition*)voice)->lVoice,new_res);
 	default:
@@ -1069,10 +770,6 @@ SndBool SND_CALL SND_fn_bDoTransitionWithFadeSxd2( SND_tdxHandle voice, tduRefRe
 	{
 	case SAMPLE_PCM:
 		return FUN_10006f40(((transition*)voice)->lVoice,new_res,rDuration);
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		return SND_fn_bDoTransitionWithFadeMPEG2(((transition*)voice)->lVoice,new_res,rDuration);
-#endif
 	case SAMPLE_ADPCM:
 		return SND_fn_bDoTransitionWithFadeSxdADPCM2(((transition*)voice)->lVoice,new_res,rDuration);
 	default:
@@ -1088,11 +785,6 @@ void SND_CALL SND_fn_vStopTransitionSxd(SND_tdxHandle voice)
 	case SAMPLE_PCM:
 		FUN_10006fc0(((transition*)voice)->lVoice);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vStopTransitionMPEG(((transition*)voice)->lVoice);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		SND_fn_vStopTransitionSxdADPCM(((transition*)voice)->lVoice);
 		break;
@@ -1108,11 +800,6 @@ void SND_CALL SND_fn_vPauseTransitionSxd(SND_tdxHandle voice)
 	case SAMPLE_PCM:
 		FUN_10006ff0(((transition*)voice)->lVoice);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vPauseTransitionMPEG(((transition*)voice)->lVoice);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		SND_fn_vPauseTransitionSxdADPCM(((transition*)voice)->lVoice);
 		break;
@@ -1128,11 +815,6 @@ void SND_CALL SND_fn_vResumeTransitionSxd(SND_tdxHandle voice)
 	case SAMPLE_PCM:
 		FUN_10007010(((transition*)voice)->lVoice);
 		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		SND_fn_vResumeTransitionMPEG(((transition*)voice)->lVoice);
-		break;
-#endif
 	case SAMPLE_ADPCM:
 		SND_fn_vResumeTransitionSxdADPCM(((transition*)voice)->lVoice);
 		break;
@@ -1144,9 +826,6 @@ void SND_CALL SND_fn_vResumeTransitionSxd(SND_tdxHandle voice)
 /* 0x1000C880 */
 void SND_CALL SND_fn_vReleaseDriverSxd(void)
 {
-#ifndef DISABLE_MPEG
-	SND_fn_vReleaseDriverMPEG();
-#endif
 	SND_fn_vReleaseDriverSxdADPCM();
 	SND_fn_vReleaseDriverSxdWave();
 }
@@ -1155,34 +834,6 @@ void SND_CALL SND_fn_vRestoreDriverSxd(void)
 {
 	SND_fn_vRestoreDriverSxdWave();
 	SND_fn_vRestoreDriverSxdADPCM();
-#ifndef DISABLE_MPEG
-	SND_fn_vRestoreDriverMPEG();
-#endif
-}
-
-void SND_CALL SND_fn_vForceReleaseDriverSxd(void)
-{
-	SND_fn_vForceReleaseDriverSxdWave();
-}
-
-void SND_CALL SND_fn_vForceRestoreDriverSxd(void)
-{
-	SND_fn_vForceRestoreDriverSxdWave();
-}
-
-void SND_CALL SND_fn_vGetTargetLabelSxd(char* name,int nb_char)
-{
-	SND_fn_vGetTargetLabelSxdWave(name,nb_char);
-}
-
-void SND_CALL SND_fn_vSetupTargetSxd()
-{
-	SND_fn_vSetupTargetSxdWave();
-}
-
-SndBool SND_CALL SND_fn_bCanSetupTargetSxd()
-{
-	return SND_fn_bCanSetupTargetSxdWave();
 }
 
 void SND_CALL SND_fn_vSynchroSxd()
@@ -1191,31 +842,9 @@ void SND_CALL SND_fn_vSynchroSxd()
 	SND_fn_vSynchroSxdWave();
 }
 
-/* 0x1000C920 */
-int SND_CALL SND_fn_iInitBnkSxd(long num)
-{
-	return C_INIT_FAILED;
-}
-
-SndBool SND_CALL SND_fn_bTestInitBnkSxd(long num)
-{
-	return FALSE;
-}
-
-void SND_CALL SND_fn_vDesInitBnkSxd(long num)
-{
-}
-
-void SND_CALL SND_fn_vDesInitAllBnkSxd(void)
-{
-}
-
 void SND_CALL SND_fn_vSetDefaultRollOffSxd(RollOffParam* rolloff)
 {
 	SND_fn_vSetDefaultRollOffSxdWave(rolloff);
-#ifndef DISABLE_MPEG
-	SND_fn_vSetDefaultRollOffMPEG(rolloff);
-#endif
 	SND_fn_vSetDefaultRollOffSxdADPCM(rolloff);
 }
 
@@ -1371,68 +1000,3 @@ long SND_pc_fn_lGetPosStackBuffer(SND_tdxHandle id_buffer)
 	return ((SND_pc_tdstStackBuffer*)id_buffer)->lPos;
 }
 
-/* 0x1000CDD0 */
-tdeTypeZip SND_pc_fn_eGetAdpcmOrPcmFormat(void)
-{
-	return SND_fn_bIsLibActiveSxdADPCM() ? SAMPLE_ADPCM : SAMPLE_PCM;
-}
-
-/* 0x1000CDE0 */
-void SND_CALL SND_fn_vSetNbVoiceWishedSxd(tdeTypeZip ezip,long nb)
-{
-	switch (ezip)
-	{
-	case SAMPLE_PCM:
-		break;
-	case SAMPLE_ADPCM:
-		if (!SND_fn_b3DOneShootShouldBeConvertedSxdWave())
-			FUN_10007e50(SND_pc_hVirtualModuleADPCM,nb);
-		break;
-	default:
-		SND_fn_vDisplayError(E_uwSndInvalidStaticParamForResource,"This Zip type doesn't manage with SNDVIRT");
-	}
-}
-
-tdeTypeZip SND_CALL SND_fn_eGetMainFormatSxd()
-{
-	if (!SND_fn_b3DOneShootShouldBeConvertedSxdWave() && SND_fn_bIsLibActiveSxdADPCM())
-		return SAMPLE_ADPCM;
-	return SAMPLE_PCM;
-}
-
-long SND_CALL SND_fn_lGetNbVoiceWishedSxd()
-{
-	return SND_fn_lGetNbVoiceWishedSxdWave();
-}
-
-long SND_CALL SND_fn_lGetNbVoiceOptimumSxd()
-{
-	return SND_fn_lGetNbVoiceOptimumSxdWave();
-}
-
-SndBool SND_CALL SND_fn_bSetResourceStaticVolumeSxd(tduRefRes res,unsigned char ucVolume)
-{
-	SndBool ret;
-
-	switch (res.pstPtr->uRes.stSample.eZip)
-	{
-	case SAMPLE_PCM:
-		if (res.pstPtr->uRes.stSample.bStream)
-			ret=FUN_10006840(res,ucVolume);
-		else
-			ret=SND_fn_bSetResourceStaticVolumeSxdWave(res,ucVolume);
-		break;
-#ifndef DISABLE_MPEG
-	case SAMPLE_MPEG:
-		ret=SND_fn_bSetResourceStaticVolumeMPEG(res,ucVolume);
-		break;
-#endif
-	case SAMPLE_ADPCM:
-		ret=SND_fn_bSetResourceStaticVolumeSxdADPCM(res,ucVolume);
-		break;
-	default:
-		SND_M_DisplayError(E_uwSndInvalidStaticParamForResource,"");
-		ret=FALSE;
-	}
-	return ret;
-}

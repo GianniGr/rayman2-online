@@ -8,8 +8,6 @@
 #ifndef __DCINPUT_H__
 #define __DCINPUT_H__
 
-#ifdef RAYMAN2_DREAMCAST_LEVELS
-
 /* Before the Dreamcast level replaces the PC reader's globals: notes the PC level's AI
    models by their model's name */
 extern void fn_vDCInputNotePCModels(void);
@@ -21,7 +19,5 @@ extern void fn_vDCInputMapButtons(void);
    analog values only (the Menu's cursor), which on the PC only a joystick sets; the arrow
    keys' entry actions set them too while the joystick is at rest */
 extern void fn_vDCInputKeysToAxes(void);
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */
 
 #endif /* __DCINPUT_H__ */

@@ -1,13 +1,13 @@
 /*
  =======================================================================================
   Name        : SND_file.c
-  Description : Sound files in C-ANSI file mode (FILE_MODE_C_WIN95 not set)
+  Description : Sound files in C-ANSI file mode
 
-  The file calls of SND/sndfile.c (SND_pc_M_* in SND/sndfile.h), on the C runtime's streams.
+  The file calls of SND/sndfile.c on the C runtime's streams.
   A handle is the FILE pointer. The banks (sndldbin.c), the streams and transitions of the
   sample driver and APM's ADPCM streams reach the files only through sndfile.c's API, so a
   handle never leaves this module's functions. Each function gives what the Win32 call of
-  the other branch gives for the arguments sndfile.c passes: read or create-for-write opens,
+  the original gives for the arguments sndfile.c passes: read or create-for-write opens,
   32-bit signed seeks from the start or the current position, plain reads, writes and
   closes, the working directory.
  =======================================================================================
@@ -18,11 +18,7 @@
 #include <string.h>
 #include "SND/snddef.h"
 
-#ifndef FILE_MODE_C_WIN95
-
-#if defined(WIN32)
-#include <direct.h>
-#endif /* WIN32 */
+#include "cpa_std.h"
 /* LINUX: LDR/Specif/u_script.h (a Windows path) */
 #define M_iChangeDir(szDir)				_chdir(szDir)
 #define M_szGetDir(szDir,iMax)			_getcwd((szDir),(iMax))
@@ -30,7 +26,7 @@
 #include "SND/sndtype.h"
 #include "SND/sndfile.h"
 
-/* A failed seek or size (the Win32 branch gives INVALID_SET_FILE_POINTER / INVALID_FILE_SIZE) */
+/* A failed seek or size (the original gives INVALID_SET_FILE_POINTER / INVALID_FILE_SIZE) */
 #define C_ulFileFailed					0xFFFFFFFFUL
 
 /* A handle that is no open file (NULL, failed open): the Win32 calls fail on it and do nothing,
@@ -71,21 +67,6 @@ int SND_fn_bReadFileSnd(tdhSndFile hFile,void *pvDst,unsigned long ulNb,unsigned
 	return ferror((FILE *)hFile) ? 0 : 1;
 }
 
-int SND_fn_bWriteFileSnd(tdhSndFile hFile,const void *pvSrc,unsigned long ulNb,unsigned long *p_ulDone)
-{
-	size_t ulDone;
-
-	if (SND_M_bIsNoFile(hFile))
-	{
-		*p_ulDone = 0;
-		errno = EBADF;
-		return 0;
-	}
-	ulDone = fwrite(pvSrc,1,ulNb,(FILE *)hFile);
-	*p_ulDone = (unsigned long)ulDone;
-	return ulDone == ulNb;
-}
-
 /*
  ----------------------------------------------------------------------------------------
   Description   : Seek by a 32-bit signed distance (SetFilePointer's: the callers pass
@@ -108,29 +89,6 @@ unsigned long SND_fn_ulSeekFileSnd(tdhSndFile hFile,unsigned long ulOffset,unsig
 	return lPosition < 0 ? C_ulFileFailed : (unsigned long)lPosition;
 }
 
-/*
- ----------------------------------------------------------------------------------------
-  Description   : Size of the file in bytes; the position stays where it was
- ----------------------------------------------------------------------------------------
- */
-unsigned long SND_fn_ulGetFileSizeSnd(tdhSndFile hFile)
-{
-	long lPosition;
-	long lSize;
-
-	if (SND_M_bIsNoFile(hFile))
-	{
-		errno = EBADF;
-		return C_ulFileFailed;
-	}
-	lPosition = ftell((FILE *)hFile);
-	if (lPosition < 0 || fseek((FILE *)hFile,0,SEEK_END) != 0)
-		return C_ulFileFailed;
-	lSize = ftell((FILE *)hFile);
-	fseek((FILE *)hFile,lPosition,SEEK_SET);
-	return lSize < 0 ? C_ulFileFailed : (unsigned long)lSize;
-}
-
 /* closing no file fails and does nothing, as CloseHandle on an invalid handle */
 int SND_fn_bCloseFileSnd(tdhSndFile hFile)
 {
@@ -142,40 +100,3 @@ int SND_fn_bCloseFileSnd(tdhSndFile hFile)
 	return fclose((FILE *)hFile) == 0;
 }
 
-int SND_fn_bSetCurrentDirectorySnd(const char *szDir)
-{
-	return M_iChangeDir(szDir) == 0;
-}
-
-/* the length of the path written, 0 on failure (GetCurrentDirectoryA's success case) */
-unsigned long SND_fn_ulGetCurrentDirectorySnd(char *szDir,unsigned long ulMax)
-{
-	if (ulMax == 0 || M_szGetDir(szDir,(int)ulMax) == NULL)
-		return 0;
-	return (unsigned long)strlen(szDir);
-}
-
-/*
- ----------------------------------------------------------------------------------------
-  Description   : The text of the C runtime's last error into a new block (*pp_szText, free it
-                  with SND_fn_vFreeErrorTextSnd); its length, 0 when no block
- ----------------------------------------------------------------------------------------
- */
-unsigned long SND_fn_ulFormatErrorTextSnd(char **pp_szText)
-{
-	const char *szError = strerror(errno);
-	size_t ulLength = strlen(szError);
-
-	*pp_szText = (char *)malloc(ulLength + 1);
-	if (*pp_szText == NULL)
-		return 0;
-	memcpy(*pp_szText,szError,ulLength + 1);
-	return (unsigned long)ulLength;
-}
-
-void SND_fn_vFreeErrorTextSnd(char *szText)
-{
-	free(szText);
-}
-
-#endif /* FILE_MODE_C_WIN95 */

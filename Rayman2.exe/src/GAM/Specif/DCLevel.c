@@ -11,7 +11,6 @@
   fonts), and the PC level's data stays loaded beside the Dreamcast one.
  =======================================================================================
  */
-#ifdef RAYMAN2_DREAMCAST_LEVELS
 
 #include <ctype.h>
 #include <stddef.h>
@@ -19,52 +18,41 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "AI/AI_types.h"
+#include "AI.h"
 #include "AI/DsgMem.h"
-#include "ALW/ALW.h"
-#include "ALW/ALW_globals.h"
-#include "FON/FON_globals.h"
-#include "GAM/A3d.h"
-#include "GAM/a3x_mem.h"
+#include "GAM/Always.h"
+#include "GAM/Specif/PC_Session.h"
+#include "FON/fonfont.h"
+#include "GAM/PlayAnim/Interpol/a3x_mem.h"
 #include "GAM/Family.h"
-#include "GAM/GAM_globals.h"
-#include "GAM/GAM_types.h"
+#include "GAM.h"
+#include "GAM/Specif/PC_Init.h"
 #include "GAM/ObjType.h"
 #include "GAM/GAM_advset.h"
 #include "GAM/STRUCTUR/Engmode.h"
 #include "GLI/Cache.h"
-#include "GLI/GLI_globals.h"
+#include "GLI/Specif/PC_Globals.h"
 #include "GLI/GLI_pvr.h"
 #include "GLI/GLI_pvrtex.h"
-#include "GLI/GLI_types.h"
-#include "GLI/Init_Gli_helpers.h"
+#include "GLI.h"
+#include "GLI/Specif/PC_DisplayMode.h"
 #include "GLI/mater_st.h"
-#include "GLI/texture_lifecycle.h"
-#include "HIE/HIE_types.h"
-#include "MMG/SNA_pc.h"
+#include "GLI/Specif/PC_Texture.h"
+#include "GLI/Specif/PC_TextureCompression.h"
+#include "SPO.h"
+#include "MMG/Specif/PC_SnaFile.h"
 #include "GAM/Specif/DCLoad.h"
 #include "GAM/Specif/DCWalk.h"
 #include "GAM/Specif/DCConv.h"
 #include "GAM/Specif/DCInput.h"
-
-#ifndef RAYMAN2_ADVANCED_SETTINGS
-#error "the Dreamcast levels are switched on the Advanced Settings page (RAYMAN2_ADVANCED_SETTINGS)"
-#endif /* RAYMAN2_ADVANCED_SETTINGS */
 
 /* the data folder in the game folder, as on the disc; the ubi.ini section of the setting */
 #define C_szDCFolder        "DCDATA"
 #define C_szDCIniSection    "RAYMAN2"
 
 /* the PC reader's globals the Dreamcast level replaces (GAM/Initeng.c) */
-extern unsigned long GAM_PC_g_ulNbFixObject;
-#if defined(WIN64)
-/* the fix's objects' addresses: integers as wide as a pointer (docs/DEVIATIONS.md 76) */
-extern unsigned __int64 GAM_PC_g_a_ulFixObject[21];
-#else /* WIN64 */
-extern unsigned long GAM_PC_g_a_ulFixObject[21];
-#endif /* WIN64 */
-extern unsigned int *GAM_PC_g_p_ulFixInfo;
-extern void __cdecl fn_vDynamInit(struct tdstEngineObject_ *p_stObject, int eObjIniType);
+#include "MMG/Specif/PC_SNAReloc.h"
+#include "GAM/Actions/Dynam.h"
 
 /* Dreamcast mode: chosen at start (the setting takes effect at the next start) */
 static unsigned char gs_bDCMode;
@@ -85,14 +73,14 @@ typedef struct tdstDCAnimArray_
 
 static const tdstDCAnimArray gs_a_stDCAnimArray[] =
 {
-    { 0, eStackA3dGENERAL, sizeof(tdstA3dGENERAL), (void **)&p_stA3dGeneral },
-    { 1, eStackVertexes, sizeof(MTH3D_tdstVector), (void **)&p_stSpeedVectors },
-    { 2, eStackQuaternions, 8, (void **)&p_stAngularSpeedQuats },
+    { 0, eStackA3dGENERAL, sizeof(tdstA3dGENERAL), (void **)&p_stA3dGENERAL },
+    { 1, eStackVertexes, sizeof(MTH3D_tdstVector), (void **)&p_a3_xVectors },
+    { 2, eStackQuaternions, 8, (void **)&p_a4_xQuaternions },
     { 3, eStackHierarchies, sizeof(tdstCouple), (void **)&p_stHierarchies },
     { 4, eStackNTTO, sizeof(tdstNTTO), (void **)&p_stNTTO },
     { 5, eStackOnlyFrames, sizeof(tdstOnlyFrame), (void **)&p_stOnlyFrames },
-    { 6, eStackChannels, sizeof(tdstA3dChannel), (void **)&p_stChannels },
-    { 7, eStackFrames, sizeof(tdstA3dFrame), (void **)&p_stFrames },
+    { 6, eStackChannels, sizeof(tdstChannel), (void **)&p_stChannels },
+    { 7, eStackFrames, sizeof(tdstFrame), (void **)&p_stFrames },
     { 8, eStackFramesKF, sizeof(int), (void **)&p_stFramesKF },
     { 9, eStackKeyFrames, sizeof(tdstKeyFrame), (void **)&p_stKeyFrames },
     { 12, eStackMorphData, 8, (void **)&p_stMorphData }
@@ -172,14 +160,14 @@ static void fn_vDCFixCharacters(void)
     MS_tdxHandleToStandardGame h_StdGame;
 
     ulNbEntries = fn_ulDCWalkVisits(eVisitFixCharacter, &d_stEntry);
-    if (ulNbEntries > sizeof(GAM_PC_g_a_ulFixObject) / sizeof(GAM_PC_g_a_ulFixObject[0]))
-        ulNbEntries = sizeof(GAM_PC_g_a_ulFixObject) / sizeof(GAM_PC_g_a_ulFixObject[0]);
-    GAM_PC_g_ulNbFixObject = ulNbEntries;
+    if (ulNbEntries > sizeof(SNA_g_stFixInfo.a_ulFixObject) / sizeof(SNA_g_stFixInfo.a_ulFixObject[0]))
+        ulNbEntries = sizeof(SNA_g_stFixInfo.a_ulFixObject) / sizeof(SNA_g_stFixInfo.a_ulFixObject[0]);
+    SNA_g_stFixInfo.ulNbFixObject = ulNbEntries;
     for (ulEntry = 0; ulEntry < ulNbEntries; ulEntry++)
     {
         p_ucEntry = fn_p_ucDCAddress(d_stEntry[ulEntry].ulAddress);
         memcpy(&p_stPerso, p_ucEntry, sizeof(void *));
-        GAM_PC_g_a_ulFixObject[ulEntry] = (size_t)p_stPerso;
+        SNA_g_stFixInfo.a_ulFixObject[ulEntry] = (size_t)p_stPerso;
         if (d_stEntry[ulEntry].ulCount != 0x84 || p_stPerso == NULL)
             continue;
         memcpy(&p_stSuperObject, p_ucEntry + 4, sizeof(void *));
@@ -240,12 +228,12 @@ static void fn_vDCDesignVariables(void)
     GAM_tdstDCVisit *d_stDsgMem;
     unsigned long ulNbDsgMem;
     unsigned long ulDsgMem;
-    AI_tdstDsgMem *p_stDsgMem;
+    tdstDsgMem *p_stDsgMem;
 
     ulNbDsgMem = fn_ulDCWalkVisits(eVisitDsgMem, &d_stDsgMem);
     for (ulDsgMem = 0; ulDsgMem < ulNbDsgMem; ulDsgMem++)
     {
-        p_stDsgMem = (AI_tdstDsgMem *)fn_p_ucDCAddress(d_stDsgMem[ulDsgMem].ulAddress);
+        p_stDsgMem = (tdstDsgMem *)fn_p_ucDCAddress(d_stDsgMem[ulDsgMem].ulAddress);
         if (p_stDsgMem->p_p_stDsgVar == NULL || *p_stDsgMem->p_p_stDsgVar == NULL
             || p_stDsgMem->p_cDsgMemBufferInit == NULL || p_stDsgMem->p_cDsgMemBuffer == NULL)
             continue;
@@ -275,7 +263,7 @@ typedef char tdDCTextureLayout[(sizeof(GLI_tdstTexture) == 0xC8 && offsetof(GLI_
 
 static void fn_vDCFreeTextures(void)
 {
-    GLI_PC_fn_vResetTextureSlotTables();
+    GLI_fn_vUnallocAllTextures();
     GLI_fn_vResetPvrTextures();
     fn_vDCFree(gs_a_p_ucDCTextures[0]);
     fn_vDCFree(gs_a_p_ucDCTextures[1]);
@@ -343,7 +331,7 @@ static unsigned char fn_bDCLoadTextures(const char *szPath, GLI_tdstTexture **d_
 
 static void fn_vDCTextures(const char *szLevel)
 {
-    char szPath[2 * GAM_C_MAX_NAME_LEVEL + 16];
+    char szPath[2 * _MAX_NAME_LEVEL + 16];
     long lSlot = 0;
     unsigned char bOk;
 
@@ -362,13 +350,13 @@ static void fn_vDCTextures(const char *szLevel)
 number the console's tables, not the PC's: the language's (the text table at the start of
 the language's .LNG, fix header dword 0 its console address, dword 2 its count; the five
 files share the numbering) and the common one (the localisation, fix header dword 5, names
-it at +0xC as the original FON_tdstLanguage). The console loads the current language's file
+it at +0xC as the original tdstLanguage). The console loads the current language's file
 only; here each language entry of the font module gets its own file, named by the engine's
 language table (the codes the ini and the language page use), so the engine's current
 language picks its texts at any time, as on the PC. */
 #define C_lDCMaxLanguages   8
 
-static FON_tdstLanguage gs_a_stDCLanguage[C_lDCMaxLanguages];
+static tdstLanguage gs_a_stDCLanguage[C_lDCMaxLanguages];
 static unsigned char *gs_a_p_ucDCLanguageFile[C_lDCMaxLanguages];
 static char **gs_a_d_szDCLanguageTexts[C_lDCMaxLanguages];
 
@@ -439,7 +427,7 @@ static void fn_vDCTexts(void)
 {
     unsigned char *p_ucLocalisation = (unsigned char *)fn_p_vDCHeader(GAM_C_lDCFix, 5);
     unsigned long ulCount = fn_ulDCHeaderValue(GAM_C_lDCFix, 2);
-    FON_tdstLanguage *p_stCommon;
+    tdstLanguage *p_stCommon;
     char szLanguage[32];
     long lLanguage;
     long lLoaded = 0;
@@ -477,21 +465,20 @@ void fn_vDCLoadFix(void)
     SNA_PC_tdhFile hFile;
 
     szValue[0] = '\0';
-    GLI_PC_fn_vReadIniString(C_szDCIniSection, GAM_C_szIniDreamcastLevels, sizeof(szValue), szValue);
+    GAM_fn_vReadStringInUbiIniFile(C_szDCIniSection, GAM_C_szIniDreamcastLevels, sizeof(szValue), szValue);
     gs_bDCMode = 0;
     if (strcmp(szValue, "1") != 0)
         return;
-    hFile = SNA_PC_M_hOpenFile(C_szDCFolder "/FIX.DAT", SNA_PC_C_ulAccessRead, SNA_PC_C_ulOpenExisting,
-                               SNA_PC_C_ulAttributeNormal);
+    hFile = SNA_fn_hOpenFile(C_szDCFolder "/FIX.DAT", SNA_PC_C_ulAccessRead);
     if (hFile == SNA_PC_C_hInvalidFile)
         return;
-    SNA_PC_M_bCloseFile(hFile);
+    SNA_fn_bCloseFile(hFile);
     gs_bDCMode = 1;
 }
 
 void fn_vDCLoadLevel(void)
 {
-    char szLevel[GAM_C_MAX_NAME_LEVEL];
+    char szLevel[_MAX_NAME_LEVEL];
     char szLanguage[32];
     GAM_tdstDCWalkResult stWalk;
     GAM_tdstDCConvResult stConv;
@@ -506,7 +493,7 @@ void fn_vDCLoadLevel(void)
     szLevel[sizeof(szLevel) - 1] = '\0';
     fn_vDCUpper(szLevel);
     /* the image's .LNG: the engine's current language (fn_vDCTexts gives each language its own) */
-    fn_vDCLanguageName(GAM_g_ucCurrentLanguage < g_stEngineStructure.ucNbLanguages ? GAM_g_ucCurrentLanguage : 0,
+    fn_vDCLanguageName(g_stEngineStructure.ucCurrentLanguage < g_stEngineStructure.ucNbLanguages ? g_stEngineStructure.ucCurrentLanguage : 0,
                        szLanguage, sizeof(szLanguage));
 
     fn_vDCWalkFree();
@@ -543,14 +530,14 @@ void fn_vDCLoadLevel(void)
     gp_stInactiveDynamicWorld = (HIE_tdstSuperObject *)fn_p_vDCHeader(GAM_C_lDCLevel, 15);
     SECT_hFatherSector = (HIE_tdstSuperObject *)fn_p_vDCHeader(GAM_C_lDCLevel, 16);
     g_hLoadedSuperObjectRoot = SECT_hFatherSector;
-    GAM_PC_g_p_stMapLinkPosList = (GAM_PC_tdstMapLinkPos *)(size_t)fn_ulDCHeaderValue(GAM_C_lDCLevel, 17);
+    gs_hFirstSubMapPosition = (GAM_PC_tdstMapLinkPos *)(size_t)fn_ulDCHeaderValue(GAM_C_lDCLevel, 17);
     memcpy(&g_stAlways, fn_p_vDCHeader(GAM_C_lDCLevel, 18), 0x1C);
-    GAM_PC_g_p_ulFixInfo = (unsigned int *)fn_p_vDCHeader(GAM_C_lDCFix, 29);
-    if (GAM_PC_g_p_ulFixInfo != NULL)
+    SNA_g_stFixInfo.p_ulFixInfo = (unsigned int *)fn_p_vDCHeader(GAM_C_lDCFix, 29);
+    if (SNA_g_stFixInfo.p_ulFixInfo != NULL)
     {
-        *GAM_PC_g_p_ulFixInfo = (unsigned int)(size_t)fn_p_vDCHeader(GAM_C_lDCLevel, 19);
-        if (*GAM_PC_g_p_ulFixInfo != 0)
-            *(unsigned int **)((size_t)*GAM_PC_g_p_ulFixInfo + 4) = GAM_PC_g_p_ulFixInfo;
+        *SNA_g_stFixInfo.p_ulFixInfo = (unsigned int)(size_t)fn_p_vDCHeader(GAM_C_lDCLevel, 19);
+        if (*SNA_g_stFixInfo.p_ulFixInfo != 0)
+            *(unsigned int **)((size_t)*SNA_g_stFixInfo.p_ulFixInfo + 4) = SNA_g_stFixInfo.p_ulFixInfo;
     }
     memcpy(&g_stObjectTypes, fn_p_vDCHeader(GAM_C_lDCLevel, 20), sizeof(tdstObjectType));
     g_stEngineStructure.a_hViewportArray = fn_p_vDCHeader(GAM_C_lDCLevel, 26);
@@ -568,5 +555,3 @@ void fn_vDCLoadLevel(void)
     fn_vDCTexts();
     fn_vDCTextures(szLevel);
 }
-
-#endif /* RAYMAN2_DREAMCAST_LEVELS */

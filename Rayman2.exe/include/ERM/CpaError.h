@@ -1,13 +1,9 @@
 #pragma once
 
-#ifdef WIN32
-#include <windows.h>
-#endif
 #include <stdlib.h>
 
-#if defined(U64) || defined(NITRO) || defined(LINUX)
 #include "cpa_std.h"
-#endif
+#include "ERM/PrivErm.h"
 
 #define C_szErmVersion  "ERM V5.1.0"
 #define C_szErmFullName "Error Manager"
@@ -42,41 +38,20 @@
 #define C_ucErmFullNameAccessId     1
 #define C_ucErmDateAccessId         2
 
-#define WM_MESSAGEBOX               WM_USER
-#define C_uiWinCm_RequestMessageBox 0x0024
-#define C_hNoWindowTreatment        0
-
-typedef struct tdstMsgBox_ {
-    char        *szText;
-    char        *szTitle;
-    unsigned int uiStyle;
-    int          iResult;
-} tdstMsgBox;
-
-typedef struct ERM_tdstLastErrorInfo_ {
-    unsigned short uwLastErr;
-    unsigned char  ucLastFailedModuleId;
-    unsigned char  _pad;
-    unsigned long  ulChannelId;
-
-} ERM_tdstLastErrorInfo;
-
-typedef ERM_tdstLastErrorInfo tdstLastErrorInfo;
+typedef struct tdstLastErrorInfo_{
+        unsigned short uwLastErr;
+        unsigned char ucLastFailedModuleId;
+        unsigned long ulChannelId;
+}tdstLastErrorInfo;
 
 /* 0x4a6ab4 */
 extern unsigned char g_ucErmNbOfModule;
 
 /* 0x4fb620 */
-extern ERM_tdstLastErrorInfo g_stErmTheLastErrorInfo[C_ucErmNbOfErrorChannel];
+extern tdstLastErrorInfo g_stErmTheLastErrorInfo[C_ucErmNbOfErrorChannel];
 
 /* 0x0049F14C */
 extern unsigned char g_ucErmModuleId  ;
-
-/* 0x4a6ab8 */
-typedef void (*ERM_fn_ExitCallback_t)(void);
-extern ERM_fn_ExitCallback_t p_fn_ExitAppliCallBack;   /* 0x4a6ab8 */
-
-extern HWND g_hWndHdl4Request;   /* 0x004a6ac0 */
 
 #define Erm_M_AffectUlChannelId(A, B)       ((A) = (B))
 
@@ -92,16 +67,6 @@ extern HWND g_hWndHdl4Request;   /* 0x004a6ac0 */
 #define Erm_M_GetModuleInformation(szModuleFullName, ucModuleId) \
     *((char *)(szModuleFullName)) = '\0'
 #define Erm_M_CheckLenOfTxt(szTxt)
-
-#define Erm_M_PrintInfoWindow(szTxt1, szTxt2)
-#define Erm_M_PrintInfoWindowWithPersonalMsg(s1, s2, s3)
-#define Erm_M_CheckLenOfTxtWithoutUpdate(szTxt)
-
-#define Erm_M_PrintTraceClearWindow()
-#define Erm_M_PrintTraceUnUsefullClearWindow()
-#define Erm_M_StopForDebugForTraceClear(szTxt, fn, ln)
-
-#define Erm_M_AnErrorWasRaised()
 
 #define Erm_M_AffectLastErrorInfo(stMyLastErrorInfo, ModuleName, uwErrNum, \
                                   ulMyChannelId, lMyDebugData, ucModuleId, \
@@ -137,6 +102,8 @@ extern HWND g_hWndHdl4Request;   /* 0x004a6ac0 */
         g_uc##ModuleAbreviation##ModuleId = Erm_fn_ucInitErrMsg(); \
 }
 
+#define Erm_M_ucGiveModuleId(ModuleName) (g_uc##ModuleName##ModuleId)
+
 #define Erm_M_uwCheckError(ModuleName, ulChannelId) Erm_fn_uwCheckError(g_uc## ModuleName ##ModuleId, ulChannelId)
 
 unsigned char Erm_fn_ucInitErrMsg(void);
@@ -144,7 +111,7 @@ unsigned char Erm_fn_ucInitErrMsg(void);
 unsigned short Erm_fn_uwCheckError(unsigned char ucModuleId,
                                    unsigned long ulChannelId);
 
-ERM_tdstLastErrorInfo *Erm_fn_p_stFindstMyLastErrorInfo(unsigned long ulChannelId);
+tdstLastErrorInfo *Erm_fn_p_stFindstMyLastErrorInfo(unsigned long ulChannelId);
 
 void Erm_fn_ClearLastError(unsigned long ulChannelId);
 
@@ -157,18 +124,12 @@ void Erm_fn_v_UpdateLastError(unsigned short uwStartOfWarningsId,
                              unsigned char  ucStopForDebug,
                              char          *szPersonalMsg);
 
-void Erm_fn_vSetCallBackForExit(void (*_p_fn_ExitAppliCallBack)(void));
-
-void Erm_fn_v_PrintModuleList(void);
+void Erm_fn_vSetCallBackForExit(void (*_p_fn_ExitAppliCallBack)());
 
 int Erm_fn_iMessageBox(char *_szText, char *_szTitle, unsigned int _uiStyle);
 
-void Erm_fn_vSetWndHdl4Request(HWND hWin);
+/* A fatal error goes to the log file, with the last warning before it (docs/DEVIATIONS.md 107) */
+void Erm_fn_vLogError(unsigned char ucModuleId, unsigned short uwErrNum, int bFatal);
 
 void Erm_fn_v_PrintErrMsg(char *p_cTxt1, char *p_cTxt2);
 void Erm_fn_v_PrintErrMsgWithPersonalMsg(char *p_cTxt1, char *p_cTxt2, char *p_cTxt3);
-void Erm_fn_v_Printsz(char *szTxt);
-void Erm_fn_v_ClearLogFile(void);
-void Erm_fn_vPrintNameOfAllModules(char *szFileName);
-
-void Erm_fn_vAnErrorWasRaised(void);

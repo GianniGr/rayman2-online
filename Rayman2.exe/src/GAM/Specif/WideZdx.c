@@ -13,13 +13,12 @@
   (GLI/Specif/WideGeo.c copies them).
  =======================================================================================
  */
-#ifdef RAYMAN2_WIDE_LEVELS
 
 #include <string.h>
 
 #define D_ZdxStuff_StructureDefine
 
-#include "GAM/GAM_types.h"
+#include "GAM.h"
 #include "GAM/ZdxStuff.h"
 #include "GAM/Specif/WideLoad.h"
 
@@ -111,5 +110,3 @@ void GAM_fn_vWideCheckGeoZdxElement(void *_p_vNative, void *_p_vEngine)
     GAM_M_vWideCheckPointer(p_stN, p_stE, hNextBrotherSLk, eWideKindGeoZdxElement);
     GAM_M_vWideCheckPointer(p_stN, p_stE, hGeoObj, eWideKindGeometricObject);
 }
-
-#endif /* RAYMAN2_WIDE_LEVELS */
