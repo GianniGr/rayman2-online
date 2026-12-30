@@ -6,7 +6,8 @@
   Sparks come in hundreds, so their power is gathered on a grid fixed in the world: each
   gives it to the four corners around it, by shares that change evenly as it moves, and a corner lights
   from the middle of what it was given. Nothing jumps when sparks meet, part or cross
-  the grid, and no frame has to know the last one.
+  the grid, and no frame has to know the last one. A beam is hundreds of pieces: they are put together in lumps
+  once, in its own space, and only the lumps move with it.
  ----------------------------------------------------------------------------------------
  */
 #include "GLM_priv.h"
@@ -19,10 +20,14 @@
 #include "GliModern/GLM_GlowShader.h"
 
 #define C_xCell         5.0f        /* of the grid */
-#define C_lMaxCorners   256
-#define C_lNbKeys       1024        /* a power of two */
+#define C_lMaxCorners   1024
+#define C_lNbKeys       4096        /* a power of two */
 #define C_xMaxPiece     C_xCell     /* a triangle's longest side; a longer one is halved */
 #define C_lMaxHalvings  12
+#define C_xLump         (0.5f * C_xCell)
+#define C_lMaxLumps     256         /* of one element; what comes after goes into the last one */
+#define C_lMaxBeams     64          /* elements whose lumps are kept */
+#define C_xMaxStretch   1.5f        /* a beam that flickers is as wide again and again: its lumps stay up to so much wider or thinner */
 #define C_xMaxDistance  170.0f      /* from the camera; the shaders' grid ends at 150 */
 #define C_xMaxReach     10.0f       /* of endless power; the power of one unit wide and high, all white, reaches 7 */
 #define C_xHalfPower    1.0f        /* (C_xMaxReach / 7)^2 - 1 */
@@ -46,9 +51,31 @@ typedef struct GLM_tdstCornerOfGrid_
     float a3_xPosition[3];      /* times the power, then in cells */
 } GLM_tdstCornerOfGrid;
 
+/* pieces of an element's triangles that lie together */
+typedef struct GLM_tdstGlowLump_
+{
+    float a3_xAt[3];            /* in the object's space */
+    float xArea;                /* in the world's units */
+} GLM_tdstGlowLump;
+
+/* an element of triangles */
+typedef struct GLM_tdstBeam_
+{
+    const GEO_tdstElementIndexedTriangles *p_stTriangles;
+    float                a3_xScale[3];          /* its object's */
+    float                xArea;
+    uint32_t             ulPoints;              /* made of its object's points: moved ones are another beam */
+    uint32_t             ulFrame;               /* the last it was asked for in */
+    long                 lNb;
+    GLM_tdstGlowLump     a_stLump[C_lMaxLumps];
+} GLM_tdstBeam;
+
+static GLM_tdstBeam         GLM_gs_a_stBeam[C_lMaxBeams];
+static uint32_t             GLM_gs_ulFrame = 0;
 static GLM_tdstCornerOfGrid GLM_gs_a_stCorner[C_lMaxCorners];
 static short                GLM_gs_a_wKey[C_lNbKeys];       /* a corner + 1, 0: none */
 static long                 GLM_gs_lNbCorners;
+static long                 GLM_gs_a_lGlowOf[C_lMaxCorners];    /* the corner's light, -1: none */
 static GLM_tdstGlow         GLM_gs_a_stGlow[C_lMaxCorners];
 static float                GLM_gs_a_xWeight[C_lMaxCorners];
 static long                 GLM_gs_lNbGlows = 0;
@@ -68,18 +95,33 @@ static long GLM_fn_lGlow(void)
     return GLM_gs_lGlow;
 }
 
-static GLM_tdstCornerOfGrid *GLM_fn_p_stCornerAt(const long *_a3_lAt)
+#define M_ulKey(x,y,z)  (((uint32_t)(x) * 73856093u ^ (uint32_t)(y) * 19349663u ^ (uint32_t)(z) * 83492791u) % C_lNbKeys)
+
+/* the corner's key, or the empty one where it would be */
+static uint32_t GLM_fn_ulKeyOf(long _lX, long _lY, long _lZ)
 {
-    uint32_t ulKey = ((uint32_t)_a3_lAt[0] * 73856093u ^ (uint32_t)_a3_lAt[1] * 19349663u ^ (uint32_t)_a3_lAt[2] * 83492791u) % C_lNbKeys;
-    GLM_tdstCornerOfGrid *p_stCorner;
+    uint32_t ulKey = M_ulKey(_lX, _lY, _lZ);
 
     for ( ; GLM_gs_a_wKey[ulKey] != 0 ; ulKey = (ulKey + 1) % C_lNbKeys )
     {
-        p_stCorner = &GLM_gs_a_stCorner[GLM_gs_a_wKey[ulKey] - 1];
-        if ( memcmp(p_stCorner->a3_lAt, _a3_lAt, sizeof(p_stCorner->a3_lAt)) == 0 )
+        const long *a3_lAt = GLM_gs_a_stCorner[GLM_gs_a_wKey[ulKey] - 1].a3_lAt;
+
+        if ( a3_lAt[0] == _lX && a3_lAt[1] == _lY && a3_lAt[2] == _lZ )
         {
-            return p_stCorner;
+            break;
         }
+    }
+    return ulKey;
+}
+
+static GLM_tdstCornerOfGrid *GLM_fn_p_stCornerAt(const long *_a3_lAt)
+{
+    uint32_t ulKey = GLM_fn_ulKeyOf(_a3_lAt[0], _a3_lAt[1], _a3_lAt[2]);
+    GLM_tdstCornerOfGrid *p_stCorner;
+
+    if ( GLM_gs_a_wKey[ulKey] != 0 )
+    {
+        return &GLM_gs_a_stCorner[GLM_gs_a_wKey[ulKey] - 1];
     }
     if ( GLM_gs_lNbCorners == C_lMaxCorners )
     {
@@ -139,12 +181,13 @@ static void GLM_fn_vGather(const float *_a3_xCenter, const float *_a3_xPower)
     }
 }
 
-/* a triangle's power, for each unit of its area; a long one in pieces, so a beam lights along all its length */
-static void GLM_fn_vGatherTriangle(const float *_a3_xA, const float *_a3_xB, const float *_a3_xC, float _xArea, const float *_a3_xPower, long _lHalvings)
+/* a triangle into the beam's lumps; a long one in pieces, so a beam lights along all its length */
+static void GLM_fn_vGatherTriangle(GLM_tdstBeam *_p_stBeam, const float *_a3_xA, const float *_a3_xB, const float *_a3_xC, float _xArea, long _lHalvings)
 {
     const float *a3_p_xCorner[3];
-    float a3_xSide2[3] = { 0.0f, 0.0f, 0.0f }, a3_xMiddle[3], a3_xPower[3];
-    long lLongest, k;
+    float a3_xSide2[3] = { 0.0f, 0.0f, 0.0f }, a3_xMiddle[3];
+    GLM_tdstGlowLump *p_stLump = _p_stBeam->a_stLump;
+    long lLongest, i, k;
 
     a3_p_xCorner[0] = _a3_xA;
     a3_p_xCorner[1] = _a3_xB;
@@ -164,26 +207,156 @@ static void GLM_fn_vGatherTriangle(const float *_a3_xA, const float *_a3_xB, con
         {
             a3_xMiddle[k] = 0.5f * (p_xFrom[k] + p_xTo[k]);
         }
-        GLM_fn_vGatherTriangle(p_xFrom, a3_xMiddle, p_xThird, 0.5f * _xArea, _a3_xPower, _lHalvings - 1);
-        GLM_fn_vGatherTriangle(a3_xMiddle, p_xTo, p_xThird, 0.5f * _xArea, _a3_xPower, _lHalvings - 1);
+        GLM_fn_vGatherTriangle(_p_stBeam, p_xFrom, a3_xMiddle, p_xThird, 0.5f * _xArea, _lHalvings - 1);
+        GLM_fn_vGatherTriangle(_p_stBeam, a3_xMiddle, p_xTo, p_xThird, 0.5f * _xArea, _lHalvings - 1);
         return;
     }
     for ( k = 0 ; k < 3 ; k++ )
     {
         a3_xMiddle[k] = (_a3_xA[k] + _a3_xB[k] + _a3_xC[k]) / 3.0f;
-        a3_xPower[k] = _xArea * _a3_xPower[k];
     }
-    if ( SDL_max(a3_xPower[0], SDL_max(a3_xPower[1], a3_xPower[2])) > 1e-5f )
+    for ( i = 0 ; i < _p_stBeam->lNb ; i++, p_stLump++ )
     {
-        GLM_fn_vGather(a3_xMiddle, a3_xPower);
+        float xAway = 0.0f;
+
+        for ( k = 0 ; k < 3 ; k++ )
+        {
+            xAway = SDL_max(xAway, fabsf(p_stLump->a3_xAt[k] - a3_xMiddle[k]));
+        }
+        if ( xAway < 0.5f * C_xLump )
+        {
+            break;
+        }
     }
+    if ( i == _p_stBeam->lNb )
+    {
+        if ( i == C_lMaxLumps )
+        {
+            p_stLump--;
+        }
+        else
+        {
+            _p_stBeam->lNb++;
+            memset(p_stLump, 0, sizeof(*p_stLump));
+        }
+    }
+    /* it lies in the middle of its area */
+    p_stLump->xArea += _xArea;
+    for ( k = 0 ; k < 3 ; k++ )
+    {
+        p_stLump->a3_xAt[k] += (a3_xMiddle[k] - p_stLump->a3_xAt[k]) * _xArea / SDL_max(p_stLump->xArea, 1e-12f);
+    }
+}
+
+/* the corners of a face in the object's space, as large as in the world; gives its area */
+static float GLM_fn_xGetFace(float (*_a3_a3_xCorner)[3], const GEO_tdstGeometricObject *_p_stGeo, const ACP_tdxIndex *_a3_xIndex, const float *_a3_xScale)
+{
+    float a3_xU[3], a3_xV[3], xX, xY, xZ, xArea;
+    long i, k;
+
+    for ( i = 0 ; i < 3 ; i++ )
+    {
+        const MTH3D_tdstVector *p_stPoint = &_p_stGeo->d_stListOfPoints[_a3_xIndex[i]];
+
+        _a3_a3_xCorner[i][0] = p_stPoint->xX * _a3_xScale[0];
+        _a3_a3_xCorner[i][1] = p_stPoint->xY * _a3_xScale[1];
+        _a3_a3_xCorner[i][2] = p_stPoint->xZ * _a3_xScale[2];
+    }
+    for ( k = 0 ; k < 3 ; k++ )
+    {
+        a3_xU[k] = _a3_a3_xCorner[1][k] - _a3_a3_xCorner[0][k];
+        a3_xV[k] = _a3_a3_xCorner[2][k] - _a3_a3_xCorner[0][k];
+    }
+    xX = a3_xU[1] * a3_xV[2] - a3_xU[2] * a3_xV[1];
+    xY = a3_xU[2] * a3_xV[0] - a3_xU[0] * a3_xV[2];
+    xZ = a3_xU[0] * a3_xV[1] - a3_xU[1] * a3_xV[0];
+    xArea = 0.5f * sqrtf(xX * xX + xY * xY + xZ * xZ);
+    return xArea < 1e12f ? xArea : 0.0f;
+}
+
+/* the lumps of the element: those kept, else made now in the place of its own last ones, or of those not asked for for the longest time.
+   _p_xMore: how much larger it is now than its lumps */
+static const GLM_tdstBeam *GLM_fn_p_stBeam(float *_p_xMore, const GEO_tdstGeometricObject *_p_stGeo, const GEO_tdstElementIndexedTriangles *_p_stTriangles, const float *_a16_xM)
+{
+    GLM_tdstBeam *p_stBeam = &GLM_gs_a_stBeam[0];
+    float a3_xScale[3], a3_a3_xCorner[3][3], xAll = 0.0f;
+    uint32_t ulPoints = (uint32_t)_p_stTriangles->xNbFaces;
+    long i, k, lFace;
+
+    for ( k = 0 ; k < 3 ; k++ )
+    {
+        a3_xScale[k] = sqrtf(_a16_xM[4 * k] * _a16_xM[4 * k] + _a16_xM[4 * k + 1] * _a16_xM[4 * k + 1] + _a16_xM[4 * k + 2] * _a16_xM[4 * k + 2]);
+    }
+    for ( i = 0 ; i < _p_stGeo->xNbPoints ; i++ )
+    {
+        uint32_t a3_ulPoint[3];
+
+        memcpy(a3_ulPoint, &_p_stGeo->d_stListOfPoints[i], sizeof(a3_ulPoint));
+        ulPoints = ((ulPoints ^ a3_ulPoint[0]) * 16777619u ^ a3_ulPoint[1]) * 16777619u;
+        ulPoints = (ulPoints ^ a3_ulPoint[2]) * 16777619u;
+    }
+    for ( lFace = 0 ; lFace < _p_stTriangles->xNbFaces ; lFace++ )
+    {
+        xAll += GLM_fn_xGetFace(a3_a3_xCorner, _p_stGeo, _p_stTriangles->d_stListOfFacesTripled[lFace].a3_xIndex, a3_xScale);
+    }
+    *_p_xMore = 1.0f;
+    for ( i = 0 ; i < C_lMaxBeams ; i++ )
+    {
+        GLM_tdstBeam *p_stKept = &GLM_gs_a_stBeam[i];
+        long bSame = p_stKept->p_stTriangles == _p_stTriangles && p_stKept->ulPoints == ulPoints;
+
+        for ( k = 0 ; k < 3 && bSame ; k++ )
+        {
+            bSame = a3_xScale[k] <= C_xMaxStretch * p_stKept->a3_xScale[k] && p_stKept->a3_xScale[k] <= C_xMaxStretch * a3_xScale[k];
+        }
+        if ( bSame )
+        {
+            p_stKept->ulFrame = GLM_gs_ulFrame;
+            *_p_xMore = xAll / SDL_max(p_stKept->xArea, 1e-12f);
+            return p_stKept;
+        }
+        if ( p_stBeam->ulFrame == GLM_gs_ulFrame
+             || (p_stKept->ulFrame != GLM_gs_ulFrame && p_stBeam->p_stTriangles != _p_stTriangles
+                 && (p_stKept->p_stTriangles == _p_stTriangles || p_stKept->ulFrame < p_stBeam->ulFrame)) )
+        {
+            p_stBeam = p_stKept;
+        }
+    }
+    p_stBeam->p_stTriangles = _p_stTriangles;
+    p_stBeam->ulPoints = ulPoints;
+    p_stBeam->ulFrame = GLM_gs_ulFrame;
+    p_stBeam->lNb = 0;
+    p_stBeam->xArea = xAll;
+    memcpy(p_stBeam->a3_xScale, a3_xScale, sizeof(a3_xScale));
+    for ( lFace = 0 ; lFace < _p_stTriangles->xNbFaces ; lFace++ )
+    {
+        float xArea = GLM_fn_xGetFace(a3_a3_xCorner, _p_stGeo, _p_stTriangles->d_stListOfFacesTripled[lFace].a3_xIndex, a3_xScale);
+
+        if ( xArea > 0.0f )
+        {
+            GLM_fn_vGatherTriangle(p_stBeam, a3_a3_xCorner[0], a3_a3_xCorner[1], a3_a3_xCorner[2], xArea, C_lMaxHalvings);
+        }
+    }
+    for ( i = 0 ; i < p_stBeam->lNb ; i++ )
+    {
+        for ( k = 0 ; k < 3 ; k++ )
+        {
+            p_stBeam->a_stLump[i].a3_xAt[k] = a3_xScale[k] > 0.0f ? p_stBeam->a_stLump[i].a3_xAt[k] / a3_xScale[k] : 0.0f;
+        }
+    }
+    return p_stBeam;
 }
 
 /* the beams and flames made of triangles */
 static void GLM_fn_vGatherElements(const SCT_tdstScene *_p_stScene, const float *_a16_xC)
 {
-    long lObject, lElement, lFace, i, k;
+    long lObject, lElement, i, k;
 
+    GLM_gs_ulFrame++;
+    if ( _p_stScene->bCameraCut )
+    {
+        memset(GLM_gs_a_stBeam, 0, sizeof(GLM_gs_a_stBeam));       /* another level may have others at the same address */
+    }
     for ( lObject = 0 ; lObject < _p_stScene->lNbObjects ; lObject++ )
     {
         const SCT_tdstSceneObject *p_stObject = &_p_stScene->d_stObject[lObject];
@@ -194,9 +367,9 @@ static void GLM_fn_vGatherElements(const SCT_tdstScene *_p_stScene, const float 
         {
             const SCT_tdstSceneElement *p_stElement = &_p_stScene->d_stElement[p_stObject->lFirstElement + lElement];
             const GLI_tdstSceneMaterial *p_stMaterial = &p_stElement->stMaterial;
-            const GEO_tdstElementIndexedTriangles *p_stTriangles;
+            const GLM_tdstBeam *p_stBeam;
             const GLI_tdstVKTexture *p_stVK;
-            float a3_xPower[3];
+            float a3_xPower[3], xMore;
 
             if ( !(p_stMaterial->ulFlags & GLI_C_ulSceneBlended) || p_stMaterial->p_stTexture == NULL || (p_stObject->ulFlags & SCT_C_ulSceneMirror)
                  || p_stGeo->d_xListOfElementsTypes[p_stElement->wIndex] != GEO_C_xElementIndexedTriangles )
@@ -212,37 +385,24 @@ static void GLM_fn_vGatherElements(const SCT_tdstScene *_p_stScene, const float 
             {
                 a3_xPower[k] = p_stVK->a3_xMean[k] * ((p_stMaterial->ulFlags & GLI_C_ulSceneSolid) ? 1.0f : p_stMaterial->xOpacity);
             }
-            p_stTriangles = (const GEO_tdstElementIndexedTriangles *)p_stGeo->d_stListOfElements[p_stElement->wIndex];
-            for ( lFace = 0 ; lFace < p_stTriangles->xNbFaces ; lFace++ )
+            p_stBeam = GLM_fn_p_stBeam(&xMore, p_stGeo, (const GEO_tdstElementIndexedTriangles *)p_stGeo->d_stListOfElements[p_stElement->wIndex], a16_xM);
+            for ( i = 0 ; i < p_stBeam->lNb ; i++ )
             {
-                float a3_a3_xCorner[3][3], a3_xU[3], a3_xV[3], xX, xY, xZ, xDepth = -C_xMaxDistance, xNearest = C_xMaxDistance;
+                const GLM_tdstGlowLump *p_stLump = &p_stBeam->a_stLump[i];
+                float a3_xAt[3], a3_xLumpPower[3], xDepth;
 
-                for ( i = 0 ; i < 3 ; i++ )
-                {
-                    const MTH3D_tdstVector *p_stPoint = &p_stGeo->d_stListOfPoints[p_stTriangles->d_stListOfFacesTripled[lFace].a3_xIndex[i]];
-                    float xAway;
-
-                    for ( k = 0 ; k < 3 ; k++ )
-                    {
-                        a3_a3_xCorner[i][k] = a16_xM[k] * p_stPoint->xX + a16_xM[4 + k] * p_stPoint->xY + a16_xM[8 + k] * p_stPoint->xZ + a16_xM[12 + k];
-                    }
-                    xAway = _a16_xC[2] * a3_a3_xCorner[i][0] + _a16_xC[6] * a3_a3_xCorner[i][1] + _a16_xC[10] * a3_a3_xCorner[i][2] + _a16_xC[14];
-                    xDepth = SDL_max(xDepth, xAway);
-                    xNearest = SDL_min(xNearest, xAway);
-                }
-                if ( !(xDepth > -2.0f * C_xMaxReach) || !(xNearest < C_xMaxDistance) )
-                {
-                    continue;       /* it lights nothing in sight */
-                }
                 for ( k = 0 ; k < 3 ; k++ )
                 {
-                    a3_xU[k] = a3_a3_xCorner[1][k] - a3_a3_xCorner[0][k];
-                    a3_xV[k] = a3_a3_xCorner[2][k] - a3_a3_xCorner[0][k];
+                    a3_xAt[k] = a16_xM[k] * p_stLump->a3_xAt[0] + a16_xM[4 + k] * p_stLump->a3_xAt[1] + a16_xM[8 + k] * p_stLump->a3_xAt[2] + a16_xM[12 + k];
+                    a3_xLumpPower[k] = xMore * p_stLump->xArea * a3_xPower[k];
                 }
-                xX = a3_xU[1] * a3_xV[2] - a3_xU[2] * a3_xV[1];
-                xY = a3_xU[2] * a3_xV[0] - a3_xU[0] * a3_xV[2];
-                xZ = a3_xU[0] * a3_xV[1] - a3_xU[1] * a3_xV[0];
-                GLM_fn_vGatherTriangle(a3_a3_xCorner[0], a3_a3_xCorner[1], a3_a3_xCorner[2], 0.5f * sqrtf(xX * xX + xY * xY + xZ * xZ), a3_xPower, C_lMaxHalvings);
+                xDepth = _a16_xC[2] * a3_xAt[0] + _a16_xC[6] * a3_xAt[1] + _a16_xC[10] * a3_xAt[2] + _a16_xC[14];
+                /* else it lights nothing in sight */
+                if ( xDepth > -2.0f * C_xMaxReach && xDepth < C_xMaxDistance
+                     && SDL_max(a3_xLumpPower[0], SDL_max(a3_xLumpPower[1], a3_xLumpPower[2])) > 1e-5f )
+                {
+                    GLM_fn_vGather(a3_xAt, a3_xLumpPower);
+                }
             }
         }
     }
@@ -252,20 +412,56 @@ static void GLM_fn_vGatherElements(const SCT_tdstScene *_p_stScene, const float 
    find its whole power */
 static float GLM_fn_xPowerAround(const float *_a3_xPosition)
 {
-    float xSum = 0.0f;
-    long i, k;
+    float a3_a4_xShare[3][4], xSum = 0.0f;
+    long a3_lFirst[3], i, k, m;
 
-    for ( i = 0 ; i < GLM_gs_lNbCorners ; i++ )
+    for ( k = 0 ; k < 3 ; k++ )
     {
-        float xPart = GLM_gs_a_stCorner[i].xPower;
+        float xAt = floorf(_a3_xPosition[k]);
 
-        for ( k = 0 ; k < 3 && xPart > 0.0f ; k++ )
+        a3_lFirst[k] = (long)xAt - 1;
+        a3_a4_xShare[k][0] = 1.0f - (_a3_xPosition[k] - xAt);
+        a3_a4_xShare[k][1] = a3_a4_xShare[k][2] = 1.0f;
+        a3_a4_xShare[k][3] = _a3_xPosition[k] - xAt;
+    }
+    for ( i = 0 ; i < 4 ; i++ )
+    {
+        for ( k = 0 ; k < 4 ; k++ )
         {
-            xPart *= SDL_clamp(2.0f - fabsf((float)GLM_gs_a_stCorner[i].a3_lAt[k] - _a3_xPosition[k]), 0.0f, 1.0f);
+            for ( m = 0 ; m < 4 ; m++ )
+            {
+                /* most are empty */
+                if ( GLM_gs_a_wKey[M_ulKey(a3_lFirst[0] + i, a3_lFirst[1] + k, a3_lFirst[2] + m)] != 0 )
+                {
+                    short wCorner = GLM_gs_a_wKey[GLM_fn_ulKeyOf(a3_lFirst[0] + i, a3_lFirst[1] + k, a3_lFirst[2] + m)];
+
+                    if ( wCorner != 0 )
+                    {
+                        xSum += GLM_gs_a_stCorner[wCorner - 1].xPower * a3_a4_xShare[0][i] * a3_a4_xShare[1][k] * a3_a4_xShare[2][m];
+                    }
+                }
+            }
         }
-        xSum += xPart;
     }
     return xSum;
+}
+
+/* the light found at the same place already, GLM_gs_lNbGlows: none. Only corners that were given the same sprite and no other lie at one place:
+   the four were made one after the other */
+static long GLM_fn_lSameGlow(long _lCorner, const float *_a3_xPosition)
+{
+    long i;
+
+    for ( i = SDL_max(_lCorner - 3, 0) ; i < _lCorner ; i++ )
+    {
+        const float *a3_xAt = GLM_gs_a_lGlowOf[i] >= 0 ? GLM_gs_a_stGlow[GLM_gs_a_lGlowOf[i]].a3_xPosition : NULL;
+
+        if ( a3_xAt != NULL && fabsf(a3_xAt[0] - _a3_xPosition[0]) + fabsf(a3_xAt[1] - _a3_xPosition[1]) + fabsf(a3_xAt[2] - _a3_xPosition[2]) < 0.01f )
+        {
+            return GLM_gs_a_lGlowOf[i];
+        }
+    }
+    return GLM_gs_lNbGlows;
 }
 
 /* the strongest GLM_C_lMaxGlows; the weakest of them fade as they come near the first left out */
@@ -307,8 +503,8 @@ static void GLM_fn_vKeepStrongest(void)
     GLM_gs_lNbGlows = GLM_C_lMaxGlows;
 }
 
-/* the frame's glows, in camera space */
-void GLM_fn_vFindGlows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatrix *_p_stCamera)
+/* the frame's glows, in camera space, but for those that light nothing inside the clip window (its planes: GLM_fn_vMakePlanes) */
+void GLM_fn_vFindGlows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatrix *_p_stCamera, const float _a4_a3_xPlane[4][3])
 {
     const float *a16_xC = _p_stCamera->a16_xValue;
     long lSprite, i, k, m;
@@ -357,13 +553,31 @@ void GLM_fn_vFindGlows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatrix *
         {
             GLM_gs_a_stCorner[i].a3_xPosition[k] /= GLM_gs_a_stCorner[i].xPower * C_xCell;
         }
+        GLM_gs_a_lGlowOf[i] = -1;
     }
     for ( i = 0 ; i < GLM_gs_lNbCorners ; i++ )
     {
         const GLM_tdstCornerOfGrid *p_stCorner = &GLM_gs_a_stCorner[i];
-        float xPower = GLM_fn_xPowerAround(p_stCorner->a3_xPosition), xReach = C_xMaxReach * sqrtf(xPower / (xPower + C_xHalfPower)), xScale, xLargest;
+        float xPower, xReach, xScale, xLargest, xInside;
         GLM_tdstGlow stGlow;
 
+        for ( k = 0 ; k < 3 ; k++ )
+        {
+            stGlow.a3_xPosition[k] = (a16_xC[k] * p_stCorner->a3_xPosition[0] + a16_xC[4 + k] * p_stCorner->a3_xPosition[1]
+                                      + a16_xC[8 + k] * p_stCorner->a3_xPosition[2]) * C_xCell + a16_xC[12 + k];
+        }
+        xInside = stGlow.a3_xPosition[2];
+        for ( k = 0 ; k < 4 ; k++ )
+        {
+            xInside = SDL_min(xInside, stGlow.a3_xPosition[0] * _a4_a3_xPlane[k][0] + stGlow.a3_xPosition[1] * _a4_a3_xPlane[k][1]
+                                       + stGlow.a3_xPosition[2] * _a4_a3_xPlane[k][2]);
+        }
+        if ( xInside < -C_xMaxReach )
+        {
+            continue;
+        }
+        xPower = GLM_fn_xPowerAround(p_stCorner->a3_xPosition);
+        xReach = C_xMaxReach * sqrtf(xPower / (xPower + C_xHalfPower));
         if ( !(xReach > C_xMinReach) )
         {
             continue;
@@ -373,8 +587,6 @@ void GLM_fn_vFindGlows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatrix *
         for ( k = 0 ; k < 3 ; k++ )
         {
             stGlow.a3_xColor[k] = p_stCorner->a3_xColor[k] * xScale;
-            stGlow.a3_xPosition[k] = (a16_xC[k] * p_stCorner->a3_xPosition[0] + a16_xC[4 + k] * p_stCorner->a3_xPosition[1]
-                                      + a16_xC[8 + k] * p_stCorner->a3_xPosition[2]) * C_xCell + a16_xC[12 + k];
         }
         xLargest = SDL_max(stGlow.a3_xColor[0], SDL_max(stGlow.a3_xColor[1], stGlow.a3_xColor[2]));
         if ( xLargest <= C_xMinColor )
@@ -387,20 +599,13 @@ void GLM_fn_vFindGlows(const SCT_tdstScene *_p_stScene, const GLI_tdstHwMatrix *
             stGlow.a3_xColor[k] *= xLargest;
         }
         stGlow.xReach = xReach;
-        if ( stGlow.a3_xPosition[2] < -xReach )
+        if ( xInside < -xReach )
         {
-            continue;       /* all of it behind the camera */
+            continue;
         }
         /* the corners of a lone sprite are one light */
-        for ( m = 0 ; m < GLM_gs_lNbGlows ; m++ )
-        {
-            const float *a3_xAt = GLM_gs_a_stGlow[m].a3_xPosition;
-
-            if ( fabsf(a3_xAt[0] - stGlow.a3_xPosition[0]) + fabsf(a3_xAt[1] - stGlow.a3_xPosition[1]) + fabsf(a3_xAt[2] - stGlow.a3_xPosition[2]) < 0.01f )
-            {
-                break;
-            }
-        }
+        m = GLM_fn_lSameGlow(i, stGlow.a3_xPosition);
+        GLM_gs_a_lGlowOf[i] = m;
         if ( m == GLM_gs_lNbGlows )
         {
             GLM_gs_a_stGlow[GLM_gs_lNbGlows++] = stGlow;

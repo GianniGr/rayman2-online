@@ -187,7 +187,10 @@ comes first and clears the target itself: ending a pass and going on with it cos
   as lamps of the actors' shadows (29.12.2026), at most 0.08 % of a picture's pixels changed; most are too near the actor or too low. Beams, flames and
   splashes of lava are triangles; their textures are known by name (the table below), and they give light the same way, each triangle halved until no side
   is longer than a cell of the grid, so a beam lights along all its length. In a picture of them (Seat_11) that costs what glows cost anywhere, MX130 0.9 ms,
-  Intel UHD 1.2, where sprites glow already (Bast_22) nothing more.
+  Intel UHD 1.2, where sprites glow already (Bast_22) nothing more. A beam's pieces are put together in lumps once, in its own space, and stay so while it
+  moves or flickers (up to 1.5 times as wide): halved again every frame, 40 beams in Whale_05 were 7000 pieces and 0.9 ms of the processor's time, and
+  the grid's 256 corners were full, so what came last in the scene gave no light. Now 1024, and only those that reach into the picture are worked out.
+  Both together (30.12.2026, Intel UHD, against Original): graphics card 4.9 -> 2.7 times, processor 2.2 -> 1.0 times, no difference to be seen.
 - Metal, water and wet stone shine (`R2_SHINE=0` in the environment: nothing does): `vk_tex.c` knows them by the texture's name, the scene's shader adds the
   reflection of the glows and of the object's lamps that have a direction, coloured by the texture on metal, half as strong and in the light's colour on the others. The scenery's
   stored light has no direction and lamps that light by distance alone have none either, so both leave no highlight. Where a glow comes from many ways at once

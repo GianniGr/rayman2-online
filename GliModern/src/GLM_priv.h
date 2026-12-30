@@ -108,7 +108,7 @@ typedef struct GLM_tdstGlows_
     } a_stLight[GLM_C_lMaxGlows];
 } GLM_tdstGlows;
 
-void GLM_fn_vFindGlows(const struct SCT_tdstScene_ *_p_stScene, const struct GLI_tdstHwMatrix_ *_p_stCamera);
+void GLM_fn_vFindGlows(const struct SCT_tdstScene_ *_p_stScene, const struct GLI_tdstHwMatrix_ *_p_stCamera, const float _a4_a3_xPlane[4][3]);
 void GLM_fn_vWriteGlows(GLM_tdstGlows *_p_stOut);
 long GLM_fn_bGlowsOn(const float *_a4_xSphere);
 long GLM_fn_bMakeGlows(VkPipelineLayout _hLayout);
