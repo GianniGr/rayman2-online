@@ -190,6 +190,10 @@ comes first and clears the target itself: ending a pass and going on with it cos
   reflection of the glows and of the object's lamps that have a direction, coloured by the texture on metal, half as strong and in the light's colour on the others. The scenery's
   stored light has no direction and lamps that light by distance alone have none either, so both leave no highlight. Where a glow comes from many ways at once
   its reflection fades: it would follow the camera. Other surfaces pay nothing but the question.
+- Light the scenery throws back on actors: worth building (measured 30.12.2026 above the floors of all sectors, fixed lamps against the scenery's stored colours; nothing hides
+  anything in it, and texture colours are left out). Both are about as bright (medians 0.23 and 0.19 of full), but an actor's darkest side gets 0.10 from the lamps where the scenery on that
+  side has 0.20, and in 26 of 68 levels more than half of the places leave a side black. The colour differs visibly in half of the places, most in Vulca, Bast_22, Boat and
+  ile_10. So it is added as a weak fill from the side it comes from, on actors only; the lamps stay as they are.
 - Lava and acid give no light of their own (measured 29.12.2026, the 15 levels that have some): the original lights them already, the scenery in its stored
   colours, the actors by the lamps of their sector. An actor 1.5 above the lava of Earth, Helic and Plum gets a red of 0.7 to 1.2 (1 is full), above the acid of
   Cask_30 and Morb_00 three quarters of its light are green; more would count it twice. Without such lamps are Boat01, a few small patches in a blue light,
