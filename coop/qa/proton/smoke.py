@@ -11,8 +11,7 @@ import traceback
 root = Path(os.environ["RUNNER_TEMP"]) / "rt-proton"
 out = root / "results"
 proton = root / "GE-Proton11-20-x86_64/proton"
-kit = root / "OpenSpace-Coop"
-python = root / "python/python.exe"
+kit = root / "compat/pfx/drive_c/OpenSpace-Coop"
 client = kit / "client/build/Release"
 server = kit / "patched/build/Release"
 env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(root / "compat"),
@@ -48,6 +47,8 @@ def probe(name, cwd, args, marker=None, gui=False, engine=False):
     console = out / (name + ".txt")
     trace = root / "steam-0.log"
     trace.unlink(missing_ok=True)
+    evidence = cwd / (name + ".result")
+    evidence.unlink(missing_ok=True)
     visible = False
     timed = False
     with console.open("wb") as stream:
@@ -71,17 +72,24 @@ def probe(name, cwd, args, marker=None, gui=False, engine=False):
                 except sp.TimeoutExpired:
                     os.killpg(proc.pid, signal.SIGKILL)
                     proc.wait()
+    # Stop children left behind by a modal dialog before the next screenshot.
+    if engine or gui:
+        sp.run([str(proton.parent / "files/bin/wineserver"), "-k"],
+               env=dict(env, WINEPREFIX=str(root / "compat/pfx")), timeout=10)
     log = ""
     if trace.exists():
         log = trace.read_text(errors="replace")
         shutil.move(trace, out / (name + ".log"))
     text = console.read_text(errors="replace")
+    if evidence.exists():
+        text += evidence.read_text(errors="replace")
+        shutil.move(evidence, out / (name + ".result"))
     print(name, "exit", proc.returncode, "timeout", timed, flush=True)
     print(text[-1300:])
     errors = [line[:280] for line in log.splitlines() if re.search(
         r"err:|unhandled exception|wineserver:|could not load|not found|Unhandled Exception|FileNotFoundException",
         line, re.I)]
-    print("\n".join(errors[-10:]))
+    print("\n".join(errors[-4:]))
     if gui:
         return ("PASS", "Main window visible for 3 seconds") if visible else (
             "FAIL", "No stable full-size RayTogether window")
@@ -110,10 +118,25 @@ def run(name, *args, **kwargs):
 
 
 sp.run(["glxinfo", "-B"], check=False)
-run("control", root, ["cmd.exe", "/c", "echo PROTON_OK"], "PROTON_OK")
+run("control", root, ["cmd.exe", "/c", "echo PROTON_OK>control.result"], "PROTON_OK")
+# Use ordinary C: folders for the Windows save-directory checks.
+kit.parent.mkdir(parents=True, exist_ok=True)
+shutil.copytree(root / "OpenSpace-Coop", kit)
+shutil.copytree(root / "python", kit.parent / "python")
+python = kit.parent / "python/python.exe"
 for kind in ("slots", "tcp", "jobs"):
     run(kind, kit, [python, "-B", "-u", "proton_test.py", kind], kind.upper() + "_OK")
 run("opengl", client, [client / "wgl-test.exe"], "WGL_OK")
+# Reproduce the renderer selection normally written into the GOG ini by play.py.
+# There is no game content or simulated level data.
+for folder, settings in [(client, ("GliGL3", "OpenGL3", "OpenGL 3.3")),
+                         (server, ("GliDX6", "DirectX6", "Direct3D HAL"))]:
+    dll, label, device = settings
+    (folder / "portable.txt").touch()
+    (folder / "ubi.ini").write_text(
+        f"[Rayman2]\nGLI_DllFile={dll}\nGLI_Dll={label}\nGLI_Driver=display\n"
+        f"GLI_Device={device}\nGLI_Mode=1 - 1280 x 720 x 16\n",
+        newline="\r\n")
 run("client", client, [client / "Rayman2.exe"], engine=True)
 run("headless", server, [server / "Rayman2.exe"], engine=True)
 run("launcher", root / "launcher", [root / "launcher/RayTogether.exe"], gui=True)

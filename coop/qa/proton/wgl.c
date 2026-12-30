@@ -8,6 +8,7 @@ typedef HGLRC (WINAPI *CreateContext)(HDC, HGLRC, const int *);
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s failed (Win32 %lu)\n", #x, GetLastError()); return 1; } } while (0)
 
 int main(void) {
+    CHECK(freopen("opengl.result", "w", stdout));
     CHECK(LoadLibraryA("SDL3.dll"));
     CHECK(LoadLibraryA("DLL\\GliGL3vf.dll"));
     puts("Client DLLs loaded");

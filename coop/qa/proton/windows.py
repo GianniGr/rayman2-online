@@ -5,13 +5,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+import traceback
+
 import launch
 
 
 def check_slots():
     assert launch.check_files() == "32cbb8e22617"
     result = subprocess.run([sys.executable, "-B", "launch.py", "--launcher-v1", "slots"],
-                            capture_output=True, text=True, timeout=25, check=True)
+                            capture_output=True, text=True, timeout=25)
+    print(result)
+    result.check_returncode()
     assert json.loads(result.stdout) == [{"State": "new"}] * 3, result
     print("SLOTS_OK")
 
@@ -53,6 +57,12 @@ def check_jobs():
 
 
 if __name__ == "__main__":
-    assert sys.platform == "win32"
-    print(sys.version)
-    {"slots": check_slots, "tcp": check_tcp, "jobs": check_jobs}[sys.argv[1]]()
+    with open(sys.argv[1] + ".result", "w", encoding="utf-8") as result:
+        sys.stdout = sys.stderr = result
+        try:
+            assert sys.platform == "win32"
+            print(sys.version)
+            {"slots": check_slots, "tcp": check_tcp, "jobs": check_jobs}[sys.argv[1]]()
+        except Exception:
+            traceback.print_exc()
+            sys.exit(1)
