@@ -197,6 +197,8 @@ comes first and clears the target itself: ending a pass and going on with it cos
   Built in `GLM_bounce.c` (`R2_BOUNCE=0` in the environment: none), without a baked grid or a file: a sector's faces are gathered once into lumps (6-unit cells, six sides, stored
   colour times the texture's mean), an actor's sum over the lumps within 40 units is one light per colour with a way it comes from, taken by the normal in the vertex shader. 2.5 times
   what one throw back gives: once is hardly seen. A sector new in the scene fades in over 32 frames, one that leaves keeps its lumps until a cut. Only a lump's own back hides it.
+- No ambient occlusion (built and measured 30.12.2026: half size, 8 places a point, from the depth of the opaque triangles): 1.6 to 2.1 ms a frame more on the MX130, 5 to 6 on the
+  Intel UHD, and hardly to be seen (0.01 to 0.2 of 255 in the mean of six levels): the scenery's stored colours have their dark corners, the actors their shadows.
 - Lava and acid give no light of their own (measured 29.12.2026, the 15 levels that have some): the original lights them already, the scenery in its stored
   colours, the actors by the lamps of their sector. An actor 1.5 above the lava of Earth, Helic and Plum gets a red of 0.7 to 1.2 (1 is full), above the acid of
   Cask_30 and Morb_00 three quarters of its light are green; more would count it twice. Without such lamps are Boat01, a few small patches in a blue light,
