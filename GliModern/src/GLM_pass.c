@@ -20,7 +20,7 @@ typedef struct GLM_tdstImage_
     VkImage               hImage;
     VkDeviceMemory        hMemory;
     VkImageView           hView;
-    VkDescriptorSet       hSet;             /* it alone, for GLM_fn_vDrawImage; none: never read */
+    VkDescriptorSet       hSet;             /* it alone, for GLM_fn_vDrawOver; none: never read */
     VkFormat              eFormat;
     VkExtent2D            stExtent;
     VkSampleCountFlagBits eSamples;
@@ -33,9 +33,28 @@ static GLM_tdstImage         GLM_gs_a_stImage[GLM_C_lNbImages];
 static VkDescriptorSetLayout GLM_gs_hImageSetLayout = VK_NULL_HANDLE;
 static VkDescriptorPool      GLM_gs_hImagePool = VK_NULL_HANDLE;
 static VkPipelineLayout      GLM_gs_hImageLayout = VK_NULL_HANDLE;
+static VkSampler             GLM_gs_hImageSampler = VK_NULL_HANDLE;     /* in every set: between pixels, none beyond the edge */
 static VkPipeline            GLM_gs_a_hImagePipeline[GLM_C_lNbTargets];
 static VkFormat              GLM_gs_a_eTargetFormat[GLM_C_lNbTargets];
 static VkSampleCountFlagBits GLM_gs_a_eTargetSamples[GLM_C_lNbTargets];
+
+/* how a target is drawn over */
+static const struct
+{
+    const uint32_t *p_ulFragment;
+    size_t          ulSize;
+    int32_t         lStep;          /* GLM_Bloom.frag's */
+    long            bAdd;
+} GLM_gs_a_stOver[GLM_C_lNbTargets] =
+{
+    { GLM_gs_a_ulImageFragment, sizeof(GLM_gs_a_ulImageFragment), 0, 0 },
+    { GLM_gs_a_ulImageFragment, sizeof(GLM_gs_a_ulImageFragment), 0, 0 },
+    { GLM_gs_a_ulToneFragment, sizeof(GLM_gs_a_ulToneFragment), 0, 0 },
+    { GLM_gs_a_ulBloomFragment, sizeof(GLM_gs_a_ulBloomFragment), 0, 0 },
+    { GLM_gs_a_ulBloomFragment, sizeof(GLM_gs_a_ulBloomFragment), 1, 0 },
+    { GLM_gs_a_ulBloomFragment, sizeof(GLM_gs_a_ulBloomFragment), 2, 1 },
+    { GLM_gs_a_ulBloomFragment, sizeof(GLM_gs_a_ulBloomFragment), 2, 0 },
+};
 
 /* the passes' times (R2_VK_PASSTIMES=FILE): a line every C_lNbTimedFrames frames */
 #define C_lNbTimedFrames    100
@@ -124,7 +143,7 @@ VkImageView GLM_fn_hGetView(long _lImage)
 
 /* the barrier from an image's last use to this one; what a pass writes it writes whole, so nothing is kept, or it says so. The scene's
    depth is read as an attachment and by the shader at once */
-static void GLM_fn_vUseImage(VkCommandBuffer _hCommands, long _lImage, long _bWrite, long _bKeep, long _bCopy)
+void GLM_fn_vUseImage(VkCommandBuffer _hCommands, long _lImage, long _bWrite, long _bKeep, long _bCopy)
 {
     GLM_tdstImage *p_stImage = &GLM_gs_a_stImage[_lImage];
     long bDepth = _lImage == GLM_C_lImageDepth || _lImage == GLM_C_lImageDepthOne || _lImage == GLM_C_lImageShadow;
@@ -197,47 +216,70 @@ static VkShaderModule GLM_fn_hCreatePassShader(const uint32_t *_p_ulCode, size_t
 
 long GLM_fn_bMakePasses(void)
 {
-    VkDescriptorSetLayoutBinding stBinding;
+    VkSamplerCreateInfo stSampler;
+    VkDescriptorSetLayoutBinding a2_stBinding[2];
     VkDescriptorSetLayoutCreateInfo stSetLayout;
-    VkDescriptorPoolSize stSize;
+    VkDescriptorPoolSize a2_stSize[2];
     VkDescriptorPoolCreateInfo stPool;
+    VkDescriptorSetLayout a2_hSetLayout[2];
+    VkPushConstantRange stRange;
     VkPipelineLayoutCreateInfo stLayout;
 
     if ( GLM_gs_hImageLayout != VK_NULL_HANDLE )
     {
         return 1;
     }
-    memset(&stBinding, 0, sizeof(stBinding));
-    stBinding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    stBinding.descriptorCount = 1;
-    stBinding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    memset(&stSampler, 0, sizeof(stSampler));
+    stSampler.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    stSampler.magFilter = stSampler.minFilter = VK_FILTER_LINEAR;
+    stSampler.addressModeU = stSampler.addressModeV = stSampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    if ( M_VK(CreateSampler)(GLI_g_hVKDevice, &stSampler, NULL, &GLM_gs_hImageSampler) != VK_SUCCESS )
+    {
+        return 0;
+    }
+    memset(a2_stBinding, 0, sizeof(a2_stBinding));
+    a2_stBinding[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    a2_stBinding[1].binding = 1;
+    a2_stBinding[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+    a2_stBinding[1].pImmutableSamplers = &GLM_gs_hImageSampler;
+    a2_stBinding[0].descriptorCount = a2_stBinding[1].descriptorCount = 1;
+    a2_stBinding[0].stageFlags = a2_stBinding[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     memset(&stSetLayout, 0, sizeof(stSetLayout));
     stSetLayout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    stSetLayout.bindingCount = 1;
-    stSetLayout.pBindings = &stBinding;
-    stSize.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    stSize.descriptorCount = GLM_C_lNbImages;
+    stSetLayout.bindingCount = 2;
+    stSetLayout.pBindings = a2_stBinding;
+    a2_stSize[0].type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    a2_stSize[1].type = VK_DESCRIPTOR_TYPE_SAMPLER;
+    a2_stSize[0].descriptorCount = a2_stSize[1].descriptorCount = GLM_C_lNbImages;
     memset(&stPool, 0, sizeof(stPool));
     stPool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     stPool.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
     stPool.maxSets = GLM_C_lNbImages;
-    stPool.poolSizeCount = 1;
-    stPool.pPoolSizes = &stSize;
+    stPool.poolSizeCount = 2;
+    stPool.pPoolSizes = a2_stSize;
     if ( M_VK(CreateDescriptorSetLayout)(GLI_g_hVKDevice, &stSetLayout, NULL, &GLM_gs_hImageSetLayout) != VK_SUCCESS
          || M_VK(CreateDescriptorPool)(GLI_g_hVKDevice, &stPool, NULL, &GLM_gs_hImagePool) != VK_SUCCESS )
     {
         return 0;
     }
+    a2_hSetLayout[0] = a2_hSetLayout[1] = GLM_gs_hImageSetLayout;
+    stRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stRange.offset = 0;
+    stRange.size = 4 * sizeof(float);
     memset(&stLayout, 0, sizeof(stLayout));
     stLayout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    stLayout.setLayoutCount = 1;
-    stLayout.pSetLayouts = &GLM_gs_hImageSetLayout;
+    stLayout.setLayoutCount = 2;
+    stLayout.pSetLayouts = a2_hSetLayout;
+    stLayout.pushConstantRangeCount = 1;
+    stLayout.pPushConstantRanges = &stRange;
     return M_VK(CreatePipelineLayout)(GLI_g_hVKDevice, &stLayout, NULL, &GLM_gs_hImageLayout) == VK_SUCCESS;
 }
 
 long GLM_fn_bMakeImagePipeline(long _lTarget, VkFormat _eFormat, VkFormat _eDepthFormat, VkSampleCountFlagBits _eSamples)
 {
     static const VkDynamicState a2_eDynamic[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    static const VkSpecializationMapEntry stEntry = { 0, 0, sizeof(int32_t) };
+    VkSpecializationInfo stSpecial;
     VkPipelineShaderStageCreateInfo a2_stStage[2];
     VkPipelineVertexInputStateCreateInfo stVertexInput;
     VkPipelineInputAssemblyStateCreateInfo stAssembly;
@@ -266,7 +308,12 @@ long GLM_fn_bMakeImagePipeline(long _lTarget, VkFormat _eFormat, VkFormat _eDept
     a2_stStage[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
     a2_stStage[0].module = GLM_fn_hCreatePassShader(GLM_gs_a_ulImageVertex, sizeof(GLM_gs_a_ulImageVertex));
     a2_stStage[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    a2_stStage[1].module = GLM_fn_hCreatePassShader(GLM_gs_a_ulImageFragment, sizeof(GLM_gs_a_ulImageFragment));
+    a2_stStage[1].module = GLM_fn_hCreatePassShader(GLM_gs_a_stOver[_lTarget].p_ulFragment, GLM_gs_a_stOver[_lTarget].ulSize);
+    stSpecial.mapEntryCount = 1;
+    stSpecial.pMapEntries = &stEntry;
+    stSpecial.dataSize = sizeof(int32_t);
+    stSpecial.pData = &GLM_gs_a_stOver[_lTarget].lStep;
+    a2_stStage[1].pSpecializationInfo = &stSpecial;
     a2_stStage[0].pName = a2_stStage[1].pName = "main";
     memset(&stVertexInput, 0, sizeof(stVertexInput));
     stVertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -288,6 +335,9 @@ long GLM_fn_bMakeImagePipeline(long _lTarget, VkFormat _eFormat, VkFormat _eDept
     stDepth.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     memset(&stBlendAttachment, 0, sizeof(stBlendAttachment));
     stBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    stBlendAttachment.blendEnable = GLM_gs_a_stOver[_lTarget].bAdd != 0;
+    stBlendAttachment.srcColorBlendFactor = stBlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+    stBlendAttachment.srcAlphaBlendFactor = stBlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
     memset(&stBlend, 0, sizeof(stBlend));
     stBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     stBlend.attachmentCount = 1;
@@ -322,20 +372,35 @@ long GLM_fn_bMakeImagePipeline(long _lTarget, VkFormat _eFormat, VkFormat _eDept
     return bMade;
 }
 
-/* pixel by pixel, inside the scissor set */
-void GLM_fn_vDrawImage(VkCommandBuffer _hCommands, long _lTarget, long _lImage)
+/* inside the scissor set, over a target of _stExtent; _lSecond: another image to read, -1: none; the last two are the shader's */
+void GLM_fn_vDrawOver(VkCommandBuffer _hCommands, long _lTarget, long _lImage, long _lSecond, VkExtent2D _stExtent, float _xFirst, float _xSecond)
 {
-    const GLM_tdstImage *p_stImage = &GLM_gs_a_stImage[_lImage];
+    VkDescriptorSet a2_hSet[2];
+    float a4_xOver[4];
     VkViewport stViewport;
 
+    a2_hSet[0] = GLM_gs_a_stImage[_lImage].hSet;
+    a2_hSet[1] = _lSecond >= 0 ? GLM_gs_a_stImage[_lSecond].hSet : a2_hSet[0];
+    a4_xOver[0] = 1.0f / (float)_stExtent.width;
+    a4_xOver[1] = 1.0f / (float)_stExtent.height;
+    a4_xOver[2] = _xFirst;
+    a4_xOver[3] = _xSecond;
+
     memset(&stViewport, 0, sizeof(stViewport));
-    stViewport.width = (float)p_stImage->stExtent.width;
-    stViewport.height = (float)p_stImage->stExtent.height;
+    stViewport.width = (float)_stExtent.width;
+    stViewport.height = (float)_stExtent.height;
     stViewport.maxDepth = 1.0f;
     M_VK(CmdSetViewport)(_hCommands, 0, 1, &stViewport);
     M_VK(CmdBindPipeline)(_hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, GLM_gs_a_hImagePipeline[_lTarget]);
-    M_VK(CmdBindDescriptorSets)(_hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, GLM_gs_hImageLayout, 0, 1, &p_stImage->hSet, 0, NULL);
+    M_VK(CmdBindDescriptorSets)(_hCommands, VK_PIPELINE_BIND_POINT_GRAPHICS, GLM_gs_hImageLayout, 0, 2, a2_hSet, 0, NULL);
+    M_VK(CmdPushConstants)(_hCommands, GLM_gs_hImageLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(a4_xOver), a4_xOver);
     M_VK(CmdDraw)(_hCommands, 3, 1, 0, 0);
+}
+
+/* pixel by pixel, inside the scissor set */
+void GLM_fn_vDrawImage(VkCommandBuffer _hCommands, long _lTarget, long _lImage)
+{
+    GLM_fn_vDrawOver(_hCommands, _lTarget, _lImage, -1, GLM_gs_a_stImage[_lImage].stExtent, 0.0f, 0.0f);
 }
 
 /*----------------------------------------------------------------------------------------*/
@@ -467,6 +532,8 @@ void GLM_fn_vClosePasses(void)
     M_VK(DestroyDescriptorPool)(GLI_g_hVKDevice, GLM_gs_hImagePool, NULL);
     M_VK(DestroyPipelineLayout)(GLI_g_hVKDevice, GLM_gs_hImageLayout, NULL);
     M_VK(DestroyDescriptorSetLayout)(GLI_g_hVKDevice, GLM_gs_hImageSetLayout, NULL);
+    M_VK(DestroySampler)(GLI_g_hVKDevice, GLM_gs_hImageSampler, NULL);
+    GLM_gs_hImageSampler = VK_NULL_HANDLE;
     GLM_gs_hImagePool = VK_NULL_HANDLE;
     GLM_gs_hImageLayout = VK_NULL_HANDLE;
     GLM_gs_hImageSetLayout = VK_NULL_HANDLE;

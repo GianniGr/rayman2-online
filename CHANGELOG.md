@@ -17,7 +17,7 @@ not listed here.
   such a light or a lamp falls on them. The surroundings throw their light back on the characters, so the side turned away
   from the lamps is no longer black. Glows, smoke and explosions fade out where they touch a wall or the ground, without
   the straight cut, and water gets clear towards its shore. Fog lies evenly on large
-  surfaces such as sky and water. It can be switched during play. Levels with many beams of
+  surfaces such as sky and water. Beams, sparks, fire and polished metal have a soft halo. It can be switched during play. Levels with many beams of
   light, such as the Whale Bay, no longer cost it several times what others do.
 - **Vulkan is faster**: at 100 % render scale the picture is drawn straight into the window's image instead of being
   copied there at the end. A frame costs the graphics card up to a quarter less (GeForce MX130, Full HD).

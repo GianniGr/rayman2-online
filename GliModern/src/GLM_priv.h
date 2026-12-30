@@ -27,12 +27,19 @@ void GLM_fn_vCloseScene(void);
 #define GLM_C_lImageGlow        5       /* the light of what glows on its grid (GLM_glow.c) */
 #define GLM_C_lImageGlowWay     6
 #define GLM_C_lImageDepthOne    7       /* the depth's first sample, to read; not made without anti-aliasing */
-#define GLM_C_lNbImages         8
+#define GLM_C_lImageBloom       8       /* what is above white, a quarter of the size, then halved step by step (GLM_bloom.c) */
+#define GLM_C_lNbBlooms         8
+#define GLM_C_lNbImages         (GLM_C_lImageBloom + GLM_C_lNbBlooms)
 
-/* what an image is drawn over (GLM_fn_vDrawImage) */
+/* what an image is drawn over, and how (GLM_fn_vDrawOver) */
 #define GLM_C_lTargetScene      0
 #define GLM_C_lTargetDriver     1
-#define GLM_C_lNbTargets        2
+#define GLM_C_lTargetTone       2       /* the driver's, with the bloom and the tone map */
+#define GLM_C_lTargetBright     3       /* the bloom's steps */
+#define GLM_C_lTargetHalf       4
+#define GLM_C_lTargetWider      5       /* added to what is there */
+#define GLM_C_lTargetWidest     6
+#define GLM_C_lNbTargets        7
 
 #define GLM_C_lMaxPasses        16
 
@@ -52,7 +59,9 @@ void GLM_fn_vDropImageOf(long _lImage);
 VkImage GLM_fn_hGetImage(long _lImage);
 VkImageView GLM_fn_hGetView(long _lImage);
 long GLM_fn_bMakeImagePipeline(long _lTarget, VkFormat _eFormat, VkFormat _eDepthFormat, VkSampleCountFlagBits _eSamples);
+void GLM_fn_vUseImage(VkCommandBuffer _hCommands, long _lImage, long _bWrite, long _bKeep, long _bCopy);
 void GLM_fn_vDrawImage(VkCommandBuffer _hCommands, long _lTarget, long _lImage);
+void GLM_fn_vDrawOver(VkCommandBuffer _hCommands, long _lTarget, long _lImage, long _lSecond, VkExtent2D _stExtent, float _xFirst, float _xSecond);
 void GLM_fn_vRunPasses(const GLI_tdstVKHandOver *_p_stFrame, const GLM_tdstPass *_d_stPass, long _lNbPasses);
 void GLM_fn_vClosePasses(void);
 
@@ -122,5 +131,14 @@ void GLM_fn_vGatherBounce(const struct SCT_tdstScene_ *_p_stScene);
 void GLM_fn_vBounceOn(float *_a12_xOut, const struct SCT_tdstScene_ *_p_stScene, const struct SCT_tdstSceneObject_ *_p_stObject,
                       const struct GLI_tdstHwMatrix_ *_p_stCamera);
 void GLM_fn_vForgetBounce(void);
+
+/* ---- What is brighter than white (GLM_bloom.c) -------------------------------------- */
+#define GLM_C_xBloom    1.2f        /* its strength */
+
+long GLM_fn_bBlooms(void);
+long GLM_fn_bTones(void);
+long GLM_fn_bMakeBloom(VkExtent2D _stExtent);
+void GLM_fn_vRecordBloom(VkCommandBuffer _hCommands);
+void GLM_fn_vCloseBloom(void);
 
 #endif /* GLM_PRIV_H */
