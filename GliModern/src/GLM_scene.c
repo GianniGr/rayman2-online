@@ -59,6 +59,7 @@
 #define C_ulAdditive     0x4000ul
 #define C_ulSolid        0x8000ul
 #define C_ulSoft         0x10000ul
+#define C_ulWater        0x20000ul
 #define C_xSoftShare     0.25f       /* of half a sprite's size: so far before a wall it starts to fade */
 #define C_xSoftMax       0.5f
 
@@ -78,6 +79,7 @@ typedef struct GLM_tdstView_
     float a4_xWaveBase[4];
     float a4_xWaveAmplitude[4];
     float a64_xWaveSine[64];
+    float a4_xUp[4];
 } GLM_tdstView;
 
 /* a light of the scene, in camera space; its colour is 0 in the channels it does not light */
@@ -184,7 +186,7 @@ static long                  GLM_gs_bFull = 0;              /* said once */
 /*----------------------------------------------------------------------------------------*/
 /* What is made on the device                                                              */
 /*----------------------------------------------------------------------------------------*/
-static long                  GLM_gs_bSoftSprites = 0;       /* the frame has some that read the depth */
+static long                  GLM_gs_bReadsDepth = 0;       /* the frame has soft sprites or water, which read the depth */
 
 static void GLM_fn_vDropPipelines(void)
 {
@@ -388,7 +390,21 @@ static long GLM_fn_bSoft(void)
     return s_bSoft;
 }
 
-/* the depth the soft sprites read, into this frame's set: it is made again with the target */
+/* R2_WATER=0 in the environment, for tests: water ends hard at its shore */
+static long GLM_fn_bWater(void)
+{
+    static long s_bWater = -1;
+
+    if ( s_bWater < 0 )
+    {
+        const char *szValue = SDL_getenv("R2_WATER");
+
+        s_bWater = szValue == NULL || szValue[0] != '0';
+    }
+    return s_bWater;
+}
+
+/* the depth the soft sprites and the water read, into this frame's set: it is made again with the target */
 static void GLM_fn_vWriteDepth(const GLI_tdstVKHandOver *_p_stFrame)
 {
     long bSamples = _p_stFrame->eSamples != VK_SAMPLE_COUNT_1_BIT;
@@ -424,7 +440,7 @@ static long GLM_fn_bMakeImages(const GLI_tdstVKHandOver *_p_stFrame)
     }
     else if ( !GLM_fn_bMakeImage(GLM_C_lImageSceneMulti, C_eSceneColorFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
                                  _p_stFrame->stExtent, _p_stFrame->eSamples)
-              || (GLM_fn_bSoft() && !GLM_fn_bMakeImage(GLM_C_lImageDepthOne, C_eSceneDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+              || ((GLM_fn_bSoft() || GLM_fn_bWater()) && !GLM_fn_bMakeImage(GLM_C_lImageDepthOne, C_eSceneDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                                                        | VK_IMAGE_USAGE_SAMPLED_BIT, _p_stFrame->stExtent, VK_SAMPLE_COUNT_1_BIT)) )
     {
         return 0;
@@ -988,7 +1004,7 @@ static uint32_t GLM_fn_ulMaterialFlags(GLM_tdstFrame *_p_stData, const GLI_tdstS
     {
         long lSurface = ((const GLI_tdstVKTexture *)_p_stMaterial->p_stTexture->p_stSpecParam)->lSurface;
 
-        ulFlags |= lSurface == C_lVKSurfaceMetal ? C_ulMetal : lSurface == C_lVKSurfaceWet ? C_ulWet : 0;
+        ulFlags |= lSurface == C_lVKSurfaceMetal ? C_ulMetal : lSurface == C_lVKSurfaceWet || lSurface == C_lVKSurfaceWater ? C_ulWet : 0;
     }
     return ulFlags;
 }
@@ -1210,7 +1226,7 @@ static long GLM_fn_lAddSprites(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p
 
             stDraw.ulFlags |= C_ulSoft;
             stDraw.xMorphRatio = 1.0f / SDL_clamp(C_xSoftShare * sqrtf(xHalf), 0.01f, C_xSoftMax);
-            GLM_gs_bSoftSprites = 1;
+            GLM_gs_bReadsDepth = 1;
         }
         /* most follow one that looks the same */
         if ( !bLast || memcmp(&stDraw, &stLast, sizeof(stDraw)) != 0 )
@@ -1427,6 +1443,12 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
                 }
                 bPoints = 1;
                 stDraw.xMorphRatio = 0.0f;      /* a morph's copy has its points moved already */
+                if ( (stDraw.ulFlags & C_ulTexture) && stDraw.xDepthOffset == 0.0f && !(p_stMaterial->ulFlags & GLI_C_ulSceneNoZTest) && GLM_fn_bWater()
+                     && ((const GLI_tdstVKTexture *)p_stMaterial->p_stTexture->p_stSpecParam)->lSurface == C_lVKSurfaceWater )
+                {
+                    stDraw.ulFlags |= C_ulWater;
+                    GLM_gs_bReadsDepth = 1;
+                }
                 GLM_fn_vAddBlended(p_stObject->p_stGeo, (const GEO_tdstElementIndexedTriangles *)p_stObject->p_stGeo->d_stListOfElements[p_stElement->wIndex],
                                    (const float (*)[3])s_a_a3_xCamera, _p_stView, p_stMaterial->lCull, stDraw.xDepthOffset, (uint32_t)lNbDraws,
                                    (p_stMaterial->ulFlags & GLI_C_ulSceneNoZTest) != 0);
@@ -1776,12 +1798,12 @@ static void GLM_fn_vRecordPartOfScene(const GLI_tdstVKHandOver *_p_stFrame, long
 static long GLM_fn_bIsBlendedWanted(const GLI_tdstVKHandOver *_p_stFrame)
 {
     (void)_p_stFrame;
-    return GLM_gs_bSoftSprites;
+    return GLM_gs_bReadsDepth;
 }
 
 static void GLM_fn_vRecordScenePass(const GLI_tdstVKHandOver *_p_stFrame)
 {
-    GLM_fn_vRecordPartOfScene(_p_stFrame, 1, !GLM_gs_bSoftSprites);
+    GLM_fn_vRecordPartOfScene(_p_stFrame, 1, !GLM_gs_bReadsDepth);
 }
 
 static void GLM_fn_vRecordBlendedPass(const GLI_tdstVKHandOver *_p_stFrame)
@@ -1882,8 +1904,20 @@ long GLM_fn_bDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
     }
     GLM_fn_vWriteSamplers(p_stData, _p_stFrame->lFirstSampler);
     GLM_fn_vMakeView(&stView, _p_stFrame, ((GLI_tdstSpecificAttributesFor3D *)_p_stVpt->p_vSpecificToXD)->p_stCam);
+    memset(stView.a4_xUp, 0, sizeof(stView.a4_xUp));
+    if ( p_stScene != NULL )
+    {
+        static const MTH3D_tdstVector s_stUp = { 0.0f, 0.0f, 1.0f }, s_stZero = { 0.0f, 0.0f, 0.0f };
+        MTH3D_tdstVector stTop, stOrigin;
+
+        POS_fn_vMulMatrixVertex(&stTop, (POS_tdstCompletePosition *)&p_stScene->stCamera, (MTH3D_tdstVector *)&s_stUp);
+        POS_fn_vMulMatrixVertex(&stOrigin, (POS_tdstCompletePosition *)&p_stScene->stCamera, (MTH3D_tdstVector *)&s_stZero);
+        stView.a4_xUp[0] = stTop.xX - stOrigin.xX;
+        stView.a4_xUp[1] = stTop.xY - stOrigin.xY;
+        stView.a4_xUp[2] = stTop.xZ - stOrigin.xZ;
+    }
     memcpy(p_stData->p_ucMapped, &stView, sizeof(stView));
-    GLM_gs_bSoftSprites = 0;
+    GLM_gs_bReadsDepth = 0;
     GLM_gs_lNbCalls = p_stScene != NULL ? GLM_fn_lCollect(p_stData, p_stScene, &stView, _p_stVpt) : 0;
     SDL_qsort(GLM_gs_a_stCall, (size_t)GLM_gs_lNbCalls, sizeof(GLM_gs_a_stCall[0]), GLM_fn_iCompareCalls);
     if ( p_stScene != NULL )
@@ -1894,8 +1928,8 @@ long GLM_fn_bDrawScene(const GLI_tdstVKHandOver *_p_stFrame, struct GLD_tdstView
     {
         GLM_gs_lNbBlended = GLM_gs_bSky = 0;
     }
-    GLM_gs_bSoftSprites = GLM_gs_bSoftSprites && GLM_gs_lNbBlended != 0;
-    if ( GLM_gs_bSoftSprites )
+    GLM_gs_bReadsDepth = GLM_gs_bReadsDepth && GLM_gs_lNbBlended != 0;
+    if ( GLM_gs_bReadsDepth )
     {
         GLM_fn_vWriteDepth(_p_stFrame);
     }

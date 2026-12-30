@@ -28,6 +28,7 @@ layout(location = 6) in vec4 v_Beyond;
 layout(location = 7) flat in vec4 v_LightMul;
 layout(location = 8) noperspective in vec2 v_OnScreen;
 layout(location = 0) out vec4 o_Color;
+const float C_xShallow = 0.4;   /* units of water that show it whole */
 vec3 g_stShine = vec3(0.0);     /* what the lights shine back, before the texture */
 
 /* a light's reflection to the camera; _stTo: the way to it */
@@ -141,4 +142,15 @@ void main()
         o_Color = vec4(stColor.rgb + g_stShine, 1.0);
     if ( C_bBlended && (v_Draw.x & C_ulSoft) != 0u )
         o_Color *= clamp((f.v_Screen.z / max(texelFetch(u_Depth, ivec2(gl_FragCoord.xy), 0).r, 1e-7) - v_Position.z) * v_LightMul.x, 0.0, 1.0);
+    if ( C_bBlended && (v_Draw.x & C_ulWater) != 0u )
+    {
+        /* how deep it is under this point; not what falls down a wall, not from below */
+        float xBehind = f.v_Screen.z / max(texelFetch(u_Depth, ivec2(gl_FragCoord.xy), 0).r, 1e-7);
+        float xDeep = dot(v_Position, f.v_Up.xyz) * (1.0 - xBehind * gl_FragCoord.w);
+        vec3  stFace = cross(dFdx(v_Position), dFdy(v_Position));
+        float xLevel = abs(dot(stFace, f.v_Up.xyz)) * inversesqrt(max(dot(stFace, stFace), 1e-20));
+
+        if ( dot(v_Position, f.v_Up.xyz) < 0.0 )
+            o_Color *= mix(1.0, smoothstep(0.0, C_xShallow, xDeep), smoothstep(0.7, 0.9, xLevel));
+    }
 }

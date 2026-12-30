@@ -159,7 +159,8 @@ extern GLI_tdstVKFunctions GLI_g_stVK;
 #define C_lVKSurfaceOther       0
 #define C_lVKSurfaceGlows       1       /* triangles with it give light: a beam, a flame */
 #define C_lVKSurfaceMetal       2
-#define C_lVKSurfaceWet         3       /* water, wet stone, ice */
+#define C_lVKSurfaceWet         3       /* wet stone, ice, running water */
+#define C_lVKSurfaceWater       4       /* water that stands or flows along */
 
 typedef struct GLI_tdstVKTexture_
 {

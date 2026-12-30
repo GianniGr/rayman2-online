@@ -326,8 +326,8 @@ static long GLI_fn_lSurfaceOfTexture(const struct GLI_tdstTexture_ *_p_stTexture
         { "smallpihoes", C_lVKSurfaceMetal }, { "smallpimains", C_lVKSurfaceMetal }, { "smallpibouche", C_lVKSurfaceMetal }, { "tallpi", C_lVKSurfaceMetal },
         { "pirate_tresor", C_lVKSurfaceMetal }, { "ptiz_cour_", C_lVKSurfaceMetal },
         { "eau_vapeur", C_lVKSurfaceOther }, { "eau_bouillon", C_lVKSurfaceOther },
-        { "eau_", C_lVKSurfaceWet }, { "eau1_", C_lVKSurfaceWet }, { "eau2_", C_lVKSurfaceWet }, { "cine_eau2", C_lVKSurfaceWet },
-        { "foret_eau_", C_lVKSurfaceWet }, { "marais_eau", C_lVKSurfaceWet }, { "morbie_pass", C_lVKSurfaceWet },
+        { "eau_eau_", C_lVKSurfaceWater }, { "eau_", C_lVKSurfaceWet }, { "eau1_", C_lVKSurfaceWater }, { "eau2_", C_lVKSurfaceWater },
+        { "cine_eau2", C_lVKSurfaceWater }, { "foret_eau_", C_lVKSurfaceWater }, { "marais_eau", C_lVKSurfaceWater }, { "morbie_pass", C_lVKSurfaceWet },
         { "beach_roche_ss", C_lVKSurfaceWet }, { "fond02", C_lVKSurfaceWet }
     };
     const char *szName = _p_stTexture->szFileName, *szAt;

@@ -19,6 +19,7 @@
 #define C_ulAdditive     0x4000u    /* blended: the texture's colour is added, not lit */
 #define C_ulSolid        0x8000u    /* in the blended list, but nothing of what is behind it shows */
 #define C_ulSoft         0x10000u   /* a sprite that fades where it comes near what is behind it; its xMorphRatio: 1 / how near */
+#define C_ulWater        0x20000u   /* fades where it gets shallow */
 
 
 #define C_ulLightParallel   1u
@@ -87,6 +88,7 @@ layout(set = 0, binding = 0, std430) readonly buffer GLM_tdstFrame
     vec4  v_WaveBase;       /* the three axes' phase, w: the float whose low bits are the index */
     vec4  v_WaveAmplitude;
     vec4  a16_v_WaveSine[16];
+    vec4  v_Up;             /* the world's up, in camera space */
     GLM_tdstLight a_stLight[1024];
     uint a_ulObjectLight[8192];
     GLM_tdstGlow a_stGlow[32];
