@@ -14,6 +14,7 @@
 layout(constant_id = 0) const bool C_bCutOut = false;
 layout(constant_id = 1) const bool C_bBlended = false;
 layout(constant_id = 2) const bool C_bGlow = false;     /* a glow may reach the object; blended: where its flag is set too */
+layout(constant_id = 3) const bool C_bCoverage = false; /* cut out, with anti-aliasing: the alpha is the pixel's part inside the cut */
 layout(set = 0, binding = 2) uniform sampler u_a_Sampler[4];
 layout(set = 0, binding = 3) uniform texture2D u_a_Texture[];
 layout(set = 0, binding = 5) uniform sampler2D u_a_Glow[2];
@@ -101,8 +102,15 @@ vec4 GLM_fn_vLit()
     return clamp(v_Color + stSum, 0.0, 1.0);
 }
 
+/* the part of the pixel where _xAlpha is above _xCut: the way to the cut in pixels */
+float GLM_fn_xCovered(float _xAlpha, float _xCut)
+{
+    return clamp((_xAlpha - _xCut) / max(length(vec2(dFdx(_xAlpha), dFdy(_xAlpha))), 1e-5) + 0.5, 0.0, 1.0);
+}
+
 void main()
 {
+    float xCovered = 1.0;
     vec4 stColor = v_Draw.w != 0u || (C_bGlow && (v_Draw.x & C_ulGlow) != 0u) ? GLM_fn_vLit() : v_Color;
 
     if ( (v_Draw.x & C_ulTexture) != 0u )
@@ -112,11 +120,21 @@ void main()
 
         if ( C_bCutOut || C_bBlended )
         {
-            if ( (v_Draw.x & C_ulColourKey) != 0u && t.a < 0.5 / 255.0 )
+            float xKey = t.a;
+
+            if ( C_bCoverage && (v_Draw.x & C_ulColourKey) != 0u )
+                xCovered = GLM_fn_xCovered(xKey, 0.5 / 255.0);
+            if ( (v_Draw.x & C_ulColourKey) != 0u && xKey < 0.5 / 255.0 )
                 discard;
             if ( (v_Draw.x & C_ulAlphaFormat) == 0u )
                 t.a = 1.0;
-            if ( (C_bCutOut || (v_Draw.x & C_ulSolid) != 0u) && (v_Draw.x & C_ulAlphaTest) != 0u && t.a * stColor.a < 192.0 / 255.0 )
+            if ( C_bCoverage && (v_Draw.x & C_ulAlphaTest) != 0u )
+            {
+                xCovered = min(xCovered, GLM_fn_xCovered(t.a * stColor.a, 192.0 / 255.0));
+                if ( xCovered == 0.0 )
+                    discard;
+            }
+            else if ( (C_bCutOut || (v_Draw.x & C_ulSolid) != 0u) && (v_Draw.x & C_ulAlphaTest) != 0u && t.a * stColor.a < 192.0 / 255.0 )
                 discard;
         }
         stColor.rgb = C_bBlended && (v_Draw.x & C_ulAdditive) != 0u ? t.rgb : stColor.rgb * t.rgb;
@@ -135,7 +153,7 @@ void main()
     if ( C_bBlended && (v_Draw.x & C_ulSolid) == 0u )
         o_Color = vec4(stColor.rgb * stColor.a + g_stShine, (v_Draw.x & C_ulAdditive) != 0u ? 0.0 : stColor.a);
     else
-        o_Color = vec4(stColor.rgb + g_stShine, 1.0);
+        o_Color = vec4(stColor.rgb + g_stShine, C_bCoverage ? xCovered : 1.0);
     if ( C_bBlended && (v_Draw.x & C_ulSoft) != 0u )
         o_Color *= clamp((f.v_Screen.z / max(texelFetch(u_Depth, ivec2(gl_FragCoord.xy), 0).r, 1e-7) - v_Position.z) * v_LightMul.x, 0.0, 1.0);
     if ( C_bBlended && (v_Draw.x & C_ulWater) != 0u )

@@ -220,6 +220,19 @@ comes first and clears the target itself: ending a pass and going on with it cos
   reflections can be, spreads around it, added in linear light. A quarter of the size, halved step by step and widened again. The tone map bends each channel alone from 0.9 on; with the hue
   kept, as before 28.12.2026, the white middle of sparks and beams became a flat blue. Time a frame: MX130 0.3 to 0.5 ms, Intel UHD 0.9: most of it for reading the scene once more, the small
   steps nearly nothing, the rest for the read at every pixel. So a frame in which nothing can be above white leaves it out.
+- Anti-aliasing and render scale under Modern (30.12.2026, 1920x1080). With more than one sample a cut out texture (leaves, nets) gives the share of the pixel inside the cut as
+  sample coverage (`GLM_Scene.frag` `C_bCoverage`): before, only the triangles' edges were smoothed. It costs nothing measurable. Modern's GPU ms a frame, Learn_30 / Water_10:
+
+  | Samples, scale | MX130 | Intel UHD |
+  |---|---|---|
+  | 1, 100 % | 3.6 / 2.4 | 6.1 / 6.0 |
+  | 2, 100 % | 5.7 / 4.4 | 10.3 / 10.4 |
+  | 4, 100 % | 5.6 / 4.4 | 16.0 / 12.8 |
+  | 8, 100 % | 7.0 / 5.6 | 21.7 / 21.4 |
+  | 1, 150 % | 8.4 / 6.2 | 14.7 / 13.2 |
+  | 4, 150 % | 12.3 / 9.8 | 33.8 / 28.8 |
+
+  So 4 samples fit 60 pictures a second on the MX130 with room, on the Intel UHD hardly.
 - Water mirrors nothing (built and measured 30.12.2026: the scene's picture at half size, 12 steps along the reflection's way through the depth, a weak share that grows towards
   the horizon): it looked right in Whale_05, was hardly to be seen in Learn_30, and cost 0.5 to 2.3 ms a frame on the MX130 and about 6 on the Intel UHD in Whale_05. Fewer steps or
   only the flattest angles did not bring it near 0.5. An option for strong cards, if at all.

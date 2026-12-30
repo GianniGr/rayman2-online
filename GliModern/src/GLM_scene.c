@@ -493,9 +493,9 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     static const VkVertexInputBindingDescription stCornerBinding = { 0, sizeof(GLM_tdstCorner), VK_VERTEX_INPUT_RATE_VERTEX };
     static const VkVertexInputBindingDescription a_stBinding[2] = {
         { 0, 52, VK_VERTEX_INPUT_RATE_VERTEX }, { 1, 52, VK_VERTEX_INPUT_RATE_VERTEX } };
-    static const VkSpecializationMapEntry a3_stEntry[3] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
-                                                           { 2, 2 * sizeof(VkBool32), sizeof(VkBool32) } };
-    VkBool32 a3_bKind[3];       /* cut out, blended, glow */
+    static const VkSpecializationMapEntry a4_stEntry[4] = { { 0, 0, sizeof(VkBool32) }, { 1, sizeof(VkBool32), sizeof(VkBool32) },
+                                                           { 2, 2 * sizeof(VkBool32), sizeof(VkBool32) }, { 3, 3 * sizeof(VkBool32), sizeof(VkBool32) } };
+    VkBool32 a4_bKind[4];       /* cut out, blended, glow, the cut's edge as samples */
     VkSpecializationInfo stSpecialization;
     VkPipelineShaderStageCreateInfo a_stStage[2];
     VkPipelineVertexInputStateCreateInfo stVertexInput;
@@ -519,10 +519,10 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     GLM_fn_vDropPipelines();
     GLM_gs_eSamples = _p_stFrame->eSamples;
     memset(&stSpecialization, 0, sizeof(stSpecialization));
-    stSpecialization.mapEntryCount = 3;
-    stSpecialization.pMapEntries = a3_stEntry;
-    stSpecialization.dataSize = sizeof(a3_bKind);
-    stSpecialization.pData = a3_bKind;
+    stSpecialization.mapEntryCount = 4;
+    stSpecialization.pMapEntries = a4_stEntry;
+    stSpecialization.dataSize = sizeof(a4_bKind);
+    stSpecialization.pData = a4_bKind;
     memset(a_stStage, 0, sizeof(a_stStage));
     a_stStage[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     a_stStage[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -590,9 +590,11 @@ static long GLM_fn_bMakePipelines(const GLI_tdstVKHandOver *_p_stFrame)
     stInfo.layout = GLM_gs_hLayout;
     for ( i = 0 ; i < C_lNbPipelines && bMade ; i++ )
     {
-        a3_bKind[0] = i == C_lCutOut || i == C_lCutOut + C_lGlow ? VK_TRUE : VK_FALSE;
-        a3_bKind[1] = i >= C_lBlended ? VK_TRUE : VK_FALSE;
-        a3_bKind[2] = i >= C_lGlow ? VK_TRUE : VK_FALSE;
+        a4_bKind[0] = i == C_lCutOut || i == C_lCutOut + C_lGlow ? VK_TRUE : VK_FALSE;
+        a4_bKind[1] = i >= C_lBlended ? VK_TRUE : VK_FALSE;
+        a4_bKind[2] = i >= C_lGlow ? VK_TRUE : VK_FALSE;
+        a4_bKind[3] = a4_bKind[0] && _p_stFrame->eSamples != VK_SAMPLE_COUNT_1_BIT ? VK_TRUE : VK_FALSE;
+        stMultisample.alphaToCoverageEnable = a4_bKind[3];     /* nothing reads the scene's alpha */
         a_stStage[0].module = i == C_lShade ? a2_hShade[0] : a2_hScene[0];
         a_stStage[1].module = i == C_lShade ? a2_hShade[1] : a2_hScene[1];
         stDepth.depthCompareOp = i == C_lShade ? VK_COMPARE_OP_EQUAL : VK_COMPARE_OP_GREATER_OR_EQUAL;
