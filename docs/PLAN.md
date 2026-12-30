@@ -171,6 +171,8 @@ comes first and clears the target itself: ending a pass and going on with it cos
   for it: 3.5 ms more on an MX130 with the shadows in a storage buffer, 1.0 in a uniform buffer; now 0.2 to 0.8 (Intel UHD 0.4 to 1.0), with
   nearly all its arithmetic at the corners. The edge is soft, wider the farther behind the actor: four compared samples in tiles of 256
   cost what one in 512 did. The original's round shadow is not in the feed: Modern never draws it.
+  Only solid parts throw one. Whale_05 has beams of light and sheets that are actors up to 160 units wide: nothing of them is in the map, but five empty
+  shadows went over the whole screen, 40 % of the scene's time on the Intel UHD (30.12.2026).
 - The scenery throws no shadow on the actors (measured 29.12.2026, the first 300 frames of 70 levels, the world's collision geometry): walls stand between an actor and
   most of the light the original gives it, for half of the played ones 84 % or more. It shines through them on purpose; with real shade they would be nearly black.
   Of the levels where the played actor has a shadow lamp (27), the lamp is mostly behind a wall in 5; it lights the floor there all the same, so

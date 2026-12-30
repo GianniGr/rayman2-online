@@ -176,6 +176,23 @@ static void GLM_fn_vAddSphere(GLM_tdstCaster *_p_stCaster, const float *_a3_xCen
     _p_stCaster->xRadius = xRadius;
 }
 
+/* the object has a part that is drawn into the map (GLM_fn_lCollect). A beam or a sheet of water is not: its shadow would be
+   empty, and one as wide as the level costs the whole screen */
+static long GLM_fn_bIsSolid(const SCT_tdstScene *_p_stScene, const SCT_tdstSceneObject *_p_stObject)
+{
+    long i;
+
+    for ( i = 0 ; i < _p_stObject->lNbElements ; i++ )
+    {
+        if ( !(_p_stScene->d_stElement[_p_stObject->lFirstElement + i].stMaterial.ulFlags
+               & (GLI_C_ulSceneBlended | GLI_C_ulSceneNoZTest | GLI_C_ulSceneNoZWrite)) )
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static long GLM_fn_lListCasters(const SCT_tdstScene *_p_stScene)
 {
     long lObject, lNb = 0;
@@ -188,7 +205,8 @@ static long GLM_fn_lListCasters(const SCT_tdstScene *_p_stScene)
         float a3_xCenter[3], xScale = 0.0f;
         long i, lCaster;
 
-        if ( p_stObject->hOwner == NULL || p_stObject->lSector < 0 || !(p_stObject->p_stGeo->xBoudingSphereRadius > 0.0f) )
+        if ( p_stObject->hOwner == NULL || p_stObject->lSector < 0 || !(p_stObject->p_stGeo->xBoudingSphereRadius > 0.0f)
+             || !GLM_fn_bIsSolid(_p_stScene, p_stObject) )
         {
             continue;
         }
