@@ -1,18 +1,19 @@
 --- a/src/oso_bonus_race.h
 +++ b/src/oso_bonus_race.h
-@@ -41,7 +41,11 @@
+@@ -41,7 +41,12 @@
      unsigned long phase, frame, owner, connection;
      uint64_t lease;
      unsigned driver, held, pressed;
 +    unsigned chosen; /* who took the controls over, and still has them */
 +    unsigned long chosen_owner;
      int restarting, replay_only, confirmed, armed;
++    int asked; /* the question's clock has run out: to the Hall of Doors */
 +    OsoInputGap gap;
 +    OsoNewDriver hand;
  } OsoBonusRace;
  static OsoBonusRace oso_bonus;
  
-@@ -110,6 +114,8 @@
+@@ -110,6 +115,8 @@
              s->runner!=next.runner || (main!=s->runner && main!=s->adult)) return;
          next.adult=s->adult;
          next.replay_only=s->replay_only;
@@ -21,7 +22,42 @@
      }
      if (!oso_bonus_cast(&next) || !(control=oso_bonus_mind(next.controller)) ||
          !(race=oso_bonus_mind(next.runner)) ||
-@@ -197,6 +203,8 @@
+@@ -162,12 +169,18 @@
+     return 0;
+ }
+ 
+-static int oso_bonus_ready(void)
++static void oso_bonus_leave(void);
++/* The behavior the controller is really in. 0: none of its own. */
++static unsigned long oso_bonus_at(void)
++{
++    AI_tdstMind *mind=oso_bonus_mind(oso_bonus.controller);
++    return mind ? oso_bonus_rule(mind->p_stIntelligence,14) : 0;
++}
++static int oso_bonus_open(void)
+ {
+     OsoBonusRace *s=&oso_bonus;
+     const char *expected;
+     MS_tdxHandleToStandardGame st;
+-    AI_tdstMind *mind;
+     if (oso_seat() || !oso_visit_started || s->restarting || !oso_bonus_shared_runner() ||
+         g_stEngineStructure.g_hNextMainActor || oso_cut || oso_outer || oso_entry_actor ||
+         oso_final_group || oso_scene_active() || oso_stage==OSO_ENCOUNTER_DEFEATED ||
+@@ -181,8 +194,11 @@
+     if (!(st->ucMiscFlags&GAM_C_Active) || !st->ucHitPoints ||
+         st->ucHitPoints>st->ucHitPointsMax || !(oso_std(s->controller)->ucMiscFlags&GAM_C_Active))
+         return 0;
+-    mind=oso_bonus_mind(s->controller);
+-    return mind && s->phase && oso_bonus_rule(mind->p_stIntelligence,14)==s->phase;
++    return 1;
++}
++static int oso_bonus_ready(void)
++{
++    return oso_bonus.phase && oso_bonus_open() && oso_bonus_at()==oso_bonus.phase;
+ }
+ 
+ /* The parked adult need not be active, but HP, terminal behavior, roster,
+@@ -197,6 +213,8 @@
  static unsigned oso_bonus_driver(void)
  {
      unsigned live=oso_campaign_live(0),seat=oso_bonus.driver;
@@ -30,7 +66,7 @@
      if (oso_player_actor(1) || oso_owner_id(0)) return oso_bonus_candidate(1,live) ? 1 : 0;
      /* A later lower-numbered guest cannot interrupt a current driver's lap. */
      if (seat>1 && oso_bonus.owner==oso_owner_id(seat-1) &&
-@@ -205,27 +213,78 @@
+@@ -205,27 +223,79 @@
      return 0;
  }
  
@@ -54,6 +90,7 @@
      OsoBonusRace *s=&oso_bonus;
      unsigned driver,keys=0;
      if (!s->world) return;
++    oso_bonus_leave();
      driver=oso_bonus_ready() ? oso_bonus_driver() : 0;
 +    if (driver && s->chosen && driver!=s->chosen) s->chosen=0; /* left: as before */
 +    if (driver && driver==s->driver && oso_bonus_running()) {
@@ -111,15 +148,48 @@
      s->driver=driver;
  }
  
-@@ -248,6 +307,7 @@
+@@ -235,6 +305,21 @@
+     return s->driver && s->armed && s->frame==g_stEngineStructure.stEngineTimer.ulTrameNumber &&
+            oso_bonus_ready() && s->driver==oso_bonus_driver() &&
+            s->owner==oso_owner_id(s->driver-1) && s->lease==oso_actor_generation(s->driver);
++}
++
++/* #12's reflex 2 opens the race's menu on a fresh Escape (Start; Q for the
++ * host): unseen in every window, it leads to a second try, and a window with
++ * it open sends no keys. Only this press is dropped, not the release, nor any
++ * other menu. By the figure itself: also before the race is known here. */
++static int oso_bonus_opens(void *actor,void *entry,int edge)
++{
++    IPT_tdstEntryElement *e=entry;
++    IPT_tdstKeyWordElement *k;
++    AI_tdstMind *mind;
++    return edge && actor && e && e->ulNumberOfKeyWordElement==2 && (k=e->d_stKeyWordElementArray) &&
++        (k[0].u_ElementUnion.swKeyWord&255)==6 && k[1].u_ElementUnion.swKey==1 &&
++        oso_director_map_equal(g_stEngineStructure.szLevelName,"Bonux") && oso_bonus_fixed(actor,12,2,11) &&
++        (mind=oso_bonus_mind(actor))!=NULL && oso_bonus_rule(mind->p_stReflex,3)==2;
+ }
+ 
+ /* Fix.sna Escape is the two-token KeyPressed(0x01), not merely an
+@@ -246,15 +331,13 @@
+     IPT_tdstEntryElement *e=entry;
+     IPT_tdstKeyWordElement *k;
      unsigned bit;
++    if (oso_bonus_opens(actor,entry,edge)) return 0;
      if (!actor || !e || (actor!=s->controller && actor!=s->runner) || oso_seat() ||
          !oso_bonus_shared_runner() || !(k=e->d_stKeyWordElementArray)) return native;
 +    if (s->chosen>1 || s->hand.wait) native=0; /* the engine's own table is player 1's */
      if (actor==s->controller && e->ulNumberOfKeyWordElement==2 &&
          (k[0].u_ElementUnion.swKeyWord&255)==6 && k[1].u_ElementUnion.swKey==1) {
-         AI_tdstMind *mind=oso_bonus_mind(s->controller);
-@@ -267,6 +327,19 @@
+-        AI_tdstMind *mind=oso_bonus_mind(s->controller);
+-        unsigned long reflex=mind ? oso_bonus_rule(mind->p_stReflex,3) : 0;
+-        if (!oso_bonus_current() || !(edge ? reflex==2 || s->phase==13 :
+-            reflex==3 || s->phase==14 || s->phase==13)) return native;
+-        return native || ((edge ? s->pressed : s->held)&OSO_BONUS_MENU);
++        return native;
+     }
+     /* Native P1 already has the real input table. Only a vacant P1 needs
+      * the guest's button history. Behavior 3 starts on either arrow. */
+@@ -267,6 +350,19 @@
      if (!oso_bonus_current()) return 0;
      return s->driver==1 ? native : !!((edge ? s->pressed : s->held)&bit);
  }
@@ -139,7 +209,7 @@
  
  /* Read-only native controller fields: menu option DSG1, and DSG17, the
   * replay latch. OTI_PlayerDead (4) preserves the latter (init type 2);
-@@ -288,6 +361,52 @@
+@@ -288,6 +384,88 @@
      return *replay<=1 && (!oso_bonus.replay_only || *replay);
  }
  
@@ -189,17 +259,101 @@
 +}
 +#endif
 +
++/* AI/Cond.c: the controller's IsTimeElapsed d1 9000 has just become true. Only
++ * behavior 5 has it, after every finish. The script is told no: neither its
++ * question nor the PlayerIsDead behind it. See shared/play/raceleave.py. */
++int oso_bonus_asks(void *actor)
++{
++    OsoBonusRace *s=&oso_bonus;
++    if (!actor || actor!=s->controller || oso_seat() || !oso_bonus_shared_runner() || oso_bonus_at()!=5) return 1;
++#ifndef OSO_BONUS_RACE_TEST
++    if (!s->asked && oso_life_log) fprintf(oso_life_log,"RACE_ASKS %lu\n",oso_sim);
++#endif
++    s->asked=1;
++    return 0;
++}
++/* Once per step, before the scripts: from behavior 5 to the controller's own
++ * way out, 10. Not now (a pause, a wipe, somebody loading) is only later. It
++ * goes by the controller's real behavior: `phase` may have been lost. */
++static void oso_bonus_leave(void)
++{
++    extern void oso_director_change(void *,int,void *,void *);
++    OsoBonusRace *s=&oso_bonus;
++    AI_tdstIntelligence *ai;
++    void *old;
++    int lost=s->phase!=5;
++    if (!s->asked || !oso_bonus_open() || oso_bonus_at()!=5) return;
++    s->phase=5;
++    ai=oso_bonus_mind(s->controller)->p_stIntelligence;
++    old=ai->p_stCurrentComport;
++    (void)fn_ucChangeComportIntell(ai,(AI_tdstComport *)(*ai->p_p_stScriptAI)->p_stComport+9);
++    if (oso_bonus_at()!=10) return; /* refused: again in the next step */
++    oso_director_change(s->controller,0,ai,old);
++    s->phase=10;
++#ifndef OSO_BONUS_RACE_TEST
++    if (oso_life_log) fprintf(oso_life_log,"RACE_LEAVE %lu %u %d\n",oso_sim,s->driver,lost);
++#endif
++}
++
  static void oso_bonus_edge(void *actor,const OsoRule *r)
  {
      OsoBonusRace *s=&oso_bonus;
-@@ -300,6 +419,10 @@
+@@ -296,12 +474,14 @@
+     if (!oso_bonus_cast(s) || !oso_director_map_equal(r->level,"Bonux") ||
+         r->actor!=12 || r->family!=2 || r->model!=11 || !s->phase || r->from!=s->phase ||
+         !r->to || r->to>14 || (r->from==1 && r->to!=2) ||
+-        (r->to==13 && r->from!=14) || (r->to==10 && r->from!=13))
++        (r->to==13 && r->from!=14) || (r->to==10 && (r->from!=5 || !s->asked)))
          s->phase=0;
      else {
          s->phase=r->to;
+-        if (s->phase==10 && (s->pressed&32u) && !(s->held&OSO_BONUS_MENU))
+-            s->confirmed=oso_bonus_current();
 +#if defined(RAYMAN2_REGRESS) && !defined(OSO_BONUS_RACE_TEST)
 +        if (r->from==4 && r->to==12) oso_bonus_prize(); /* shared/play/raceprize.py */
 +        else if (r->from==4 && r->to==5 && oso_life_log) fprintf(oso_life_log,"RACE_OVER %lu 0 %d %d 0\n",oso_sim,oso_bonus_flag(11),oso_bonus_flag(13));
 +#endif
-         if (s->phase==10 && (s->pressed&32u) && !(s->held&OSO_BONUS_MENU))
-             s->confirmed=oso_bonus_current();
      }
+ }
+ 
+@@ -309,29 +489,16 @@
+ {
+     int32_t option;
+     int replay;
+-    return actor && actor==oso_bonus.controller && oso_bonus.phase==10 && oso_bonus.confirmed && autosave &&
+-           literal && oso_director_map_equal(literal,"mapmonde") && oso_bonus_current() &&
+-           oso_bonus_fields(&option,&replay) && option==1;
+-}
+-
+-/* -1: ordinary life policy, 0: suppress, 1: allow the existing native
+- * PlayerIsDead call exactly once. Never report a seat death or a wipe. */
++    return actor && actor==oso_bonus.controller && oso_bonus.phase==10 && oso_bonus.asked && autosave &&
++           literal && oso_director_map_equal(literal,"mapmonde") && oso_bonus_ready() &&
++           oso_bonus_fields(&option,&replay);
++}
++
++/* -1: ordinary life policy, 0: suppress. The controller's PlayerIsDead is a
++ * second try, which no window follows. Never report a seat death or a wipe. */
+ int oso_bonus_replay(void *source)
+ {
+-    OsoBonusRace *s=&oso_bonus;
+-    int32_t option;
+-    int replay;
+-    if (!source || source!=s->controller || oso_seat() ||
+-        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Bonux")) return -1;
+-    if (!oso_bonus_current() || !oso_bonus_fields(&option,&replay)) return 0;
+-    if (s->phase==5) {
+-        if (!replay || !(s->pressed&32u)) return 0;
+-    } else if (s->phase==13) {
+-        if (!(s->pressed&OSO_BONUS_MENU) && (option!=0 || !(s->pressed&32u))) return 0;
+-        if ((oso_std(s->controller)->ulCustomBits&32u) && !replay) return 0;
+-    } else return 0;
+-    s->restarting=1;
+-    s->replay_only=replay;
+-    return 1;
+-}
+-#endif
++    return !source || source!=oso_bonus.controller || oso_seat() ||
++        !oso_director_map_equal(g_stEngineStructure.szLevelName,"Bonux") ? -1 : 0;
++}
++#endif

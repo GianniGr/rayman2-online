@@ -666,20 +666,20 @@
  /* Only accept state pointers from this family. matos_terre also contains
   * unrelated scenery: its wall poses occupy slots 16..24 (zero-based). */
  static int oso_scenery_pose(const OsoSceneryType *t,MS_tdxHandleTo3dData d)
-@@ -1827,6 +2398,63 @@
+@@ -1827,6 +2398,74 @@
      return 1;
  }
  
 +
 +/* Pieces that fall and are gone. See shared/play/pieces.py. */
 +#include "SAI/SAI.h"
-+enum { OSO_PIECE_PLANK=1, OSO_PIECE_WALL, OSO_PIECE_NET, OSO_PIECE_SWAMP, OSO_PIECE_PILLAR, OSO_PIECE_COLUMN, OSO_PIECE_DRAW };
++enum { OSO_PIECE_PLANK=1, OSO_PIECE_WALL, OSO_PIECE_NET, OSO_PIECE_SWAMP, OSO_PIECE_PILLAR, OSO_PIECE_COLUMN, OSO_PIECE_DRAW, OSO_PIECE_FLOAT };
 +#define OSO_PIECE_AWAY 3.
 +static int oso_piece_kind(const char *model)
 +{
-+    static const char *const names[]={"STN_planches","STN_varappe","STN_filetGI","MIC_PasserelleM","SUN_PLF_Pilier","OLD_mv_colonne","STN_pont"};
++    static const char *const names[]={"STN_planches","STN_varappe","STN_filetGI","MIC_PasserelleM","SUN_PLF_Pilier","OLD_mv_colonne","STN_pont","OLD_ponton"};
 +    int i;
-+    for (i=0;i<7;++i) if (!strcmp(model,names[i])) return i+1;
++    for (i=0;i<8;++i) if (!strcmp(model,names[i])) return i+1;
 +    return 0;
 +}
 +
@@ -701,11 +701,22 @@
 +    return oso_coord(at->xX) && oso_coord(at->xY) && oso_coord(at->xZ) ? m : NULL;
 +}
 +
++/* A walkway that sinks under its first rider is never removed and never leaves
++ * its place: its clip goes down and its script stands still for good. */
++static int oso_piece_sunk(MS_tdxHandleToStandardGame s)
++{
++    unsigned long mask=GAM_C_CustBitNoAI|GAM_C_CustBitDestroyWhenAnimEnded;
++    char model[16];
++    if (!oso_chase_id(s) || (fn_ulStandardGameGetCustomBits(s)&mask)!=mask) return 0; /* only where the windows show it */
++    oso_type_label(model,s->otObjectModelType,1);
++    return oso_piece_kind(model)==OSO_PIECE_FLOAT;
++}
++
 +static int oso_piece_used(HIE_tdstSuperObject *so,MTH3D_tdstVector *home)
 +{
 +    MS_tdxHandleToStandardGame s=oso_std(so);
 +    if (!s || !oso_piece_home(so,home)) return 0;
-+    return (s->ucMiscFlags&GAM_C_DesactivateAtAll) ||
++    return (s->ucMiscFlags&GAM_C_DesactivateAtAll) || oso_piece_sunk(s) ||
 +        oso_piece_far(POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)),home)>=OSO_PIECE_AWAY;
 +}
 +

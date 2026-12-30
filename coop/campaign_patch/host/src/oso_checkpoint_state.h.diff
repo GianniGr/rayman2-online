@@ -456,7 +456,173 @@
          oso_health_plan=plan;
          oso_health_commit();
      } else
-@@ -1815,22 +2107,42 @@
+@@ -1681,8 +1973,155 @@
+     return 1;
+ }
+ 
++/* A level that counts its yellow Lums one turn late: its World script waits
++ * once and then runs d43 = 50 - owned(d42, first, 50). The save has to be in
++ * before that script goes on, because the same script asks the marks next. So
++ * the reader writes this very number itself. See shared/play/counted2.py. */
++static struct { int answer; } oso_count_try; /* 1 written, 2 marks and counter of the save disagree */
++#if defined(OSO_CP_ENEMY) && defined(OSO_CREDIT_H) && defined(OSO_RESCUE_REPLAY_H)
++typedef struct { HIE_tdstSuperObject *so; unsigned first,capacity; } OsoCountScript;
++static struct { int open,inside,other; unsigned number; unsigned long at; HIE_tdstSuperObject *script; } oso_count_due;
++
++/* Node by node, with both references to World #3. The end node has depth 0. */
++static int oso_count_line(const AI_tdstNodeInterpret *n,const void *world,OsoCountScript *out)
++{
++    enum { WORLD=-1, FIRST=-2, CAPACITY=-3 };
++    static const struct { unsigned char depth,type; long value; } line[]={
++        {1,2,11},{2,2,12},{3,23,WORLD},{3,11,43},{2,2,1},{3,12,CAPACITY},{3,3,249},{4,2,12},
++        {5,23,WORLD},{5,11,42},{4,12,FIRST},{4,2,1},{5,2,0},{6,12,FIRST},{6,12,CAPACITY},{5,12,1}};
++    long first=0,capacity=0;
++    unsigned i;
++    for (i=0;i<sizeof line/sizeof line[0];++i,++n) {
++        long want=line[i].value,*keep=want==FIRST ? &first : want==CAPACITY ? &capacity : NULL;
++        if (n->ucDepth!=line[i].depth || n->eType!=line[i].type) return 0;
++        if (want==WORLD) {
++            if (!world || n->uParam.p_stEngObjValue!=world) return 0;
++        } else if (keep) {
++            if (n->uParam.lValue<=0 || (*keep && *keep!=n->uParam.lValue)) return 0;
++            *keep=n->uParam.lValue;
++        } else if (n->uParam.lValue!=want) return 0;
++    }
++    out->first=(unsigned)first;
++    out->capacity=(unsigned)capacity;
++    return 1;
++}
++
++/* One World actor of this level, in the step it is in now, with a wait
++ * before the count line. Anything else, or two of them: not recognised. */
++static int oso_count_script(OsoCountScript *out)
++{
++    HIE_tdstSuperObject *world=oso_credit_world(),*so;
++    const void *object=world ? HIE_fn_hGetSuperObjectObject(world) : NULL;
++    int found=0;
++    if (!object || !gp_stDynamicWorld) return 0;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
++        MS_tdxHandleToStandardGame s=oso_std(so);
++        tdstEngineObject *obj;
++        AI_tdstMind *mind;
++        AI_tdstComport *step;
++        char family[16];
++        unsigned r,k,waits=0;
++        if (so==world || !s || s->otObjectFamilyType<0 || (s->ucMiscFlags & GAM_C_Always)) continue;
++        oso_type_label(family,s->otObjectFamilyType,0);
++        if (strcmp(family,"World") || !(obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so)) ||
++            !obj->h_Brain || !(mind=obj->h_Brain->p_stMind) || !mind->p_stIntelligence ||
++            !(step=(AI_tdstComport *)mind->p_stIntelligence->p_stCurrentComport) || !step->p_stRules) continue;
++        for (r=0;r<step->ucNbRules;++r) {
++            const AI_tdstNodeInterpret *n=step->p_stRules[r].p_stNodeInterpret;
++            for (k=0;n && k<4096 && n->ucDepth;++k,++n) {
++                if (n->ucDepth!=1) continue;
++                if (n->eType==E_ti_MetaAction && n->uParam.lValue==eMetaAction_FrozenWait) waits=1;
++                if (!waits || !oso_count_line(n,object,out)) continue;
++                if (found++) return 0;
++                out->so=so;
++            }
++        }
++    }
++    return found==1;
++}
++
++/* World #3's d43 in the retail layout, whatever it holds. */
++static unsigned char *oso_count_cell(SAI_tdxHandleToListEntry *cells)
++{
++    HIE_tdstSuperObject *so;
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *model;
++    AI_tdstDsgVarInfo *v;
++    if (oso_seat() || !oso_world_cells(cells,0) || !(so=oso_credit_world())) return NULL;
++    mem=((tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so))->h_Brain->p_stMind->p_stDsgMem;
++    model=*mem->p_p_stDsgVar;
++    v=model->p_stDsgVarInfo;
++    if (model->ulSize<=756 || v[42].ulOffsetInDsgMem!=144 || v[45].ulOffsetInDsgMem!=754 ||
++        v[43].ulOffsetInDsgMem!=756 || v[43].eDsgVarTypeId!=eDsgVarType__128To127 ||
++        v[43].eSaveType) return NULL;
++    return (unsigned char *)mem->p_cDsgMemBuffer+756;
++}
++
++/* A full checkpoint brings the marks along; on an arrival the player's entry
++ * has set them before the first turn. NULL: nothing written, the strict check
++ * then refuses raw 255 as always. */
++static unsigned char *oso_count_write(const OsoSaved *data,int early_player,HIE_tdstSuperObject **by)
++{
++    SAI_tdxHandleToListEntry cells[OSO_WORLD_CELLS];
++    uint32_t words[OSO_WORLD_CELLS]={0};
++    OsoCountScript script={0};
++    unsigned char *cell;
++    unsigned i,first=0,left;
++    int revisit=oso_saved_revisit(data);
++    oso_count_try.answer=0;
++    if (data->h.yellow<=0 || _stricmp(data->h.level,g_stEngineStructure.szLevelName) ||
++        !oso_replay_pending || !(cell=oso_count_cell(cells)) || *cell!=255 ||
++        !oso_count_script(&script) || script.capacity!=50 ||
++        oso_stage_yellows(g_stEngineStructure.szLevelName,&first)!=50 || script.first!=first) return NULL;
++    if (revisit) {
++        if (!early_player) return NULL;
++        for (i=0;i<OSO_WORLD_CELLS;++i) memcpy(words+i,cells[i]->p_vDataPointer,4);
++    } else {
++        if (!oso_saved_awards(data) || !oso_captured_world(data)) return NULL;
++        for (i=0;i<data->scripts;++i) {
++            const OsoScriptField *f=data->script+i;
++            if (f->id==3 && f->index==42 && f->element && f->element<=OSO_WORLD_CELLS)
++                memcpy(words+f->element-1,f->value,4);
++        }
++    }
++    for (left=50,i=first;i<first+50;++i) if (oso_owned_key(words,i,1)) --left;
++    if (!revisit && left!=data->yellow_counter[3]) {
++        oso_count_try.answer=2;
++        return NULL;
++    }
++    *cell=(unsigned char)left;
++    *by=script.so;
++    oso_count_try.answer=1;
++    return cell;
++}
++
++static int oso_saved_counted(OsoSaved *data,int early_player)
++{
++    HIE_tdstSuperObject *by=NULL;
++    unsigned char *cell;
++    int ok;
++    memset(&oso_count_due,0,sizeof oso_count_due);
++    cell=oso_count_write(data,early_player,&by);
++    ok=oso_saved_actors(data,1,early_player);
++    if (!cell) return ok;
++    if (!ok) {
++        *cell=255;
++        return 0;
++    }
++    oso_count_due.open=1;
++    oso_count_due.number=*cell;
++    oso_count_due.script=by;
++    oso_count_due.at=oso_sim;
++    return 1;
++}
++#else
++static struct { int open; } oso_count_due;
++#define oso_saved_counted(data,early_player) oso_saved_actors(data,1,early_player)
++#endif
++
+ /* A departure is not a checkpoint. Only persistent credited objects may
+  * follow a campaign back to this map. The supervisor binds map and tick. */
++static int oso_ledger_sound; /* read: the file itself was in order (counted.py) */
+ static int oso_saved_ledger_mode(FILE *file, unsigned long tick, int early_player)
+ {
+     static OsoSaved data;
+@@ -1710,7 +2149,8 @@
+         !oso_read_awards(file,&data) ||
+         fread(&hash,4,1,file)!=1 || hash!=oso_saved_hash(&data) ||
+         fgetc(file)!=EOF || ferror(file)) return 0;
+-    return oso_saved_actors(&data,1,early_player);
++    oso_ledger_sound=1;
++    return oso_saved_counted(&data,early_player);
+ }
+ 
+ static int oso_saved_ledger(FILE *file, unsigned long tick)
+@@ -1815,22 +2255,42 @@
      return 1;
  }
  
@@ -504,7 +670,7 @@
      *mask=value;
      return 1;
  }
-@@ -1848,15 +2160,17 @@
+@@ -1848,15 +2308,17 @@
  #endif
  }
  
@@ -525,7 +691,7 @@
      if (!key || !oso_saved_path(path,bundle?"pair":"bin") ||
          !oso_saved_path(tmp,bundle?"pending":"tmp")) return 0;
      if (!bundle) oso_save_survey("CAPTURE");
-@@ -1880,9 +2194,9 @@
+@@ -1880,9 +2342,9 @@
          if (data.enemies) memcpy(data.h.magic,"OSC3",4);
      }
      if (!oso_generated_snapshot(&data)) return 0;
@@ -537,7 +703,7 @@
      hash=oso_saved_hash(&data);
      out=fopen(tmp,"wb");
      if (!out) return 0;
-@@ -1986,6 +2300,29 @@
+@@ -1986,6 +2448,29 @@
  /* Only oso_cp_restore supplies placed_health, after validating CP1/CP2,
   * every occupied actor, position, sector and landing. Never store an
   * ambient "restored OSC8" bit across generations. */
@@ -567,7 +733,7 @@
  typedef struct OsoEscortPlan OsoEscortPlan;
  static int oso_checkpoint_restore_pair(unsigned long key, const char *suffix,
                                         MS_tdxHandleToStandardGame preview_hero,int *placed_health,
-@@ -2024,6 +2361,7 @@
+@@ -2024,6 +2509,7 @@
         fread(&hash,sizeof hash,1,in)==1 && hash==oso_saved_hash(&data) &&
         fgetc(in)==EOF && !ferror(in);
      if (fclose(in) || !ok) return oso_checkpoint_failure("INVALID_PAYLOAD");
@@ -575,7 +741,7 @@
  #ifdef OSO_WIPE_RUNTIME_H
      if (getenv("OSO_WIPE_DELTA") &&
          (!oso_saved_osc8(&data) || preview_hero || strcmp(suffix,"bin"))) return 0;
-@@ -2044,6 +2382,7 @@
+@@ -2044,6 +2530,7 @@
          return 0;
  #endif
      } else if (data.n && !oso_saved_scalars(&data,1)) return oso_checkpoint_failure("INVALID_SCALARS");
@@ -583,3 +749,12 @@
      if (validate && !validate(&data,plan)) return oso_checkpoint_failure("INVALID_ESCORT");
      if (preview_hero) {
          if (!oso_preview_eligible(&data,preview_hero) || !oso_saved_actors(&data,2,0)) return 0;
+@@ -2054,7 +2541,7 @@
+ #ifdef OSO_WIPE_RUNTIME_H
+     oso_wipe_anchor(&oso_wipe_candidate,&data,hash);
+ #endif
+-    if (!oso_saved_actors(&data,1,0)) return oso_checkpoint_failure("INVALID_ACTORS");
++    if (!oso_saved_counted(&data,0)) return oso_checkpoint_failure("INVALID_ACTORS");
+     if (placed_health) *placed_health=oso_saved_osc8(&data);
+     if (placed_health && validate && plan) oso_marker_commit_header(level,hidden_mask);
+     oso_restored_hash=hash;

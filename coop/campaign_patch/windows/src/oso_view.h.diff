@@ -660,7 +660,7 @@
  
  /* An Always allocation can reuse even the same model, slot and storage.
   * The native free callback precedes reuse; NULL means world teardown. */
-@@ -400,137 +422,2296 @@
+@@ -400,137 +422,2390 @@
          if (!parent || oso_live_rides[i].support.parent==parent) oso_live_rides[i]=(OsoLiveRide){0};
      }
  }
@@ -985,7 +985,7 @@
 +        oso_half_note(seat,now+1);
 +    }
 +    oso_cask_restore_zoom(so);
-+    fn_vReinitDesignerVariablesWithFlags(mind,OTI_PlayerDead);
++    oso_reinit_player(mind);
 +    { /* Solid again: the script's first step does it, which this skips. */
 +        long mask=HIE_fn_lGetSuperObjectDrawMask(so)|GLI_C_lIsNotGrided;
 +        if (M_GetMSHandle(so,3dData)) M_GetMSHandle(so,3dData)->lDrawMask=mask;
@@ -1122,7 +1122,7 @@
 +    if (back || drowned) {
 +        if (!b.mind->p_stDsgMem || !b.mind->p_stDsgMem->p_p_stDsgVar ||
 +            !*b.mind->p_stDsgMem->p_p_stDsgVar || !b.mind->p_stDsgMem->p_cDsgMemBuffer) goto none;
-+        fn_vReinitDesignerVariablesWithFlags(b.mind,OTI_PlayerDead);
++        oso_reinit_player(b.mind);
 +        if (drowned && oso_swim_had[seat-1].actor==so && oso_swim_had[seat-1].epoch==epoch)
 +            b.st->ulCustomBits|=oso_swim_had[seat-1].shadow;
 +    }
@@ -1328,13 +1328,18 @@
 + * is no number. Who holds something keeps it over that tick. See shared/play/samelook.py. */
 +static int oso_hands_blank(int seat,const OsoHands *h,unsigned long epoch,unsigned long tick)
 +{
-+    static struct { unsigned long epoch,tick; } last[4];
++    /* Counted from the first tick without one: a pause can end on it. See shared/play/blankstep.py. */
++    static struct { unsigned long epoch,tick; int on; } none[4];
 +    if (oso_player_anim(seat)) {
-+        last[seat-1].epoch=epoch;
-+        last[seat-1].tick=tick;
++        none[seat-1].on=0;
 +        return 0;
 +    }
-+    return !h->held || last[seat-1].epoch!=epoch || tick<last[seat-1].tick || tick-last[seat-1].tick>6;
++    if (!none[seat-1].on || none[seat-1].epoch!=epoch || tick<none[seat-1].tick) {
++        none[seat-1].on=1;
++        none[seat-1].epoch=epoch;
++        none[seat-1].tick=tick;
++    }
++    return !h->held || tick-none[seat-1].tick>6;
 +}
 +static void oso_view_hands(int seat,HIE_tdstSuperObject *so)
 +{
@@ -2571,6 +2576,95 @@
 +    oso_swim_go("DEATH_COPY",seat,&b,15,14);
 +    d->done=1;
 +}
++#ifdef RAYMAN2_REGRESS
++/* Only the host ends a player. I15 is the one door to every end; a contact
++ * that this window alone has seen stays outside. See shared/play/hostends.py. */
++enum { OSO_HOSTENDS_LATE=60, OSO_HOSTENDS_ROW=30 };
++static struct {
++    HIE_tdstSuperObject *actor;
++    unsigned long epoch,tick,row;
++    unsigned kind;
++} oso_hostends[4];
++static int oso_hostends_on(void)
++{
++    static int on=-1;
++    if (on<0) {
++        const char *text=getenv("OSO_HOST_ENDS");
++        on=!(text && *text=='0');
++    }
++    return on;
++}
++/* 1: no health, 2: out, 4: in a death's movement. */
++static int oso_hostends_host(int seat)
++{
++    int maximum=0,health=oso_health(seat,&maximum);
++    return (health<=0 ? 1 : 0) | ((oso_dead()&(1u<<(seat-1))) ? 2 : 0) | (oso_host_dying(seat) ? 4 : 0);
++}
++static void oso_hostends_say(const char *text)
++{
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *f;
++    if (path && *path && (f=fopen(path,"ab"))!=NULL) {
++        fputs(text,f);
++        fclose(f);
++    }
++}
++/* From Rayman's "change my step and my reflex". */
++int oso_hostends_refused(void *actor,void *step)
++{
++    HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)actor;
++    unsigned long epoch=oso_snapshot_epoch(),tick=oso_snapshot_tick();
++    tdstEngineObject *obj;
++    OsoSwimBody b;
++    unsigned kind;
++    int seat,amount;
++    char text[96];
++    if (!so || !oso_seat() || !tick || !oso_hostends_on()) return 0;
++    for (seat=1;seat<=4 && so!=(HIE_tdstSuperObject *)oso_player_actor(seat);++seat) {}
++    if (seat>4 || !oso_swim_body(so,&b) || step!=(void *)(b.acts+14) || !b.st->ucHitPoints ||
++        !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_CollSet) return 0;
++    kind=fn_ucCollSetGetColliderType(obj->h_CollSet);
++    amount=(int)fn_xCollSetGetColliderReal(obj->h_CollSet,0);
++    if ((kind<50 && amount<(int)b.st->ucHitPoints) || oso_hostends_host(seat)) return 0;
++    fn_vCollSetSetColliderPriority(obj->h_CollSet,0);
++    if (oso_hostends[seat-1].actor!=so || oso_hostends[seat-1].epoch!=epoch || tick<oso_hostends[seat-1].row || tick-oso_hostends[seat-1].row>=OSO_HOSTENDS_ROW) {
++        oso_hostends[seat-1].row=tick;
++        sprintf(text,"END_REFUSED %lu %d %u %d %u %ld\n",tick,seat,kind,amount,(unsigned)b.st->ucHitPoints,b.now);
++        oso_hostends_say(text);
++    }
++    oso_hostends[seat-1].actor=so;
++    oso_hostends[seat-1].epoch=epoch;
++    oso_hostends[seat-1].tick=tick;
++    oso_hostends[seat-1].kind=kind<50 ? 52 : kind;
++    return 1;
++}
++/* The host has ended them after all: now, the way the contact here would have. */
++static void oso_view_hostends(int seat,HIE_tdstSuperObject *so)
++{
++    unsigned long tick=oso_snapshot_tick();
++    tdstEngineObject *obj;
++    OsoSwimBody b;
++    unsigned kind=oso_hostends[seat-1].kind;
++    int host;
++    char text[96];
++    if (!kind) return;
++    if (!tick || oso_hostends[seat-1].actor!=so || oso_hostends[seat-1].epoch!=oso_snapshot_epoch() || tick<oso_hostends[seat-1].tick ||
++        tick-oso_hostends[seat-1].tick>OSO_HOSTENDS_LATE || !oso_swim_body(so,&b) ||
++        b.now==15 || b.now==22 || b.now==24 || b.now==44 || b.now==45) {
++        oso_hostends[seat-1].kind=0;
++        return;
++    }
++    if (!(host=oso_hostends_host(seat)) || GAM_g_bInGameMenu || GAM_g_bEngineFrozen ||
++        !(obj=HIE_fn_hGetSuperObjectObject(so)) || !obj->h_CollSet) return;
++    oso_hostends[seat-1].kind=0;
++    fn_vCollSetSetColliderPriority(obj->h_CollSet,255);
++    fn_vCollSetSetColliderType(obj->h_CollSet,(unsigned char)kind);
++    fn_vCollSetSetColliderReal(obj->h_CollSet,0,MTH_M_xLongToReal(0));
++    oso_swim_go("END_COPY",seat,&b,15,14);
++    sprintf(text,"END_PLAYED %lu %d %u %lu %d\n",tick,seat,kind,tick-oso_hostends[seat-1].tick,host);
++    oso_hostends_say(text);
++}
++#endif
 +#if defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST) && defined(RAYMAN2_REGRESS)
 +/* What lies over one player's own picture begins anew with their return. See
 + * shared/play/ownoverlay.py. */
@@ -3064,7 +3158,7 @@
  /* MEC can report mobile ground without acquiring a platform link. The
   * report also retains old obstacle slots and records side impacts. Require
   * both current bits and the same contact object; never follow its address. */
-@@ -545,217 +2726,285 @@
+@@ -545,217 +2820,285 @@
      return ground && ground==DNM_M_p_stObstacleGetObject(DNM_M_p_stReportGetCharacter(report));
  }
  
@@ -3555,7 +3649,7 @@
  
  #ifdef OSO_SKI_VIEW_H
  /* Ski_60 #19 I2/r1 n4 reads fixed Rayman.Position, not MainActor.
-@@ -836,23 +3085,23 @@
+@@ -836,23 +3179,23 @@
      value->xZ+=n[9].uParam.xValue;
  }
  #endif
@@ -3596,7 +3690,7 @@
      float x,y,z;
  #ifdef OSO_RAZOR_VIEW_H
      if (!oso_razor_view_physical()) {
-@@ -864,59 +3113,62 @@
+@@ -864,59 +3207,62 @@
      if (oso_shell_proxy_rider(seat) || oso_ski_view_rider(seat) || oso_mine_view_rider(seat)) return;
  #endif
      if (!seat || seat!=oso_seat() || oso_display.actor || !actor ||
@@ -3712,7 +3806,7 @@
  #if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
  static int oso_ski_passenger_view(int,const float [3]);
  #endif
-@@ -924,15 +3176,23 @@
+@@ -924,15 +3270,23 @@
  #if defined(OSO_CONTACT_GUEST) && defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
  static void oso_m7_drop(void);
  #endif
@@ -3745,7 +3839,7 @@
      oso_view_slot = 0;
  #if defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
      oso_guest_return_pending=0;
-@@ -941,29 +3201,29 @@
+@@ -941,29 +3295,29 @@
      /* The step polled before oso_actor_tick. A second receive here could
         expose a new seat to the camera before its clone has been allocated. */
  #ifndef OSO_VIEW_TEST
@@ -3786,7 +3880,7 @@
      /* Polling continues during a unanimous pause. Do not advance input,
         correction history or prediction until the host resumes. */
      if (oso_party_paused() || oso_reconnecting()) {
-@@ -972,39 +3232,39 @@
+@@ -972,39 +3326,39 @@
  #endif
  #if defined(OSO_CONTACT_GUEST) && defined(OSO_LIFE_H) && !defined(OSO_VIEW_TEST)
          oso_m7_drop();
@@ -3844,7 +3938,7 @@
      memset(oso_view_actors, 0, sizeof(oso_view_actors));
  #ifdef OSO_BONUS_VIEW_H
      if (oso_bonus_view_guest()) {
-@@ -1022,6 +3282,12 @@
+@@ -1022,6 +3376,12 @@
  #if defined(OSO_SKI_VIEW_H) && !defined(OSO_VIEW_TEST)
      int ski_tail=oso_ski_passage.ride.valid && oso_ski_passenger_view(seat,players[seat-1]);
      if (ski_tail) mask=0;
@@ -3857,7 +3951,7 @@
      if (ski_tail || oso_scene_active()) {
  #else
      if (oso_scene_active()) {
-@@ -1029,10 +3295,14 @@
+@@ -1029,10 +3389,14 @@
  #ifdef OSO_RAZOR_VIEW_H
          oso_razor_view_invalidate();
  #endif
@@ -3875,7 +3969,7 @@
          oso_guest_return_trace(seat,0);
  #ifdef OSO_CONTACT_GUEST
          { extern void oso_m7_view(int,int); oso_m7_view(seat,0); }
-@@ -1040,13 +3310,26 @@
+@@ -1040,13 +3404,26 @@
  #endif
          /* Let the native scene move its own cast. */
          oso_apply_world(oso_world_line());
@@ -3908,7 +4002,7 @@
      oso_apply_world(oso_world_line());
  #ifdef OSO_SHELL_PROXY_H
      if (oso_shell_proxy_map()) {
-@@ -1054,34 +3337,79 @@
+@@ -1054,34 +3431,85 @@
             tick's OWNERS and the ready sockets before forwarding VEHICLE. */
          const OsoVehicleFrame *f=oso_vehicle_frame(oso_snapshot_tick());
          oso_shell_proxy_apply(f,oso_snapshot_epoch(),f ? f->owner : 0);
@@ -3939,6 +4033,9 @@
 +        oso_view_hurt(seat,GAM_g_hMainCharacterSO);
 +#endif
 +        oso_view_dying(seat,GAM_g_hMainCharacterSO);
++#ifdef RAYMAN2_REGRESS
++        oso_view_hostends(seat,GAM_g_hMainCharacterSO); /* shared/play/hostends.py */
++#endif
 +        oso_view_grounded(seat,GAM_g_hMainCharacterSO);
 +        oso_view_swim(seat,GAM_g_hMainCharacterSO);
 +#ifdef RAYMAN2_REGRESS
@@ -3991,6 +4088,9 @@
 +        oso_view_hurt(i+1,actor);
 +#endif
 +        oso_view_dying(i+1,actor);
++#ifdef RAYMAN2_REGRESS
++        oso_view_hostends(i+1,actor); /* shared/play/hostends.py */
++#endif
 +        oso_view_bare(i+1,actor); /* shared/play/newborn.py */
 +        oso_view_born(i+1,actor); /* shared/play/bornheld.py */
 +        oso_view_swim(i+1,actor);
@@ -4005,7 +4105,7 @@
  #ifdef OSO_SHELL_PROXY_H
          if (oso_shell_proxy_rider(i+1) || oso_ski_view_rider(i+1) || oso_mine_view_rider(i+1) ||
              oso_razor_view_rider(i+1)) {
-@@ -1090,34 +3418,41 @@
+@@ -1090,34 +3518,41 @@
          } else
  #endif
          if (!oso_view_remote(i + 1, actor, players[i])) continue;
@@ -4072,7 +4172,7 @@
      if (oso_view_log) {
  #ifdef OSO_SHELL_PROXY_H
          oso_ski_view_receipt(oso_view_log);
-@@ -1132,271 +3467,271 @@
+@@ -1132,271 +3567,280 @@
          }
  #endif
          fprintf(oso_view_log, "VIEW %lu %d %u %d %d %.9g %.9g %.9g %.9g %.9g %.9g\n",
@@ -4365,7 +4465,7 @@
 +static const struct { unsigned short id,slot,frames; } oso_traversal_clips[]={
 +    {7,7,12},
 +    {10,10,40},{11,11,32},{14,14,27},{15,15,5},{16,16,4},
-+    {19,20,41},{20,21,18},{28,30,43},
++    {19,20,41},{20,21,18},{26,28,6},{27,29,6},{28,30,43},
 +    {30,32,46},{31,33,22},{32,34,22},{33,35,22},{34,36,22},
 +    {35,37,14},{36,38,16},{37,39,14},{38,40,11},{39,41,12},
 +    {40,42,7},{41,43,9},{42,44,9},{43,45,36},
@@ -4374,7 +4474,10 @@
 +    {69,76,47},{71,80,29},{73,82,7},{74,83,17},{75,84,7},
 +    {106,119,31},{107,120,32},{108,121,35},{109,122,8},
 +    {110,123,12},{111,124,13},{112,125,14},{113,126,11},{114,127,10},
-+    {128,145,18},{131,149,6},{135,153,103}
++    /* Only under a ceiling: sideways, hit, aiming and shooting. */
++    {117,130,24},{118,131,24},{119,132,24},{120,133,24},{121,134,2},
++    {128,145,18},{131,149,6},{135,153,103},{148,166,43},
++    {173,195,3},{174,196,32},{175,197,6},{176,198,6},{177,199,6},{178,200,6}
 +};
 +
 +static tdstAnim3d *oso_traversal_clip(MS_tdxHandleTo3dData d,unsigned packed)
@@ -4433,7 +4536,7 @@
 +        !d->stFrame3d.ucMatrixUpdated || !d->stFrame3d.p_stArrayOfElts3d ||
 +        shown->ucMaxNumberOfElements>d->wSizeOfArrayOfElts3d ||
 +        shown->ucMaxNumberOfElements<8 || shown->ucMaxNumberOfElements>11 ||
-+        (n!=9 && n!=11) || !p_stA3dGeneral || !p_stChannels || !p_stOnlyFrames ||
++        (n!=9 && n!=10 && n!=11) || !p_stA3dGeneral || !p_stChannels || !p_stOnlyFrames ||
 +        !p_stFrames || !p_stNTTO || !p_stFramesKF || !p_stKeyFrames ||
 +        !p_stAngularSpeedQuats || !p_stSpeedVectors ||
 +        !oso_traversal_range(eStackA3dGENERAL,a->uwNumOfA3dGENERAL,1)) return;
@@ -4449,7 +4552,7 @@
 +        const tdstNTTO *obj;
 +        const tdstObjectsTableElement *entry;
 +        int key;
-+        if (s!=(i<9 ? i : i+3) ||
++        if (s!=(i<9 ? i : n==10 ? 11 : i+3) ||
 +            !oso_traversal_range(eStackFrames,parts[i].uwNumOfFirstFrame,1u+f->uwNumOfSavedFrame) ||
 +            !oso_traversal_range(eStackFramesKF,parts[i].ulNumOfFirstFrameKF,g->uwNumberOfFrames)) return;
 +        key=p_stFramesKF[parts[i].ulNumOfFirstFrameKF+frame];
@@ -4461,6 +4564,12 @@
 +        index=p_stFrames[parts[i].uwNumOfFirstFrame+f->uwNumOfSavedFrame].uwNumOfNTTO;
 +        if (!oso_traversal_range(eStackNTTO,index,1)) return;
 +        obj=p_stNTTO+index;
++        if (n==10 && i==9) { /* a throw's empty fist helper: a place to write to, never drawn */
++            if ((obj->uwTypeOfObject&255)!=TE_EmptyObject) return;
++            nodes[s].hLocalMatrix=&local[s];
++            channels[s].hSupObject=nodes+s;
++            continue;
++        }
 +        if ((obj->uwTypeOfObject&255)!=TE_GraphicObject || obj->ucTransparency!=255 ||
 +            obj->ucNumberInTable>=d->h_CurrentObjectsTable->wNumberOfElement) return;
 +        entry=d->h_CurrentObjectsTable->d_stObjectsTable+obj->ucNumberInTable;

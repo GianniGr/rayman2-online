@@ -240,9 +240,9 @@ BASELINE = {
 }
 CHASE = "323becf5af48b152b1fa98fb048e5d55a3ae3d099b2c5f41feb20e03dfc9c6d1"
 EXTRA = ('src/AI/AI_Proto.c', 'src/AI/Fields.c', 'src/GAM/Actions/CollSet.c', 'src/GLI/Object.c', 'src/MEC/DNMCame.c')
-FINAL = {'host': '39acbf1f46abdab7de2913643d14345bae010a3b4bd10bb028878bb4f273f0ac', 'windows': '225d7e98dbd9f8a7afec7889bdf1bae1c2554df5947473602bd6d47b7c6150cf'}
-COLUMN = {'host': '4038d1d8d33eb410cbf19f19277d22a1449f257e44b45b8e2f160fca16f5e2b8', 'windows': '564831166ca97647c57609d19ce1d77eb57ae3c1ff4f6668775c6f061f46283d'}
-PAIR = '13e5e2544d9fe2228fa8797c1563c3667888b60c488f8191d3d106cc0ac31846'
+FINAL = {'host': 'f8403978c431e513c3013e09fcbbe6a733f1402deeb4d0b77727362d7c1669e2', 'windows': 'c28aad8d68bd9d1cba933b3b5ab24a61518d44993ad08c798eee90e172fb27ef'}
+COLUMN = {'host': '424c733e3495cadb7a0bf010ccd438498448d9ef574cd5457a074e58d3d9ee51', 'windows': '67846bc3fad884824f45ed4bb9c6753d93a16d7c1f8b3dec3168926167f38e5d'}
+PAIR = '2731938231128ada7cc94c4e0b267a3f5549c4caccf74146a384d07f8fdf078f'
 
 
 def fingerprint(role, root=ROOT):

@@ -12,7 +12,23 @@
  #include "SAI/SAI.h"
  #include "GAM/Actions/3dData.h"
  #include <stdio.h>
-@@ -133,10 +138,9 @@
+@@ -80,6 +85,7 @@
+     return oso_cp_path(path,name) ? fopen(path,mode) : NULL;
+ }
+ 
++int oso_cp_uncounted(void);
+ int oso_cp_departure(const char *target, unsigned long tick)
+ {
+ #ifdef OSO_HAS_ENTRY
+@@ -87,6 +93,7 @@
+     int ok, failure=0, ledger_required=0;
+     FILE *f;
+     if (oso_seat()) return 0;
++    if (oso_cp_uncounted()) return -1; /* shared/play/counted.py */
+ #ifdef OSO_HEALTH_RUNTIME
+     if (oso_health_requested()) failure=-1;
+ #endif
+@@ -133,10 +140,9 @@
  extern int oso_rhop_second_arena(void);
  extern int oso_world_cell_value(unsigned index,unsigned *value);
  #ifdef OSO_HAS_CHECKPOINT_HEALTH
@@ -26,7 +42,7 @@
  static int oso_escort_ordinary(const MTH3D_tdstVector *p,int cp2)
  {
      MTH3D_tdstVector plant,bridge;
-@@ -149,38 +153,40 @@
+@@ -149,38 +155,40 @@
      return 1;
  }
  
@@ -91,7 +107,7 @@
      char tmp[4096], final[4096], row[512];
      unsigned long key = oso_cp_publish_key();
      int ok;
-@@ -224,7 +230,7 @@
+@@ -224,7 +232,7 @@
              pos[1].xX,pos[1].xY,pos[1].xZ);
      }
      if (ok <= 0 || (size_t)ok >= sizeof row) return 0;
@@ -100,7 +116,7 @@
          strcpy(oso_glob_row,row);
      } else {
          out = fopen(tmp,"wb");
-@@ -238,8 +244,10 @@
+@@ -238,8 +246,10 @@
          if (fclose(out) || !ok) return 0;
      }
  #ifdef OSO_HAS_CHECKPOINT_HEALTH
@@ -113,7 +129,7 @@
      } else
  #endif
      if (!OSO_CP_SAVE(key)) return 0;
-@@ -247,12 +255,16 @@
+@@ -247,12 +257,16 @@
      oso_wipe_charge_reset();
      oso_wipe_trace.valid=0;
  #endif
@@ -131,7 +147,7 @@
  #ifdef OSO_CP_CAGE_GRANT
      {
          unsigned index;
-@@ -351,6 +363,168 @@
+@@ -351,6 +365,173 @@
  };
  static int oso_escort_plan(const OsoSaved *,OsoEscortPlan *);
  #endif
@@ -297,10 +313,15 @@
 +#endif
 +
 +static unsigned oso_host_lens_put; /* player 1 was put down by a save: shared/play/hostlens.py */
++#if defined(RAYMAN2_REGRESS) && defined(OSO_WIPE_RUNTIME_H) && defined(OSO_HAS_CHECKPOINT_HEALTH) && \
++    defined(OSO_LANDING_H) && !defined(OSO_CONTACT_GUEST) && !defined(OSO_ENCOUNTER_FIXTURE) && !defined(OSO_SUPPORT_TEST)
++#define OSO_CP_APART 1
++static int oso_apart_full;
++#endif
  static int oso_cp_restore(HIE_tdstSuperObject **heroes, const char *row, int previous, int preview,
                            const OsoStand *landing)
  {
-@@ -369,7 +543,16 @@
+@@ -369,7 +550,16 @@
              return oso_cp_check_failure(preview,i+1,"HERO");
          if (so->hFatherDyn != gp_stDynamicWorld)
              return oso_cp_check_failure(preview,i+1,"ATTACHED");
@@ -318,16 +339,21 @@
              return oso_cp_check_failure(preview,i+1,"SECTOR");
      }
      if (preview) {
-@@ -415,7 +598,7 @@
+@@ -415,7 +605,12 @@
          plan.pos=p;
          plan.cp2=!strncmp(row,"CP2 ",4);
          if (!oso_checkpoint_restore_pair(key,previous ? "previous" : "bin",NULL,&placed_health,
 -                                         oso_escort_plan,&plan)) return 0;
 +                                         oso_cp_wipe_target,&plan)) return 0;
++#ifdef OSO_CP_APART
++        /* 2: the way back by Globox. See shared/play/wipesettle.py. */
++        oso_apart_full=!placed_health || oso_landing.preview || oso_cp_opening.guests ? 0 :
++            !plan.replay ? 1 : plan.replay==1 && !_stricmp(g_stEngineStructure.szLevelName,"GLob_10") ? 2 : 0;
++#endif
          if (plan.replay) {
              for (i=0;i<4;i++) p[i]=plan.origin;
              oso_cp_log("REPLAY","GLob_10","ESCORT_FROM_HAND_BACK");
-@@ -449,8 +632,30 @@
+@@ -449,8 +644,30 @@
          fn_vSectInfoInitForSingleCharacter(heroes[i], &query);
          if (!placed_health) fn_vStandardGameSetHitPoints(st[i],st[i]->ucHitPointsMax);
      }
@@ -358,7 +384,7 @@
  #ifdef OSO_WIPE_RUNTIME_H
      oso_wipe_commit();
  #ifdef OSO_DEATH_HEALTH_H
-@@ -532,6 +737,125 @@
+@@ -532,6 +749,125 @@
   * The ordinary checkpoint restore still validates and commits the complete
   * pair after this pass. A clean revisit may supply the same World tuple
   * before scripts, but never preview a fallback or apply actor ledgers here. */
@@ -484,7 +510,7 @@
  static void oso_cp_first_update(void)
  {
  #if defined(OSO_HAS_ENTRY) && defined(OSO_CREDIT_H)
-@@ -557,6 +881,28 @@
+@@ -557,6 +893,28 @@
          (!oso_cp_absent("restore.txt") || !oso_cp_absent("checkpoint-state.entry") ||
           !oso_cp_absent("collectibles.entry"));
  #endif
@@ -513,7 +539,7 @@
      if (!campaign || strcmp(campaign,"1") ||
          !restart || strcmp(restart,"1") || !expected || _stricmp(level,expected) ||
          !oso_cp_host() || oso_sim || !SECT_hFatherSector || !oso_cp_absent("wipe.txt")) return;
-@@ -573,6 +919,15 @@
+@@ -573,6 +931,15 @@
          oso_cp_open_arm("Learn_30",oso_cp_flight_status,300);
          oso_cp_open_arm("Learn_10",oso_cp_learn_release,1800);
          oso_cp_open_arm("GLob_10",oso_cp_glob_status,360);
@@ -529,7 +555,7 @@
          if (oso_cp_opening.stage || !oso_cp_absent("collectibles.entry")) return;
          if (!active || (!(active & 1u) && _stricmp(level,"Rhop_10"))) return;
          for (i=0;i<4;++i) if (active & (1u<<i)) {
-@@ -581,6 +936,7 @@
+@@ -581,6 +948,7 @@
          }
          entry=oso_cp_file("restore.txt","rb");
          if (entry) oso_cp_try_restore(entry,heroes,0,1,NULL);
@@ -537,7 +563,7 @@
          return;
      }
      if (!oso_cp_absent("restore-previous.txt")) return;
-@@ -624,7 +980,7 @@
+@@ -624,9 +992,234 @@
          !*level || !_stricmp(level,"Menu") || !oso_health_requested()) return;
      if ((!oso_cp_applied_player && getenv("OSO_HEALTH_ENTRY")) || !oso_health_pending()) {
          oso_cp_log("REJECT",level,"HEALTH");
@@ -545,8 +571,235 @@
 +        oso_stop_here(__func__,__LINE__);
      }
  }
++#endif
++
++/* A saved Lum count may only be compared with the level's own. World #3's
++ * d43 is raw 255 until the level's script has counted, and seven levels do
++ * that one turn late. Until the record is read: nothing captured, nothing
++ * published, no Lum or cage gets a turn. See shared/play/counted.py. */
++static int oso_cp_read_restore;
++#if defined(OSO_HAS_ENTRY) && defined(OSO_CP_ENEMY) && defined(OSO_CREDIT_H) && defined(OSO_RESCUE_REPLAY_H)
++enum { OSO_COUNT_READY, OSO_COUNT_WAITS, OSO_COUNT_LAYOUT };
++#define OSO_COUNT_TURNS 30ul   /* for the level's own count after the reading */
++#define OSO_COUNT_PASSES 300u  /* for a reader that never gets its turn, as the openings */
++static struct { int asked,needed,held; unsigned long first; unsigned passes; unsigned long turn; HIE_tdstSuperObject *script; } oso_cp_count;
++
++static int oso_cp_count_state(unsigned *value)
++{
++    OsoCreditVars vars;
++    HIE_tdstSuperObject *world=oso_credit_world();
++    MS_tdxHandleToStandardGame s=world ? oso_std(world) : NULL;
++    if (value) *value=0;
++    if (!s || s->otObjectPersonalType!=2 || (s->ucMiscFlags & GAM_C_Always)) return OSO_COUNT_LAYOUT;
++    oso_credit_vars(world,&vars);
++    if (vars.type[43]!=eDsgVarType__128To127 || vars.save[43]!=0 ||
++        vars.type[45]!=eDsgVarType_0To255 || vars.save[45]!=128) return OSO_COUNT_LAYOUT;
++    if (value) *value=vars.values[43];
++    return vars.values[43]==255 ? OSO_COUNT_WAITS :
++           vars.values[43]<=127 ? OSO_COUNT_READY : OSO_COUNT_LAYOUT;
++}
++
++static int oso_cp_counts(const char *name)
++{
++    OsoSavedHeader h;
++    FILE *in=oso_cp_file(name,"rb");
++    int yes;
++    if (!in) return 0;
++    yes=fread(&h,sizeof h,1,in)==1 && !memcmp(h.magic,"OS",2) && h.yellow>0;
++    fclose(in);
++    return yes;
++}
++
++/* Once the count was missing at the end of a pass, the record stays "held"
++ * until it is really read (oso_cp_read_restore), whatever d43 says in
++ * between: the count can come in the middle of a pass. oso_replay_pending is
++ * this process's one staged arrival, on the host, in the expected map. */
++static int oso_cp_count_held(void)
++{
++    OsoCountScript script={0};
++    if (oso_cp_read_restore || !oso_replay_pending || oso_seat()) return 0;
++    if (oso_cp_count.held) return 1;
++    if (!oso_cp_count.asked) {
++        oso_cp_count.asked=1;
++        oso_cp_count.needed=oso_cp_counts("collectibles.entry") ||
++            (!oso_cp_absent("restore.txt") && (oso_cp_counts("checkpoint-state.bin") ||
++                                                oso_cp_counts("checkpoint-state.previous")));
++    }
++    if (oso_cp_count_state(NULL)!=OSO_COUNT_WAITS) return 0;
++    /* Any checkpoint, also one without Lums: the level's script must not ask
++     * its marks before they are in. Not while the preview shows them, not in
++     * an opening, which reads by its own rule. */
++    if (!oso_cp_applied_player && !oso_cp_opening.stage && !oso_world_preview.active &&
++        !oso_cp_absent("restore.txt") && oso_count_script(&script)) oso_cp_count.script=script.so;
++    if (!oso_cp_count.needed && !oso_cp_count.script) return 0;
++    oso_cp_count.held=1;
++    oso_cp_count.first=oso_sim;
++    oso_cp_log("COUNT",g_stEngineStructure.szLevelName,"WAITS 255");
++    return 1;
++}
++
++/* Only the reader asks this, right before it reads. It never waits for the
++ * level: a level that counts late gets its number from the reader (counted2.py). */
++static void oso_cp_count_note(void)
++{
++    char text[48];
++    unsigned value;
++    if (!oso_cp_count_held()) return;
++    (void)oso_cp_count_state(&value);
++    snprintf(text,sizeof text,"READ AT %u AFTER %lu",value,oso_sim-oso_cp_count.first);
++    oso_cp_log("COUNT",g_stEngineStructure.szLevelName,text);
++}
++
++/* Their first turn is as always. Only when the record had to wait after it,
++ * no Lum and no cage gets another one before the record has been read and the
++ * level's own count has been compared. The level's script itself stays in its
++ * wait until the checkpoint is in: it would go on with other marks. */
++static int oso_cp_count_holds(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame s;
++    char family[16];
++    if (so && so==oso_cp_count.script && oso_cp_count_held()) return 1;
++    if ((!oso_count_due.open && (!oso_cp_count.held || !oso_cp_count_held())) || !so || !(s=oso_std(so)) ||
++        s->otObjectFamilyType<0) return 0;
++    oso_type_label(family,s->otObjectFamilyType,0);
++    return !strcmp(family,"Lums") || !strcmp(family,"Cage");
++}
++
++/* The two answers to a recovery can't be taken back. They wait for the
++ * comparison; a session that ends before it leaves an unconfirmed recovery. */
++static struct { const char *result; int confirm; } oso_cp_answer;
++static void oso_cp_require_escort(void);
++static void oso_cp_count_later(const char *result,int confirm)
++{
++    oso_cp_answer.result=result;
++#ifdef OSO_WIPE_RUNTIME_H
++    if (confirm && getenv("OSO_WIPE_DELTA") && !oso_wipe_applied) {
++        if (!oso_wipe_attempted || !oso_wipe_trace.valid) oso_stop_here(__func__,__LINE__);
++        oso_cp_answer.confirm=1;
++    }
++#else
++    (void)confirm;
++#endif
++}
++static void oso_cp_count_answer(void)
++{
++    if (oso_cp_answer.result) {
++        FILE *out=oso_cp_file("restore-result.txt","wb");
++        if (out) {
++            int written=fputs(oso_cp_answer.result,out)>=0;
++            if (fclose(out) || !written) oso_stop_here(__func__,__LINE__);
++        } else {
++            oso_cp_require_escort();
++            if (oso_cp_answer.confirm) oso_stop_here(__func__,__LINE__);
++        }
++    }
++#ifdef OSO_WIPE_RUNTIME_H
++    if (oso_cp_answer.confirm) {
++        uint8_t raw[OSO_WIPE_BYTES];
++        if (!oso_wipe_hex(raw,sizeof raw,getenv("OSO_WIPE_DELTA")) || !oso_wipe_record("wipe-applied.bin",raw))
++            oso_stop_here(__func__,__LINE__);
++        oso_wipe_applied=1;
++    }
++#endif
++    oso_cp_answer.result=NULL;
++    oso_cp_answer.confirm=0;
++}
++
++/* The level's own turn after the reading. Only inside it d43 is raw 255 again:
++ * still 255 afterwards means the level hasn't counted yet, anything else it has
++ * written itself, and no Lum had a turn in between. */
++static void oso_react_enemy(HIE_tdstSuperObject *);
++static int oso_cp_count_turn(HIE_tdstSuperObject *so)
++{
++    SAI_tdxHandleToListEntry cells[OSO_WORLD_CELLS];
++    unsigned char *cell;
++    if (!oso_count_due.open || oso_count_due.inside || !so || so!=oso_count_due.script) return 0;
++    if (oso_count_due.other || !(cell=oso_count_cell(cells)) || *cell!=oso_count_due.number) {
++        oso_count_due.other=1;
++        return 1;
++    }
++    *cell=255;
++    oso_count_due.inside=1;
++    oso_react_enemy(so);
++    oso_count_due.inside=0;
++    if (!(cell=oso_count_cell(cells))) oso_count_due.other=1;
++    else if (*cell==255) *cell=(unsigned char)oso_count_due.number;
++    else if (*cell!=oso_count_due.number) oso_count_due.other=1;
++    else {
++        oso_count_due.open=0;
++        oso_cp_log("COUNT",g_stEngineStructure.szLevelName,"SAME");
++        oso_cp_count_answer();
++    }
++    return 1;
++}
++
++/* The level's own count can't come in time any more. Turns stand still while
++ * the whole party is down, so that ends it without waiting for a number. */
++static int oso_cp_count_over(void)
++{
++#ifdef OSO_WIPE_RUNTIME_H
++    if (getenv("OSO_WIPE_DELTA") && !oso_wipe_applied && oso_sim>60) return 1;
++#endif
++    return oso_life_wiped() || oso_sim-oso_count_due.at>=OSO_COUNT_TURNS;
++}
++
++/* No frame before the record is read. If the reader never gets its turn (no
++ * body, no roster, a ride), the session ends with a reason. */
++static int oso_cp_count_hidden(void)
++{
++    if (oso_count_due.open) {
++        const char *why=oso_count_due.other ? "COLLECTIBLES COUNT_DIFFERS" :
++                        oso_cp_count_over() ? "COLLECTIBLES COUNT_UNSEEN" : NULL;
++        if (why) {
++            oso_cp_log("REJECT",g_stEngineStructure.szLevelName,why);
++            oso_stop_here(__func__,__LINE__);
++        }
++        return 1;
++    }
++    if (!oso_cp_count_held()) return 0;
++#ifdef OSO_WIPE_RUNTIME_H
++    if (getenv("OSO_WIPE_DELTA") && !oso_wipe_applied &&
++        (oso_sim>60 || oso_life_wiped())) oso_stop_here(__func__,__LINE__);
++#endif
++    /* Only turns that ran: a start in pause may take as long as it likes. */
++    if (oso_cp_count.turn!=oso_sim) {
++        oso_cp_count.turn=oso_sim;
++        ++oso_cp_count.passes;
++    }
++    if (oso_cp_count.passes<=OSO_COUNT_PASSES && !oso_life_wiped()) return 1;
++    oso_cp_log("REJECT",g_stEngineStructure.szLevelName,"COLLECTIBLES COUNT_UNREAD");
++    oso_stop_here(__func__,__LINE__);
++    return 1;
++}
++
++static const char *oso_cp_count_why(void)
++{
++    int state=oso_cp_count.needed ? oso_cp_count_state(NULL) : OSO_COUNT_READY;
++    if (state==OSO_COUNT_WAITS && oso_count_try.answer)
++        return oso_count_try.answer==2 ? "COUNT_SPLIT" : NULL; /* NULL: refused for another reason */
++    return state==OSO_COUNT_WAITS ? "COUNT_LATE" : state==OSO_COUNT_LAYOUT ? "COUNT_LAYOUT" : NULL;
++}
++
++/* Leaving before the held record is read: an exit written now would lack the
++ * arrival's Lums. Any other unread record is refused by the relay as before. */
++int oso_cp_uncounted(void)
++{
++    if (!oso_count_due.open && !oso_cp_count_held()) return 0;
++    oso_cp_log("REJECT",g_stEngineStructure.szLevelName,"DEPARTURE COUNT_PENDING");
++    return 1;
++}
++#else
++static void oso_cp_count_note(void) { }
++static int oso_cp_count_turn(HIE_tdstSuperObject *so) { (void)so; return 0; }
++static void oso_cp_count_later(const char *result,int confirm) { (void)result; (void)confirm; }
++static int oso_cp_count_holds(HIE_tdstSuperObject *so) { (void)so; return 0; }
++static int oso_cp_count_hidden(void) { return 0; }
++static const char *oso_cp_count_why(void) { return NULL; }
++int oso_cp_uncounted(void) { return 0; }
  #endif
-@@ -634,7 +990,7 @@
+ 
+ static void oso_cp_entry(void)
+@@ -634,7 +1227,7 @@
  #ifdef OSO_HAS_ENTRY
      FILE *in = oso_cp_applied_player ? NULL : oso_cp_file("checkpoint-state.entry","rb");
  #ifdef OSO_WIPE_RUNTIME_H
@@ -555,7 +808,7 @@
  #endif
      oso_save_survey("ENTRY");
      if (in) {
-@@ -642,7 +998,7 @@
+@@ -642,20 +1235,30 @@
          fclose(in);
          oso_cp_log(ok ? "ENTRY" : "REJECT",g_stEngineStructure.szLevelName,"PLAYER");
  #ifdef OSO_HEALTH_RUNTIME
@@ -564,16 +817,43 @@
  #endif
      }
      in = oso_cp_file("collectibles.entry","rb");
-@@ -651,7 +1007,7 @@
+     if (in) {
+-        int ok = oso_saved_ledger_mode(in,0,oso_cp_applied_player);
++        const char *why;
++        char text[48];
++        int ok;
++        oso_ledger_sound=0;
++        ok = oso_saved_ledger_mode(in,0,oso_cp_applied_player);
          fclose(in);
-         oso_cp_log(ok ? "REVISIT" : "REJECT",g_stEngineStructure.szLevelName,"COLLECTIBLES");
+-        oso_cp_log(ok ? "REVISIT" : "REJECT",g_stEngineStructure.szLevelName,"COLLECTIBLES");
++        /* The last word is the reason: the relay prints it (hostword.py). */
++        why=!oso_ledger_sound ? "LEDGER_FILE" : oso_cp_count_why();
++        snprintf(text,sizeof text,"COLLECTIBLES%s%s",ok ? "" : " ",ok ? "" : why ? why : "LEDGER_FIT");
++        oso_cp_log(ok ? "REVISIT" : "REJECT",g_stEngineStructure.szLevelName,text);
  #ifdef OSO_HEALTH_RUNTIME
 -        if (!ok && oso_health_requested()) exit(EXIT_FAILURE);
 +        if (!ok && oso_health_requested()) oso_stop_here(__func__,__LINE__);
  #endif
      }
  #ifdef OSO_WIPE_RUNTIME_H
-@@ -698,7 +1054,7 @@
+-    if (oso_cp_applied_player) oso_wipe_confirm();
++    if (oso_cp_applied_player) {
++        if (oso_count_due.open) oso_cp_count_later(NULL,1);
++        else oso_wipe_confirm();
++    }
+ #endif
+ #endif
+ }
+@@ -689,8 +1292,6 @@
+     return 1;
+ }
+ 
+-static int oso_cp_read_restore;
+-
+ /* A full Globox save can own awards absent from the previous checkpoint
+  * and from map entry. No default frame may escape if both placements fail. */
+ static void oso_cp_require_escort(void)
+@@ -698,7 +1299,7 @@
      const char *required=getenv("OSO_ESCORT_REQUIRED");
      if (required && !strcmp(required,"1")) {
          oso_cp_log("REJECT",g_stEngineStructure.szLevelName,"ESCORT_AWARDS");
@@ -582,7 +862,15 @@
      }
  }
  
-@@ -732,7 +1088,7 @@
+@@ -717,6 +1318,7 @@
+ static int oso_cp_world_pending(void)
+ {
+     FILE *result;
++    if (!oso_cp_opening.stage && oso_cp_count_hidden()) return 1; /* counted.py */
+     if (!oso_cp_opening.stage) {
+         if (!oso_cp_read_restore) {
+             /* The launcher visits Menu before the requested map. No
+@@ -732,7 +1334,7 @@
                      restart && !strcmp(restart,"1")) {
  #ifdef OSO_WIPE_RUNTIME_H
                      if (getenv("OSO_WIPE_DELTA") && !oso_wipe_applied &&
@@ -591,7 +879,7 @@
  #endif
                      return 1;
                  }
-@@ -741,7 +1097,7 @@
+@@ -741,7 +1343,7 @@
          }
  #ifdef OSO_WIPE_RUNTIME_H
          if (getenv("OSO_WIPE_DELTA") && !oso_wipe_applied) {
@@ -600,7 +888,7 @@
              return 1;
          }
  #endif
-@@ -753,7 +1109,7 @@
+@@ -753,7 +1355,7 @@
      oso_cp_log("REJECT",oso_cp_opening.level,"OPENING");
      oso_cp_require_escort();
  #ifdef OSO_WIPE_RUNTIME_H
@@ -609,7 +897,7 @@
  #endif
      if (!_stricmp(g_stEngineStructure.szLevelName,oso_cp_opening.level) && !oso_life_wiped())
          oso_cp_entry();
-@@ -762,13 +1118,604 @@
+@@ -762,13 +1364,918 @@
      return 0;
  }
  
@@ -729,8 +1017,322 @@
 +        b.tick==oso_cp_events.current[i].tick;
 +}
 +
++#ifdef OSO_CP_APART
++/* These are the positions actually applied by the restore, including a
++ * regrouped legacy split. Never infer one from a later pair of nearby feet. */
++extern int oso_apart_input(unsigned,unsigned long);
++enum { OSO_APART_LIMIT=120, OSO_APART_QUIET=6 };
++typedef struct {
++    OsoCpBinding player[4];
++    MTH3D_tdstVector point[4];
++    void *sector[4];
++    unsigned long start,last,frame,visit,published;
++    unsigned active,extras,tied,keeper[4],hp[4],heard,fixed,quiet[4];
++    MTH3D_tdstVector rise[4]; /* Globox's way back: where it was a step ago */
++    MTH3D_tdstVector rest[4]; /* the last place that was accepted */
++    double slid[4]; /* all ways sideways, added up */
++} OsoApart;
++static OsoApart oso_apart;
++
++static void oso_apart_note(const char *event,unsigned seat,unsigned by,const MTH3D_tdstVector *to)
++{
++    if (!oso_life_log) return;
++    fprintf(oso_life_log,"APART %lu %s %u %u %.9g %.9g %.9g\n",oso_sim,event,seat,by,
++            to ? to->xX : 0.,to ? to->xY : 0.,to ? to->xZ : 0.);
++    fflush(oso_life_log);
++}
++static void oso_apart_begin(HIE_tdstSuperObject **heroes,unsigned active)
++{
++    OsoApart next={0};
++    unsigned i,k;
++    oso_apart.extras=0;
++    if (!oso_apart_full || !oso_cp_wipe_requested() || !oso_cp_origin.active ||
++        !oso_sim || !gp_stDynamicWorld || !oso_cp_roster(heroes,active) ||
++        (getenv("OSO_WIPE_DELTA") && !oso_wipe_applied && !oso_count_due.open)) return;
++    for (i=0;i<4;i++) if (heroes[i]) {
++        MS_tdxHandleToStandardGame st=oso_std(heroes[i]);
++        const MTH3D_tdstVector *p=oso_cp_origin.point+i;
++        int input;
++        if (!oso_cp_verified(i)) {
++            oso_apart_note("NO_BIND",i+1,active,NULL);
++            return;
++        }
++        if (!st || !st->ucHitPoints || !heroes[i]->hGlobalMatrix || !heroes[i]->hLocalMatrix ||
++            !oso_cp_valid(*p) ||
++            oso_cp_distance(*p,oso_aside_at(heroes[i]))!=0 ||
++            !(next.sector[i]=GAM_fn_hGetCurrentSector(heroes[i])) ||
++            oso_cp_floor_sector(*p,NULL)!=next.sector[i] ||
++            SECT_fn_bIsThisSectorVirtual((HIE_tdstSuperObject *)next.sector[i])) {
++            oso_apart_note("NO_ORIGIN",i+1,active,p);
++            return;
++        }
++        next.player[i]=oso_cp_events.current[i];
++        if (next.player[i].actor!=heroes[i] ||
++            (input=oso_apart_input(i+1,next.player[i].connection))<0) {
++            oso_apart_note("NO_INPUT",i+1,active,NULL);
++            return;
++        }
++        if (input&1) next.heard|=1u<<i;
++        if (input&2) next.fixed|=1u<<i;
++        next.point[i]=*p;
++        next.rest[i]=*p;
++        next.rise[i]=*p;
++        next.hp[i]=st->ucHitPoints;
++        for (k=0;k<i;k++) if (heroes[k] && oso_cp_distance(next.point[k],*p)==0) break;
++        next.keeper[i]=k;
++        if (k!=i) {
++            next.extras|=1u<<i;
++            next.tied|=(1u<<i)|(1u<<k);
++        }
++    }
++    if (!next.extras) return;
++    next.start=next.last=oso_sim;
++    next.frame=GAM_g_ulEngineTrameNumber;
++    next.visit=oso_cp_visit_number;
++    next.published=oso_cp_events.published;
++    next.active=active;
++    oso_apart=next;
++    oso_apart_note("BEGIN",active,next.extras,NULL);
++}
++
++/* Never change a second actor through a shared matrix or dynamics block.
++ * The collision probe assumes a normal upright hero with map contacts. */
++static int oso_apart_body(HIE_tdstSuperObject *so)
++{
++    POS_tdstCompletePosition *m=HIE_fn_hGetSuperObjectGlobalMatrix(so);
++    MS_tdxHandleToCollSet set=M_GetMSHandle(so,CollSet);
++    return set && !fn_bCollSetGetCharacterNoCollisionWithMap(set) &&
++        !fn_bCollSetGetCharacterNoCollisionWithOtherSectors(set) &&
++        POS_fn_xGetMaxScale(m)>.999f && POS_fn_xGetMaxScale(m)<1.001f &&
++        (m->ulType<POS_C_ulRotationMatrixFlag || m->stRotationMatrix.stCol_2.xZ>.999f);
++}
++static int oso_apart_clear(HIE_tdstSuperObject *so,unsigned active)
++{
++    DNM_tdstDynamics *dyn=oso_life_dyn(so);
++    unsigned j;
++    for (j=0;j<4;j++) if (active&(1u<<j)) {
++        HIE_tdstSuperObject *other=oso_player_actor(j+1);
++        if (other==so) continue;
++        if (!other || !other->hGlobalMatrix || !other->hLocalMatrix ||
++            !oso_stand_valid(POS_fn_p_stGetTranslationVector(other->hGlobalMatrix)) ||
++            other->hGlobalMatrix==so->hGlobalMatrix || other->hLocalMatrix==so->hLocalMatrix ||
++            other->hLocalMatrix==so->hGlobalMatrix || other->hGlobalMatrix==so->hLocalMatrix ||
++            oso_life_dyn(other)==dyn) return 0;
++    }
++    return 1;
++}
++
++/* A short move on the same piece of verified ground. In particular do not
++ * use a trail from before the restore or try a warp to discover the sector. */
++static int oso_apart_spot(HIE_tdstSuperObject *so,const OsoStand *from,MTH3D_tdstVector *out)
++{
++    static const float way[8][2]={{1,0},{-1,0},{0,1},{0,-1},{.7071f,.7071f},{-.7071f,-.7071f},
++                                  {.7071f,-.7071f},{-.7071f,.7071f}};
++    unsigned pass,k;
++    for (pass=0;pass<2;pass++) {
++        float width=pass ? 1.1f : 1.65f,room=pass ? 1.f : 2.25f;
++        for (k=0;k<8;k++) {
++            OsoStand to=*from;
++            to.pos.xX+=width*way[k][0];
++            to.pos.xY+=width*way[k][1];
++            if (oso_aside_room(so,&to.pos,NULL)<room || !oso_aside_ground(from,&to.pos) ||
++                !oso_cp_close(from->pos,to.pos) || !oso_cp_grounded(&to) ||
++                !oso_aside_fits(so,from,&to.pos,room) || !oso_relocate_sector(so,&to)) continue;
++            *out=to.pos;
++            return 1;
++        }
++    }
++    return 0;
++}
++
++static void oso_apart_move(unsigned i,unsigned k)
++{
++    HIE_tdstSuperObject *so=oso_apart.player[i].actor;
++    const OsoStand from=oso_stands[i][oso_sim%90];
++    MTH3D_tdstVector p;
++    float xyz[3];
++    if (!oso_apart_spot(so,&from,&p)) {
++        oso_apart_note("NO_ROOM",i+1,k+1,&from.pos);
++        return;
++    }
++    xyz[0]=p.xX; xyz[1]=p.xY; xyz[2]=p.xZ;
++    if (!oso_view_place(so,xyz)) {
++        oso_apart_note("REFUSED",i+1,k+1,&from.pos);
++        return;
++    }
++    if (GAM_fn_hGetCurrentSector(so)!=from.sector || oso_cp_distance(oso_aside_at(so),p)!=0) {
++        xyz[0]=from.pos.xX; xyz[1]=from.pos.xY; xyz[2]=from.pos.xZ;
++        if (!oso_view_place(so,xyz) || GAM_fn_hGetCurrentSector(so)!=from.sector ||
++            oso_cp_distance(oso_aside_at(so),from.pos)!=0) {
++            oso_apart_note("ROLLBACK_FAILED",i+1,k+1,&from.pos);
++            oso_apart.extras=0;
++        } else oso_apart_note("ROLLED_BACK",i+1,k+1,&from.pos);
++        return;
++    }
++    oso_discard_old_contacts(so,oso_life_dyn(so));
++    memset(oso_stands[i],0,sizeof oso_stands[i]);
++    memset(oso_cp_events.trail[i],0,sizeof oso_cp_events.trail[i]);
++    oso_cp_events.firm[i]=(OsoCpGround){0};
++    oso_aside_trail[i].n=0;
++    oso_apart_note("MOVED",i+1,k+1,&p);
++}
++
++/* A body that is put down still finds its ground: down onto a slope, or up out
++ * of it. Nobody can have steered it yet. See shared/play/wipesettle.py. */
++enum { OSO_APART_SETTLE=12 };
++/* 0: stands where it was accepted, or may stand here. Else why not. */
++static unsigned oso_apart_settled(OsoApart *s,unsigned i,const MTH3D_tdstVector *p)
++{
++    const MTH3D_tdstVector *was=s->rest+i,*from=s->point+i;
++    const double x=p->xX-from->xX,y=p->xY-from->xY,z=p->xZ-from->xZ;
++    const double u=p->xX-was->xX,v=p->xY-was->xY,way=sqrt(u*u+v*v);
++    double most=1./512.+(z<0 ? -z : z)/8.;
++    unsigned why=0;
++    if (most>1./64.) most=1./64.;
++    if (way>0) {
++        if ((s->heard|s->fixed)&(1u<<i)) why|=1;
++        if (oso_sim-s->start>OSO_APART_SETTLE) why|=2;
++        if (s->slid[i]+way>1./64.) why|=4;
++    }
++    if (x*x+y*y>most*most) why|=8;
++    if (why) {
++        oso_apart_note("SHIFTED",i+1,why,p);
++        return why;
++    }
++    if (oso_cp_distance(*p,*was)!=0) {
++        s->quiet[i]=0;
++        if (way>0 && s->slid[i]==0) oso_apart_note("SETTLED",i+1,0,p);
++        s->slid[i]+=way;
++        s->rest[i]=*p;
++    }
++    return 0;
++}
++static int oso_apart_ready(OsoApart *s,unsigned i)
++{
++    const OsoCpBinding *b=oso_cp_events.current+i;
++    HIE_tdstSuperObject *so=b->actor;
++    OsoStand *floor=&oso_stands[i][oso_sim%90];
++    MTH3D_tdstVector p;
++    int input;
++    if (!oso_cp_verified(i) || !oso_cp_same_player(s->player+i,b) ||
++        b->tick!=s->player[i].tick+1 || !oso_cp_living(i,so) || !so->hGlobalMatrix ||
++        !so->hLocalMatrix || !oso_cp_mobile(so) || oso_std(so)->ucHitPoints!=s->hp[i] ||
++        GAM_fn_hGetCurrentSector(so)!=s->sector[i] || oso_spare_flight(i)) return -1;
++    s->player[i].tick=b->tick;
++    p=oso_aside_at(so);
++    if (oso_cp_distance(s->point[i],oso_cp_origin.point[i])!=0) return -1;
++    input=oso_apart_input(i+1,b->connection);
++    if (input<0 || (!(input&1) && (s->heard&(1u<<i)))) return -1;
++    if (input&1) s->heard|=1u<<i;
++    if (input&2) s->fixed|=1u<<i;
++    /* A walk retires this seat permanently. An unexplained shift ends
++     * the attempt. A small vertical settle on loading is normal. */
++    if (oso_apart_full==2) {
++        if (oso_sim-s->start<=3) {
++            if (s->heard || s->fixed || p.xX!=s->point[i].xX || p.xZ!=s->point[i].xZ ||
++                p.xY<s->rise[i].xY || p.xY-s->point[i].xY>1.f/2048.f) return -1;
++            s->rise[i]=p;
++        } else if (oso_cp_distance(p,s->rise[i])!=0) return -1;
++    } else
++    if (oso_apart_full==1) {
++        if (oso_apart_settled(s,i,&p)) return (s->fixed&(1u<<i)) ? 2 : -1;
++    } else
++    if (p.xX!=s->point[i].xX || p.xY!=s->point[i].xY) return (s->fixed&(1u<<i)) ? 2 : -1;
++    if (!oso_cp_close(p,s->point[i])) return -1;
++    if (!(input&1) || floor->tick!=oso_sim || !oso_cp_grounded(floor) ||
++        floor->sector!=s->sector[i] || oso_cp_distance(p,floor->pos)!=0 ||
++        !oso_relocate_walker(i,s->active,so) || !oso_apart_body(so)) {
++        s->quiet[i]=0;
++        return 0;
++    }
++    return ++s->quiet[i]>=OSO_APART_QUIET && oso_last_support((int)i,floor)==floor;
++}
++
++/* Called after the ordinary checkpoint step. Do not feed a just-moved point
++ * back into this step's checkpoint selection, receipt, health or wipe proof. */
++static void oso_apart_step(void)
++{
++    OsoApart *s=&oso_apart;
++    unsigned i,k,ready=0,move=0,needed=0,by[4]={4,4,4,4};
++    int wait=0;
++    if (!s->extras || (oso_sim==s->start && s->last==s->start)) return;
++    if (oso_sim<=s->last || oso_sim-s->last!=1 || oso_sim-s->start>OSO_APART_LIMIT ||
++        GAM_g_ulEngineTrameNumber-s->frame!=1 || s->visit!=oso_cp_visit_number ||
++        s->published!=oso_cp_events.published || s->active!=(oso_active_roster()&15u) ||
++        s->active!=oso_life.roster || !gp_stDynamicWorld || !gp_stDynamicWorld->hGlobalMatrix ||
++        oso_cp_events.world!=gp_stDynamicWorld || !oso_cp_host() || !oso_cp_read_restore ||
++        !oso_cp_origin.active || !oso_fr_permitted() || oso_arrival_input_hold() ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || g_stEngineStructure.g_hNextMainActor ||
++        !oso_director_host() || g_stEngineStructure.xDemoMode || oso_reconnecting() || oso_party_paused() ||
++        oso_tp_template_busy() || oso_teensie_template_busy() ||
++        oso_life.pending!=OSO_CONTINUE || oso_life.token || oso_life.clock_paused || oso_life.recovery.id ||
++        oso_curtain_ticks || oso_dead_mask() || oso_new_deaths || oso_spared || oso_scene_active() ||
++        oso_scripted_entry() || oso_encounter_kind() || oso_control_sequence() || oso_spare_ride() ||
++        oso_chair_active() || oso_departure_seat() || oso_razor_party_active() ||
++        oso_world_preview.active || oso_cp_opening.stage || oso_landing.phase!=OSO_LAND_OFF ||
++        oso_walk.stage!=OSO_WALK_OFF) goto cancel;
++    /* A tentative opening can end before the first applied input.
++     * Observe every identity and key through it; start counting quiet
++     * steps only after it clears. A real film or chair always vetoes. */
++    if (oso_still_safe()) {
++        if (oso_onset_seen.on!=1 || oso_onset_seen.world!=gp_stDynamicWorld ||
++            oso_sim<oso_onset_seen.since || oso_sim-oso_onset_seen.since>OSO_FIRSTTICK_OPENING ||
++            oso_chair_shown() || oso_firsttick_film() || oso_film_on() ||
++            (oso_still_film.world==gp_stDynamicWorld && oso_still_film.over)) goto cancel;
++        wait=1;
++    }
++    s->last=oso_sim;
++    s->frame=GAM_g_ulEngineTrameNumber;
++    /* Within each original tie, prefer an occupant who has used controls.
++     * Never move anyone who pressed, even if the key was released again.
++     * Somebody at a distinct point is only a clearance constraint. */
++    for (i=0;i<4;i++) if (s->tied&(1u<<i)) {
++        int state=oso_apart_ready(s,i);
++        if (state<0 && oso_apart_full==1) oso_apart_note("REJECTED",i+1,((s->heard>>i)&1u)|(((s->fixed>>i)&1u)<<1),s->rest+i);
++        if (state<0) goto cancel;
++        if (state==2) { s->tied&=~(1u<<i); continue; }
++        if (state) ready|=1u<<i;
++        k=s->keeper[i];
++        if (by[k]==4 || ((s->fixed&(1u<<i)) && !(s->fixed&(1u<<by[k])))) by[k]=i;
++    }
++    for (i=0;i<4;i++) if (s->tied&(1u<<i)) {
++        k=by[s->keeper[i]];
++        if (!(oso_apart_full==2 && oso_sim-s->start<3) &&
++            !(oso_apart_full==1 && oso_cp_distance(oso_aside_at(s->player[i].actor),oso_aside_at(s->player[k].actor))<1./32.) &&
++            oso_cp_distance(oso_aside_at(s->player[i].actor),oso_aside_at(s->player[k].actor))!=0)
++            goto cancel;
++        if (k==i || (s->fixed&(1u<<i))) continue;
++        move|=1u<<i;
++        needed|=(1u<<i)|(1u<<k);
++    }
++    if (!move) goto cancel;
++    if (wait) { memset(s->quiet,0,sizeof s->quiet); return; }
++    if ((ready&needed)!=needed) return;
++    /* Everybody stands. Who is left of one spot has to be on one spot still. */
++    if (oso_apart_full==1) for (i=1;i<4;i++) for (k=0;k<i;k++)
++        if ((s->tied&(1u<<i)) && (s->tied&(1u<<k)) && s->keeper[i]==s->keeper[k] &&
++            oso_cp_distance(oso_aside_at(s->player[i].actor),oso_aside_at(s->player[k].actor))>1./1024.) {
++            oso_apart_note("WIDE",i+1,k+1,s->rest+i);
++            goto cancel;
++        }
++    for (i=0;i<4;i++) if ((move&(1u<<i)) && !oso_apart_clear(s->player[i].actor,s->active)) goto cancel;
++    s->extras=move;
++    for (i=0;i<4;i++) if (s->extras&(1u<<i)) {
++        s->extras&=~(1u<<i);
++        oso_apart_move(i,by[s->keeper[i]]);
++    }
++    return;
++cancel:
++    oso_apart_note("CANCEL",s->active,s->extras,NULL);
++    s->extras=0;
++}
++#endif
 +static void oso_cp_world_clear(void)
 +{
++#ifdef OSO_CP_APART
++    oso_apart_full=0;
++    oso_apart.extras=0;
++#endif
 +    memset(&oso_cp_events,0,sizeof oso_cp_events);
 +    if (!++oso_cp_visit_number) ++oso_cp_visit_number;
 +    memset(oso_cp_saved_cage,0,sizeof oso_cp_saved_cage);
@@ -1218,7 +1820,7 @@
      HIE_tdstSuperObject *heroes[4] = {NULL}, *so;
      MTH3D_tdstVector p[4], anchor;
      OsoStand floor[4];
-@@ -778,6 +1725,9 @@
+@@ -778,6 +2285,9 @@
      OsoStand landing={0};
      /* A delayed marker cannot outlive this roster or a pending resume. */
      oso_cp_pending=0;
@@ -1228,7 +1830,7 @@
      if (oso_shell_active() || oso_ski_active()) {
  #ifdef OSO_HAS_ENTRY
          /* These rides start in the first AI pass. An applied player entry
-@@ -829,6 +1779,8 @@
+@@ -829,22 +2339,38 @@
          if (oso_cp_opening.stage) {
              if (oso_scene_active() || oso_scripted_entry() || oso_encounter_kind() ||
                  oso_dead_mask() || oso_life_wiped()) return;
@@ -1237,8 +1839,25 @@
              oso_cp_opening.stage=OSO_CP_OPEN_OFF;
              oso_cp_log("OPENING",oso_cp_opening.level,"RELEASE");
          }
-@@ -840,11 +1792,12 @@
++#ifdef OSO_CP_APART
++        oso_apart_full=0;
++        oso_apart.extras=0;
++#endif
++        oso_cp_count_note();
+         in = oso_cp_file("restore.txt","rb");
+         oso_cp_read_restore = 1;
+         if (!in) oso_cp_require_escort();
+         if (in) {
+             int ok = oso_cp_try_restore(in,heroes,0,0,&landing);
              int previous = 0;
++            if (!ok && oso_cp_count_why()) {
++                char text[32];
++                snprintf(text,sizeof text,"RESTORE %s",oso_cp_count_why());
++                oso_cp_log("REJECT",g_stEngineStructure.szLevelName,text);
++            }
++#ifdef OSO_CP_APART
++            int recorded=0;
++#endif
  #ifdef OSO_LANDING_H
              oso_landing.phase=OSO_LAND_OFF;
 +            oso_walk.stage=OSO_WALK_OFF;
@@ -1251,12 +1870,26 @@
  #endif
              if (!ok && (in = oso_cp_file("restore-previous.txt","rb")) != NULL)
                  previous = oso_cp_try_restore(in,heroes,1,0,NULL);
-@@ -855,12 +1808,12 @@
+@@ -852,21 +2378,37 @@
+                 oso_cp_require_escort();
+                 oso_cp_entry();
+             }
++            if (oso_count_due.open) {
++                /* The answers wait for the level's own count (counted2.py). The way
++                 * back from one spot starts now: it needs the places just applied. */
++                oso_cp_count_later(ok ? "OK\n" : "PREVIOUS\n",ok);
++#ifdef OSO_CP_APART
++                recorded=1;
++#endif
++            } else {
              in = oso_cp_file("restore-result.txt","wb");
              if (in) {
                  int written=fputs(ok ? "OK\n" : previous ? "PREVIOUS\n" : "FAIL\n",in)>=0;
 -                if (fclose(in) || !written) exit(EXIT_FAILURE);
 +                if (fclose(in) || !written) oso_stop_here(__func__,__LINE__);
++#ifdef OSO_CP_APART
++                recorded=1;
++#endif
              } else {
                  oso_cp_require_escort();
              }
@@ -1264,9 +1897,20 @@
 -            if (!in && getenv("OSO_WIPE_DELTA")) exit(EXIT_FAILURE);
 +            if (!in && getenv("OSO_WIPE_DELTA")) oso_stop_here(__func__,__LINE__);
              if (ok) oso_wipe_confirm();
++#endif
++            }
++#ifdef OSO_CP_APART
++            if (recorded && (ok || previous)) oso_apart_begin(heroes,active);
  #endif
              return;
-@@ -876,7 +1829,12 @@
+         }
+         oso_cp_entry();
+     }
++    if (oso_count_due.open) return; /* counted2.py: no capture before the level's own count */
+ #ifdef OSO_LANDING_H
+     oso_cp_gather_opening(heroes,p);
+ #endif
+@@ -876,7 +2418,12 @@
      if (oso_life_wiped() || oso_scene_active() || oso_encounter_kind() || oso_scripted_entry()) {
          return;
      }
@@ -1280,7 +1924,7 @@
          int owner=oso_cp_source(pending,active);
          int placement=owner>=0 && oso_cp_owner==oso_owner_id(owner) &&
                        oso_cp_generation==oso_actor_generation(owner+1);
-@@ -886,19 +1844,10 @@
+@@ -886,19 +2433,10 @@
          if (oso_cp_publish(p,placement ? "PLACEMENT" : "SAI")) oso_cp_native=1;
          return;
      }
@@ -1303,7 +1947,7 @@
          unsigned long at = strtoul(test,NULL,10);
          if (at == 1) at = 90;
          if (at && oso_sim >= at) {
-@@ -906,13 +1855,14 @@
+@@ -906,13 +2444,14 @@
              return;
          }
      }
@@ -1320,7 +1964,7 @@
              st->otObjectPersonalType >= C_AlwaysObjectType ||
              st->otObjectModelType < 0 || st->otObjectFamilyType < 0) continue;
          anchor = *POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
-@@ -924,33 +1874,35 @@
+@@ -924,33 +2463,35 @@
          if (!strcmp(model,"CHR_CheckP") && !strcmp(family,"GenCheckpoint")) {
              long id=st->otObjectPersonalType;
              int eligible[4],owner,j;

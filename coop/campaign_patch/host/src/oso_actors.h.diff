@@ -184,22 +184,49 @@
  uint64_t oso_reserved_main_generation(void *actor)
  {
      if (!actor || oso_seat() || (oso_connected&1u) || !oso_owners[0] ||
-@@ -457,6 +582,14 @@
- #undef OSO_SWAP
+@@ -376,6 +501,16 @@
+     return oso_pose(oso_player_actor(seat));
  }
  
++/* The clips whose last picture is told too: a net's, and those that only
++ * hanging from a ceiling has. Any other end stays 0: an absent air or swim
++ * sample is meaningful to guest prediction. */
++static int oso_wire_end(unsigned clip)
++{
++    return (clip>=30 && clip<=42) || clip==10 || clip==11 || (clip>=14 && clip<=16) ||
++        /* back from aiming, sideways, hit, aiming and shooting */
++        clip==26 || clip==27 || (clip>=117 && clip<=121) || clip==148 || (clip>=173 && clip<=178);
++}
++
+ /* Only for KEYS. PlayAnim publishes the next cursor after computing the
+  * current matrices. On the final step that cursor is the frame count.
+  * Use the final decoded pose only when it belongs to this exact clip.
+@@ -401,8 +536,7 @@
+     decoded=fn_p_st3dDataGetCurrentFrame(data);
+     if (!decoded || decoded->p_stAnim!=clip || decoded->ucMatrixUpdated!=1 ||
+         decoded->uwFrameNumber!=count-1) return 0;
+-    /* An absent air or swim sample is meaningful to guest prediction. */
+-    if (clip->uwNumOfA3dGENERAL<30 || clip->uwNumOfA3dGENERAL>42) return 0;
++    if (!oso_wire_end(clip->uwNumOfA3dGENERAL)) return 0;
+     return oso_pack_anim(clip->uwNumOfA3dGENERAL,decoded->uwFrameNumber,count);
+ }
+ 
+@@ -455,6 +589,14 @@
+     OSO_SWAP(float, RotationAngle, angle);
+     OSO_SWAP(int, Sector, sector);
+ #undef OSO_SWAP
++}
++
 +static unsigned oso_key(IPT_tdstEntryElement *);
 +/* Has this seat just pressed this button, in the tick that runs? See shared/play/magnets.py. */
 +int oso_actor_press(unsigned seat,void *entry)
 +{
 +    unsigned key=entry ? oso_key((IPT_tdstEntryElement *)entry) : 0;
 +    return key && oso_seat_key(&oso_native,seat,key)==1;
-+}
-+
+ }
+ 
  static unsigned oso_key(IPT_tdstEntryElement *e)
- {
-     unsigned long i;
-@@ -590,6 +723,11 @@
+@@ -590,6 +732,11 @@
             !f->eSaveType && !mem->p_cDsgMemBuffer[515];
  }
  
@@ -211,7 +238,7 @@
  static void oso_lesson_edge(void *actor,const char *level,long id,long family,long model,
                              int reflex,unsigned long from,unsigned long to,unsigned long count)
  {
-@@ -617,6 +755,8 @@
+@@ -617,6 +764,8 @@
      oso_lesson=(OsoGuideTemplate){0};
      return 0;
  }
@@ -220,7 +247,7 @@
  
  #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST) && !defined(OSO_DIRECTOR_TEST)
  #define OSO_BAST_HAND_BACK
-@@ -821,9 +961,72 @@
+@@ -821,9 +970,72 @@
  
  static OsoGuideLead oso_lead;
  
@@ -293,7 +320,7 @@
      oso_lesson_edge(actor,level,id,family,model,reflex,from,to,count);
  #ifdef OSO_BAST_HAND_BACK
      oso_bh_edge(actor,id,family,model,reflex,from,to,count);
-@@ -898,7 +1101,7 @@
+@@ -898,7 +1110,7 @@
         step. Keep a single pad for these two readers, separate from both
         P1 and the staged clone. oso_pad_leave restores the outer context. */
      static OSO_Pad chair_pad,mine_pad;
@@ -302,7 +329,7 @@
      unsigned chair,keys=0,press=0,reset=0;
      unsigned long i;
      unsigned mode;
-@@ -940,6 +1143,7 @@
+@@ -940,6 +1152,7 @@
          oso_ai_observe(actor,0,"CHAIR_DRIVER",chair==1 ? 0 : (int)chair);
          oso_ai_observe(actor,0,"CHAIR_AXIS",IPT_g_FieldPadHorizontalAxis);
      }
@@ -310,7 +337,7 @@
      if (oso_trace) oso_primary = oso_active_keys();
      oso_count = IPT_g_hInputStructure.ulNumberOfEntryElement;
      for (i = 0; i < oso_count; ++i) {
-@@ -954,8 +1158,9 @@
+@@ -954,8 +1167,9 @@
              /* Only X and the I26 JustPressed action (Fix entry 11). */
              e->lState=(bit&keys&12u) ? 1 :
                  (i==11 && bit==32 && (keys&32u)) ? (press ? 1 : 2) : -2;
@@ -321,7 +348,7 @@
      }
      if (oso_trace) oso_effective = oso_active_keys();
      if (extra) oso_record_movement(seat);
-@@ -982,6 +1187,46 @@
+@@ -982,6 +1196,46 @@
              fclose(out);
          }
      }
@@ -368,7 +395,7 @@
  }
  
  /* Called before a native Always slot can be reused. No recursive kill. */
-@@ -1141,6 +1386,32 @@
+@@ -1141,6 +1395,32 @@
      return !!PLA_fn_vInitNewState(actor,state);
  }
  
@@ -401,7 +428,7 @@
  static void *oso_spawn_clone(void *context, unsigned seat, uint64_t lease)
  {
      HIE_tdstSuperObject *hero = context, *actor;
-@@ -1153,9 +1424,22 @@
+@@ -1153,9 +1433,22 @@
          !HIE_fn_hGetSuperObjectGlobalMatrix(hero) ||
          IPT_g_hInputStructure.ulNumberOfEntryElement > 1024) return NULL;
      obj = HIE_fn_hGetSuperObjectObject(hero);
@@ -424,7 +451,7 @@
  #if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS) && !defined(OSO_DIRECTOR_TEST)
      /* A remote roster change can rebuild every clone during P1's private
       * Bast_20 lesson. Only seed this unpublished copy; never edit a seat. */
-@@ -1176,9 +1460,33 @@
+@@ -1176,9 +1469,33 @@
      actor = fn_p_stAllocateAlways(model.otObjectModelType, gp_stDynamicWorld, hero, 0, &transform);
      oso_source = NULL;
      oso_allocating = NULL;
@@ -458,7 +485,7 @@
      return actor;
  }
  
-@@ -1195,8 +1503,63 @@
+@@ -1195,8 +1512,63 @@
             ai->p_stCurrentComport == ((AI_tdstComport *)table->p_stComport + ordinal - 1);
  }
  
@@ -522,7 +549,7 @@
      int online = oso_seat();
      unsigned local = online ? (unsigned)online : 1;
      unsigned limit = online ? 15u : oso_actor_limit(getenv("OSO_PLAYERS")), mask;
-@@ -1261,11 +1624,15 @@
+@@ -1261,11 +1633,15 @@
          mask = oso_roster() & limit;
          oso_connected = mask;
      } else {
@@ -543,7 +570,7 @@
  #ifdef RAYMAN2_REGRESS
                  extern void oso_teensie_presence(unsigned,const unsigned long *);
                  extern void oso_tp_presence(unsigned,const unsigned long *);
-@@ -1282,7 +1649,7 @@
+@@ -1282,7 +1658,7 @@
                  oso_connected=ready;
                  oso_presence_seen=1;
              }
@@ -552,7 +579,7 @@
          }
          file = oso_presence_seen ? NULL : oso_actor_file("roster.txt", "rb");
          /* Keep the native main actor allocated as a clone template, but
-@@ -1319,6 +1686,21 @@
+@@ -1319,6 +1695,21 @@
      ++oso_steps;
      oso_trace = getenv("OSO_TRACE_ACTORS") && !strcmp(getenv("OSO_TRACE_ACTORS"), "1");
      oso_actor_frame(&frame, &oso_native, mask, online ? oso_dead() : 0, &oso_serial);
@@ -574,7 +601,7 @@
      if (!online && getenv("OSO_PLAYERS")) {
          HIE_tdstSuperObject *hero = main;
          MS_tdxHandleToStandardGame model = M_GetMSHandle(hero,StandardGame);
-@@ -1411,10 +1793,12 @@
+@@ -1411,10 +1802,12 @@
          }
          name[5] = (char)('1' + i);
          frame.keys[i] = oso_poll_input(i+1, &oso_inputs[i], oso_actor_file, name);
@@ -589,7 +616,7 @@
      if (!online && oso_shell_active()) oso_shell_inputs(&frame,oso_axis_sample(1),oso_inputs);
      if (online) {
          oso_seats_apply(&oso_native, &frame);
-@@ -1426,8 +1810,8 @@
+@@ -1426,8 +1819,8 @@
          extern int oso_teensie_template_busy(void);
          extern int oso_tp_template_busy(void);
          extern int oso_cask_template_busy(void);
@@ -600,7 +627,7 @@
              for (unsigned i=1;i<4;i++) {
                  if (oso_native.slot[i].actor && frame.lease[i]==oso_native.slot[i].lease) continue;
                  if ((frame.occupied&(1u<<i)) && oso_seat_can_defer(&oso_native,i,frame.lease[i]))
-@@ -1449,6 +1833,7 @@
+@@ -1449,6 +1842,7 @@
                                applied,oso_allocated,0);
  #endif
      if (applied!=1) return;

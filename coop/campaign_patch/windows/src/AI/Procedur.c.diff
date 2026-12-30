@@ -100,7 +100,20 @@
      bTest = (char)((p_stAimedObject != p_SuperObjPerso) || AI_M_bGetDoingIntel(p_stMind));
      AI_v_InternalChangeComportProcedure(p_stAimedObject, 1,AI_M_p_stGetReflex(p_stMind), M_GetSetParam_pComport(&stParam), bTest);
  
-@@ -2275,9 +2309,17 @@
+@@ -2195,6 +2229,12 @@
+     p_stNext = fn_p_stEvalTree(p_SuperObjPerso, p_stNext, &stParam);
+     p_stReflexComport = stParam.uParam.p_stEngObjValue;
+ 
++#ifdef RAYMAN2_REGRESS
++    { /* Only the host ends a player. See shared/play/hostends.py. */
++        extern int oso_hostends_refused(void *,void *);
++        if (oso_hostends_refused(p_SuperObjPerso,p_stIntellComport)) return p_stNext;
++    }
++#endif
+     { extern void oso_rf_call12(void *,void *);
+       oso_rf_call12(p_SuperObjPerso,p_stNext); }
+     AI_v_InternalChangeComportProcedure(p_SuperObjPerso, 0,AI_M_p_stGetIntelligence(p_stMind), p_stIntellComport, 0);
+@@ -2275,9 +2315,17 @@
          ulCurrentBits |= ulMask;
        else
          ulCurrentBits &= ~ulMask;
@@ -118,7 +131,7 @@
        fn_vStandardGameSetCustomBits(hStdGame, ulCurrentBits);
        if (ulMask==GAM_C_CustBitNoAI) {
            extern void oso_prelude_bit(void *,void *,void *,unsigned long,unsigned long);
-@@ -2447,8 +2489,14 @@
+@@ -2447,8 +2495,14 @@
      p_stNext  = fn_p_stEvalTree(p_SuperObjPerso, p_stTree, &stParam);
      pszString = fn_szGetStringFromTextOrStringParam(&stParam);
  
@@ -133,7 +146,7 @@
  
      _itoa((int)iValue, pszString, 10);
      return p_stNext;
-@@ -2925,6 +2973,8 @@
+@@ -2925,6 +2979,8 @@
  
      M_EvalNextParameter(&stParam);
      stSightVector = M_GetSetParam_stVectorValue(&stParam);
@@ -142,7 +155,7 @@
  
      hGlobalMatrix = HIE_fn_hGetSuperObjectGlobalMatrix(hNewSuperObjPerso);
      hLocalMatrix  = HIE_fn_hGetSuperObjectMatrix(hNewSuperObjPerso);
-@@ -3763,6 +3813,16 @@
+@@ -3763,6 +3819,16 @@
    {
    case eProc_FixePositionPerso:
      {
@@ -159,7 +172,7 @@
        h_Dynam = M_GetMSHandle(hPerso,Dynam);
  
        if ( h_Dynam )
-@@ -5292,6 +5352,15 @@
+@@ -5292,6 +5358,15 @@
  typedef int Procedur_fn_p_stReadAnalogJoystickMario_knob0, Procedur_fn_p_stReadAnalogJoystickMario_knob1,
  	Procedur_fn_p_stReadAnalogJoystickMario_knob2, Procedur_fn_p_stReadAnalogJoystickMario_knob3,
  	Procedur_fn_p_stReadAnalogJoystickMario_knob4;
@@ -175,7 +188,7 @@
  AI_tdstNodeInterpret *__cdecl fn_p_stReadAnalogJoystickMario(
      HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
  {
-@@ -5639,6 +5708,7 @@
+@@ -5639,6 +5714,7 @@
          MTH3D_M_vMulScalarVector(&stV1, MTH_M_xMul(xDotX, stJoyVector.xX), pPersoV0);
          MTH3D_M_vMulScalarVector(&stV2, MTH_M_xMul(xDotZ, stJoyVector.xZ), pPersoV2);
          MTH3D_M_vAddVector(&stJoyVector, &stV1, &stV2);
@@ -183,7 +196,7 @@
  
          xAngleRotation = 0.0f;
      }
-@@ -5708,6 +5778,7 @@
+@@ -5708,6 +5784,7 @@
              MTH3D_M_vMulMatrixVector(&stJoyVector, &stSystem, &stJoyVector);
          }
  
@@ -191,7 +204,7 @@
          if (MTH3D_M_bIsNullVector(&stJoyVector))
          {
              goto fin;
-@@ -5988,6 +6059,31 @@
+@@ -5988,6 +6065,31 @@
  }
  
  /* 0x0046FC60 */
@@ -223,7 +236,7 @@
  AI_tdstNodeInterpret *__cdecl fn_p_stSetBooleanInArray(
      HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
  {
-@@ -6061,6 +6157,18 @@
+@@ -6061,6 +6163,18 @@
  			unsigned long	ulPos		= (ulIndex >> 5);
  			unsigned long	ulBit		= (ulIndex & 31);
  
@@ -242,7 +255,7 @@
  			if( fn_ucGetDsgVar(ucArrayId , (unsigned char)ulPos , p_stMind , &stParam) == C_VALID_GET )
  			{
  				unsigned ulValue = M_GetSetParam_lValue(&stParam);
-@@ -7795,6 +7903,88 @@
+@@ -7795,6 +7909,88 @@
  }
  
  /* 0x00472290 */
@@ -331,7 +344,7 @@
  AI_tdstNodeInterpret *__cdecl fn_p_stChangeActionProcedure(
      HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
  {
-@@ -7816,8 +8006,9 @@
+@@ -7816,8 +8012,9 @@
      else
          bHandleSkippedEventsIfRelevant = FALSE;
  
@@ -343,7 +356,7 @@
      {
  
          void *h_Dynam = M_GetMSHandle(hNewSuperObjPerso,Dynam);
-@@ -8470,6 +8661,9 @@
+@@ -8470,6 +8667,9 @@
      MTH3D_tdstVector      stVec1, stVec2;
      void                 *hVisualMaterial;
      float                 xValue;
@@ -353,7 +366,7 @@
  
      if (eProcedureId != eProc_LaunchAGO)
          return p_stTree;
-@@ -8477,10 +8671,21 @@
+@@ -8477,10 +8677,21 @@
      M_EvalNextParameter(&stParam);
      ulEffectType = M_GetSetParam_ulValue(&stParam);
  
@@ -375,7 +388,7 @@
  
      /* 0x00419B90 */
      M_EvalNextParameter(&stParam);
-@@ -8488,10 +8693,26 @@
+@@ -8488,10 +8699,26 @@
      if (M_GetSetParam_hGameMaterial(&stParam) != NULL)
          hVisualMaterial = GMT_fn_hGetVisualMaterial(M_GetSetParam_hGameMaterial(&stParam));
  
@@ -403,7 +416,7 @@
  #ifdef RAYMAN2_ADVANCED_SETTINGS
      if (ulEffectType == 125) {
          extern void oso_pause_icon(void *, float, void *);
-@@ -8551,6 +8772,43 @@
+@@ -8551,6 +8778,43 @@
      return p_stTree;
  }
  
@@ -447,7 +460,7 @@
  AI_tdstNodeInterpret *__cdecl fn_p_stJFFTXTProcedure(
      HIE_tdstSuperObject *p_SuperObjPerso, AI_tdstNodeInterpret *p_stTree)
  {
-@@ -8579,6 +8837,9 @@
+@@ -8579,6 +8843,9 @@
          stPosition.xZ = stParam.uParam.a_xVectorValue[2];
          p_stNext = fn_p_stEvalTree(p_SuperObjPerso, p_stNext, &stParam);
          pszString = fn_szGetStringFromTextOrStringParam(&stParam);

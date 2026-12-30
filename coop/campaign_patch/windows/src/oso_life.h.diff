@@ -1,18 +1,40 @@
 --- a/src/oso_life.h
 +++ b/src/oso_life.h
-@@ -75,6 +75,11 @@
-             fprintf(oso_life_log,"OLD_HIT %lu %u\n",oso_sim,
+@@ -76,6 +76,11 @@
                      (unsigned)fn_ucCollSetGetColliderPriority(obj->h_CollSet));
          fn_vCollSetSetColliderPriority(obj->h_CollSet,0);
-+    }
+     }
 +    /* Crushed is worked out by the mechanics, and those come after the script. */
 +    if (dyn && DNM_M_bDynamicsIsCrash(dyn)) {
 +        if (oso_life_log) fprintf(oso_life_log,"OLD_CRUSH %lu\n",oso_sim);
 +        DNM_M_vDynamicsSetCrash(dyn,FALSE);
-     }
++    }
      if (dyn && DNM_M_bDynamicsIsCollisionReport(dyn) &&
          (report=DNM_M_p_stDynamicsGetReport(dyn))) {
-@@ -149,7 +154,8 @@
+         if (oso_life_log)
+@@ -88,6 +93,21 @@
+ /* Supplemental, per-actor part of the engine's native player-death reset.
+  * The full reinitialization restarts map-entry scripts and the camera. */
+ extern void __cdecl fn_vReinitDesignerVariablesWithFlags(AI_tdstMind *,tdeObjectTreeInit);
++#ifndef OSO_SUPPORT_TEST
++static const unsigned char *oso_key_field(AI_tdstMind *,unsigned,unsigned,unsigned,unsigned);
++#endif
++/* A player's own reset, as after a death. The level's own script gives Rayman
++ * 1 (the strong helicopter) only once, in its first step: it stays. */
++static void oso_reinit_player(AI_tdstMind *mind)
++{
++#ifndef OSO_SUPPORT_TEST
++    unsigned char *strong=(unsigned char *)oso_key_field(mind,115,1,eDsgVarType_Boolean,1),had=strong ? *strong : 0;
++#endif
++    fn_vReinitDesignerVariablesWithFlags(mind,OTI_PlayerDead);
++#ifndef OSO_SUPPORT_TEST
++    if (had) *strong=had;
++#endif
++}
+ static unsigned oso_death_pose[4];
+ /* The final frame of a death can equal the clip length. Such an
+  * out-of-range frame is correctly omitted from the wire pose. Use the
+@@ -149,7 +169,8 @@
          DNM_M_bDynamicsIsChangeScale(dyn) || !so->hLocalMatrix ||
          !(global=HIE_fn_hGetSuperObjectGlobalMatrix(so))) return;
      x=DNM_M_p_stDynamicsGetScaleX(dyn);
@@ -22,7 +44,16 @@
          x!=DNM_M_p_stDynamicsGetScaleY(dyn) || x!=DNM_M_p_stDynamicsGetScaleZ(dyn)) return;
      now=DNM_M_p_stDynamicsGetCurrentMatrix(dyn);
      prev=DNM_M_p_stDynamicsGetPreviousMatrix(dyn);
-@@ -479,6 +485,147 @@
+@@ -210,7 +231,7 @@
+ #ifdef OSO_DEATH_HEALTH
+     if (current==24) oso_cask_restore_zoom(so);
+ #endif
+-    fn_vReinitDesignerVariablesWithFlags(mind,OTI_PlayerDead);
++    oso_reinit_player(mind);
+ #ifndef OSO_SUPPORT_TEST
+     if (bank && !*bank) *bank=1;
+ #endif
+@@ -479,6 +500,147 @@
      if (oso_life_log) fprintf(oso_life_log,"DEATH %lu %u\n",oso_sim,party);
  }
  #endif
@@ -170,7 +201,7 @@
  int oso_life_mark(void *actor)
  {
      unsigned slot;
-@@ -511,6 +658,7 @@
+@@ -511,6 +673,7 @@
              }
  #endif
              oso_death_pose[i]=oso_death_clip(oso_player_actor(i+1));
@@ -178,7 +209,7 @@
  #endif
  #ifdef OSO_PLUM_RECOVERY_ENABLED
              oso_plum_recovery_capture(0,NULL,actor ? actor : oso_dying);
-@@ -556,6 +704,12 @@
+@@ -556,6 +719,12 @@
  #endif
  }
  #endif
@@ -191,7 +222,7 @@
  static int oso_life_stopped(void *actor)
  {
      unsigned slot = oso_life_slot(actor);
-@@ -564,7 +718,11 @@
+@@ -564,7 +733,11 @@
      if (!slot && oso_main_held(actor) && !oso_seat() && !(oso_active_roster()&1u)) return 1;
  #endif
      if (!slot || !oso_life_enabled()) return 0;
@@ -203,7 +234,7 @@
      return ((seat ? (unsigned)oso_dead() : (oso_life.dead | oso_new_deaths)) & slot) != 0;
  }
  int oso_life_wiped(void)
-@@ -1063,6 +1221,101 @@
+@@ -1063,6 +1236,101 @@
  }
  #endif
  
@@ -305,7 +336,7 @@
  static void oso_life_tick(void)
  {
      HIE_tdstSuperObject *heroes[4];
-@@ -1115,6 +1368,16 @@
+@@ -1115,6 +1383,16 @@
          oso_life.clock_paused = pause;
          f.gates_known = !pause;
      }
@@ -322,7 +353,7 @@
      for (i = 0; i < 4; ++i) {
          MS_tdxHandleToStandardGame st;
          OsoStand *now = &oso_stands[i][oso_sim % 90];
-@@ -1202,6 +1465,7 @@
+@@ -1202,6 +1480,7 @@
  #ifndef OSO_ENCOUNTER_FIXTURE
              extern void oso_razor_death_return(unsigned,void *);
              oso_razor_death_return((unsigned)idx,so);

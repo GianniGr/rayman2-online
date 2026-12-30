@@ -115,7 +115,7 @@
          if (p->seat) {
              if (oso_collapse_rider(p,p->seat,live,0)) return 1;
          } else if (first) {
-@@ -318,5 +373,213 @@
+@@ -318,5 +373,233 @@
      oso_collapse_running=outer;
      return next;
  }
@@ -179,6 +179,24 @@
 +    return 0;
 +}
 +
++/* How far from a walkway's deck. Its origin lies 16 under it, near one end. */
++static double oso_piece_deck(HIE_tdstSuperObject *so,const MTH3D_tdstVector *at)
++{
++    static const double low[]={-6.5,-3.,12.},high[]={19.,7.,18.};
++    MTH3D_tdstVector axis[3],home;
++    POS_tdstCompletePosition *m=oso_piece_home(so,&home);
++    double sum=0.,d;
++    int i;
++    if (!m) return 0.;
++    POS_fn_vGetRotationMatrix(m,axis,axis+1,axis+2);
++    for (i=0;i<3;++i) {
++        d=(at->xX-home.xX)*axis[i].xX+(at->xY-home.xY)*axis[i].xY+(at->xZ-home.xZ)*axis[i].xZ;
++        d=d<low[i] ? low[i]-d : d>high[i] ? d-high[i] : 0.;
++        sum+=d*d;
++    }
++    return sqrt(sum);
++}
++
 +/* 0: it may come back. */
 +static int oso_piece_wait(const OsoPiece *p)
 +{
@@ -195,8 +213,10 @@
 +            !HIE_fn_hGetSuperObjectGlobalMatrix(hero)) continue;
 +        at=POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(hero));
 +        /* Just come back above its place: the piece belongs under them. */
-+        if ((p->now || (fresh&(1u<<(seat-1)))) && at->xZ>=p->home.xZ-.3f) continue;
-+        d=oso_piece_far(at,&p->home);
++        if (p->kind!=OSO_PIECE_FLOAT && (p->now || (fresh&(1u<<(seat-1)))) && at->xZ>=p->home.xZ-.3f) continue;
++        /* On the bridge or the next walkway, waiting for this one. */
++        if (p->kind==OSO_PIECE_FLOAT && (q=(HIE_tdstSuperObject *)oso_live_support(seat)) && q!=p->so) continue;
++        d=p->kind==OSO_PIECE_FLOAT ? oso_piece_deck(p->so,at)+2. : oso_piece_far(at,&p->home);
 +        if (p->now) { if (d<3.) return 1; continue; }
 +        dyn=oso_life_dyn(hero);
 +        if (d<3. || (d<6. && !oso_live_support(seat) && !(dyn && DNM_M_bDynamicsIsOnGround(dyn)))) return 1;
@@ -226,7 +246,7 @@
 +        if (!oso_world_actor(so,(HIE_tdstSuperObject *)oso_actor2()) || !(s=oso_std(so)) || (s->ucMiscFlags&GAM_C_Always) ||
 +            (s->eInitFlagWhenDeadOrTaken!=OI_WhenPlayerIsDead && s->eInitFlagWhenDeadOrTaken!=OI_WhenPlayerGoOutOfActionZone)) continue;
 +        oso_type_label(found.model,s->otObjectModelType,1);
-+        if (!(found.kind=oso_piece_kind(found.model))) continue;
++        if (!(found.kind=oso_piece_kind(found.model)) || (found.kind==OSO_PIECE_FLOAT && !oso_chase_id(s))) continue;
 +        i=(int)s->otObjectPersonalType+1;
 +        if (!oso_piece_used(so,&found.home)) {
 +            if (i>0 && i<256 && fn_ucStandardGameGetPlatFormType(s)) oso_pieces.bore[i]=1;

@@ -8,17 +8,23 @@ This project is a fork of **[Torisutan/rayman2-pc-sdl](https://github.com/Torisu
 
 ## Play together
 
+**Updating to v0.5.1?** You can continue your v0.5.0 Story. Stop hosting, close the game and back up the host’s entire `coop-saves` folder first. Everyone needs the same build to play together. The Windows download for v0.5.1 is **`32cbb8e22617`**.
+
 **[RayTogether](https://github.com/GianniGr/RayTogether-Launcher/releases/latest)** can install and update the mod on 64-bit Windows 10 or newer with .NET Framework 4.8. Select your installed `Rayman2.exe` and choose **Play**. If the launcher bundle is still on an older build, everyone can use the same manual ZIP below.
+
+**RecompLauncher:** use **Updates → Update** when the bundle with v0.5.1 appears. Keep your `recompdata` folder. In **Easy Setup**, choose the GOG folder containing `Rayman2.exe`. **Play** opens RayTogether with that folder selected.
 
 1. **Host:** open **Multiplayer**. Press **Enter** on **Host IP** to select your LAN or VPN address. Choose **Host Game**, set **Max Players** to 2, 3 or 4 including yourself, and pick a Story slot. This opens the lobby.
 2. **Friends:** choose **Multiplayer → Join Game**, enter the host’s address and port (default `28772`), then select **Connect** and **Ready**.
 3. **Host:** when everyone is ready, choose **Start Game**. If you’re alone, the game asks “Are you sure you want to play alone?” **No** is selected first and keeps the lobby open. Choose **Yes** to start. Friends can fill empty places later.
 
-**Dedicated server:** in RayTogether, choose **Host server**, a Story or Quick Play, then **Start server**. After `READY`, open **Multiplayer → My Server → Join** on the host PC. Friends use **Join Game** as above. With RayTogether v0.1.6 and this game build, the host can also start alone here. Older launcher servers need two players. Closing the game leaves the dedicated server running. Use **Stop server** in RayTogether.
+**Correcting your name or IP address:** Backspace leaves the page. Press **Delete** to clear the line, or start typing to replace the finished value. This corrects the IP address instructions in `START-HERE.txt`. If MULTIPLAYER disappears from the pause menu after you press Backspace, close the menu and open it again.
+
+**Dedicated server:** in RayTogether, choose **Host server**, a Story or Quick Play, then **Start server**. After `READY`, open **Multiplayer → My Server → Join** on the host PC. Friends use **Join Game** as above. With RayTogether v0.1.6 or newer and this game build, the host can also start alone here. Closing the game leaves the dedicated server running. Use **Stop server** in RayTogether.
 
 ### Standalone setup
 
-1. Download the same `OpenSpace-Coop-4P-<build>.zip` on each PC. Extract it into a fresh, writable folder **outside** the installed game and any previous co-op folder.
+1. Download `OpenSpace-Coop-4P-32cbb8e22617.zip` from [Releases](https://github.com/GianniGr/rayman2-online/releases) on each PC. Extract it into a fresh, writable folder **outside** the installed game and any previous co-op folder.
 2. Check that you have OpenGL 3.3, the Microsoft Visual C++ **x86** Redistributable and Python 3.8 or later on PATH. Run `Setup.cmd` and select your GOG folder or `Rayman2.exe`.
 3. Run `Play.cmd` and follow the lobby steps above. See [the setup and controller guide](coop/private_kit/START-HERE.txt) for remapping, compatibility checks and troubleshooting.
 
@@ -26,17 +32,23 @@ This project is a fork of **[Torisutan/rayman2-pc-sdl](https://github.com/Torisu
 
 **Host Game** ends when the host leaves. To run a standalone dedicated server, use `Server.cmd --story --choose-ip`, select a shared address and join through **Join Game**. This option needs two players to start. Use one hosting method at a time. The server has no password. Keep the firewall on and never forward the port on your router.
 
-**Before updating**, stop hosting, close the game and back up the host’s **entire** `coop-saves` folder. Copy saves only into an empty destination. An older build may be unable to reopen a Story saved in v0.5.0. Original single-player saves stay separate. Share only the original ZIP; configured folders contain private information.
+**Where are my Stories?** With standalone RayTogether, look in `%LOCALAPPDATA%\RayTogether\OpenSpace-Coop\coop-saves`. With RecompLauncher, look in `recompdata\OpenSpace-Coop\coop-saves`. For the manual ZIP, look in the extracted co-op folder. To move a Story, copy the complete folder, including backups, into an empty destination before hosting. Keep your backup if you might return to an older version. Original single-player saves stay separate. Share only the original ZIP; configured folders contain private information.
 
 **All three slots complete?** Close the game and stop the server. Move the host’s entire `coop-saves` folder somewhere safe outside the co-op folder. This gives you three empty slots the next time you host. Keep the old folder, since moving it also takes any unfinished Stories with it. Never merge save folders.
 
 ### Playtest status
 
-**v0.5.0** lets any living player activate a shared checkpoint. Swim through a bubble or collect a blue Lum to give air to the other swimmers. After an ordinary death, watch a teammate for ten seconds. If everyone reaches zero health, the party restarts together. The update also improves shared scenes, rides, menus and how the world responds to guests. See [release notes and known issues](https://github.com/GianniGr/rayman2-online/releases).
+**v0.5.1** fixes a server stop on return visits and restores the bonus race. The score page counts the Lums and cages you found in that level. Find them all in a level with a bonus race, then have Player 1 press **Shoot** to continue. If you finished the level in v0.5.0, take its normal exit again.
 
-After a game crash, RayTogether’s **Download ZIP** saves a local report. **Report game crash** opens a GitHub draft after you confirm. Standalone `Play.cmd` can also offer a draft. You decide what to submit. Leave `*-link.txt` connection diagnostics, names, addresses and saves out of reports.
+**Bonus race:** press **Left** or **Right** to start, then alternate them. You get one try each time you enter. There’s no early exit or immediate retry. Everyone returns to the Hall of Doors after the prize sequence. A win can still show “Try again!” even though the host awards the prize.
 
-Testing took place on one PC. Nobody has played this version from New Game to the credits in one run. We checked the ending using prepared late-game saves, watched the full credits on an earlier test build and voted to leave early on the final build. We haven’t tested two PCs or a real internet connection.
+If you stop the server and host a Story again, Players 2–4 can start with 12 health instead of their saved health. See [release notes and known issues](https://github.com/GianniGr/rayman2-online/releases).
+
+Testing took place on one PC, mostly with two players. We used prepared saves to check the race and the ending, including a vote near the end of the credits. Nobody has played this version from New Game to the credits in one run. We haven’t tested two PCs or a real internet connection.
+
+### Reporting a problem
+
+From RayTogether v0.1.7 on, choose a **Game** or **Server** report on the Rayman 2 page and select **Download ZIP** to save `crash.txt`. Server reports are on the host PC. RayTogether and standalone `Play.cmd` can open a GitHub draft after you confirm. Review it before posting. Leave `*-link.txt` connection diagnostics, names, addresses, local paths and saves out of reports.
 
 ## Development
 

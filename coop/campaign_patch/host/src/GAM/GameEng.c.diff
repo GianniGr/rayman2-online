@@ -40,7 +40,136 @@
  #endif
  #include "../oso_pickups.h"
  /* 0x004128D0 */
-@@ -293,9 +326,315 @@
+@@ -287,15 +320,444 @@
+ static int oso_manual_zero(void *);
+ #endif
+ #include "../oso_checkpoint.h"
++#ifndef OSO_SCORE_PAGE_H
++#define OSO_SCORE_PAGE_H
++#include "../oso_stage_totals.h"
++
++/* The page after a level (Raycap) reads four numbers of the World object:
++ * [4] and [5], the cages there are and the opened ones, [43] and [44], the
++ * missing Lums and the Lums there are. The Hall of Doors and the level's own
++ * script put them there and nothing saves them. The host starts a new process
++ * for every map and has only their first values on this page, so a complete
++ * level never led to the bonus level. A window has the count of its own
++ * level's start, which is too early for what the host sent afterwards.
++ * Here all four come from the saved array, by the exit the level was left by.
++ * They are left alone when the exit isn't known. */
++typedef struct {
++    unsigned cages,opened,missing,lums;
++} OsoPageNumbers;
++
++/* The exits the page itself has a title for (NIK_Gen_Raycap, macro 1). */
++static const struct { unsigned char exit; const char *section; } oso_page_exits[]={
++    {220,"Learn_60"},{30,"Ski_60"},{137,"Vulca_20"},{135,"Vulca_20"},{18,"Chase_22"},
++    {20,"Ly_10"},{165,"Water_20"},{65,"Rodeo_60"},{205,"GLob_20"},{50,"Whale_10"},
++    {90,"Plum_10"},{75,"Cask_30"},{85,"Nave_20"},{40,"Seat_11"},{41,"Seat_11"},
++    {103,"Earth_30"},{115,"Ly_20"},{230,"Helic_30"},{110,"Helic_30"},{215,"Morb_20"},
++    {225,"Mine_10"},{125,"Mine_10"},{240,"Astro_10"}
++};
++
++static int oso_page_numbers(unsigned exit,const uint32_t *cells,OsoPageNumbers *out)
++{
++    const OsoStageTotals *stage=NULL;
++    unsigned i;
++    for (i=0;i<sizeof oso_page_exits/sizeof *oso_page_exits;++i)
++        if (oso_page_exits[i].exit==exit) stage=oso_stage_totals(oso_page_exits[i].section);
++    if (!cells || !stage || !stage->yellow_total || stage->yellow_total>127) return 0;
++    out->cages=stage->cage_total;
++    out->opened=oso_stage_owned(cells,stage->cage_first,stage->cage_total);
++    out->lums=stage->yellow_total;
++    out->missing=out->lums-oso_stage_owned(cells,stage->yellow_first,stage->yellow_total);
++    return 1;
++}
++
++/* One unsaved number of a script, or NULL if it isn't of this kind. */
++static unsigned char *oso_page_field(HIE_tdstSuperObject *so,unsigned index,unsigned type,unsigned width)
++{
++    tdstEngineObject *obj;
++    AI_tdstMind *mind;
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *model;
++    AI_tdstDsgVarInfo *v;
++    if (!oso_std(so) || !(obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so)) || !obj->h_Brain ||
++        !(mind=obj->h_Brain->p_stMind) || !(mem=mind->p_stDsgMem) || !mem->p_cDsgMemBuffer ||
++        !mem->p_p_stDsgVar || !(model=*mem->p_p_stDsgVar) || !model->p_stDsgVarInfo ||
++        index>=model->ucNbDsgVar) return NULL;
++    v=&model->p_stDsgVarInfo[index];
++    if ((unsigned)v->eDsgVarTypeId!=type || v->eSaveType || width>model->ulSize ||
++        v->ulOffsetInDsgMem>model->ulSize-width) return NULL;
++    return (unsigned char *)mem->p_cDsgMemBuffer+v->ulOffsetInDsgMem;
++}
++
++static HIE_tdstSuperObject *oso_page_script(void)
++{
++    HIE_tdstSuperObject *so;
++    MS_tdxHandleToStandardGame s;
++    char model[16];
++    if (gp_stDynamicWorld) for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
++        if (!(s=oso_std(so)) || s->otObjectPersonalType!=11 || s->otObjectModelType<0) continue;
++        oso_type_label(model,s->otObjectModelType,1);
++        if (!strcmp(model,"NIK_Gen_Raycap")) return so;
++    }
++    return NULL;
++}
++
++/* A window counts only the host's own, complete frame for this page, and only
++ * with the entry the host has sent for this visit: without one the engine keeps
++ * the exit of an earlier level. */
++static int oso_page_cells(uint32_t *out)
++{
++#ifdef OSO_CONTACT_GUEST
++    extern int oso_received_cells(const char *,uint32_t *);
++    extern int oso_entry(unsigned char *,unsigned char *,unsigned char *);
++    unsigned char previous,id,counter;
++    if (!oso_entry(&previous,&id,&counter) || previous!=g_stEngineStructure.ucPreviousLevel) return 0;
++    return oso_received_cells(g_stEngineStructure.szLevelName,out);
++#else
++    SAI_tdxHandleToListEntry cells[OSO_WORLD_CELLS];
++    unsigned i;
++    if (oso_seat() || (!oso_world_cells(cells,0) && !oso_world_cells_in(cells,0,1))) return 0;
++    for (i=0;i<OSO_WORLD_CELLS;++i) memcpy(out+i,cells[i]->p_vDataPointer,4);
++    return 1;
++#endif
++}
++
++/* Before the scripts of every step. The page copies the taken Lums and the
++ * opened cages once, at its start, and counts up to the copies later ([35],
++ * [36]). The copies follow, so that a frame that arrives before the counting
++ * begins isn't too late. */
++static void oso_score_page_tick(void)
++{
++    static const unsigned char index[4]={4,5,43,44};
++    static const unsigned char type[4]={eDsgVarType_Integer,eDsgVarType_Integer,eDsgVarType__128To127,eDsgVarType_0To255};
++    HIE_tdstSuperObject *world,*page;
++    uint32_t cells[OSO_WORLD_CELLS];
++    OsoPageNumbers n;
++    unsigned char *at[4],*lums,*opened;
++    int value[4],taken;
++    unsigned i;
++    if (_stricmp(g_stEngineStructure.szLevelName,"Raycap") ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
++        (!(world=oso_credit_world()) && !(world=oso_sleeping_world())) || !oso_page_cells(cells) ||
++        !oso_page_numbers(g_stEngineStructure.ucPreviousLevel,cells,&n)) return;
++    for (i=0;i<4;++i)
++        if (!(at[i]=oso_page_field(world,index[i],type[i],i<2 ? 4u : 1u))) return;
++    value[0]=(int)n.cages;
++    value[1]=(int)n.opened;
++    value[2]=(int)n.missing;
++    value[3]=(int)n.lums;
++    for (i=0;i<4;++i) memcpy(at[i],value+i,i<2 ? 4u : 1u);
++    if (!(page=oso_page_script()) || !(lums=oso_page_field(page,35,eDsgVarType_Integer,4)) ||
++        !(opened=oso_page_field(page,36,eDsgVarType_Integer,4))) return;
++    taken=(int)(n.lums-n.missing);
++    memcpy(lums,&taken,4);
++    memcpy(opened,value+1,4);
++}
++#endif
+ #include "../oso_targeting.h"
+ #include "../oso_shell_proxy.h"
+ #include "../oso_ski_view.h"
  #include "../oso_mine_view.h"
  #include "../oso_razor_view.h"
  #include "../oso_combat.h"
@@ -356,7 +485,273 @@
  #include "../oso_mushroom.h"
  #include "../oso_air.h"
  #include "GAM/ZdxStuff.h"
-@@ -307,6 +646,9 @@
+@@ -303,10 +765,275 @@
+ #define OSO_PLUM_NATIVE_WALK 1
+ #define OSO_PLUM_NATIVE_OFFER 1
+ #include "../oso_plum_recovery.h"
++#if defined(RAYMAN2_REGRESS) && defined(OSO_PLUM_RECOVERY_ENABLED)
++/* A ball nobody carries any more lies down again: shared/play/laydown.py */
++enum { OSO_LAYDOWN_WAIT=60, OSO_LAYDOWN_HANDS=10, OSO_LAYDOWN_THROW=90 /* shared/play/throwend.py */ };
++enum { OSO_LAYDOWN_UNKNOWN=1, OSO_LAYDOWN_OLDER, OSO_LAYDOWN_SOCKET, OSO_LAYDOWN_BALL, OSO_LAYDOWN_CHANGED };
++/* The real registration as the last step left it. Never filled in by hand. */
++typedef struct {
++    OsoPlumKey old;
++    tdstEngineObject *object;
++    AI_tdstMind *mind;
++    char *storage;
++    HIE_tdstSuperObject *socket;
++    uint64_t session;
++    unsigned char place[12]; /* d4 */
++    int act,begun,settled,spared;
++    unsigned refused,said;
++} OsoLaydownLoss;
++static struct {
++    HIE_tdstSuperObject *world;
++    unsigned long frame;
++    unsigned lost[OSO_KEY_COUNT],hands[4];
++    struct { HIE_tdstSuperObject *hero,*item; AI_tdstMind *mind; } hand[4];
++    OsoLaydownLoss was[OSO_KEY_COUNT];
++} oso_laydown;
++static int oso_laydown_quiet(void)
++{
++    return oso_key_host() && gp_stDynamicWorld->hGlobalMatrix && !oso_key_turn && !oso_plum_key_running &&
++        !oso_scene_active() && !oso_control_sequence() && !oso_team_wipe() && !oso_life_wiped() &&
++        !oso_encounter_waiting() && !oso_party_paused() && !oso_reconnecting() && !oso_cp_opening.stage &&
++        !oso_plum_gap.stage && !oso_plum_retry.stage;
++}
++/* It looks held or thrown: what oso_plum_key_react asks of it. */
++static int oso_laydown_look(AI_tdstMind *m,HIE_tdstSuperObject *ball)
++{
++    int act=oso_barrel_rule(m->p_stIntelligence),reflex=oso_barrel_rule(m->p_stReflex);
++    return act==4 || reflex==2 || (act!=1 && reflex==1 &&
++        !(oso_std(ball)->ulCustomBits&GAM_C_CustBitCollectable));
++}
++/* And nobody is registered, so it is kept from its own script. */
++static int oso_laydown_loose(unsigned i)
++{
++    OsoPlumKey *k=oso_plum_keys+i;
++    AI_tdstMind *m;
++    return !_stricmp(oso_plum_key_profiles[i].level,g_stEngineStructure.szLevelName) && k->ball &&
++        k->world==gp_stDynamicWorld && k->ball->hFatherDyn==gp_stDynamicWorld && !k->seat && !k->phase &&
++        (m=oso_key_mind(k->ball))!=NULL && oso_laydown_look(m,k->ball);
++}
++/* And no recovery has it in its hand. */
++static int oso_laydown_lost(unsigned i)
++{
++    return oso_laydown_loose(i) && !oso_plum_losses[i].session;
++}
++/* After both walks: what the next step finds before anybody leaves or dies. */
++static void oso_laydown_seen(void)
++{
++    unsigned i;
++    if (!oso_key_host() || oso_laydown.world!=gp_stDynamicWorld) return;
++    for (i=0;i<OSO_KEY_COUNT;++i) {
++        OsoPlumKey *k=oso_plum_keys+i;
++        OsoLaydownLoss *w=oso_laydown.was+i;
++        OsoPlumPresence slot;
++        AI_tdstMind *m,*h;
++        if (_stricmp(oso_plum_key_profiles[i].level,g_stEngineStructure.szLevelName) || !k->ball ||
++            k->world!=gp_stDynamicWorld || (w->old.ball && w->old.ball!=k->ball) || !(m=oso_key_mind(k->ball))) {
++            memset(w,0,sizeof *w);
++            continue;
++        }
++        if (k->seat && (k->phase==OSO_KEY_HELD || k->phase==OSO_KEY_RELEASE)) {
++            memset(w,0,sizeof *w);
++            if (!m->p_stDsgMem || !m->p_stDsgMem->p_cDsgMemBuffer || !(h=oso_key_mind(k->hero)) ||
++                !oso_plum_presence_read(2,&slot)) continue;
++            w->old=*k;
++            w->object=HIE_fn_hGetSuperObjectObject(k->ball);
++            w->mind=m;
++            w->storage=m->p_stDsgMem->p_cDsgMemBuffer;
++            w->socket=oso_plum_fixed_socket(i);
++            w->session=slot.session;
++            w->act=oso_barrel_rule(h->p_stIntelligence);
++            memcpy(w->place,w->storage+8,sizeof w->place);
++        } else if (!oso_laydown_look(m,k->ball)) memset(w,0,sizeof *w);
++        else if (w->old.ball && !w->begun && !w->settled) {
++            /* Lost inside this walk. The ball may have run before its carrier
++             * did; from here on it can't, so this is its last own word. */
++            w->settled=1;
++            if (oso_key_mind(k->ball)==w->mind && w->mind->p_stDsgMem &&
++                w->mind->p_stDsgMem->p_cDsgMemBuffer==w->storage)
++                memcpy(w->place,w->storage+8,sizeof w->place);
++        }
++    }
++}
++/* Before the older recovery's tick, which drops the paper as it refuses.
++ * It takes a loss down as a death before it is known to be one. Somebody who
++ * keeps their health and is put straight back never died: the same body, lease
++ * and owner, in the roster, not among the dead. No recovery has that case. */
++static void oso_laydown_older(void)
++{
++    unsigned i;
++    for (i=0;i<OSO_KEY_COUNT;++i) {
++        const OsoPlumLoss *p=oso_plum_losses+i;
++        OsoLaydownLoss *w=oso_laydown.was+i;
++        unsigned s=p->old.seat,bit=s>=2 && s<=4 ? 1u<<(s-1) : 0;
++        if (oso_plum_gap.stage && oso_plum_gap.index==i) w->refused=OSO_LAYDOWN_OLDER;
++        if (!p->session) continue;
++        if (bit && p->edge==OSO_PLUM_DIED && !((oso_dead_mask()|oso_new_deaths)&bit) &&
++            (oso_active_roster()&bit) && oso_player_actor((int)s)==p->old.hero &&
++            oso_actor_generation((int)s)==p->old.lease && oso_owner_id(s-1)==p->old.owner &&
++            w->old.seat==s && w->old.ball==p->old.ball && w->old.lease==p->old.lease &&
++            w->old.hero==p->old.hero) {
++            w->old=p->old;
++            w->spared=1;
++        } else w->refused=OSO_LAYDOWN_OLDER;
++    }
++}
++/* 0: it may go back. Anything else is a no for good. */
++static unsigned oso_laydown_why(unsigned i)
++{
++    OsoLaydownLoss *w=oso_laydown.was+i;
++    HIE_tdstSuperObject *socket;
++    OsoPlumPresence slot;
++    OsoPlumKey real=w->old;
++    if (w->refused) return w->refused;
++    if (!real.ball) return OSO_LAYDOWN_UNKNOWN;
++    if (real.seat!=1 && !w->spared) return OSO_LAYDOWN_OLDER;
++    if (!(socket=oso_plum_fixed_socket(i)) || socket!=w->socket) return OSO_LAYDOWN_SOCKET;
++    if (real.ball!=oso_plum_keys[i].ball || real.world!=gp_stDynamicWorld ||
++        !oso_plum_presence_read(2,&slot) || slot.session!=w->session ||
++        HIE_fn_hGetSuperObjectObject(real.ball)!=w->object || oso_key_mind(real.ball)!=w->mind ||
++        !w->mind->p_stDsgMem || w->mind->p_stDsgMem->p_cDsgMemBuffer!=w->storage ||
++        memcmp(w->storage+8,w->place,sizeof w->place)) return OSO_LAYDOWN_CHANGED;
++    /* For seat 1 outside Plum_10 the check below knows awake sockets only.
++     * This one sleeps, and was found and judged above. */
++    if (real.seat==1 && !oso_plum_fixed_pair(i) && socket->hFatherDyn!=gp_stDynamicWorld) real.seat=0;
++    if (oso_plum_recovery_ball(i,&real)!=w->object ||
++        !SAI_fn_p_vGetTableValuePointerOf(&w->object->h_3dData->stGLIObjectMatrix,M_3dData_SAIFlags))
++        return OSO_LAYDOWN_BALL;
++    return 0;
++}
++static void oso_laydown_no(unsigned i,unsigned why)
++{
++    OsoLaydownLoss *w=oso_laydown.was+i;
++    w->refused=why;
++    oso_laydown.lost[i]=0;
++    if (!w->said && oso_life_log)
++        fprintf(oso_life_log,"LAYDOWN %lu %d 0 %u\n",oso_sim,oso_plum_key_profiles[i].ball,why);
++    w->said=1;
++}
++/* Somebody in the carrying steps with a ball that isn't theirs, by their
++ * own state. Player 1's body stays in the level while player 1 is away. */
++static AI_tdstMind *oso_laydown_hand(unsigned s,HIE_tdstSuperObject **hero,unsigned *ball)
++{
++    HIE_tdstSuperObject *item;
++    MS_tdxHandleToStandardGame st;
++    AI_tdstMind *m;
++    unsigned i;
++    int act,mode,socket;
++    *hero=s==1 ? g_stEngineStructure.g_hMainActor : (HIE_tdstSuperObject *)oso_player_actor(s);
++    if (!*hero || !(st=oso_std(*hero)) || fn_h_StandardGameGetSuperObject(st)!=*hero ||
++        !(m=s==1 ? oso_key_mind(*hero) : oso_key_player(s,*hero)) ||
++        (s==1 && (st->otObjectPersonalType || st->otObjectFamilyType || st->otObjectModelType ||
++         (st->ucMiscFlags&(GAM_C_Always|GAM_C_Active|GAM_C_DesactivateAtAll))!=GAM_C_Active))) return NULL;
++    act=oso_barrel_rule(m->p_stIntelligence);
++    mode=oso_key_byte(m,115,9);
++    if ((act!=29 && act!=30) || oso_barrel_rule(m->p_stReflex)!=13 || (mode!=7 && mode!=8) ||
++        oso_key_byte(m,115,80) || !(item=oso_key_item(m))) return NULL;
++    for (i=0;i<OSO_KEY_COUNT;++i)
++        if (oso_plum_keys[i].ball==item && oso_plum_keys[i].world==gp_stDynamicWorld) break;
++    if (i==OSO_KEY_COUNT || oso_key_index(item,&socket)!=(int)i || socket || oso_plum_losses[i].session ||
++        (oso_plum_keys[i].seat && oso_plum_keys[i].hero==*hero) ||
++        (oso_modules[s-1].id==(unsigned long)oso_plum_key_profiles[i].ball &&
++         GAM_g_ulEngineTrameNumber-oso_modules[s-1].tick<=1ul)) return NULL;
++    *ball=i;
++    return m;
++}
++static void oso_laydown_empty(unsigned s,AI_tdstMind *m,int ball)
++{
++    AI_tdstComport *actions=oso_mushroom_table(m->p_stIntelligence,46);
++    AI_tdstComport *responses=oso_mushroom_table(m->p_stReflex,16);
++    HIE_tdstSuperObject *nobody=NULL;
++    unsigned char *thing=(unsigned char *)oso_key_field(m,115,59,eDsgVarType_Perso,sizeof nobody);
++    unsigned char *ask=(unsigned char *)oso_key_field(m,115,80,eDsgVarType_0To255,1);
++    unsigned char *mode=(unsigned char *)oso_key_field(m,115,9,eDsgVarType_0To255,1);
++    unsigned char *clock=(unsigned char *)oso_key_field(m,115,24,eDsgVarType_Integer,4);
++    unsigned char *grab=(unsigned char *)oso_key_field(m,115,99,eDsgVarType_Boolean,1);
++    unsigned cell=0;
++    if (!actions || !responses || !m->p_stIntelligence->p_stActionTable || !m->p_stReflex->p_stActionTable ||
++        !thing || !ask || !mode || !clock || !grab) return;
++    memcpy(thing,&nobody,sizeof nobody);
++    memset(clock,0,4);
++    *ask=*mode=0;
++    if (oso_world_cell_value(34,&cell)) *grab=(cell&(1u<<6))!=0;
++    fn_ucChangeComportIntell(m->p_stIntelligence,actions+1);
++    fn_ucChangeComportIntell(m->p_stReflex,responses+3);
++    if (oso_life_log) fprintf(oso_life_log,"LAYDOWN_HANDS %lu %u %d\n",oso_sim,s,ball);
++}
++static void oso_laydown_ball(unsigned i)
++{
++    OsoLaydownLoss *w=oso_laydown.was+i;
++    HIE_tdstSuperObject *hero;
++    AI_tdstMind *m;
++    unsigned s,ball;
++    for (s=1;s<=4;++s)
++        if ((m=oso_laydown_hand(s,&hero,&ball)) && ball==i)
++            oso_laydown_empty(s,m,oso_plum_key_profiles[i].ball);
++    fn_vInitOneObject(w->object,OTI_PlayerDead);
++    MEC_fn_vImposeActorMatrix(w->old.ball);
++    if (oso_life_log) fprintf(oso_life_log,"LAYDOWN %lu %d 1 0\n",oso_sim,oso_plum_key_profiles[i].ball);
++}
++static void oso_laydown_tick(void)
++{
++    unsigned i,s,ball;
++    int quiet,fresh=GAM_g_ulEngineTrameNumber-oso_laydown.frame<=1ul;
++    if (!oso_key_host() || oso_laydown.world!=gp_stDynamicWorld) {
++        memset(&oso_laydown,0,sizeof oso_laydown);
++        if (oso_key_host()) oso_laydown.world=gp_stDynamicWorld;
++        oso_laydown.frame=GAM_g_ulEngineTrameNumber;
++        return;
++    }
++    oso_laydown.frame=GAM_g_ulEngineTrameNumber;
++    quiet=oso_laydown_quiet() && fresh;
++    if (!quiet) {
++        memset(oso_laydown.lost,0,sizeof oso_laydown.lost);
++        memset(oso_laydown.hands,0,sizeof oso_laydown.hands);
++    }
++    for (i=0;i<OSO_KEY_COUNT;++i) {
++        OsoLaydownLoss *w=oso_laydown.was+i;
++        unsigned why;
++        if (!oso_laydown_loose(i)) { oso_laydown.lost[i]=0; continue; }
++        /* Its socket is watched in every step from the loss on, also while the
++         * older recovery waits with the paper in its hand (a control sequence)
++         * or the clock stands still. Credit seen once is a no. */
++        if (w->old.ball && !w->refused && oso_plum_fixed_socket(i)!=w->socket)
++            oso_laydown_no(i,OSO_LAYDOWN_SOCKET);
++        if (!oso_laydown_lost(i)) { oso_laydown.lost[i]=0; continue; }
++        if (!w->begun) {
++            w->begun=1;
++            /* Player 1 leaving Plum_10 while standing with it: P383's case. */
++            if (w->old.seat==1 && w->act==29 && oso_plum_fixed_pair(i) && !(oso_active_roster()&1u) &&
++                !w->refused) w->refused=OSO_LAYDOWN_OLDER;
++        }
++        if (!quiet) continue;
++        if ((why=oso_laydown_why(i))!=0) { oso_laydown_no(i,why); continue; }
++        if (++oso_laydown.lost[i]<OSO_LAYDOWN_WAIT) continue;
++        oso_laydown.lost[i]=0;
++        oso_laydown_ball(i);
++    }
++    if (!quiet) return;
++    for (s=1;s<=4;++s) {
++        HIE_tdstSuperObject *hero;
++        AI_tdstMind *m=oso_laydown_hand(s,&hero,&ball);
++        if (!m) { oso_laydown.hands[s-1]=0; continue; }
++        if (!oso_laydown.hands[s-1] || oso_laydown.hand[s-1].hero!=hero || oso_laydown.hand[s-1].mind!=m ||
++            oso_laydown.hand[s-1].item!=oso_plum_keys[ball].ball) {
++            oso_laydown.hands[s-1]=0;
++            oso_laydown.hand[s-1].hero=hero;
++            oso_laydown.hand[s-1].mind=m;
++            oso_laydown.hand[s-1].item=oso_plum_keys[ball].ball;
++        }
++        if (++oso_laydown.hands[s-1]<(oso_key_byte(m,115,9)==8 ? OSO_LAYDOWN_THROW : OSO_LAYDOWN_HANDS)) continue;
++        oso_laydown.hands[s-1]=0;
++        oso_laydown_empty(s,m,oso_plum_key_profiles[ball].ball);
++    }
++}
++#endif
+ #include "../oso_plum_mirror.h"
  #include "../oso_bast10.h"
  #include "../oso_cask.h"
  #include "../oso_razor_driver.h"
@@ -366,7 +761,7 @@
  static void oso_native_step(HIE_tdstSuperObject *hCharacter);
  static int oso_pr_held(HIE_tdstSuperObject *actor);
  static void oso_cinematic_step(void *actor);
-@@ -319,12 +661,30 @@
+@@ -319,12 +1046,30 @@
      if (oso_plum_gap_guard(hCharacter)) return;
  #endif
      if (oso_life_stopped(hCharacter)) return;
@@ -397,7 +792,7 @@
      oso_razor_driver_scope(NULL);
      if (borrowed) { oso_cinematic_step(NULL); oso_pad_leave(); }
  }
-@@ -382,6 +742,23 @@
+@@ -382,6 +1127,23 @@
              if (bNoDisplay && p_stCurrentAnim && oso_clark_unseen(hCharacter,1)) bNoDisplay=FALSE;
              if (bNoDisplay && p_stCurrentAnim && !(ulCurrentBits&GAM_C_CustBitNoAnimPlayer) &&
                  oso_island_motion(hCharacter)) bNoDisplay=FALSE;
@@ -421,7 +816,7 @@
              if (oso_plum_mirror_owns_animation(hCharacter) || oso_bast10_owns(hCharacter) ||
                  oso_island_owns(hCharacter)) bSkip=TRUE;
              else
-@@ -837,12 +1214,2646 @@
+@@ -837,12 +1599,2733 @@
  #endif /* RAYMAN2_HIGH_FRAMERATE */
  
  #include "../oso_join_placement.h"
@@ -753,6 +1148,92 @@
 +        }
 +    return 1;
 +}
++/* What carries that place: the nearest fixed face that looks up, at most .8
++ * below the feet or a step above. See shared/play/realfloor.py. */
++typedef struct { MTH3D_tdstVector at; float good,harm; int unread; } OsoRealfloor;
++static void oso_realfloor_mesh(OsoRealfloor *r,HIE_tdstSuperObject *so,int deep)
++{
++    struct PO_tdstPhysicalObject_ *po;
++    HIE_tdstSuperObject *child;
++    GEO_tdstGeometricObject *mesh;
++    void *set;
++    int e,j,k,count=0;
++    /* Off with all it holds, as in the game: a floor that a script has put away. */
++    if (so->ulFlags&HIE_C_Flag_NotPickable) return;
++    if (deep>5) { r->unread=1; return; }
++    for (child=so->hFirstElementDyn;child;child=child->hNextBrotherDyn) {
++        if (++count>1024) { r->unread=1; return; }
++        oso_realfloor_mesh(r,child,deep+1);
++    }
++    if ((so->ulTypeOfLinkedObject!=HIE_C_ulIPO && so->ulTypeOfLinkedObject!=HIE_C_ulIPO_Mirror) ||
++        !HIE_fn_hGetSuperObjectObject(so) || !(po=IPO_fn_hGetPhysicalObject(HIE_fn_hGetSuperObjectObject(so))) ||
++        !(set=PO_fn_hGetCollideSet(po)) || !(mesh=PCS_fn_hGetZdrGeoObjOfPhysicalCollSet(set)) ||
++        mesh->xNbPoints<=0 || mesh->xNbElements<=0) return;
++    if (!mesh->d_stListOfPoints || !mesh->d_xListOfElementsTypes || !mesh->d_stListOfElements ||
++        (!(so->ulFlags&HIE_C_Flag_ulNoTransformationMatrix) && !so->hGlobalMatrix)) { r->unread=1; return; }
++    for (e=0;e<mesh->xNbElements;++e) {
++        GEO_tdstElementIndexedTriangles *el=mesh->d_stListOfElements[e];
++        GMT_tdxHandleToGameMaterial m;
++        unsigned kind;
++        if (oso_aside_air(mesh->d_xListOfElementsTypes[e])) continue;
++        if (mesh->d_xListOfElementsTypes[e]!=GEO_C_xElementIndexedTriangles || !el || !el->d_stListOfFacesTripled) { r->unread=1; continue; }
++        m=el->hMaterial;
++        kind=0;
++        if (m && GMT_fn_b_ulIsValid(m) && m->hCollideMaterial && m->hCollideMaterial!=GMT_C_InvalidCollideMaterial)
++            kind=m->hCollideMaterial->xIdentifier;
++        /* Nobody stands on these. */
++        if (kind & (C_xDNM_WATER_TYPE_GAME_MATERIAL | C_xDNM_NO_COLLISION_TYPE_GAME_MATERIAL)) continue;
++        for (j=0;j<el->xNbFaces;++j) {
++            MTH3D_tdstVector v[3];
++            float a[3],b[3],n[3],z;
++            for (k=0;k<3;++k) {
++                unsigned p=el->d_stListOfFacesTripled[j].a3_xIndex[k];
++                if (p>=(unsigned)mesh->xNbPoints) { r->unread=1; return; }
++                v[k]=mesh->d_stListOfPoints[p];
++                if (!(so->ulFlags&HIE_C_Flag_ulNoTransformationMatrix)) {
++                    MTH3D_tdstVector local=v[k];
++                    POS_fn_vMulMatrixVertex(v+k,so->hGlobalMatrix,&local);
++                }
++                v[k].xX-=r->at.xX; v[k].xY-=r->at.xY; v[k].xZ-=r->at.xZ;
++            }
++            for (k=0;k<3;++k) if (v[k].xX*v[(k+1)%3].xY-v[k].xY*v[(k+1)%3].xX<-.0001f) break;
++            if (k<3) continue; /* not above or below, or it looks down */
++            a[0]=v[1].xX-v[0].xX; a[1]=v[1].xY-v[0].xY; a[2]=v[1].xZ-v[0].xZ;
++            b[0]=v[2].xX-v[0].xX; b[1]=v[2].xY-v[0].xY; b[2]=v[2].xZ-v[0].xZ;
++            n[0]=a[1]*b[2]-a[2]*b[1]; n[1]=a[2]*b[0]-a[0]*b[2]; n[2]=a[0]*b[1]-a[1]*b[0];
++            /* Steeper than 70 degrees is a wall. */
++            if (!(n[2]>.35f*(float)sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]))) continue;
++            z=v[0].xZ+(v[0].xX*n[0]+v[0].xY*n[1])/n[2];
++            if (z<-.8f || z>.3f) continue;
++            if (z<0) z=-z;
++            /* 7 to 11: electric, lava, falls, hurts, deadly. */
++            if (kind & 0xf80u) { if (z<r->harm) r->harm=z; }
++            else if (z<r->good) r->good=z;
++        }
++    }
++}
++/* 1 yes, 0 no, -1 no, but something here can't be read. */
++static int oso_realfloor(const OsoStand *to)
++{
++    SECT_tdxHandleOfElementLstCollisionInteraction node;
++    HIE_tdstSuperObject *sector=(HIE_tdstSuperObject *)to->sector,*other;
++    OsoRealfloor r;
++    int count;
++    if (!sector || !HIE_fn_hGetSuperObjectObject(sector)) return -1;
++    r.at=to->pos;
++    r.good=r.harm=9.0f;
++    r.unread=0;
++    oso_realfloor_mesh(&r,sector,0);
++    count=SECT_fn_iGetNumberOfNodesInCollisionList(sector);
++    if (count<0 || count>64) return -1;
++    for (node=SECT_fn_hGetFirstCollisionNodeInCollisionList(sector);count && node;--count,node=SECT_fn_hGetNextCollisionNodeInCollisionList(node)) {
++        other=SECT_GetSectorInCollisionList(node);
++        if (!other || other==sector || !HIE_fn_hGetSuperObjectObject(other) || SECT_fn_bIsThisSectorVirtual(other)) continue;
++        oso_realfloor_mesh(&r,other,0);
++    }
++    if (r.good<9.0f || r.harm<9.0f) return r.good<r.harm;
++    return count || r.unread ? -1 : 0;
++}
 +static int oso_aside_ground(const OsoStand *from,MTH3D_tdstVector *to)
 +{
 +    OsoAsideRoom r;
@@ -881,6 +1362,7 @@
 +}
 +#elif !defined(OSO_ENCOUNTER_FIXTURE)
 +static int oso_aside_ground(const OsoStand *from,MTH3D_tdstVector *to) { return 0; }
++static int oso_realfloor(const OsoStand *to) { return 1; }
 +static float oso_abreast_high(const OsoStand *from) { return 0; }
 +static int oso_abreast_fall(const OsoStand *from,float high,MTH3D_tdstVector *to) { return 0; }
 +static int oso_abreast_way(HIE_tdstSuperObject *mate,int k,float *x,float *y) { return 0; }
@@ -3068,7 +3550,7 @@
  #include "../oso_wipe_charge.h"
  #endif
  #include "../oso_jano_travel.h"
-@@ -857,20 +3868,36 @@
+@@ -857,20 +4340,36 @@
                 eProc_SendMusicRequest==117 && E_ti_SoundEventRef==30) ? 1 : -1];
  #include "../oso_scene_audio.h"
  #endif
@@ -3118,7 +3600,7 @@
  }
  #endif
  #ifdef OSO_GUIDE_DISPLAY_TRANSPORT
-@@ -893,6 +3920,195 @@
+@@ -893,6 +4392,195 @@
  #include "AI/ActConst.h"
  #include "../oso_whale.h"
  #include "../oso_manual_board.h"
@@ -3314,7 +3796,7 @@
  #include "../oso_manual_crash.h"
  #include "../oso_astro_board.h"
  #include "../oso_astro_survivor.h"
-@@ -1042,6 +4258,168 @@
+@@ -1042,6 +4730,168 @@
          now.session==p->session && now.revision==p->revision && now.tick>=p->tick;
  }
  
@@ -3483,7 +3965,7 @@
  /* Keep the per-site GenerateObject receipts until this visit ends.
   * d5 is an engine-owned link, never authority to dereference a pool slot. */
  typedef struct {
-@@ -1050,6 +4428,8 @@
+@@ -1050,6 +4900,8 @@
      AI_tdstMind *parent;
      AI_tdstDsgMem *parent_mem,*child_mem;
      OsoChargePilot contact[3];
@@ -3492,7 +3974,7 @@
      unsigned long rank;
  } OsoMarker665;
  static OsoMarker665 oso_marker665[P666_CAP];
-@@ -1064,6 +4444,15 @@
+@@ -1064,6 +4916,15 @@
      MTH3D_tdstVector *a=POS_fn_p_stGetTranslationVector(actor->hGlobalMatrix);
      MTH3D_tdstVector *b=POS_fn_p_stGetTranslationVector(child->hGlobalMatrix);
      return b->xX==a->xX && b->xY==a->xY && b->xZ==a->xZ+1.f;
@@ -3508,7 +3990,7 @@
  }
  
  /* The callback runs before the parent assigns d5 and child.d0. */
-@@ -1078,14 +4467,18 @@
+@@ -1078,14 +4939,18 @@
      OsoHatchSpawn s={0};
      if (!actor || oso_seat() || (site=oso_marker_index(actor))<0) return;
      oso_marker665[site]=(OsoMarker665){0};
@@ -3530,7 +4012,7 @@
          (rank=oso_hatch_index(child,9,profile->child))<0 || !oso_marker_rest(actor,child) ||
          !(s.serial=oso_bast_barrel_serial(rank,child,actor)) || s.serial!=before+1 ||
          !(s.mind=oso_bast_mind(HIE_fn_hGetSuperObjectObject(child))) ||
-@@ -1103,6 +4496,11 @@
+@@ -1103,6 +4968,11 @@
      oso_marker665[site].parent_mem=m->p_stDsgMem;
      oso_marker665[site].child_mem=s.mind->p_stDsgMem;
      oso_marker665[site].rank=rank;
@@ -3542,7 +4024,7 @@
  }
  
  static int oso_marker_pair(const OsoMarker665 *r,int site)
-@@ -1115,6 +4513,7 @@
+@@ -1115,6 +4985,7 @@
      if (!r->site || r->site!=p666_get(site) || !s->serial || s->world!=gp_stDynamicWorld || s->ray!=g_stEngineStructure.g_hMainActor ||
          s->visit!=oso_scene_visit() || s->submap!=g_stEngineStructure.lSubMapNumber ||
          g_stAlways.ulMaxNumberOfAlways>1024 ||
@@ -3550,7 +4032,7 @@
          s->serial!=oso_hatch_live(r->rank,s->actor,s->generator)) return 0;
      for (unsigned long j=0;j<g_stAlways.ulMaxNumberOfAlways;j++)
          if (j!=r->rank && g_stAlways.d_hAlwaysGenerator[j]==s->generator) return 0;
-@@ -1142,45 +4541,284 @@
+@@ -1142,45 +5013,284 @@
          oso_hatch_shape(phases[5].p_stRules->p_stNodeInterpret,104,0x022dadceu);
  }
  
@@ -3871,7 +4353,7 @@
  
  /* Restrict only the unseen I5 exception. Keep ordinary distance, tie
   * order and exclusions. The scheduler independently checks the winning
-@@ -1198,7 +4836,7 @@
+@@ -1198,7 +5308,7 @@
          for (int j=0;j<3;j++) {
              const OsoChargePilot *p=r->contact+j;
              if ((live&(2u<<j)) && p->seat==j+2 && p->hero==heroes[j+1] &&
@@ -3880,7 +4362,7 @@
          }
          /* No valid guest receipt: leave native selection and culling intact. */
          return mask ? mask : live;
-@@ -1217,7 +4855,7 @@
+@@ -1217,7 +5327,7 @@
          if (actor!=r->birth.actor) continue;
          for (int j=0;j<3;j++) {
              const OsoChargePilot *p=r->contact+j;
@@ -3889,7 +4371,7 @@
                  !oso_fixed_picker(p->seat,oso_pickup_owner) || !oso_marker_pair(r,i)) continue;
              return !(oso_std(actor)->ulCustomBits&(GAM_C_CustBitNoAI|GAM_C_CustBitNoMechanic));
          }
-@@ -1225,6 +4863,672 @@
+@@ -1225,6 +5335,672 @@
      return 0;
  }
  
@@ -4562,7 +5044,7 @@
  /* Observe only the actual return of AllocateAlways in GenerateObject. The
   * barrel kills itself after creating Flash; retain its proven serial at birth,
   * never follow its address after release. Multiple throws can overlap. */
-@@ -1237,6 +5541,10 @@
+@@ -1237,6 +6013,10 @@
      AI_tdstMind *prototype;
      MS_tdxHandleToStandardGame st;
      oso_marker_birth(actor,model,child,next,before);
@@ -4573,7 +5055,7 @@
      if (!child || !actor || !model || !oso_hatch_host()) return;
      if ((i=oso_hatch_index(child,11,14))>=0) {
          OsoBastBarrel r={0};
-@@ -1290,6 +5598,7 @@
+@@ -1290,6 +6070,7 @@
      oso_hatch_end();
      memset(oso_hatch_slots,0,sizeof oso_hatch_slots);
      memset(oso_marker665,0,sizeof oso_marker665);
@@ -4581,7 +5063,7 @@
  }
  
  static int oso_hatch_panel(HIE_tdstSuperObject *so)
-@@ -1374,6 +5683,86 @@
+@@ -1374,6 +6155,86 @@
  
  extern void oso_hatch_deliver(HIE_tdstSuperObject *,HIE_tdstSuperObject *,AI_tdstNodeInterpret *,
                                AI_tdstGetSetParam *);
@@ -4668,7 +5150,7 @@
  
  /* Every callback is after an accepted original write, including its hooks.
   * Consume the evidence before reusing the PC write block. */
-@@ -1417,13 +5806,3654 @@
+@@ -1417,13 +6278,3687 @@
  #include "../oso_colossus.h"
  #include "AI/ActConst.h"
  #include "../oso_collapse.h"
@@ -4689,7 +5171,7 @@
 +static int oso_alike_kind(unsigned field)
 +{
 +    return field==5 || field==17 || field==18 || field==81 || field==101 ? eDsgVarType_Float :
-+           field==100 ? eDsgVarType_Boolean : -1;
++           field==1 || field==100 ? eDsgVarType_Boolean : -1;   /* 1: the strong helicopter */
 +}
 +/* "Affect Dot Rayman d = number" in the first step of the level's script. */
 +static void oso_alike_script(HIE_tdstSuperObject *so)
@@ -4973,6 +5455,39 @@
 +        *flag=1;
 +        oso_hands.mask&=~bit;
 +        oso_hands_note(i,"FREE",oso_hands.waited[i],why ? why : 3);
++    }
++}
++/* A script has just set one of these for "Rayman", by name and whatever happens: how high he bounces (11), how long
++ * he may jump (83). Everybody else has them in a memory of their own, where a barrel or a plank that threw them has
++ * left its own number. Whoever is being thrown in this moment (step 10, order 7) keeps that number until the next time. */
++void oso_alike_setting(void *target,unsigned field)
++{
++    HIE_tdstSuperObject *hero=(HIE_tdstSuperObject *)target;
++    unsigned type=field==11 ? eDsgVarType_Vector : eDsgVarType_Integer,size=field==11 ? 12 : 4;
++    const unsigned char *from;
++    int i;
++    if ((field!=11 && field!=83) || oso_seat() || !oso_life_enabled() || !hero ||
++        hero!=g_stEngineStructure.g_hMainActor || !(from=oso_key_field(oso_key_mind(hero),115,field,type,size))) return;
++    for (i=1;i<4;++i) {
++        HIE_tdstSuperObject *so=(HIE_tdstSuperObject *)oso_player_actor(i+1);
++        AI_tdstMind *m;
++        AI_tdstComport *step;
++        const unsigned char *order;
++        unsigned char *at;
++        long seven=7;
++        if (!so || so==hero || !oso_std(so) || !(m=oso_key_mind(so)) ||
++            !oso_mushroom_private(HIE_fn_hGetSuperObjectObject(so),HIE_fn_hGetSuperObjectObject(hero)) ||
++            !(at=(unsigned char *)oso_key_field(m,115,field,type,size)) || !memcmp(at,from,size)) continue;
++        if (field==11 && (step=oso_mushroom_table(m->p_stIntelligence,46))!=NULL &&
++            (AI_tdstComport *)m->p_stIntelligence->p_stCurrentComport==step+9 &&
++            (order=oso_key_field(m,115,8,eDsgVarType_Integer,4))!=NULL && !memcmp(order,&seven,4)) continue;
++        if (oso_life_log) {
++            float was[3]={0},is[3]={0};
++            if (field==11) { memcpy(was,at,12); memcpy(is,from,12); }
++            else { long a,b; memcpy(&a,at,4); memcpy(&b,from,4); was[2]=(float)a; is[2]=(float)b; }
++            fprintf(oso_life_log,"ALIKE %lu SET %d %u %g %g\n",oso_sim,i+1,field,was[2],is[2]);
++        }
++        memcpy(at,from,size);
 +    }
 +}
 +/* The level's own script has given "Rayman" health: the others who live, too. */
@@ -8323,7 +8838,7 @@
  #include "../oso_chase.h"
  #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
  /* Host, Bast_20 #53 -> #15, I2 rule 4 only. Borrow P541's live allocation
-@@ -1514,10 +9544,1278 @@
+@@ -1514,10 +10049,1278 @@
  #endif
  #endif
  #include "../oso_carmen.h"
@@ -9602,7 +10117,7 @@
  #include "../oso_plum_expiry.h"
  #include "../oso_plum_steer.h"
  
-@@ -1755,6 +11053,124 @@
+@@ -1755,6 +11558,124 @@
  #endif
  }
  
@@ -9727,7 +10242,7 @@
  void fn_vEngine(void)
  {
  
-@@ -1807,6 +11223,7 @@
+@@ -1807,6 +11728,7 @@
          oso_razor_view_suppress_promotion();
          if (g_stEngineStructure.g_hNextMainActor != NULL)
          {
@@ -9735,7 +10250,7 @@
              GAM_g_hMainCharacterSO    = g_stEngineStructure.g_hNextMainActor;
              g_stEngineStructure.g_hNextMainActor = NULL;
          }
-@@ -1834,9 +11251,11 @@
+@@ -1834,9 +11756,11 @@
          oso_actor_tick(hMainChar);
          oso_departure_applied();
          oso_life_sync_roster();
@@ -9747,7 +10262,7 @@
          oso_expire_generators();
          oso_rebound_tick();
          oso_charge_tick();
-@@ -1845,20 +11264,47 @@
+@@ -1845,20 +11769,50 @@
          oso_cask_tick();
          oso_plum_key_tick();
  #ifdef RAYMAN2_REGRESS
@@ -9765,7 +10280,9 @@
          oso_bast10_tick();
  #endif
  #ifdef OSO_PLUM_RECOVERY_ENABLED
++        oso_laydown_older(); /* shared/play/laydown.py */
          oso_plum_recovery_tick();
++        oso_laydown_tick(); /* shared/play/laydown.py */
  #endif
          oso_water_arrivals();
 +#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
@@ -9777,6 +10294,7 @@
 +        oso_cameback_tick(); /* shared/play/cameback.py */
 +        oso_untangle_tick(); /* shared/play/untangle.py */
          oso_cp_first_update();
++        oso_score_page_tick();
          oso_fr_sync();
 +#ifdef RAYMAN2_REGRESS
 +        oso_exitback_sync(); /* shared/play/lock/beamback.py */
@@ -9795,7 +10313,7 @@
          oso_guide_watch_begin();
  #if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
          oso_door_begin();
-@@ -1871,6 +11317,9 @@
+@@ -1871,6 +11825,9 @@
  #endif
  #ifdef OSO_CONTACT_GUEST
          p542_begin();
@@ -9805,7 +10323,15 @@
  #endif
          fn_vTreatDynamicHierarchyOfPlatForms(gp_stDynamicWorld);
          fn_vTreatDynamicHierarchy(
-@@ -1889,9 +11338,25 @@
+@@ -1881,6 +11838,7 @@
+ #endif
+ #ifdef OSO_PLUM_RECOVERY_ENABLED
+         oso_plum_restart_end();
++        oso_laydown_seen(); /* shared/play/laydown.py */
+ #endif
+         oso_guide_watch_end();
+ #if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
+@@ -1889,9 +11847,28 @@
  #ifdef RAYMAN2_REGRESS
          oso_vent_end();
  #endif
@@ -9822,6 +10348,9 @@
 +        oso_filmstill_tick(); /* shared/play/filmstill.py */
          oso_water_update();
          oso_cp_tick();
++#ifdef OSO_CP_APART
++        oso_apart_step();
++#endif
 +        { extern void oso_sendback_step(void); oso_sendback_step(); } /* shared/play/sendback.py */
 +        { extern void oso_whaleagain_now(void); oso_whaleagain_now(); } /* shared/play/whaleagain.py */
 +        oso_fallen_step(); /* shared/play/waitfallen.py */
@@ -9831,7 +10360,7 @@
  #ifdef OSO_HEALTH_RUNTIME
          oso_health_observe();
  #endif
-@@ -2293,6 +11758,7 @@
+@@ -2293,6 +12270,7 @@
  						int ri_before=M_GetMSHandle(hChild,StandardGame)->ucMiscFlags;
  #endif
  						M_UnactivateObject((struct tdstEngineObject_*)HIE_fn_hGetSuperObjectObject(hChild));
@@ -9839,7 +10368,7 @@
  #ifdef RAYMAN2_REGRESS
  						oso_ri_event("DESINIT",NULL,hChild,NULL,ri_before,0);
  #endif
-@@ -2305,6 +11771,7 @@
+@@ -2305,6 +12283,7 @@
  			int ri_before=M_GetMSHandle(hCharacter,StandardGame)->ucMiscFlags;
  #endif
  			M_UnactivateObject((struct tdstEngineObject_*)HIE_fn_hGetSuperObjectObject(hCharacter));
@@ -9847,7 +10376,7 @@
  #ifdef RAYMAN2_REGRESS
  			oso_ri_event("DESINIT",NULL,hCharacter,NULL,ri_before,0);
  #endif
-@@ -2317,6 +11784,157 @@
+@@ -2317,6 +12296,157 @@
  #define oso_morb_deck_near oso_morb_deck_near_prior
  #endif
  #include "../oso_sector_union.h"
@@ -10005,7 +10534,7 @@
  #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
  #undef oso_morb_deck_near
  int oso_morb_deck_near(void *actor)
-@@ -2404,6 +12022,7 @@
+@@ -2404,6 +12534,7 @@
      HIE_tdstSuperObject *hOldSector;
      ACP_tdxBool          bInit;
  
@@ -10013,7 +10542,7 @@
      /* 0x00419B90 */
      hActualSector = (HIE_tdstSuperObject *)fn_h_SectInfoGetCurrentSector(
          ((struct tdstEngineObject_ *)HIE_fn_hGetSuperObjectObject(GAM_PC_g_hMainCharacterSO))->h_SectInfo);
-@@ -2535,3 +12154,1002 @@
+@@ -2535,3 +12666,1002 @@
  	GAM_knob5(void);
  
  extern void GameEng_knob0(void), GameEng_knob1(void);

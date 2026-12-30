@@ -167,7 +167,7 @@
  
  static void oso_fire_view_pose(POS_tdstCompletePosition *pose,MTH3D_tdstVector *to,unsigned kind)
  {
-@@ -863,6 +1000,2000 @@
+@@ -863,6 +1000,2008 @@
      }
  }
  
@@ -1016,6 +1016,8 @@
 +    uint64_t own;
 +    unsigned shot,done,armed,hand,born;
 +    float xyz[3],rise,way[3];
++    unsigned long heard; /* the host's tick of its last row */
++    unsigned quiet;      /* steps here since then */
 +} OsoBombSeen;
 +static OsoBombSeen oso_bomb_seen[32];
 +static int oso_bomb_making;
@@ -1858,6 +1860,9 @@
 +            memcpy(b->xyz,rows[i].xyz,sizeof b->xyz);
 +        } else b=oso_bomb_seen+j;
 +        b->seen=frame;
++        if (b->shot==10 && b->quiet>30u) b->armed=0; /* its way may have turned meanwhile */
++        b->quiet=0;
++        b->heard=oso_fire_heard();
 +        if (b->done) continue;
 +        if (b->shot==14) {
 +            if (!end) oso_lift_follow(b,rows[i].xyz,phase);
@@ -1900,13 +1905,16 @@
 +        oso_bomb_drop(b);
 +    }
 +    /* Not in the line: it may only have found no room there. Wait, and
-+     * never take silence for an explosion. */
++     * never take silence for an explosion. Nor for an end: while no row comes
++     * at all it stands where it was, 5 seconds at most. See shared/play/rowsilence.py. */
 +    for (j=0;j<32;++j) {
 +        OsoBombSeen *b=oso_bomb_seen+j;
-+        if (!b->serial || frame-b->seen<=30ul) continue;
++        if (!b->serial || b->seen==frame) continue;
++        ++b->quiet;
++        if (oso_fire_heard()-b->heard<=30ul && b->quiet<=(oso_scene_active() ? 30u : 300u)) continue;
 +        if (b->so) oso_bomb_log("LOST",b);
 +        oso_bomb_drop(b);
-+        if (frame-b->seen>300ul) memset(b,0,sizeof *b);
++        if (b->quiet>300u) memset(b,0,sizeof *b);
 +    }
 +    oso_fruit_ride();
 +}

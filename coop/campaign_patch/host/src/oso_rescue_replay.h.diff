@@ -1,0 +1,43 @@
+--- a/src/oso_rescue_replay.h
++++ b/src/oso_rescue_replay.h
+@@ -94,6 +94,31 @@
+            oso_cage_lum_field(m,5,20,eDsgVarType_Integer,0,4) && oso_cage_lum_integer(m,20)==852;
+ }
+ 
++/* Bast_22 #44 reads World[953] (Ly is free) once, in its very first turn.
++ * On the other branch it switches off the purple Lum #43, the way up after
++ * her rescue, and only her film switches it on again. A full checkpoint
++ * commits after that turn. Defer only this first turn, as for the dock: the
++ * native script still owns both branches, whichever save was accepted.
++ * No test of GAM_C_Active: the level loads #44 without that bit (0x4A). */
++static inline int oso_replay_ly(HIE_tdstSuperObject *so)
++{
++    MS_tdxHandleToStandardGame st=so ? oso_std(so) : NULL;
++    AI_tdstDsgMem *m;
++    AI_tdstDsgVar *model;
++    unsigned long at;
++    if (!st || st->otObjectPersonalType!=43 || st->otObjectFamilyType!=28 ||
++        st->otObjectModelType!=34 || !gp_stDynamicWorld || so->hFatherDyn!=gp_stDynamicWorld ||
++        (st->ucMiscFlags&(GAM_C_Always|GAM_C_DesactivateAtAll)) ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || oso_seat() ||
++        !oso_cage_lum_level(g_stEngineStructure.szLevelName,"Bast_22") ||
++        oso_learn_rule(so)!=1 || !(m=oso_cage_lum_mem(so))) return 0;
++    model=*m->p_p_stDsgVar;
++    if (model->ucNbDsgVar!=26 || model->ulSize<4 ||
++        model->p_stDsgVarInfo->eDsgVarTypeId!=eDsgVarType_Integer) return 0;
++    at=model->p_stDsgVarInfo->ulOffsetInDsgMem;
++    return at<=model->ulSize-4 && oso_cage_lum_integer(m,(unsigned)at)==953;
++}
++
+ static inline int oso_replay_wait(HIE_tdstSuperObject *so,int read_restore)
+ {
+     if (!oso_replay_pending || read_restore) return 0;
+@@ -110,7 +135,7 @@
+             oso_lum_weight(so)) return 1;
+     }
+ #endif
+-    return oso_replay_fresh(so) || oso_replay_dock(so);
++    return oso_replay_fresh(so) || oso_replay_dock(so) || oso_replay_ly(so);
+ }
+ 
+ /* Until native retirement the fixed receipt is still required by the next

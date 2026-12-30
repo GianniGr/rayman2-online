@@ -206,7 +206,7 @@
          b->lit=0;
          b->phase=CASK_TURN;
      }
-@@ -566,6 +671,2442 @@
+@@ -566,6 +671,2483 @@
      return -1;
  }
  
@@ -1515,6 +1515,35 @@
 +    return piece;
 +}
 +
++/* The facing that looks down the slope under this place, or 0. As a yaw: a
++ * quarter turn ahead of where they look. See shared/play/facedown.py. 0: off. */
++#define OSO_FACE_DOWN 1
++static unsigned oso_slide_down(const float *p)
++{
++    float best=4.f,gx=0.f,gy=0.f;
++    if (!OSO_FACE_DOWN) return 0;
++    for (unsigned i=0;i<oso_slides.faces;i++) {
++        const OsoSlideFace *t=oso_slides.face+i;
++        const float *a=t->v[0],*b=t->v[1],*c=t->v[2];
++        float d,u,v,z;
++        if (t->piece<0) continue;
++        d=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
++        if (d<1e-6f) continue;
++        u=((p[0]-a[0])*(c[1]-a[1])-(p[1]-a[1])*(c[0]-a[0]))/d;
++        v=((b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]))/d;
++        if (u<-.02f || v<-.02f || u+v>1.02f) continue;
++        z=p[2]-(a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]));
++        if (z<-1.5f) continue;
++        if (z<0.f) z=-z;
++        if (z>=best) continue;
++        best=z;
++        gx=((c[2]-a[2])*(b[1]-a[1])-(b[2]-a[2])*(c[1]-a[1]))/d;
++        gy=((b[2]-a[2])*(c[0]-a[0])-(c[2]-a[2])*(b[0]-a[0]))/d;
++    }
++    if (!(gx*gx+gy*gy>.0025f)) return 0;
++    return 1u+((unsigned)((atan2((double)gy,(double)gx)+7.853981633974483)*(65536.0/6.283185307179586)+0.5) & 65535u);
++}
++
 +/* Across a stretch of Jano's chase, see shared/play/crossing.py. at: where they
 + * last stood on firm ground. */
 +enum { HOP_KEY=1000, HOP_FAR=12, HOP_DEEP=4 };
@@ -2118,6 +2147,13 @@
 +    sprintf(text,"slide %u %.3f %.3f %.3f %s places %d",from,oso_fly.slip[0],oso_fly.slip[1],oso_fly.slip[2],oso_fly.firm ? "stands" : "held",
 +        !!oso_fly.place[0].tick+!!oso_fly.place[1].tick+!!oso_fly.place[2].tick);
 +    oso_ownkeg_say("COUNT",seat,text);
++    if (!oso_fly.firm) {
++        unsigned down=oso_slide_down(oso_fly.at);
++        if (down) {
++            sprintf(text,"%u %u",((down-1u)*360u/65536u+270u)%360u,((oso_fly.yaw ? oso_fly.yaw-1u : 0u)*360u/65536u+270u)%360u);
++            oso_ownkeg_say("FACES",seat,text);
++        }
++    }
 +}
 +
 +static void oso_slide_step(void)
@@ -2138,6 +2174,10 @@
 +        lane=oso_fly.firm ? NULL : oso_lane_of(s);
 +        if (oso_fly.firm ? s==oso_fly.seat && oso_fly_gap(p,oso_fly.at)>.36f : oso_fly_gap(p,lane ? lane->at : oso_fly.at)>.0001f)
 +            (void)oso_slide_place(hero,lane ? lane->at : oso_fly.at,lane ? lane->sector : oso_fly.sector);
++        if (!oso_fly.firm) { /* held on the slope: shared/play/facedown.py */
++            unsigned down=oso_slide_down(lane ? lane->at : oso_fly.at),off=(down-oso_actor_yaw((int)s)) & 65535u;
++            if (down && off>64u && off<65472u) oso_view_pose(hero,down,0);
++        }
 +    }
 +    if (oso_fly.phase==FLY_COUNTING) {
 +        if (oso_fly.left && --oso_fly.left) return;
@@ -2156,7 +2196,8 @@
 +            if (age>=OWNKEG_APART*k && (hero=oso_player_actor((int)s))!=NULL) {
 +                lane=OSO_LANES_BEGIN ? oso_lane_of(s) : NULL;
 +                if (oso_slide_place(hero,lane ? lane->at : oso_fly.slip,lane ? lane->sector : oso_fly.edge)) {
-+                    oso_view_pose(hero,oso_fly.yaw,0);
++                    unsigned down=oso_fly.firm ? 0u : oso_slide_down(lane ? lane->at : oso_fly.slip);
++                    oso_view_pose(hero,down ? down : oso_fly.yaw,0);
 +                    oso_fly.sent|=bit;
 +                    oso_slide_off(s,oso_fly.from,"together");
 +                } else if (age>=OWNKEG_APART*k+SLIDE_GONE) {
@@ -2649,7 +2690,7 @@
  static void oso_cask_react(HIE_tdstSuperObject *so)
  {
      OsoCaskTurn turn={0},*previous=oso_cask_turn;
-@@ -573,6 +3114,8 @@
+@@ -573,6 +3155,8 @@
      AI_tdstMind *m;
      OsoCask *b;
      int map=oso_cask_map(),id,i,r;

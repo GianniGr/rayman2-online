@@ -39,7 +39,20 @@
          fn_vOperatorGetField(eFieldId, hSuperObjPerso, (AI_tdstGetSetParam *)p_lValue);
          if (eFieldId==eField_Position && M_IsVectorType((AI_tdstGetSetParam *)p_lValue)) {
              extern void oso_ski_water_read(void *,void *,void *,MTH3D_tdstVector *);
-@@ -794,6 +819,9 @@
+@@ -480,6 +505,12 @@
+   HIE_tdstSuperObject *hSuperObjPerso = p_SuperObjPerso;
+   tdeOperatorId eOperatorId = M_eOperatorIdInterpret(p_stTree-1);
+   tdeTypeInterpret eTypeInterpret = M_GetTypeInterpret(p_stTree);
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++  /* "Affect Dot Rayman d = number" that hangs on nothing: a setting, not a throw. See oso_alike_setting. */
++  int oso_setting = eOperatorId==eOperator_Affect && p_stTree[-1].ucDepth==1 && eTypeInterpret==E_ti_Operator &&
++      M_eOperatorIdInterpret(p_stTree)==eOperator_Dot && M_GetTypeInterpret(p_stTree+1)==E_ti_PersoRef &&
++      M_GetTypeInterpret(p_stTree+2)==E_ti_DsgVarRef;
++#endif
+ 
+   if ( eOperatorId == eOperator_AffectArray )
+   {
+@@ -794,8 +825,17 @@
              HIE_tdstSuperObject *hero=oso_bast_barrel_position(p_SuperObjPerso,hSuperObjPerso,p_stTree);
              if (hero) fn_vOperatorGetField(eField_Position,hero,p_stValue);
          }
@@ -48,8 +61,16 @@
 +            !oso_stone_keeps(p_SuperObjPerso,hSuperObjPerso,(long)M_GetSetParam_lValue(p_stValue)))
      	fn_vSetFieldOrDsgVarForAffectOperator(hSuperObjPerso,eTypeInterpret,ucVarId,ucIndex,eFieldId,p_stValue);
          if (oso_dock) oso_mine_dock_end(&oso_sample);
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++        if (oso_setting) {
++            extern void oso_alike_setting(void *,unsigned);
++            oso_alike_setting(hSuperObjPerso,ucVarId);
++        }
++#endif
        }
-@@ -981,6 +1009,17 @@
+ 
+   M_Full_GetSetParam_ActionReturn(p_stValue,C_ACTION_ENGINE_CONTINUE);
+@@ -981,6 +1021,17 @@
          }
      } while (0);
  
@@ -67,7 +88,7 @@
  #ifdef RAYMAN2_FIX_BUGS
      /* BUGS.md #21 (efcf9971): check the final co-op target before dispatch. */
      if (!hNewCurrentSuperObjPerso) {
-@@ -988,6 +1027,14 @@
+@@ -988,6 +1039,14 @@
          return fn_p_stSkipThisArgument(p_stTree);
      }
  #endif

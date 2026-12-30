@@ -2894,7 +2894,7 @@
      if (oso_smooth.sector) {
          oso_smooth.pending=now;
          return;
-@@ -1352,6 +3910,483 @@
+@@ -1352,6 +3910,493 @@
      if (oso_camera_seeded) oso_last_cut=now;
  #endif
      oso_camera_anchor=now;
@@ -2983,6 +2983,12 @@
 +/* The standard camera asks about whoever is watched, too: who is out sees
 + * a teammate the way that teammate's own camera turns. shared/play/sameview.py */
 +static unsigned oso_sameview_seat; /* 0: not now */
++/* Does this player fly a burning barrel of their own, as this window shows it?
++ * oso_hands_place keeps it for every seat. shared/play/barrelview.py */
++static int oso_barrelview(unsigned who)
++{
++    return who>=1 && who<=4 && oso_kegfly[who-1].keg && oso_kegfly[who-1].epoch==oso_snapshot_epoch();
++}
 +static int oso_sameview(HIE_tdstSuperObject *so,HIE_tdstSuperObject *other,unsigned seat,unsigned target)
 +{
 +    static unsigned long epoch;
@@ -3102,10 +3108,14 @@
 +        oso_watchlens.target=0;
 +        return;
 +    }
++    /* The camera's own run while somebody is watched: the main character is
++     * the watched one there, not this window's player. shared/play/sameview2.py */
++    if (so && so==g_stEngineStructure.h_StdCamCaracter && hero && oso_borrowed==hero && seat>=1 && seat<=4 && oso_barrelview(target))
++        hero=(HIE_tdstSuperObject *)oso_player_actor(seat);
 +    if (seat<1 || seat>4 || target==(unsigned)seat || oso_scene_active() || !so || !hero || so==hero ||
 +        hero!=oso_player_actor(seat) || !(other=(HIE_tdstSuperObject *)oso_player_actor(asks ? asks : target)) ||
 +        other==hero || other==so || !other->hGlobalMatrix || !oso_key_mind(other) ||
-+        !(st=oso_std(so)) || !((kind=oso_watchlens_level(st)) || oso_sameview(so,other,(unsigned)seat,target))) return;
++        !(st=oso_std(so)) || !((kind=so==g_stEngineStructure.h_StdCamCaracter && oso_barrelview(target) ? 0 : oso_watchlens_level(st)) || oso_sameview(so,other,(unsigned)seat,target))) return;
 +    oso_watchlens.own=HIE_fn_hGetSuperObjectObject(hero);
 +    oso_watchlens.other=HIE_fn_hGetSuperObjectObject(other);
 +    oso_watchlens_running=so;
@@ -3378,7 +3388,7 @@
  }
  #endif
  static void oso_camera_pass(void)
-@@ -1374,6 +4409,7 @@
+@@ -1374,6 +4419,7 @@
      unsigned prior=epoch==oso_snapshot_epoch() && oso_watch.mode==OSO_CAM_FOLLOW
                     ? oso_watch.target : 0;
      void *actors[4]={0};
@@ -3386,7 +3396,7 @@
      if (oso_new_camera_visit) {
  #ifdef OSO_SHELL_PROXY_H
          vehicle_target=0;
-@@ -1443,7 +4479,7 @@
+@@ -1443,7 +4489,7 @@
  #ifdef OSO_SHELL_PROXY_H
          vehicle_target=0;
  #endif
@@ -3395,7 +3405,7 @@
          oso_cycle_requested=0;
          prior=0;
      }
-@@ -1461,7 +4497,7 @@
+@@ -1461,7 +4507,7 @@
      /* Rhop_10: a lethal hit can precede LIFE by the whole death action.
         While spectating, prefer another placed fighter over a confirmed
         zero-HP target. Keep LIFE authoritative for control, timers and wipes. */
@@ -3404,7 +3414,7 @@
          unsigned live=placed & oso_roster() & ~(unsigned)oso_dead(), zero=0, healthy=0;
          for (i=0;i<4;i++) if (live & (1u<<i)) {
              int maximum, hp=oso_health(i+1,&maximum);
-@@ -1471,14 +4507,27 @@
+@@ -1471,14 +4517,27 @@
          if (healthy) candidates&=~zero;
      }
  #endif
@@ -3434,7 +3444,7 @@
              if (eligible & (1u<<next)) {
                  oso_watch.follow=oso_watch.target=next+1;
                  break;
-@@ -1486,6 +4535,23 @@
+@@ -1486,6 +4545,23 @@
          }
      }
      watched_generation=oso_watch.follow ? oso_actor_generation(oso_watch.follow) : 0;
@@ -3458,7 +3468,7 @@
      oso_cycle_requested=0;
      if (!checked) {
          const char *path=getenv("OSO_CAMERA_LOG");
-@@ -1497,6 +4563,12 @@
+@@ -1497,6 +4573,12 @@
                  local,oso_roster(),(unsigned)oso_dead(),placed,(int)oso_watch.mode,oso_watch.target);
          fflush(trace);
      }
@@ -3471,7 +3481,7 @@
      /* Only the camera pass sees the survivor. Never replace the local
       * actor during AI, physics, world replication or checkpoint polling. */
  #if defined(OSO_SHELL_PROXY_H) || defined(OSO_RAZOR_VIEW_H)
-@@ -1539,20 +4611,62 @@
+@@ -1539,20 +4621,62 @@
  #endif
      }
  #endif
@@ -3535,7 +3545,7 @@
          }
  #ifdef OSO_REJOIN_CAMERA
          if (oso_watch.mode==OSO_CAM_LOCAL && oso_watch.target==local && actors[local-1]==saved)
-@@ -1561,12 +4675,16 @@
+@@ -1561,12 +4685,16 @@
          if (GAM_g_ulEngineTrameNumber==1 && oso_smooth.prior_step==1 && !oso_bast_seeded &&
              !_stricmp(g_stEngineStructure.szLevelName,"Bast_20"))
              oso_bast_first_pass(saved);
@@ -3552,7 +3562,7 @@
  #endif
  #ifdef OSO_BONUS_VIEW_H
          if (trace && saved==g_stEngineStructure.g_hMainActor && oso_bonus_shared_runner() &&
-@@ -1580,10 +4698,38 @@
+@@ -1580,10 +4708,38 @@
      }
  }
  
@@ -3591,7 +3601,7 @@
  #ifdef OSO_REJOIN_CAMERA
  #ifdef OSO_CONTACT_GUEST
      if (oso_smooth.pending.tick && oso_smooth_finished())
-@@ -1605,6 +4751,9 @@
+@@ -1605,6 +4761,9 @@
          oso_view_actors[owner.seat-1]!=GAM_g_hMainCharacterSO ||
          oso_player_actor(owner.seat)!=GAM_g_hMainCharacterSO)
          owner=(OsoAxisOwner){0};
@@ -3601,7 +3611,7 @@
  #ifdef OSO_REJOIN_CAMERA
      /* A placed hero can receive keys before its camera is ready. On a
       * physical handback only, require this pass's accepted local pose
-@@ -1617,6 +4766,9 @@
+@@ -1617,6 +4776,9 @@
      else
  #endif
      oso_rendered_owner=owner;

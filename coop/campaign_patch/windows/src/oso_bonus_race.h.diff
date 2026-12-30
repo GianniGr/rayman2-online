@@ -1,6 +1,6 @@
 --- a/src/oso_bonus_race.h
 +++ b/src/oso_bonus_race.h
-@@ -237,6 +237,68 @@
+@@ -237,6 +237,75 @@
             s->owner==oso_owner_id(s->driver-1) && s->lease==oso_actor_generation(s->driver);
  }
  
@@ -31,20 +31,27 @@
 +    }
 +    return oso_bonus_see.seat!=(unsigned)oso_seat();
 +}
-+/* "press Enter" after the race: shoot does it, for the one who races.
-+ * See shared/play/scoreword.py. */
++/* "Press Enter to restart, otherwise Escape" after the race: neither. The host
++ * goes to the Hall of Doors by itself. See shared/play/raceleave.py. */
 +void oso_race_word(char *text,unsigned long size,unsigned long handle)
 +{
-+    extern void oso_score_wait(char *,unsigned long,int);
-+    static const char enter[]="/o200:Enter/";
-+    char *c;
++    static const char next[]="/o400:The Hall of Doors is next.";
 +    if (handle!=489 || oso_seat()<1 || oso_seat()>4 || _stricmp(g_stEngineStructure.szLevelName,"Bonux")) return;
-+    if (oso_bonus_other() && oso_bonus_see.seat>=1 && oso_bonus_see.seat<=4) {
-+        strcpy(text,"/o400:");
-+        oso_score_wait(text,size,(int)oso_bonus_see.seat);
-+        return;
-+    }
-+    for (c=text;*c;++c) if (!_strnicmp(c,enter,sizeof enter-1)) { memcpy(c+6,"Shoot",5); return; }
++    if (size>=sizeof next) memcpy(text,next,sizeof next);
++}
++/* #12's reflex 2 opens the race's menu on a fresh Escape (Start; Q for the
++ * host): unseen in every window, it leads to a second try, and a window with
++ * it open sends no keys. Only this press is dropped, not the release, nor any
++ * other menu. By the figure itself: also before the race is known here. */
++static int oso_bonus_opens(void *actor,void *entry,int edge)
++{
++    IPT_tdstEntryElement *e=entry;
++    IPT_tdstKeyWordElement *k;
++    AI_tdstMind *mind;
++    return edge && actor && e && e->ulNumberOfKeyWordElement==2 && (k=e->d_stKeyWordElementArray) &&
++        (k[0].u_ElementUnion.swKeyWord&255)==6 && k[1].u_ElementUnion.swKey==1 &&
++        oso_director_map_equal(g_stEngineStructure.szLevelName,"Bonux") && oso_bonus_fixed(actor,12,2,11) &&
++        (mind=oso_bonus_mind(actor))!=NULL && oso_bonus_rule(mind->p_stReflex,3)==2;
 +}
 +static long oso_bonus_watch(void *actor,void *entry,int edge,long native)
 +{
@@ -69,12 +76,12 @@
  /* Fix.sna Escape is the two-token KeyPressed(0x01), not merely an
   * unmapped input. Reflex 2 opens the menu. Behavior 14 waits for release;
   * 13 polls both held and fresh Escape before deciding what to do. */
-@@ -246,6 +308,9 @@
+@@ -246,6 +315,9 @@
      IPT_tdstEntryElement *e=entry;
      IPT_tdstKeyWordElement *k;
      unsigned bit;
 +#ifdef OSO_CONTACT_GUEST
-+    if (oso_seat()) return oso_bonus_watch(actor,entry,edge,native);
++    if (oso_seat()) return oso_bonus_opens(actor,entry,edge) ? 0 : oso_bonus_watch(actor,entry,edge,native);
 +#endif
      if (!actor || !e || (actor!=s->controller && actor!=s->runner) || oso_seat() ||
          !oso_bonus_shared_runner() || !(k=e->d_stKeyWordElementArray)) return native;

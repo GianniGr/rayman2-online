@@ -1,15 +1,51 @@
 --- a/src/GAM/GAM_advset.c
 +++ b/src/GAM/GAM_advset.c
-@@ -582,6 +582,8 @@
-     int owned;
+@@ -561,6 +561,9 @@
+ 
+ static unsigned char oso_menu_owned[MAX_JFFTXT];
+ static int oso_menu_owned_count;
++/* Port Options and its pages: only taken away when a level's menu is closed. */
++static unsigned char oso_menu_settings[MAX_JFFTXT];
++static int oso_menu_settings_count;
+ 
+ static int oso_menu_handle(long handle)
+ {
+@@ -579,9 +582,14 @@
+ 
+ void oso_menu_written(unsigned long slot, long handle)
+ {
+-    int owned;
++    int owned, settings;
      if (slot >= MAX_JFFTXT) return;
++    settings = handle >= GAM_C_hFirstAdvancedSettingsText && handle < OSO_TITLE;
++    oso_menu_settings_count += settings - oso_menu_settings[slot];
++    oso_menu_settings[slot] = (unsigned char)settings;
      owned = oso_menu_handle(handle);
 +    /* The main menu's own MULTIPLAYER is drawn before Back clears the pages' rows. */
 +    if (handle == oso_page.hTitle && slot == C_lEntryWebsite && !_stricmp(fn_p_szGetLevelName(), "Menu")) owned = 0;
      oso_menu_owned_count += owned - oso_menu_owned[slot];
      oso_menu_owned[slot] = (unsigned char)owned;
  }
-@@ -658,6 +660,11 @@
+@@ -613,8 +621,17 @@
+ {
+     extern void oso_pause_before_hud(int);
+     oso_pause_before_hud(in_game_menu);
+-    if (oso_menu_owned_count && !in_game_menu && _stricmp(fn_p_szGetLevelName(), "Menu"))
++    if ((oso_menu_owned_count || oso_menu_settings_count) && !in_game_menu && _stricmp(fn_p_szGetLevelName(), "Menu")) {
++        MTH3D_tdstVector origin = {0};
++        int slot;
+         oso_menu_clear_rows();
++        for (slot = 0; oso_menu_settings_count && slot < MAX_JFFTXT; ++slot) {
++            if (!oso_menu_settings[slot]) continue;
++            oso_menu_settings[slot] = 0;
++            --oso_menu_settings_count;
++            JFFTXT_vAddText(slot, &origin, NULL, 0);
++        }
++    }
+ }
+ 
+ #ifdef OSO_WGL_GAMEPAD
+@@ -658,6 +675,11 @@
  static const tdstPage *gs_a_p_stStatePage[C_lMaxStateNodes];
  static long gs_a_lStateEntry[C_lMaxStateNodes];
  static long gs_lNbStateNodes;
@@ -21,7 +57,7 @@
  
  /*----------------------------------------------------------------------------------------*/
  char *GAM_fn_szGetAdvancedSettingsText(long hText)
-@@ -1060,6 +1067,8 @@
+@@ -1060,6 +1082,8 @@
  
      for (l = 0; l < gs_lNbStateNodes; l++)
          gs_a_p_stStateNode[l]->uParam.lValue = fn_lEntryState(gs_a_p_stStatePage[l], gs_a_lStateEntry[l]);
@@ -30,22 +66,22 @@
  }
  
  /*----------------------------------------------------------------------------------------*/
-@@ -1100,6 +1109,14 @@
-                 unsigned char depth = p_stNext->ucDepth;
-                 oso_action(szString);
-                 fn_vWriteEntryStates();
-+                while (!M_IsTheEndOfTree(p_stNext) && p_stNext->ucDepth >= depth)
-+                    ++p_stNext;
-+                return p_stNext;
-+            }
+@@ -1104,6 +1128,14 @@
+                     ++p_stNext;
+                 return p_stNext;
+             }
 +            if (oso_alone_back(szString))
 +            {
 +                /* Back answers the question. The page stays, without the way out's wait and setup. */
 +                unsigned char depth = p_stNext->ucDepth;
-                 while (!M_IsTheEndOfTree(p_stNext) && p_stNext->ucDepth >= depth)
-                     ++p_stNext;
-                 return p_stNext;
-@@ -1348,6 +1365,7 @@
++                while (!M_IsTheEndOfTree(p_stNext) && p_stNext->ucDepth >= depth)
++                    ++p_stNext;
++                return p_stNext;
++            }
+             oso_action(szString);
+             oso_menu_leaving_page(szString);
+             fn_vWriteEntryStates();
+@@ -1348,6 +1380,7 @@
      while (gs_lNbAllocated > 0)
          free(gs_a_p_stAllocated[--gs_lNbAllocated]);
      gs_lNbStateNodes = 0;
@@ -53,7 +89,18 @@
  }
  
  /* Number of nodes, the end of tree included */
-@@ -1652,6 +1670,18 @@
+@@ -1434,6 +1467,10 @@
+     {
+         p_stDst[l] = p_stSrc[l];
+         p_stDst[l].ucDepth = (unsigned char)(p_stSrc[l].ucDepth + iShift);
++        /* The engine keeps in a node how far a false condition jumps. The copy gets
++         * other nodes put in, and the pause menu's trees stay from level to level,
++         * so a kept jump would land inside the rule. Zero: work it out again. */
++        p_stDst[l].uwNodeToSkip = 0;
+     }
+ }
+ 
+@@ -1652,6 +1689,18 @@
          lSetup = fn_lAddEntries(p_stPage, p_stDst, lSetup);
      fn_vKeepEntryStates(p_stPage, p_stDst, lSetup);
      fn_vPatchAffectConstant(p_stDst, lSetup, gs_ulDsgSelected, 1, lSelected);
@@ -72,7 +119,15 @@
      return lSetup;
  }
  
-@@ -2584,6 +2614,68 @@
+@@ -2268,6 +2317,7 @@
+             continue;
+         }
+         copy[written]=tree[i];
++        copy[written].uwNodeToSkip=0;                       /* nodes are put in here too, as in fn_vCopyNodes */
+         if (i==count+2 || i==count+8) copy[written].uParam.lValue++;
+         written++;
+     }
+@@ -2584,6 +2634,68 @@
  }
  
  #endif
@@ -141,7 +196,7 @@
  static void fn_vPatchMenuModel(AI_tdstScriptAI *p_stIntell)
  {
      tdstPage *p_stPage = &oso_page;
-@@ -2709,6 +2801,7 @@
+@@ -2709,6 +2821,7 @@
  #if defined(USE_SDL)
      fn_vPatchPadPage(p_stIntell, p_stOptions, p_stConfirm, lBegin, p_stSetup, lSetup);
  #endif /* USE_SDL */
@@ -149,7 +204,7 @@
      fn_vWriteEntryStates();
  }
  
-@@ -2747,7 +2840,7 @@
+@@ -2747,7 +2860,7 @@
                              extern void oso_pause_bind(void *);
                              const char *level = fn_p_szGetLevelName();
                              if (level && *level && _stricmp(level, "Menu"))
@@ -158,7 +213,7 @@
                          }
                          return p_stIntell;
                      }
-@@ -2781,6 +2874,10 @@
+@@ -2781,6 +2894,10 @@
      /* the trees of the previous Menu level went with its memory */
      fn_vFreeTrees();
      oso_notice_detach();
