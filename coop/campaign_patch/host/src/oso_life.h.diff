@@ -916,7 +916,7 @@
          float x, y, z, d;
          if (s->tick != oso_sim - i || s->sector != now->sector || s->hp != now->hp ||
              !oso_stand_valid(&s->pos)) break;
-@@ -778,24 +1416,315 @@
+@@ -778,24 +1416,335 @@
         grounded samples in the same sector without damage or motion. */
      return stationary >= 12 ? now : NULL;
  }
@@ -1000,6 +1000,25 @@
 +static int oso_aside_no,oso_aside_by,oso_aside_own;     /* own: the teammate's own floor is no good, so no side is */
 +static struct { int under,no[4][8],by[4][8]; unsigned long said[4]; } oso_aside_why;
 +static int oso_aside_ground(const OsoStand *from,MTH3D_tdstVector *to);
++static int oso_realfloor(const OsoStand *to);
++/* Is there something fixed to stand on? See shared/play/realfloor.py. */
++static int oso_realfloor_ok(unsigned seat,int kind,unsigned n,const OsoStand *to)
++{
++    static struct { unsigned long tick; unsigned seat; MTH3D_tdstVector pos; } said[8];
++    static unsigned next;
++    int k,floor=oso_realfloor(to);
++    if (floor>0) return 1;
++    for (k=0;k<8;++k)
++        if (said[k].tick && said[k].tick<=oso_sim && oso_sim-said[k].tick<300 && said[k].seat==seat && said[k].pos.xX==to->pos.xX &&
++            said[k].pos.xY==to->pos.xY && said[k].pos.xZ==to->pos.xZ) return floor<0;
++    said[next].tick=oso_sim;
++    said[next].seat=seat;
++    said[next].pos=to->pos;
++    next=(next+1)%8;
++    if (oso_life_log) fprintf(oso_life_log,"NOFLOOR %lu %u %d %u %.3f %.3f %.3f %d\n",oso_sim,seat,kind,n,
++        (double)to->pos.xX,(double)to->pos.xY,(double)to->pos.xZ,floor<0);
++    return floor<0;
++}
 +static float oso_abreast_high(const OsoStand *from);
 +static int oso_abreast_fall(const OsoStand *from,float high,MTH3D_tdstVector *to);
 +static int oso_abreast_way(HIE_tdstSuperObject *mate,int k,float *x,float *y);
@@ -1204,6 +1223,7 @@
 +#else
 +#define oso_aside_walk(i,now) ((void)0)
 +#define oso_aside_place(so,target) 0
++#define oso_realfloor_ok(seat,kind,n,to) 1
 +#endif
 +#if defined(RAYMAN2_REGRESS) && !defined(OSO_ENCOUNTER_FIXTURE) && !defined(OSO_SUPPORT_TEST)
 +extern const OsoStand *oso_noreturn_place(HIE_tdstSuperObject *,const OsoStand *); /* shared/play/noreturn.py */
@@ -1238,7 +1258,7 @@
  #endif
      if (!oso_release_rider(so,dyn)) return 0;
  #else
-@@ -804,11 +1733,15 @@
+@@ -804,11 +1753,15 @@
      to[0] = target->pos.xX;
      to[1] = target->pos.xY;
      to[2] = target->pos.xZ;
@@ -1256,7 +1276,7 @@
  }
  
  /* The first safe survivor's sector may reject the actual placement. Try
-@@ -912,7 +1845,7 @@
+@@ -912,7 +1865,7 @@
          (oso_std(hero)->ulCustomBits&(GAM_C_CustBitNoAI|GAM_C_CustBitNoMechanic)) ||
          !(obj=HIE_fn_hGetSuperObjectObject(hero)) || !obj->h_Brain || !obj->h_Brain->p_stMind ||
          oso_key_bool(obj->h_Brain->p_stMind,115,16)!=1 ||
@@ -1265,7 +1285,7 @@
          (obj->h_CollSet && fn_ucCollSetGetColliderPriority(obj->h_CollSet)) ||
          !(dyn=oso_life_dyn(hero)) || !MEC_fn_bIsBaseMechanic(dyn) ||
          DNM_M_bDynamicsIsInit(dyn) || DNM_M_bDynamicsIsImposeTranslation(dyn) ||
-@@ -921,25 +1854,686 @@
+@@ -921,25 +1874,687 @@
             now->pos.xX==floor.pos.xX && now->pos.xY==floor.pos.xY && now->pos.xZ==floor.pos.xZ;
  }
  
@@ -1631,7 +1651,8 @@
 +            to->sector=sector;
 +            to->hp=1;
 +            to->tick=oso_sim;
-+            if (oso_guardian_landing_clear(to)) {
++            if (oso_guardian_landing_clear(to) && ((kind!=OSO_REJOIN_FLOOR && kind!=OSO_LINGER_NEAR) ||
++                oso_realfloor_ok(0,kind,oso_rejoin_past.turn,to))) { /* realfloor.py */
 +                ++oso_rejoin_past.tries;
 +                oso_rejoin_past.kind=kind;
 +                oso_rejoin_past.owner=owner;
@@ -1965,7 +1986,7 @@
  }
  
  static int oso_relocate(unsigned requester,unsigned target,HIE_tdstSuperObject **heroes,
-@@ -971,20 +2565,24 @@
+@@ -971,20 +2586,24 @@
      hero=heroes[from];
      if (live!=oso_life.roster || !(live&(1u<<from)) ||
          !oso_relocate_walker(from,live,hero)) return 0;
@@ -1995,7 +2016,7 @@
          dx=here->pos.xX-to->pos.xX;
          dy=here->pos.xY-to->pos.xY;
          dz=here->pos.xZ-to->pos.xZ;
-@@ -999,6 +2597,12 @@
+@@ -999,6 +2618,12 @@
          candidate[from]=NULL;
          return 1;
      }
@@ -2008,7 +2029,7 @@
      return 0;
  }
  #endif
-@@ -1032,7 +2636,7 @@
+@@ -1032,7 +2657,7 @@
      static unsigned long processed[4],next[4];
      unsigned long v[5],gen[4],now=oso_cp_publish_key();
      const char *base;
@@ -2017,7 +2038,7 @@
      char name[]="rescue1.txt",ack[]="rescued1.txt";
      FILE *f;
      if (!now || !(oso_life.roster&(1u<<i))) return;
-@@ -1045,12 +2649,22 @@
+@@ -1045,12 +2670,22 @@
          v[3]==i+1 || (!v[3])!=(!v[4])) return;
      base=getenv("OSO_TICK_BASE");
      if (v[0]!=1+(base ? strtoul(base,NULL,10) : 0)) return;
@@ -2043,7 +2064,7 @@
      f=oso_cp_file(ack,"wb");
      if (f) {
          const char *extended=getenv("OSO_RESCUE_PLACEMENT");
-@@ -1060,6 +2674,2037 @@
+@@ -1060,6 +2695,2041 @@
              fprintf(f,"%lu %lu %lu %u\n",v[0],v[1],v[2],success);
          fclose(f);
      }
@@ -2413,7 +2434,11 @@
 +        to->hp=1;
 +        to->tick=oso_sim;
 +    }
-+    return oso_guardian_landing_clear(to) ? to : NULL;
++    if (!oso_guardian_landing_clear(to)) return NULL;
++    /* Known ground must be there, a flight's far side (flystart.py) included.
++     * See shared/play/realfloor.py. */
++    if (*kind>=OSO_SPARE_OWN && *kind<=OSO_SPARE_FLOOR && !oso_realfloor_ok(i+1,*kind,n,to)) return NULL;
++    return to;
 +}
 +static int oso_spare_back(unsigned i,HIE_tdstSuperObject *so,MS_tdxHandleToStandardGame st,OsoStand **mates,unsigned safe)
 +{
@@ -4081,7 +4106,7 @@
  }
  #endif
  
-@@ -1102,9 +4747,10 @@
+@@ -1102,9 +4772,10 @@
      {
          int pause = GAM_g_bEngineFrozen || GAM_g_bInGameMenu ||
                      oso_scene_active() || oso_scripted_entry();
@@ -4093,7 +4118,7 @@
  #endif
          if (pause != oso_life.clock_paused) {
              /* Never respawn onto a pre-scene or scripted movement sample. */
-@@ -1113,8 +4759,31 @@
+@@ -1113,8 +4784,31 @@
                  fprintf(oso_life_log, "PAUSE %lu %d %lu\n", oso_sim, pause, oso_life.token);
          }
          oso_life.clock_paused = pause;
@@ -4127,7 +4152,7 @@
      for (i = 0; i < 4; ++i) {
          MS_tdxHandleToStandardGame st;
          OsoStand *now = &oso_stands[i][oso_sim % 90];
-@@ -1123,12 +4792,16 @@
+@@ -1123,12 +4817,16 @@
          st = oso_std(heroes[i]);
          if (!st) continue;
          f.present |= bit;
@@ -4144,7 +4169,7 @@
              fn_vStandardGameSetHitPoints(st,0);
  #ifndef OSO_ENCOUNTER_FIXTURE
              if (f.gates_known && !oso_life.token && oso_detach_dead_platform(heroes[i]) &&
-@@ -1137,10 +4810,24 @@
+@@ -1137,10 +4835,24 @@
  #endif
              continue;
          }
@@ -4169,7 +4194,7 @@
  #endif
          /* A lethal capture can keep positive HP and a ground report
             until PlayerIsDead. It cannot provide a landing in the interim. */
-@@ -1148,11 +4835,18 @@
+@@ -1148,11 +4860,18 @@
              !(st->ucMiscFlags & GAM_C_DesactivateAtAll) && !oso_hero_terminal(heroes[i]) &&
              oso_support_sample(heroes[i], now, st->ucHitPoints)) {
              f.grounded |= bit;
@@ -4188,7 +4213,7 @@
      }
  #ifndef OSO_ENCOUNTER_FIXTURE
      {
-@@ -1161,9 +4855,45 @@
+@@ -1161,9 +4880,45 @@
      }
  #endif
  #if defined(RAYMAN2_REGRESS) && !defined(OSO_ENCOUNTER_FIXTURE)
@@ -4234,7 +4259,7 @@
      oso_new_deaths &= oso_life.roster & ~f.present;
      d = oso_life_step(&oso_life, f, cp);
      if (d.action == OSO_RESPAWN_NEXT_TO_SURVIVOR) {
-@@ -1174,12 +4904,29 @@
+@@ -1174,12 +4929,29 @@
  #ifndef OSO_ENCOUNTER_FIXTURE
          if (ok) ok=oso_recover_hero(idx,so,st,0);
  #endif
@@ -4264,7 +4289,7 @@
          }
  #endif
          if (ok) {
-@@ -1187,8 +4934,8 @@
+@@ -1187,8 +4959,8 @@
              if (!oso_death_respawn(idx,so,d))
  #endif
              {
@@ -4275,7 +4300,7 @@
  #ifdef OSO_DEATH_HEALTH
                  oso_return_sample("FALLBACK",idx,st);
  #endif
-@@ -1196,12 +4943,36 @@
+@@ -1196,12 +4968,36 @@
  #ifdef OSO_DEATH_HEALTH
              else oso_return_sample("VERIFIED",idx,st);
  #endif

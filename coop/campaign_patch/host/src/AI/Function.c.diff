@@ -225,7 +225,30 @@
                  if (!lValue && rf_before) {
                      extern void oso_rf_loss(void *,void *,void *,unsigned,unsigned);
                      oso_rf_loss(p_SuperObjPerso,oso_target,p_stTree,rf_before,oso_amount);
-@@ -1428,6 +1574,10 @@
+@@ -1400,6 +1546,9 @@
+ 			struct tdstEngineObject_ *p_stEngineObject=NULL;
+ 			HIE_tdstSuperObject *p_SuperObjPersoGenerated=NULL;
+ 			MTH3D_tdstVector *p_stVertex;
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++			extern int oso_credits_alone(void *,long); /* oso_director.h */
++#endif
+ 
+ 			M_EvalNextParameter(p_stValue);
+ 			p_stEngineObject=M_GetSetParam_p_stEngineObjValue(p_stValue);
+@@ -1409,7 +1558,11 @@
+ 
+ 			if (p_stEngineObject!= NULL)
+ 			{
+-				if (fn_ucIsAnAlwaysModel(p_stEngineObject))
++				if (fn_ucIsAnAlwaysModel(p_stEngineObject)
++#if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
++				    && !oso_credits_alone(p_SuperObjPerso,(long)M_ObjectGetModelType(p_stEngineObject)) /* nobody, as when none is free */
++#endif
++				    )
+ 				{
+ 					POS_tdstCompletePosition stMatrix;
+ 					tdObjectType otObjectModelType = M_ObjectGetModelType(p_stEngineObject);
+@@ -1428,6 +1581,10 @@
                                        p_stTree,oso_rolling_epoch); }
  #endif
  #ifdef RAYMAN2_REGRESS

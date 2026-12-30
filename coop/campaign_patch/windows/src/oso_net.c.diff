@@ -854,12 +854,10 @@
            ((f.actor==51 || f.actor==57 || f.actor==67) && !_stricmp(level,"Learn_10")) ||
            (f.actor==17 && !_stricmp(level,"Staff_10")))) return 1;
      if (pending_movie.tick==f.tick) return 0;
-@@ -655,6 +744,65 @@
-         !oso_upper_grant_snapshot(at) || !oso_movie_snapshot(57,&start) ||
-         next_scene>start || start<=2ul || start>at || at-start>5ul) return 0;
+@@ -657,6 +746,65 @@
      return start-2ul;
-+}
-+
+ }
+ 
 +/* The text number of the committed frame, or 0. Same life as a cast pose. */
 +unsigned oso_spoken_line(unsigned long n)
 +{
@@ -917,10 +915,29 @@
 +unsigned oso_scene_call_step(void)
 +{
 +    return oso_scene_call(NULL) && current_call.actor ? current_call.step : 0;
++}
++
+ unsigned oso_movie_pose(unsigned long n,unsigned long movie,unsigned long actor)
+ {
+     const OsoMovieFrame *f=&current_movie;
+@@ -676,6 +824,16 @@
  }
  
- unsigned oso_movie_pose(unsigned long n,unsigned long movie,unsigned long actor)
-@@ -703,7 +851,7 @@
+ #include "oso_stage_totals.h"
++
++/* The host's saved cells of this frame, for the page after a level. */
++int oso_received_cells(const char *map,uint32_t *out)
++{
++    if (!map || !out || !seat || !paired || !world_tick || current_cells.tick!=world_tick ||
++        retry.slot || roster_pending || level_change || restarting || _stricmp(level,map))
++        return 0;
++    memcpy(out,current_cells.value,sizeof current_cells.value);
++    return 1;
++}
+ 
+ /* PC Fix.sna slots 15/16. Both the local host player's window and the
+  * remote players are paired clients. Read only the committed host frame. */
+@@ -703,7 +861,7 @@
  
  /* NULL means locked. Empty means wait for a complete authoritative frame.
   * The guide and Jano controls have priority in oso_draw_vote. */
@@ -929,7 +946,7 @@
  {
      extern int oso_scene_current(unsigned long);
      unsigned long token=oso_scene_id();
-@@ -753,6 +901,20 @@
+@@ -753,6 +911,20 @@
      return "SCENE";
  }
  
@@ -950,7 +967,7 @@
  unsigned oso_jano_status(unsigned *driver)
  {
      if (!driver || !oso_movie_snapshot(65,NULL) || _stricmp(level,"Vulca_20")) return 0;
-@@ -838,22 +1000,124 @@
+@@ -838,22 +1010,124 @@
  }
  
  static OsoVehicleFrame current_vehicle, pending_vehicle;
@@ -1078,7 +1095,7 @@
  }
  unsigned long oso_hatch_epoch(unsigned long n)
  {
-@@ -867,16 +1131,74 @@
+@@ -867,16 +1141,74 @@
  }
  #endif
  
@@ -1163,7 +1180,7 @@
  #ifdef OSO_CONTACT_GUEST
  /* #105 reserves one opening. Only #102 I6 can turn it into a cast.
   * A pending switch can cross one verified peer arrival/departure.
-@@ -1093,34 +1415,34 @@
+@@ -1093,34 +1425,34 @@
  }
  #endif
  
@@ -1226,7 +1243,7 @@
  #ifdef OSO_CONTACT_GUEST
  /* Only while a local M7 is outstanding. Inspect intervening WORLDs even
   * when one poll coalesces multiple snapshots. A dead seat may watch a
-@@ -1177,204 +1499,233 @@
+@@ -1177,204 +1509,233 @@
  }
  #endif
  
@@ -1658,7 +1675,7 @@
  /* Only the relay assigns the requester. The destination is a seat and its
   * current generation. Neither a client position nor a health value travels. */
  static struct {
-@@ -1467,6 +1818,7 @@
+@@ -1467,6 +1828,7 @@
          (target ? generation && generation==oso_rescue_generation(target) : !generation);
  }
  
@@ -1666,7 +1683,7 @@
  void oso_request_rescue(unsigned target,unsigned long generation)
  {
      if (oso_rescue.waiting) return;
-@@ -1475,6 +1827,11 @@
+@@ -1475,6 +1837,11 @@
          oso_rescue_status("/C:MOVE UNAVAILABLE");
          return;
      }
@@ -1678,7 +1695,7 @@
      oso_rescue.local=seat;
      oso_rescue.requester=guest_leases[seat-1];
  #if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS)
-@@ -1489,6 +1846,128 @@
+@@ -1489,6 +1856,128 @@
      oso_rescue.generation=generation;
      oso_rescue.waiting=1;
      oso_rescue.started=GetTickCount();
@@ -1807,7 +1824,7 @@
  }
  
  static void oso_queue_rescue(int menu)
-@@ -1533,92 +2012,125 @@
+@@ -1533,92 +2022,125 @@
  {
      oso_lobby_status=(OsoLobbyStatus){0};
      lobby_command=NULL;
@@ -2002,7 +2019,7 @@
  #ifdef RAYMAN2_ADVANCED_SETTINGS
  extern int oso_ending_playback(int remember);
  
-@@ -1668,8 +2180,8 @@
+@@ -1668,8 +2190,8 @@
  }
  #endif
  
@@ -2013,7 +2030,7 @@
  #ifdef RAYMAN2_ADVANCED_SETTINGS
      ending_loss();
  #endif
-@@ -1680,160 +2192,161 @@
+@@ -1680,160 +2202,161 @@
          next_scene && next_scene==oso_scene_id() && !oso_team_wipe() &&
          !oso_link_stalled() && !gate_held && !party_paused ? level_start : 0;
      ski_retry_token=next_scene;
@@ -2318,7 +2335,7 @@
  static int running_clip(unsigned anim)
  {
      return (anim>>16)==2 && (anim&65535u);
-@@ -1989,50 +2502,50 @@
+@@ -1989,50 +2512,50 @@
      trail=(OsoFallTrail){0};
  }
  
@@ -2405,7 +2422,7 @@
  }
  
  int oso_preview_ready(void)
-@@ -2040,47 +2553,47 @@
+@@ -2040,47 +2563,47 @@
      return preview_current() && (trail_current() ||
             (preview.tick && preview.tick==world_tick &&
              preview.epoch==motion_epoch && preview.ack.seq==sampled_seq));
@@ -2494,7 +2511,7 @@
  /* A heartbeat captures input AFTER its native step. Replay only whole
     intervals of still-pending writes inside this uninterrupted path. Give
     each command one measured step, not extra influence for socket delay. */
-@@ -2349,10 +2862,10 @@
+@@ -2349,10 +2872,10 @@
          return;
      }
      place_burst(actor,generation,before);
@@ -2509,7 +2526,7 @@
      float px=preview.x,py=preview.y;
      float base_z=preview.base[2];
      float hx=preview.host[0]-preview.base[0],hy=preview.host[1]-preview.base[1];
-@@ -2366,34 +2879,34 @@
+@@ -2366,34 +2889,34 @@
                pace_walk(&preview,motion.anim[seat-1],previous_tick,
                          before[2]==base_z && preview.host[2]==base_z,px,py,hx,hy);
      int tapered=taper_walk(&preview,&history,&prediction,motion.anim[seat-1],px,py,hx,hy);
@@ -2566,7 +2583,7 @@
      if (trail.fraction && trail.actor==actor && trail.generation==generation &&
          trail.step==prediction.step && trail_current() && preview_current() &&
          GetTickCount()-last_control<=150u) {
-@@ -2409,244 +2922,244 @@
+@@ -2409,244 +2932,244 @@
          *x=burst.x; *y=burst.y; *z=0;
          return 1;
      }
@@ -3049,7 +3066,7 @@
  /* Read the live pair after polling. A first baseline can precede
   * last_good during receipt and have no audio history entry. */
  int oso_learn_intro_released(unsigned long at)
-@@ -2656,176 +3169,176 @@
+@@ -2656,176 +3179,176 @@
          !retry.slot && !waiting_token && oso_vote_bit(1091) && !oso_vote_bit(1133);
  }
  
@@ -3396,7 +3413,7 @@
  #ifdef OSO_GUIDE_DISPLAY_TRANSPORT
  /* Included in oso_net.c, after the socket, scene and motion state. */
  #include "oso_guide_display.h"
-@@ -3041,219 +3554,240 @@
+@@ -3041,219 +3564,245 @@
      }
  }
  #endif
@@ -3625,6 +3642,7 @@
 +    OsoFire item[16];
 +} OsoFireFrame;
 +static OsoFireFrame fire_next,fire_current;
++static unsigned long fire_heard; /* the host's tick of the last whole row, also of an empty one. shared/play/rowsilence.py */
 +static int fire_seen;
 +#ifdef OSO_CONTACT_GUEST
 +static unsigned long fire_unowned;
@@ -3792,10 +3810,12 @@
 +    /* Only inspect pending companion stamps here. During a split read they
 +     * may advance while the previous complete pair is still on screen. */
 +    fire_current.tick=0;
-+    if (fire_next.tick==at && fire_next.count && active_tick==at &&
++    if (fire_next.tick==at && active_tick==at &&
 +        life_tick==at && scene_tick==at && !next_scene && gate_tick==at &&
-+        fire_shown(&fire_next) && fire_world(at))
-+        fire_current=fire_next;
++        fire_shown(&fire_next) && fire_world(at)) {
++        fire_heard=at;
++        if (fire_next.count) fire_current=fire_next;
++    }
 +    fire_next.tick=0;
 +    fire_seen=0;
 +}
@@ -3818,10 +3838,12 @@
 +unsigned oso_effect_snapshot(OsoFire out[16]) { return fire_part(out,1); }
 +unsigned oso_bomb_snapshot(OsoFire out[16]) { return fire_part(out,2); }
 +unsigned oso_fire_snapshot(OsoFire out[16]) { return fire_part(out,0); }
++unsigned long oso_fire_heard(void) { return fire_heard; }
 +#else
 +unsigned oso_fire_snapshot(OsoFire out[16]) { (void)out; return 0; }
 +unsigned oso_effect_snapshot(OsoFire out[16]) { (void)out; return 0; }
 +unsigned oso_bomb_snapshot(OsoFire out[16]) { (void)out; return 0; }
++unsigned long oso_fire_heard(void) { return 0; }
 +#endif
 +#ifdef OSO_FIRE_RECEIVER
 +/* Keep the same pairing, freshness, and socket checks as other optional
@@ -3834,7 +3856,7 @@
  #ifndef OSO_LESSON_SITES
  #define OSO_LESSON_SITES
  typedef struct {
-@@ -3298,72 +3832,72 @@
+@@ -3298,72 +3847,72 @@
      return site && !strcmp(level,site->level) && lesson_current.pages<=site->pages &&
          (!lesson_current.released || (lesson_current.released==1 && lesson_current.pages==site->pages));
  }
@@ -3973,7 +3995,7 @@
  static void water_consumed(const char *p)
  {
      WaterKey *k=&water.key;
-@@ -3377,404 +3911,415 @@
+@@ -3377,404 +3926,415 @@
          v[6]==k->host_epoch && v[7]==2) water.closed=1;
  }
  
@@ -4784,7 +4806,7 @@
  #ifdef OSO_CONTACT_GUEST
  int oso_lesson_caption_live(unsigned long episode,unsigned pages)
  {
-@@ -3795,226 +4340,275 @@
+@@ -3795,226 +4355,275 @@
  }
  #endif
  
@@ -5257,7 +5279,7 @@
      if (level_start && completed_tick) return 1;
      if (!strcmp(s,"WR1 1")) {
          if (!timed_input && ticket[0] && roster_seen && guest_leases[seat-1]) wipe_protocol=1;
-@@ -4052,202 +4646,204 @@
+@@ -4052,202 +4661,204 @@
          clear_movies();
          oso_motion_reset();
          return 1;
@@ -5626,7 +5648,7 @@
      if (!strcmp(s,"LOBBY GO")) {
          oso_lobby_status=(OsoLobbyStatus){0};
          lobby_command=NULL;
-@@ -4264,12 +4860,13 @@
+@@ -4264,12 +4875,13 @@
          return 1;
      }
      if (!strncmp(s,"ROSTER ",7)) {
@@ -5646,7 +5668,7 @@
          if (mask != roster) {
  #ifdef OSO_CONTACT_GUEST
              unsigned long bast_previous=motion_epoch;
-@@ -4292,60 +4889,62 @@
+@@ -4292,60 +4904,62 @@
              clear_movies();
              vote_tick=vote_token=poll_token=0;
          }
@@ -5752,7 +5774,7 @@
              /* The relay sends a VOTE only on a change or fresh reminder.
               * Baselines, stale packets and roster shrinkage are not presses. */
              if (poll_token==token && n>=feedback_tick &&
-@@ -4353,52 +4952,52 @@
+@@ -4353,52 +4967,52 @@
                   (accepted && accepted==poll_votes && members==poll_members && n>feedback_tick)))
                  ++vote_activity;
              feedback_tick=n;
@@ -5851,7 +5873,7 @@
      if (!strncmp(s,"RESCUED ",8)) {
          const char *p=s+8;
          unsigned long placed=0,visit,requester;
-@@ -4423,216 +5022,217 @@
+@@ -4423,216 +5037,217 @@
          }
          return 1;
      }
@@ -6270,7 +6292,7 @@
              if (paired && (!first_pair || level_change || restarting) && oso_team_wipe())
                  paired=0;
              /* The same pair must own both LIFE and SCENE. An unpaired
-@@ -4647,12 +5247,20 @@
+@@ -4647,12 +5262,20 @@
  #endif
                  oso_scene_snapshot(level_start ? level_start : 1, n, next_scene);
              }
@@ -6292,7 +6314,7 @@
  #ifdef RAYMAN2_ADVANCED_SETTINGS
              /* Several WORLDs can precede one menu pass. A release or
               * incomplete pair in the middle must not be hidden by the last. */
-@@ -4682,31 +5290,31 @@
+@@ -4682,31 +5305,31 @@
  #ifdef OSO_CONTACT_GUEST
              oso_bast_bootstrap();
  #endif
@@ -6349,7 +6371,7 @@
                      audience_epoch=retry.confirmed && !level_change && !restarting &&
                          GetTickCount()-retry.started<=500u && ski_retry_visit &&
                          ski_retry_visit==level_start && !has_entry && !_stricmp(level_request,"Ski_60") &&
-@@ -4722,17 +5330,36 @@
+@@ -4722,17 +5345,36 @@
  #ifdef OSO_CONTACT_GUEST
                      oso_return_record();
  #endif
@@ -6392,7 +6414,7 @@
  #ifdef OSO_CONTACT_GUEST
              /* Several WORLDs may commit before the next viewer step. A
               * spectator, ride, scene or new visit ends this local handback
-@@ -4742,265 +5369,344 @@
+@@ -4742,265 +5384,344 @@
                              oso_scene_active() || gate_held || oso_completed()))))
                  oso_rescue_camera_exit();
  #endif
@@ -6955,7 +6977,7 @@
              {
  #if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST)
                  if (oso_pad_enabled()) {
-@@ -5013,40 +5719,40 @@
+@@ -5013,40 +5734,40 @@
  #if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST)
                  if (vote_begin>=0) vote_size=pending-vote_begin;
  #endif
@@ -7030,7 +7052,7 @@
  #endif
  #if defined(OSO_WGL_GAMEPAD) && defined(OSO_CONTACT_GUEST)
          /* Revalidate only a wholly unsent row. Preserve all other bytes
-@@ -5058,111 +5764,118 @@
+@@ -5058,111 +5779,118 @@
              vote_tick=oso_queued.tick;
              vote_token=oso_queued.token;
          }

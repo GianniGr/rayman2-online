@@ -1,10 +1,29 @@
 --- a/src/GAM/Always.c
 +++ b/src/GAM/Always.c
-@@ -118,6 +118,18 @@
+@@ -118,6 +118,37 @@
          return 0;
      return 1;
  }
 +/* Never reread drivers.txt to assign an event to a later occupant. */
++/* Inspect the sample used for this step before the outgoing SAMPLES
++ * row consumes it. Bit 0: a current sample. Bit 1: a key, even if masked.
++ * A missing first sample is neither a key nor neutral. */
++int oso_apart_input(unsigned seat,unsigned long connection)
++{
++    const OsoInputAge *a,*raw;
++    int key;
++    extern int oso_apart_primary(unsigned long);
++    if (!seat || seat>4 || !connection || !oso_cp_batch ||
++        oso_marker786_generation[seat-1]!=connection || !oso_player_actor((int)seat)) return -1;
++    a=oso_axis_sample(seat);
++    raw=seat==1 ? a : &oso_inputs[seat-1];
++    if (!a || (a->generation && a->generation!=connection) ||
++        (raw->valid && raw->generation && raw->generation!=connection)) return -1;
++    key=seat==1 ? oso_apart_primary(connection) : oso_actor_keys((int)seat)!=0;
++    if (key<0) return -1;
++    return ((key || a->raw || raw->raw) ? 2 : 0) |
++        (a->valid && a->seen && a->sampled && a->seq && a->age<15 && a->generation==connection);
++}
 +int oso_cp_driver(unsigned seat,unsigned long *connection,uint64_t *session,
 +                  uint64_t *revision,uint64_t *tick)
 +{
@@ -19,7 +38,7 @@
  #endif
  
  #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
-@@ -323,6 +335,11 @@
+@@ -323,6 +354,11 @@
              oso_charge_forget(i);
              oso_record_generator(i, h_stSuperObject, _hGenerator);
  #if defined(RAYMAN2_REGRESS) && !defined(OSO_CONTACT_GUEST)
@@ -31,7 +50,7 @@
              oso_fire_allocated(i,h_stSuperObject,_hGenerator,h_AlwaysModelChild->p_stAlwaysObject);
  #endif
  
-@@ -407,6 +424,11 @@
+@@ -407,6 +443,11 @@
      ulRank = otPersonalType - C_AlwaysObjectType;
      h_SuperObject = HIE_fn_hGetElementFromSuperObjectTab(g_stAlways.d_stAlwaysSuperObject,ulRank);
      oso_pool_retired(ulRank);

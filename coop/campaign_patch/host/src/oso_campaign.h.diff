@@ -462,7 +462,19 @@
          }
      }
      if (++steps != force_at || g_stEngineStructure.eEngineMode != E_EM_ModePlaying ||
-@@ -415,76 +496,77 @@
+@@ -407,6 +488,11 @@
+     int success, extended;
+     unsigned submap, entry;
+     if (oso_wipe_sent) return 1;
++    /* No frame went out yet and the arrival's Lums are still unread: 0 below
++     * would let the engine load on by itself. See shared/play/counted.py. */
++    { extern int oso_cp_uncounted(void);
++      if (!oso_last_campaign_tick && oso_campaign_enabled() && oso_cp_uncounted())
++          oso_stop_here("left before the level had counted its Lums",__LINE__); }
+     if (!oso_last_campaign_tick || !oso_campaign_enabled()) return 0;
+     /* Returning 0 here would let the engine load the destination locally,
+        bypassing the checkpoint supervisor and the ordinary wipe delay. */
+@@ -415,76 +501,77 @@
              oso_campaign_wipe(oso_last_campaign_tick);
          return 1;
      }

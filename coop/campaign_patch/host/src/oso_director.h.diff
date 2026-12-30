@@ -216,7 +216,35 @@
      oso_credits_caller=0;
      if (!change_map || !oso_movie_actor || !actor ||
          g_stEngineStructure.eEngineMode!=E_EM_ModeChangeLevel) return;
-@@ -311,50 +332,160 @@
+@@ -276,6 +297,27 @@
+ }
+ 
+ long oso_credits_controller(void) { return oso_credits_caller; }
++
++#ifndef OSO_DIRECTOR_TEST
++/* From AI/Function.c, GenerateObject. Half a minute after "the end" the level's script brings out a
++ * hidden game, which then kills it (#14 M0). But only this script can leave the credits for
++ * everybody. As long as they are one scene, after a reviewed ending, it gets nobody, stays awake
++ * and hears the players' agreement at any time. */
++int oso_credits_alone(void *actor,long made)
++{
++    extern int oso_credits_stay(unsigned long);
++    MS_tdxHandleToStandardGame st;
++    char family[16],model[16],object[16];
++    if (!actor || !oso_cut || !oso_credits_stay(oso_cut)) return 0;
++    st=oso_std((HIE_tdstSuperObject *)actor);
++    if (!st || st->otObjectPersonalType!=14) return 0;
++    oso_type_label(family,st->otObjectFamilyType,0);
++    oso_type_label(model,st->otObjectModelType,1);
++    oso_type_label(object,made,1);
++    return oso_director_map_equal(family,"World") && oso_director_map_equal(model,"Levelstaff_10") &&
++           oso_director_map_equal(object,"MIC_JFF2000");
++}
++#endif
+ 
+ static int oso_director_host(void)
+ {
+@@ -311,50 +353,160 @@
      return live;
  }
  
@@ -416,7 +444,7 @@
      if (!oso_guardian_contact.actor || !gp_stDynamicWorld ||
          !oso_director_map_equal(g_stEngineStructure.szLevelName,"Helic_30")) return 1;
      /* Resolve the fixed actor again. Never dereference a remembered
-@@ -381,97 +512,131 @@
+@@ -381,97 +533,131 @@
  }
  #endif
  
@@ -639,7 +667,7 @@
     actors can still run in the current traversal. Preserve the first exit.
     Controller requests can represent any survivor, including a sparse party. */
  int oso_allow_map_request(void *actor)
-@@ -480,11 +645,11 @@
+@@ -480,11 +666,11 @@
      const char *dir=getenv("OSO_DIR");
      unsigned alive;
      int i;
@@ -656,7 +684,7 @@
      if (g_stEngineStructure.eEngineMode==E_EM_ModeChangeLevel) return 0;
      alive=oso_campaign_survivors();
      if (!actor || !alive) return 0;
-@@ -622,34 +787,62 @@
+@@ -622,34 +808,62 @@
              st->otObjectPersonalType+1,rule,node,result);
  }
  
@@ -744,7 +772,7 @@
      if (oso_trace) {
          fprintf(oso_trace,"VISIT %lu %s\n",
                  (unsigned long)g_stEngineStructure.stEngineTimer.ulTrameNumber,
-@@ -667,23 +860,23 @@
+@@ -667,23 +881,23 @@
      fflush(oso_trace);
  }
  
@@ -781,7 +809,7 @@
      if (!oso_trace || !oso_visit_started || !oso_director_host() || !actor) return;
      st = oso_std((HIE_tdstSuperObject *)actor);
      if (!st || !st->ucHitPointsMax || st->ucHitPoints>st->ucHitPointsMax ||
-@@ -738,20 +931,20 @@
+@@ -738,20 +952,20 @@
      return 1;
  }
  
@@ -816,7 +844,7 @@
  }
  
  /* Process the terminal only after the current AI traversal and life update.
-@@ -784,44 +977,46 @@
+@@ -784,44 +998,46 @@
      oso_kind=0;
  }
  
@@ -890,7 +918,7 @@
      alive = oso_campaign_survivors();
      for (i = 1; i <= 4; ++i) {
          HIE_tdstSuperObject *p;
-@@ -833,71 +1028,219 @@
+@@ -833,71 +1049,219 @@
          dyn = oso_life_dyn(p);
          if (dyn && DNM_M_bDynamicsIsComplexSize(dyn) &&
              (DNM_M_hDynamicsGetPlatformSO(dyn) || DNM_M_bDynamicsIsLockPlatform(dyn))) {
@@ -1168,7 +1196,7 @@
  {
      /* A supervised transfer starts a fresh engine. Continue in the host's
         tick range so the next opening does not reuse the previous vote. */
-@@ -915,14 +1258,14 @@
+@@ -915,14 +1279,14 @@
  static void *oso_guide;
  static int oso_guide_waiting;
  static unsigned oso_guide_page;
@@ -1191,7 +1219,7 @@
  
  /* The rescue movie's dialogue reads the guide action, not the general
     movie's Enter key. Keep the vote pending until the script polls it. */
-@@ -931,26 +1274,26 @@
+@@ -931,26 +1295,26 @@
      return oso_movie_actor==57 ? 58 : oso_movie_actor==67 ? 70 : 0;
  }
  
@@ -1238,7 +1266,7 @@
  
  long oso_rescue_button(void *actor,long pressed)
  {
-@@ -1063,965 +1406,1220 @@
+@@ -1063,965 +1427,1220 @@
      return 1;
  }
  
@@ -3409,7 +3437,7 @@
  /* I2r2 runs before the first local 4 -> 11. A distant guest can have
     received the entire lesson while this guide is still waiting for Ray.
     Reject only its initial F3 poll; I3 onward owns the native handback. */
-@@ -2032,24 +2630,24 @@
+@@ -2032,24 +2651,24 @@
      AI_tdstMind *m;
      AI_tdstComport *c;
      AI_tdstNodeInterpret *n;
@@ -3452,7 +3480,7 @@
      /* Learn_10 #79, before its first flight only. The controller arms
         d3 locally; that says nothing about the host's walk. */
      if (actor==origin && ray && target==ray && oso_seat()>=1 && oso_seat()<=4 &&
-@@ -2096,6 +2694,54 @@
+@@ -2096,6 +2715,54 @@
  }
  #endif
  
@@ -3507,7 +3535,7 @@
  long oso_tutorial_button(void *actor, long pressed)
  {
      unsigned long token=oso_tutorial_scene();
-@@ -2104,6 +2750,9 @@
+@@ -2104,6 +2771,9 @@
      for (i=0;actor && i<OSO_GUIDE_COUNT;++i)
          if (actor==oso_guest_prompt[i] && oso_sync_guide() && actor==oso_guest_prompt[i])
              return oso_guide_local_button(oso_guest_guide+i,pressed);
@@ -3517,7 +3545,7 @@
  #endif
      if (!token || actor!=oso_guide || !oso_director_host()) return pressed;
      /* This guide has one JustPressedBut read in behavior 11. Never write
-@@ -2127,7 +2776,11 @@
+@@ -2127,7 +2797,11 @@
          event=oso_guide ? "NEXT" : "BEGIN";
          if (oso_guide && !oso_scene_finish(oso_cut)) return;
          /* Drive the ordinal solely from the native script. */
@@ -3529,7 +3557,7 @@
          token=oso_token();
          if (!(token&0xfffffful)) token=oso_token();
          token=oso_guide_token(slot,token,oso_guide_page);
-@@ -2159,31 +2812,42 @@
+@@ -2159,31 +2833,42 @@
      }
  }
  
@@ -3593,7 +3621,7 @@
      if (!strcmp(event,"FINALE")) {
          /* A separate, reviewed final edge must follow the matching terminal
             event. Closing a scene or encountering the menu never suffices. */
-@@ -2203,15 +2867,16 @@
+@@ -2203,15 +2888,16 @@
          if (oso_scene_begin(token)) {
              oso_cut = token;
              oso_cut_group = r->group;
@@ -3616,7 +3644,7 @@
          }
      } else if (!strcmp(event,"BOSS") || !strcmp(event,"SCRIPT")) {
          int kind = !strcmp(event,"BOSS") ? OSO_BOSS_FIGHT : OSO_SCRIPTED_PART;
-@@ -2257,15 +2922,20 @@
+@@ -2257,15 +2943,20 @@
      oso_entry_actor = controller;
  }
  
@@ -3642,7 +3670,7 @@
      int lower_lock=0;
      char family[16], model[16];
      HIE_tdstSuperObject *hero = g_stEngineStructure.g_hMainActor;
-@@ -2286,7 +2956,7 @@
+@@ -2286,7 +2977,7 @@
         below already covers a locked hero when playback starts. For the
         opposite order, accept only the same-step hero reflex in this
         reviewed lower chamber, never the intro controller or a later lock. */
@@ -3651,7 +3679,7 @@
          if (!edge->reflex && edge->actor==25) {
              oso_guardian_outro.pending=0;
              if (edge->family==16 && edge->model==20 && edge->from==1 && edge->to==6)
-@@ -2298,11 +2968,15 @@
+@@ -2298,11 +2989,15 @@
                      oso_type_label(family,edge->family,0);
                      oso_type_label(model,edge->model,1);
                      if (oso_director_map_equal(family,"Gen_Cinematique") &&
@@ -3672,7 +3700,7 @@
                      }
                  }
                  oso_guardian_outro.controller=NULL;
-@@ -2342,6 +3016,72 @@
+@@ -2342,6 +3037,72 @@
      if (!oso_cut) oso_movie_actor = 0;
  }
  
@@ -3745,7 +3773,7 @@
  /* IDs are 1-based positions within the native script's behavior table.
   * Accept a null initial state as 0. Reject foreign/misaligned pointers. */
  static int oso_comport_id(AI_tdstScriptAI *table, void *value, unsigned long *id)
-@@ -2358,74 +3098,137 @@
+@@ -2358,74 +3119,137 @@
      return 1;
  }
  
@@ -3951,7 +3979,7 @@
     both use the native hero. Only its idle range/contact checks see the team. */
  static OsoPortal *oso_portal_slot(void *actor, int reserve)
  {
-@@ -2516,8 +3319,8 @@
+@@ -2516,8 +3340,8 @@
                      oso_learn_hub.ready[0]=oso_learn_hub.ready[1]=NULL;
                  }
                  if (old==3 && edge->from==3 && edge->to==2 && approached) {
@@ -3962,7 +3990,7 @@
                  }
                  if (edge->to==3) {
                      OsoPortal *slot=oso_portal_slot(actor,1);
-@@ -2532,13 +3335,17 @@
+@@ -2532,13 +3356,17 @@
      for (i=0;i<4 && movies[i]!=edge->actor;++i) {}
      if (i==4) return 0;
      oso_learn_hub.selected_movies&=1u<<i; /* Bind both transitions to one controller. */
@@ -3982,7 +4010,7 @@
              return 0;
          }
          if (actor==oso_learn_hub.ready[i] && edge->from==6 && edge->to==4 &&
-@@ -2571,25 +3378,64 @@
+@@ -2571,25 +3399,64 @@
      return 0;
  }
  
@@ -4061,7 +4089,7 @@
          !((edge->to == 7 && (edge->from == 1 || edge->from == 4 || edge->from == 2)) ||
            (edge->to == 2 && edge->from == 7))) return;
      oso_type_label(name,edge->family,0);
-@@ -2634,10 +3480,10 @@
+@@ -2634,10 +3501,10 @@
      int i;
      if (!main ||
          !((origin == actor && target == main) || (origin == main && target == actor)) ||
@@ -4076,7 +4104,7 @@
      if (slot->state==3 && (actor!=oso_learn_hub.gate || oso_learn_hub.state!=3 ||
          !oso_director_map_equal(g_stEngineStructure.szLevelName,"Learn_10"))) {
          *slot=(OsoPortal){0};
-@@ -2650,23 +3496,25 @@
+@@ -2650,23 +3517,25 @@
          return 0;
      }
      /* No live hero means no contact. A vacant P1 still has a native actor. */
@@ -4112,7 +4140,7 @@
  {
      AI_tdstIntelligence *ai = (AI_tdstIntelligence *)intel;
      MS_tdxHandleToStandardGame st;
-@@ -2675,9 +3523,12 @@
+@@ -2675,9 +3544,12 @@
      int i;
      if (!oso_director_host()) {
  #if !defined(OSO_DIRECTOR_TEST) || defined(OSO_GUIDE_FIXTURE)
@@ -4128,7 +4156,7 @@
          if (reflex || !oso_seat() || !oso_director_map_equal(level,"Learn_10") ||
              !actor || !(st=oso_std((HIE_tdstSuperObject *)actor)) ||
              st->otObjectPersonalType<0 || st->otObjectPersonalType>=79 ||
-@@ -2708,39 +3559,50 @@
+@@ -2708,39 +3580,50 @@
      strcpy(edge.level, level);
      edge.actor = st->otObjectPersonalType + 1;
      edge.family = st->otObjectFamilyType;
@@ -4206,7 +4234,7 @@
  #endif
      if (!reflex && edge.actor==13 && edge.family==2 && edge.model==12 &&
          oso_director_map_equal(level,"Helic_30"))
-@@ -2760,64 +3622,73 @@
+@@ -2760,64 +3643,73 @@
                  level, edge.actor, edge.family, edge.model, reflex, edge.from, edge.to);
          fflush(oso_trace);
      }
@@ -4330,7 +4358,7 @@
  #endif
      oso_stage=OSO_ENCOUNTER_IDLE;
      oso_phase_count=0;
-@@ -2830,70 +3701,70 @@
+@@ -2830,70 +3722,70 @@
      if (oso_outer)
          (void)oso_life_finish(&oso_life, (OsoEncounter)oso_kind, oso_outer);
  #endif

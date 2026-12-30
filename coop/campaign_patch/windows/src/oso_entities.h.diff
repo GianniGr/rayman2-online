@@ -865,7 +865,7 @@
  #ifdef OSO_ACTOR_POSE_H
          if (!strncmp(p,",M1:",4)) {
              if (*partial || ++markers>P666_CAP || !p666_parse(&p,item,tick,entries[i].id,
-@@ -2798,6 +3579,3070 @@
+@@ -2798,6 +3579,3072 @@
  }
  #endif
  
@@ -3013,6 +3013,8 @@
 +    long *step=(long *)oso_act_var(m,1,eDsgVarType_Integer,sizeof(long));
 +    if (angle && step) *angle=(float)(atan2(-back->xX,-back->xY)*57.29577951308232)-(float)*step;
 +}
++static void oso_lum_stood(long,unsigned long); /* oso_pickups.h, see shared/play/lumsound.py */
++static void oso_lum_gone(HIE_tdstSuperObject *,tdstEngineObject *,long,unsigned long);
 +/* What grabs a player, all of it. See shared/play/grip.py. */
 +static int oso_effect_run(HIE_tdstSuperObject *,AI_tdstNodeInterpret *,int); /* oso_pickups.h */
 +static AI_tdstNodeInterpret *oso_effect_node(tdstEngineObject *,unsigned,unsigned,unsigned);
@@ -3936,7 +3938,7 @@
  void oso_apply_world(const char *line)
  {
      unsigned long scenery_epoch=oso_snapshot_epoch();
-@@ -2816,6 +6661,9 @@
+@@ -2816,6 +6663,9 @@
      static FILE *audit;
      static int checked;
      ++oso_learn_apply_serial;
@@ -3946,7 +3948,7 @@
      memset(&oso_cage_health,0,sizeof oso_cage_health);
      oso_learn_cages=(OsoLearnCageSample){0};
      oso_guest_switch=(OsoGuestSwitch){0};
-@@ -2836,6 +6684,13 @@
+@@ -2836,6 +6686,13 @@
      if (!gp_stDynamicWorld) return;
      seat = oso_seat();
      if (seat < 1 || seat > 4 || !oso_decode_world(line,entries,hp,&tick,&n,&partial)) return;
@@ -3960,7 +3962,7 @@
      if (!partial && tick==oso_snapshot_tick() && oso_level() &&
          !strcmp(oso_level(),"Bast_22") && !strcmp(g_stEngineStructure.szLevelName,"Bast_22") &&
          g_stEngineStructure.eEngineMode==E_EM_ModePlaying)
-@@ -2873,10 +6728,17 @@
+@@ -2873,10 +6730,17 @@
              else if (health != hp[i-1]) continue;
          }
          if (actor && health>=0) oso_set_hero_hp(actor,health,maximum);
@@ -3978,7 +3980,7 @@
  #ifdef OSO_PIRATE_WORLD
      pirate_frame=enemy_frame && oso_pirate_frame(line,tick,partial,seat);
  #endif
-@@ -2895,6 +6757,10 @@
+@@ -2895,6 +6759,10 @@
              }
          }
      }
@@ -3989,7 +3991,7 @@
      for (i=0;i<n;++i) {
          if (oso_fall_reserved(&entries[i])) {
              if (scenery_fresh && oso_fall_retire(&entries[i],line,tick,partial,seat,
-@@ -2913,6 +6779,17 @@
+@@ -2913,6 +6781,17 @@
          }
          if (oso_mega_mirror(&entries[i],tick)) { ++mapped; ++removed; continue; }
          if (enemy_frame) {
@@ -4007,7 +4009,7 @@
              oso_sync_active_boss(&entries[i],second,tick);
              if (!partial && oso_sync_dormant_enemy(&entries[i],second)) { ++mapped; ++removed; }
  #ifdef OSO_PIRATE_WORLD
-@@ -2980,9 +6857,12 @@
+@@ -2980,9 +6859,12 @@
  #endif
          if (oso_learn_pair_id(s)) continue; /* Paired WORLD + CELLS only. */
  #ifdef RAYMAN2_REGRESS
@@ -4020,7 +4022,7 @@
          enemy = oso_replicated_enemy(so);
  #ifdef OSO_BAST_GUNNER
          int guard=oso_gunner_packet(e,partial);
-@@ -3015,13 +6895,33 @@
+@@ -3015,13 +6897,33 @@
                  ++hp_changed;
              }
          }
@@ -4056,7 +4058,7 @@
              (!(e->interaction >> 4) || (e->interaction & 240) == OSO_SCRIPT_ACTION)) continue;
          if (e->interaction
  #ifdef OSO_BAST_GUNNER
-@@ -3036,6 +6936,13 @@
+@@ -3036,10 +6938,18 @@
                                                          (unsigned)e->id);
                  if (a && !a->reset) continue; /* Wait for all five CELLS bits. */
              }
@@ -4070,12 +4072,18 @@
              if (!oso_world_cage_safe(e,tick,so,gp_stDynamicWorld,obj,s)) continue;
              if ((s->ucMiscFlags & GAM_C_Active) && obj->h_3dData &&
                  s->eInitFlagWhenDeadOrTaken != OI_Always) {
-@@ -3050,11 +6957,19 @@
+                 unsigned before=s->ucMiscFlags;
++                if (!strcmp(family,"Lums")) oso_lum_gone(so,obj,e->id,tick);
+                 fn_vKillEngineObjectNotAlways(obj);
+                 if (oso_collectible_model(family,model)) oso_collectible_log(e,tick,before,s);
+                 ++removed;
+@@ -3050,11 +6960,20 @@
          if (m && so->hFatherDyn && so->hFatherDyn->hGlobalMatrix && HIE_fn_hGetSuperObjectMatrix(so) &&
              (e->flags & GAM_C_Active) && (s->ucMiscFlags & GAM_C_Active)) {
              DNM_tdstDynamics *dyn = obj->h_Dynam ? fn_p_stDynamGetDynamics(obj->h_Dynam) : NULL;
 +            oso_keg_solid(so,s,(int)e->interaction);
              POS_fn_vSetTranslationVector(m, &e->pos);
++            if (!strcmp(family,"Lums")) oso_lum_stood(e->id,tick);
 +#if defined(OSO_CONTACT_GUEST) && defined(RAYMAN2_REGRESS) && defined(_DLL_COMPILATION_MODE)
 +            if (!strcmp(e->family,"Lums")) color1207_stage(e,line,tick,partial,seat,scenery_epoch);
 +#endif
@@ -4091,7 +4099,7 @@
                  (e->cast_pose && oso_teensie_current(so,line,tick,partial))
  #ifdef RAYMAN2_REGRESS
                  || carmen==19
-@@ -3073,6 +6988,8 @@
+@@ -3073,6 +6992,8 @@
                      }
                      POS_fn_vSetRotationMatrix(m,axis,axis+1,axis+2);
                      if (dyn) MEC_vImposeRotationVector(dyn,axis,axis+1,axis+2);

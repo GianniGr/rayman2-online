@@ -21,19 +21,229 @@
          !d->h_CurrentObjectsTable->d_stObjectsTable ||
          d->h_CurrentObjectsTable->wNumberOfElement!=(cine ? 40 : 16)) return NULL;
      elements=cine ? sizes[n] : (n==7 ? 1 : 12);
-@@ -139,6 +142,7 @@
+@@ -117,6 +120,92 @@
+ static const OsoTeensieCast *oso_teensie_owner;
+ static OsoGuestSwitch oso_teensie_stamp;
+ 
++/* The council's scene music. Its script asks for it with its first order of a
++ * film (1, 10 or 24), and that script stands still here. This window's own film
++ * gives it those orders all the same: read here, and wiped as the script does.
++ * The scene's end is the business of figure 55, whose script runs here: it asks
++ * for the level's music. */
++#include "SND/sndres.h"
++#include "SND/sndevent.h"
++#include "SND/sndtheme.h"
++#include "AI/AI_types.h"
++#include "AI/AI_Struc.h"
++#include "AI/StrIntel.h"
++static AI_tdstNodeInterpret *oso_effect_node(tdstEngineObject *,unsigned,unsigned,unsigned);
++static int oso_effect_run(HIE_tdstSuperObject *,AI_tdstNodeInterpret *,int);
++extern void *__cdecl SND_fn_pstGetLastEventForObjectTypeSound(long type);
++static struct {
++    HIE_tdstSuperObject *root;
++    unsigned long visit,step,since,again;
++    const void *theme;  /* what it asked for: only to compare, it may be gone */
++    int on,tries;
++} oso_teensie_tune;
++static void oso_teensie_tune_note(unsigned long tick,int order,int what)
++{
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *out=path && *path ? fopen(path,"ab") : NULL;
++    if (!out) return;
++    fprintf(out,"TEENSIE_MUSIC %lu %d %d %d\n",tick,oso_seat(),order,what);
++    fclose(out);
++}
++static void oso_teensie_music(HIE_tdstSuperObject *so,const OsoTeensieCast *p,unsigned long tick)
++{
++    extern int oso_film_on(void);
++    MS_tdxHandleToStandardGame st=oso_std(so);
++    AI_tdstNodeInterpret *node=NULL;
++    SND_tdstBlockEvent *last;
++    SND_tduRefEvt event;
++    tduRefRes now;
++    long part,loop;
++    unsigned i;
++    int order,film=oso_film_on()!=0;
++    if (p!=oso_teensie_cast || !st) return;
++    /* Another map, or the same one starts over: then the engine's own count does too. */
++    if (oso_teensie_tune.root!=gp_stDynamicWorld || oso_teensie_tune.visit!=oso_scene_visit() ||
++        (unsigned long)GAM_g_ulEngineTrameNumber<oso_teensie_tune.step || tick<oso_teensie_tune.since) {
++        memset(&oso_teensie_tune,0,sizeof oso_teensie_tune);
++        oso_teensie_tune.since=tick; /* an order can already be there */
++    }
++    oso_teensie_tune.step=(unsigned long)GAM_g_ulEngineTrameNumber;
++    oso_teensie_tune.root=gp_stDynamicWorld;
++    oso_teensie_tune.visit=oso_scene_visit();
++    if (!film) oso_teensie_tune.on=0;
++    order=(int)st->ucHitPointsMax;
++    if (!order) oso_teensie_tune.since=tick;
++    /* A film's first order can come a moment before the film counts as begun. */
++    if (order && (film || tick-oso_teensie_tune.since>60ul)) {
++        oso_teensie_tune.since=tick;
++        st->ucHitPointsMax=0;
++        /* Whoever comes late has missed the first one: then any of them will do. */
++        if (film && order<98 && (!oso_teensie_tune.on || order==1 || order==10 || order==24)) {
++            tdstEngineObject *obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so);
++            for (i=0;i<64 && (node=oso_effect_node(obj,2,1,i))!=NULL;++i)
++                if (M_GetTypeInterpret(node)==E_ti_Procedure && node->uParam.lValue==eProc_SendMusicRequest) break;
++            if (i<64 && node && oso_effect_run(so,node,eProc_SendMusicRequest)) {
++                oso_teensie_tune.on=1;
++                oso_teensie_tune.tries=0;
++                last=(SND_tdstBlockEvent *)SND_fn_pstGetLastEventForObjectTypeSound(GAM_g_lSoundObjectTypeMusic);
++                oso_teensie_tune.theme=last && last->eType==EVT_SON_PLAY ? (const void *)last->uParams.stPlay.uResource.pstPtr : NULL;
++                oso_teensie_tune_note(tick,order,1);
++            }
++        }
++    }
++    /* The player of themes drops a request while it is still changing over to
++     * another. If that was the one for the time after the scene, this music would
++     * stay for good. So ask again, once a second, until it is gone. If it is only
++     * playing its part to the end, the player ignores that. What is asked for again
++     * is always the newest request, whoever made it, and never during a scene. */
++    if (film || !oso_teensie_tune.theme || oso_teensie_tune.tries>=20 || tick-oso_teensie_tune.again<60ul) return;
++    last=(SND_tdstBlockEvent *)SND_fn_pstGetLastEventForObjectTypeSound(GAM_g_lSoundObjectTypeMusic);
++    if (!last || last->eType!=EVT_SON_PLAY || (const void *)last->uParams.stPlay.uResource.pstPtr==oso_teensie_tune.theme ||
++        !SND_fn_bGetThemePosition(&now,&part,&loop) || (const void *)now.pstPtr!=oso_teensie_tune.theme) return;
++    oso_teensie_tune.again=tick;
++    ++oso_teensie_tune.tries;
++    event.pstPtr=last;
++    SND_fn_lSendRequestSound((SND_tdxHandle)SND_C_OBJET_FANTOME,GAM_g_lSoundObjectTypeMusic,event,0,NULL);
++    if (oso_teensie_tune.tries==1) oso_teensie_tune_note(tick,0,2);
++}
++
+ static int oso_teensie_owns_animation(HIE_tdstSuperObject *so)
+ {
+     return oso_teensie_owner && oso_teensie_stamp.seat==oso_seat() &&
+@@ -139,9 +228,111 @@
      return p;
  }
  
++/* The sounds of these movements. The engine's own player stands still for them,
++ * and the pose alone is silent. This plays their sound events and nothing else,
++ * by the engine's rules (GAM/PlayAnim/playevts.c): each has a count of passes to
++ * wait, and one that is "never played" is played when the movement is left. After
++ * a gap or a late arrival nothing is made up for. A table this can't follow as a
++ * whole is left alone. */
++#define OSO_TEENSIE_GAP 15u /* frames, half a second */
++extern void __cdecl fn_vPlayEvent(tdstEvent *,unsigned char,HIE_tdstSuperObject *);
++static struct {
++    const OsoTeensieCast *cast;
++    unsigned long epoch,visit,tick,step;
++    unsigned clip,frame;    /* the last ones shown. 0: hidden */
++    unsigned char wait[32];
++} oso_teensie_heard;
++static void oso_teensie_say(HIE_tdstSuperObject *so,tdstAnim3d *anim,unsigned at,int leaving)
++{
++    tdstEvent *event=anim->d_stAnimEvent+at;
++    const char *path;
++    FILE *out;
++    if (event->p_stfEventInTBL->ucTypeOfEvent!=C_ucSOUND_EVENT || !event->p_stfEventInTBL->p_xEvent) return;
++    fn_vPlayEvent(event,(unsigned char)(leaving ? 2 : 0),so); /* C_ucStopEvent, C_ucNormal */
++    path=getenv("OSO_CAMERA_LOG");
++    out=path && *path ? fopen(path,"ab") : NULL;
++    if (!out) return;
++    fprintf(out,"TEENSIE_SOUND %lu %d %d %u %u %u %u %d\n",oso_snapshot_tick(),oso_seat(),oso_teensie_heard.cast->id,
++            (unsigned)anim->uwNumOfA3dGENERAL,oso_teensie_heard.frame,at,(unsigned)event->uwFrameNumber,leaving);
++    fclose(out);
++}
++static unsigned oso_teensie_events(const tdstAnim3d *anim)
++{
++    unsigned i,n=anim && anim->d_stAnimEvent ? anim->ucNumberOfEvents : 0u;
++    if (n>sizeof oso_teensie_heard.wait) return 0;
++    for (i=0;i<n;++i) if (!anim->d_stAnimEvent[i].p_stfEventInTBL) return 0;
++    return n;
++}
++/* From frame first up to and with last. aloud 0: they are over, unheard. */
++static void oso_teensie_pass(HIE_tdstSuperObject *so,tdstAnim3d *anim,unsigned first,unsigned last,int aloud)
++{
++    unsigned i,n=oso_teensie_events(anim);
++    for (i=0;i<n;++i) {
++        const tdstEvent *event=anim->d_stAnimEvent+i;
++        unsigned char *wait=oso_teensie_heard.wait+i;
++        if (event->uwFrameNumber<first || event->uwFrameNumber>last) continue;
++        if (*wait==C_ucNeverPlay) continue;
++        if (*wait) { --*wait; continue; }
++        if (aloud) oso_teensie_say(so,anim,i,0);
++        *wait=event->p_stfEventInTBL->ucPeriod;
++    }
++}
++/* As fn_vDesInitAllEvents: not if the next movement begins with the same one. */
++static void oso_teensie_leave(HIE_tdstSuperObject *so,tdstAnim3d *was,const tdstAnim3d *next)
++{
++    unsigned i,j,n=oso_teensie_events(was),m=oso_teensie_events(next);
++    for (i=0;i<n && was->d_stAnimEvent[i].p_stfEventInTBL->ucFirstCall==C_ucNeverPlay;++i) {
++        for (j=0;j<m && next->d_stAnimEvent[j].p_stfEventInTBL->ucFirstCall==C_ucNeverPlay;++j)
++            if (next->d_stAnimEvent[j].p_stfEventInTBL->p_xEvent==was->d_stAnimEvent[i].p_stfEventInTBL->p_xEvent) break;
++        if (j>=m || next->d_stAnimEvent[j].p_stfEventInTBL->ucFirstCall!=C_ucNeverPlay) oso_teensie_say(so,was,i,1);
++    }
++}
++/* After the picture. anim NULL: hidden. */
++static void oso_teensie_sounds(HIE_tdstSuperObject *so,const OsoTeensieCast *p,MS_tdxHandleTo3dData d,
++                               tdstAnim3d *anim,unsigned frame,unsigned long tick)
++{
++    unsigned clip=anim ? anim->uwNumOfA3dGENERAL : 0u,was=oso_teensie_heard.clip,last=oso_teensie_heard.frame,i,n;
++    /* The engine's own count begins again when the same map starts over. */
++    int here=oso_teensie_heard.cast==p && oso_teensie_heard.visit==oso_scene_visit() &&
++             (unsigned long)GAM_g_ulEngineTrameNumber>=oso_teensie_heard.step;
++    int known=here && oso_teensie_heard.epoch==oso_snapshot_epoch() && tick>=oso_teensie_heard.tick;
++    if (!here) was=0;
++    oso_teensie_heard.cast=p;
++    oso_teensie_heard.visit=oso_scene_visit();
++    oso_teensie_heard.epoch=oso_snapshot_epoch();
++    oso_teensie_heard.tick=tick;
++    oso_teensie_heard.step=(unsigned long)GAM_g_ulEngineTrameNumber;
++    oso_teensie_heard.clip=clip;
++    oso_teensie_heard.frame=frame;
++    if (known && clip==was) {
++        if (!anim || frame==last) return;
++        if (frame>last) {
++            oso_teensie_pass(so,anim,last+1u,frame,frame-last<=OSO_TEENSIE_GAP);
++            return;
++        }
++        /* Round again. What was left at its end belongs to the pass before, and
++         * the gap is the whole way from there to here. */
++        n=(unsigned)anim->uwNumberOfFrames-last+frame;
++        oso_teensie_pass(so,anim,last+1u,65535u,n<=OSO_TEENSIE_GAP);
++        oso_teensie_pass(so,anim,0,frame,n<=OSO_TEENSIE_GAP);
++        return;
++    }
++    if (was) {
++        tdstAnim3d *old=oso_teensie_clip(p,d,was,0);
++        if (old) oso_teensie_leave(so,old,anim);
++    }
++    if (!anim) return;
++    n=oso_teensie_events(anim);
++    for (i=0;i<n;++i) oso_teensie_heard.wait[i]=anim->d_stAnimEvent[i].p_stfEventInTBL->ucFirstCall;
++    /* Seen for the first time here: only if it is just beginning. */
++    oso_teensie_pass(so,anim,0,frame,frame<=(known ? OSO_TEENSIE_GAP : 3u));
++}
++
 +static void oso_teensie_dress(HIE_tdstSuperObject *so,MS_tdxHandleTo3dData d);
  /* After matching the local WORLD row and placing the root. The two PLA
   * display calls build the native channel hierarchy and matrices only.
-  * Never advance AI, play events, change a wanted state or move a hero. */
-@@ -154,6 +158,7 @@
+- * Never advance AI, play events, change a wanted state or move a hero. */
++ * Never advance AI, change a wanted state or move a hero. Of the events only
++ * the sounds are played, above. */
+ static int oso_teensie_draw(HIE_tdstSuperObject *so,unsigned sample,
+                             const char *line,unsigned long tick,long partial)
+ {
+@@ -153,15 +344,19 @@
+         !(d=M_GetMSHandle(so,3dData))) return 0;
      if (sample==OSO_TEENSIE_HIDDEN) {
          so->ulFlags|=HIE_C_Flag_ulHidden;
++        oso_teensie_sounds(so,p,d,NULL,0,tick);
      } else {
 +        if (p!=oso_teensie_cast && (sample>>16)!=(unsigned)p->first) oso_teensie_dress(so,d); /* shared/play/escortpose.py */
          if (!(anim=oso_teensie_clip(p,d,sample>>16,frame))) return 0;
          PLA_fn_vInitAllChildInHeapNewAnim(so,anim,(unsigned short)frame);
          d->stFrame3d.ucMatrixUpdated=0;
+         PLA_fn_vDoFrame(anim,(unsigned short)frame,so);
++        oso_teensie_sounds(so,p,d,anim,frame,tick);
+         so->ulFlags&=~HIE_C_Flag_ulHidden;
+     }
+     oso_teensie_owner=p;
+     oso_teensie_stamp=(OsoGuestSwitch){tick,oso_snapshot_epoch(),oso_seat()};
++    oso_teensie_music(so,p,tick);
+     return 1;
+ }
+ #endif

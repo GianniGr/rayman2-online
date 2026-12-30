@@ -16,9 +16,9 @@
       "patch": "c376460346effe31ea1d061e8eb508722bcb7b7a587b5fc0b49d37d537f5ac05"
     },
     "src/AI/Cond.c": {
-      "after": "cbc477fef2d71da4e4921b20eaf307bd7e52aa8653ba014f80b982fe6df31244",
+      "after": "d5bf7544fb30d71e9f6d268bdeea4fc2f2a6fadc0394ee6c178e859533590c40",
       "before": "5028a2c6bdddfc1cd8fc4415941e8f738a37991b7e4ea8c5123f3360d19b88e0",
-      "patch": "9e2ddcca5fb800a84bb45b1be4023dfb7d7d5017ada025ae0269e8de1a42903b"
+      "patch": "6b1d64815e65e2fd8855cef4b1bf450057d86dc21a2fe8ce55d729113a6c08f2"
     },
     "src/AI/Fields.c": {
       "after": "e1a5db61c48f7b376ed96f76c808ff2c731065297a9610cffe8391812725e885",
@@ -36,9 +36,9 @@
       "patch": "70020972933e72b3b6f6f93d459ea336bd1dfb383180384216d14481f04bc075"
     },
     "src/AI/Function.c": {
-      "after": "1b3574be9a6a9a089c7b992023509c6c4e5a4bb9e9dd122220b0f6042e26be6a",
+      "after": "48a8d0712539b96a1d9c292d1eda73a82c5a3bf864b4ced4b8ad561bacb4c602",
       "before": "b7222eb86af8ad9b297b0b84b3ae20e968f97fedcbf4a06ada59cb89d96bce91",
-      "patch": "daa457e36a8a841c3245de41932320ae341c4e7b8694f949b88956d594e0140b"
+      "patch": "1f2f95361370cf49a2fdb56a35ded5d04ccaa5602177d49d1109c40252f62fe5"
     },
     "src/AI/Intell.c": {
       "after": "d4248a808cdebf984d17ef6d12d453cd3cae423d7dd8528bb67b4bcf6b9f4558",
@@ -46,9 +46,9 @@
       "patch": "782d4d99e36d8f0afe409c9efdf3a726ba64198ed6bc2e38feba3643f48ffb5e"
     },
     "src/AI/Operator.c": {
-      "after": "7e2d4e48217744cfdda502763e9b497b727a5730ae121b79366fdd496d29a7c2",
+      "after": "f49a30ce811a0518a92ba230dd2dbe5a477e91f03e90753064e26dea5e9a1386",
       "before": "17c5e20f4dcbd13d931aa9245127b9c28d8f6ff7b9e88e41b69d999394c45dc0",
-      "patch": "acf7092cdf652a041bf859c742d73c18cedc0d35d509e19741d66c01b6fbc971"
+      "patch": "a8aefd4194da13c1baa2725d5f3b99d8c5d401d50f80bf93d6960febee8430bb"
     },
     "src/AI/Procedur.c": {
       "after": "7cda10fc866aaf2a697dff142c98f451b2f93e639d7b5b366ff77d051ea2638c",
@@ -66,9 +66,9 @@
       "patch": "518f6dfec1fbe5fb0ce27b1ced2a20f4048321f86d3e65d328e6917d9e5e9908"
     },
     "src/GAM/Always.c": {
-      "after": "801e27aee359b3a3cea976134e207a08b0abe53a971b5173557ae2a31980a9f9",
+      "after": "6e11307fb2c40df57b835b16d37028728707b50ad4fca904f5a6f63d7b2399b5",
       "before": "ed3a90d80adc57177b7489f15e2707214482b7cbf158e899caaed17e4d24cb5f",
-      "patch": "4381e22274fa5af01327043cdeaff92749dcafe18122332e6a58ca9801e1d6c2"
+      "patch": "88870514829b11b8d8a14729b5f0da2f455ced5aeb871922d54a8097dccf36e7"
     },
     "src/GAM/Engine.c": {
       "after": "0dab9d34712e47589a88fad07dbb7c9708f5c62a6ea1dc86d1dd92186481883a",
@@ -76,9 +76,9 @@
       "patch": "8cab2e2db9159eb99e547be49ceb1d1632b306cae60d7c81257e70587ad1c6a4"
     },
     "src/GAM/GameEng.c": {
-      "after": "9feb8dbbadae403787da9e90b73891ad5fc1b12444b6ddf03099043dd5e505f9",
+      "after": "ff999e3dba83383a5d5a29c589649c3423a1ac183b2aa8a822512d811c4e65dc",
       "before": "4fb23f74ccd02ea3db8f87bad8bb79d66c4106bf4e00bf8561228cc22c825f70",
-      "patch": "97e5ea6e0d58d6cc9a3be48f995c5bc2cabfa10ad2301aab3e8ad0436b8c0474"
+      "patch": "26e1ad90a3fe7cf5103b630fbfdcb486ab21d36468e36bbfaf8229888e09c082"
     },
     "src/GAM/Objinit.c": {
       "after": "4d1ecb119b5d41890e7fb661c43640b9577f639e1a383637b5a39bcb65eb764c",
@@ -111,9 +111,9 @@
       "patch": "5db9dea163b6371d9f6f6432ef4050e55c9b03ac7770e114d4487c4d52245184"
     },
     "src/oso.h": {
-      "after": "4fc9c4b57d59bcd31c469eb5674a48948e8967ec327ac74f1c4521fec2d1f49a",
+      "after": "cce94bff98eac4f2610219e47fcf8c60388ce07ab8cba44ffca1a7eacbf5f0bd",
       "before": "5e18f88c3299b2bd3a6dc90551b96cf36eb418d4eb1fd3be5227e4489f21819a",
-      "patch": "f50272b3a30b9dd508414dfb52daeef04da7907b10f2b712ba8d356d40420bd7"
+      "patch": "3fa3397f38967d9cbc18c48ee10736a027b845cf8591a9a898f20115e307a67e"
     },
     "src/oso_actor_io.h": {
       "after": "017d12c5f6f1820ab7ca6e6ffe8af32d383e320488902bdf24cec754ff815e4f",
@@ -131,9 +131,9 @@
       "patch": "5f4d9e9deaf3c31cef9c46f22707a7a14258eaebebf8deb8fb6f1fc49fade076"
     },
     "src/oso_actors.h": {
-      "after": "dd3680a1ae44637ce124ece5267e83cc956443c2365b2f5ecadaec25b3569cd9",
+      "after": "11e27310108cf18fb049c32e33d897c3fecc4a83fa8205aa84fa5f0bf684c0b4",
       "before": "caa2971aeafa080d7800d75f3019cf1e4ede7e6a958059507aaa53e6797c09d6",
-      "patch": "f75c50dce4f2cff2576f106631053051f02fcde89fa65973a3356e9801d0578d"
+      "patch": "e7405a5d5990452874bba06b95c35061ffe2ac151a504107745b2fac73a4b175"
     },
     "src/oso_air.h": {
       "after": "ab40388550b698362d7f8746fb6d770669ae55134caf1d6fe35df678e67c43e6",
@@ -156,9 +156,9 @@
       "patch": "38fa5c148419799c9da7b262d2e725333fdbeb64034331c76a30528bb6806ad4"
     },
     "src/oso_bonus_race.h": {
-      "after": "bbf833c88a3880a6ff339a450960d3b536093e1da9191c0dd14a5ae5f48c686b",
+      "after": "bf689921d5e3fde45849322451cd465d97e8e434db9b27cd06feb6e4c2cea2f9",
       "before": "0d431e2c606fd5349a41161be44d5767ead0100f5170b8f12a4c81758fe760aa",
-      "patch": "7ee2319d3a74d24e8cb4df58ee63d9474ec766bfffc16d57f48d0a43b4c5e6cd"
+      "patch": "aa9a7a29c35bce3a411e24fa9a8b084eb06cd8dfbd6b80224f7be88f350097b6"
     },
     "src/oso_camera_follow.h": {
       "after": "161b518e4891b100b320a4ba41f63b0f86466c3aad14877b9b7a098489ca5acd",
@@ -166,14 +166,14 @@
       "patch": "410e482bbc69d75bed4f50b3a5f482cd9ca519e847228acc2c3722060f10a0a4"
     },
     "src/oso_campaign.h": {
-      "after": "71253cae97830f1f39e608eacb0288c5a2a946a3093c627dfef791cff0048884",
+      "after": "6f0a478d27bbf47698bdbc31e52f747f615e694d55d707eb0da198d0a27d81c6",
       "before": "45a87674d7f84aee279a932d1d7dfc8eae1a3751aa4518931626b0be94dff40f",
-      "patch": "7947d9bba5c77f04b71da8cd2077fb0b5c86f11fb08e636f80f44c0da5748c50"
+      "patch": "d8ac625f1a7978a8e0d94195d9e7b8bd5b307a6d0081dbe2878cd51451fd6a1e"
     },
     "src/oso_cask.h": {
-      "after": "61d88a45630c5632c583bc7ed594ca5084bc7bed14d73f482ba17ef81aebe898",
+      "after": "6c43ea607bd994d7e23ce311ce583b6703c727825962a9a540a1a6297f7fa784",
       "before": "d0db8d86c4ad0b4ea7a2196944696c8583c5680dfd78c363918da0b7be219900",
-      "patch": "3fb52fa3d5ea9cc37fb700c110f24faa352425e05d703b364851456af344b66f"
+      "patch": "d37ced78c705cda6891a258861d75f7178c02694086dc4c886ac4e81c6400393"
     },
     "src/oso_chair_arrival.h": {
       "after": "17ffd4335210ecbfdab4e56a110db938a4e5299007c8c185853239a252d3d590",
@@ -181,14 +181,14 @@
       "patch": "3e9f18b5c5367c5e28d7a62a862cdc72b8af051cde70483a249ff899835ac1b4"
     },
     "src/oso_checkpoint.h": {
-      "after": "46e256e1ab74a31b965435faa45b4dbd6ef8241c44bd5502cfaa2aaff8f24f3b",
+      "after": "2b90edbd1622dcacfa1f6d9e6989dd6080a0471b0593f2f126034a28633f4675",
       "before": "45e55eb539f103d95251d4fe05a4605482c6b6c790146c3efe0e7f4bc34cc903",
-      "patch": "13c88d5416848ec9b98427cffef96b4a476c33acc17a91a9a36a8d61df2fb72f"
+      "patch": "213e7833ab8c944e2fc0b6a69d073cd23fe41b6b4805c1f56bd9643a20097441"
     },
     "src/oso_checkpoint_state.h": {
-      "after": "4576bd4c1266e423ca87fddd7f7aeb67cf7282647ac1e9b91dab53269bd67bb6",
+      "after": "a4fbfe4f42366941aa29756ab3855eeb72db210e961ccaa5f94932a2c6dbf358",
       "before": "187b879b4df7f71710d4ed883bf1ad609863e208b434cb3c5fb5ab6f3fa2fc63",
-      "patch": "da1d5dfb0ca62c578821c90fb5b68e019d16d94a0053efe6c54e3102048f36d8"
+      "patch": "2e5b5589affb21fa0f3165bb9a7d32a8f028bf092a015f9ee9678728e8db4966"
     },
     "src/oso_clark_switch.h": {
       "after": "bf7672e10083f1070eb29ef724a17fb9b702274c8efebb4613baa4b8923b7e2c",
@@ -196,9 +196,9 @@
       "patch": "0c4e21effe8d211a0d24b86bda71e1552a5cae64affd3b9f0c3ff1f958a7b6d8"
     },
     "src/oso_collapse.h": {
-      "after": "5926f5418dc1147818712c7525d30299351200ee4939c2d73a46f785ce09b97e",
+      "after": "419fbe5c009cabbd81d821b336800c1fa416d3468337cc56f9bfce1c9c1eb389",
       "before": "964e01d67ac007a27fab17e65298fe377c2db857ff96451008205710246c1fe0",
-      "patch": "c6e83e4c14f36862c78950355097ebeea05d5a88ae50fc3d90b79e5a4f34d9c8"
+      "patch": "558a8d79a1d4cacbc914a8d1d50f41d683653766cff15cf43fc1f2862b14d5c6"
     },
     "src/oso_colossus.h": {
       "after": "47c0fcb82bbe0c6482d6eaf227587659b16e5125c86a65e7f6ae2751f1af32c9",
@@ -226,9 +226,9 @@
       "patch": "dd94950ac233b5bcca8ff716245596018d2b723e8f798760bd4427a265f6451f"
     },
     "src/oso_director.h": {
-      "after": "16cce419b6b54a2f4490afe9fc2d00487cc35a0c473d2993b3e9b1539b6c69a3",
+      "after": "78638ddd28b54b78e3960e12d9ad6ddff4d51d40224f84982984733c9f9fa653",
       "before": "c24d29e0490757721ad2bdb4b66dc270c84bd4c6e46598c5b6d1386fb9812e26",
-      "patch": "9636686f64df581c60a59b11e5a7f9f7e633a20fc04d4dba0abe0d51cb1245a6"
+      "patch": "afa060a0aa2d41b850a52e2af9a4eefd3e3d3690efac19d74df2cd0ca13945f8"
     },
     "src/oso_driver_binding.h": {
       "after": "cec02be64ed13a95960bb48fc992889304177b79a65f2dde115b36325bca648d",
@@ -246,9 +246,9 @@
       "patch": "a012232857983e38ac9d4426be47383bc70c6205bc550da20caa19b63d6c0641"
     },
     "src/oso_entities.h": {
-      "after": "b56baa00864889272e6eada1b940121b46a54e171d5bd0d7731e7691c15268b7",
+      "after": "e528ac615f3b4729e3d405b38703151bc3a258d2bac5a0fbcdd573c8065f1166",
       "before": "f1b835cd152e724f25f8c6496545dfc0d6c4358386cbdcd2855c9b13a981c178",
-      "patch": "e760ae132adf54e1f1ba0a5426e2891d26c97ea687b16ddacaede08f1c8f2a86"
+      "patch": "0d06d8096e4c12af65feab5789a53f7c726b7fac207870fd66d3ab08a7e99591"
     },
     "src/oso_fade_recovery.h": {
       "after": "b39db3779f279ffdc1c16ee58460aace570ee9777e2fb6eeb1a0f42399456bc3",
@@ -274,6 +274,11 @@
       "after": "e60823f2192e7bd8b2f465c89e33e1965bf5ae6c03e6ffbb47fdb9b3ce8c24c8",
       "before": "bf49dc4e940a5e31e567ce4a7bdeea03e84ff83edb6fe3ca241f0d88dca6323b",
       "patch": "d075ca93ea66ad5ae8026bdf3150cc8b94d010e711e6f6d33100d3b36f3541e4"
+    },
+    "src/oso_grapple_progress.h": {
+      "after": "0b3830699dcc93c903ed196eb77831c14889ea330d69bf5efe23495332c582b9",
+      "before": "2c8efc5720e599787b4bd44d50d81ae254729636b407dfc8e51e160b36ab25fa",
+      "patch": "3e1fa1151a79a198c3e1c995d21658e61bd5e29ddd06a7a975ba17c3aaec3331"
     },
     "src/oso_guardian_fight.h": {
       "after": "89e4de54146f60517e11d3219724d0b98dc8f06bbc654e16ef6bdcd1f95dabfb",
@@ -336,14 +341,14 @@
       "patch": "ab52ce314eddd3d2e31064584758a63776540e4220c7dcd0467840f74805038f"
     },
     "src/oso_life.h": {
-      "after": "f74f1000db8fbff32641fcd77b96d4cabad857179d6b4872d4357513a53017f9",
+      "after": "73895cfce381891954c99e9e71df8c3053d1d0bcc20887cee515be763af784e4",
       "before": "e8af89fd4ccc34481f0f07fe9e2a494a30c714e3d81de72102514631a24f1207",
-      "patch": "2064e312c947979ed26b3f688be5e3f863d9ac3c6748ee34d244d1593b187789"
+      "patch": "2256a506f98120e1435b6761bb1d669843e3943dd6124bc41a3e06f586df3b16"
     },
     "src/oso_ly_rescue.h": {
-      "after": "354c0d9d52393603d418c3fd1e753df3e4e6969cdbecfdfc58e3c130b9f5935e",
+      "after": "b49ccdc6b9fa11716aa5ece61778975d7cc6dd0d6577378bfcf16b6a552e2da1",
       "before": "872a5ff01b9cd8ba4947a28b9d5b73940668e62ff06b6aec7a0d78e7ba433732",
-      "patch": "5cf428defddf4906a6f400e4549bb5bf925e9114b9cdfa3387b42cf848d8000b"
+      "patch": "24d6335a23e8ff4aa8aba8d8e38b3778911650e16ac343dd91728a2cdee36d6b"
     },
     "src/oso_manual_board.h": {
       "after": "721f104be9c7bf03af7af53f422f9d589fda2f0161b0648eaf52ba475d3d5faa",
@@ -386,9 +391,9 @@
       "patch": "f4b3bb3ba795b8d76c670dc80b6d1a939e70f6eb5fbb4d7299e8e9a9163a6f58"
     },
     "src/oso_pickups.h": {
-      "after": "ea6a72562e10601bd6aa9da9d811903b89a53d97a8e8451f7708afc7fde0b8b1",
+      "after": "55228211c86dc48ec255e88fda8b3aba3db05924035e59a45e378761b2d0eba9",
       "before": "7b1bb1b18112590baf262a1ec6d362d646e01227b95de1a4322c160a79bd6ad6",
-      "patch": "5b445cb2903c9eed9ccc4f3eeed82684b735729dd696e47fdf450137e5413c11"
+      "patch": "c63b5f4ee2a899256a498c294d65d8dee35865892e0f092bd99cd0cba814f0bc"
     },
     "src/oso_placement.h": {
       "after": "77b40e0d3c010665e8da1634ef4693e7c7428f9e2665a7477a90b2b4665bc064",
@@ -419,6 +424,11 @@
       "after": "e574327d0d81bc6e0d2757267d7dedec92d7b437b08f7613eafe949d780513f6",
       "before": "b9c32bfbb81fb1fea08f2847b72ff6028d81d09479a1642b285cf2559200557c",
       "patch": "94e99a51b86bede2f89c7b732c4d404d87a32e3e5264bc526ef19bc60ce8754e"
+    },
+    "src/oso_rescue_replay.h": {
+      "after": "a7a3cb298be628ad26fbf225b9d63e5b2948cea8c475ab45aa31893863d9e2dc",
+      "before": "90cea1a2d89e0a6a00a0511a412334a45ffae2c075e6aeeb22c5168cde1b2af2",
+      "patch": "44a8569a5a6ab47856b1094fede135787e11f0878fd816434698cb8c2e30b591"
     },
     "src/oso_respawn.h": {
       "after": "55fa6fa3c4fc47cb2777daf814eb2ff2f7d26754ea5318e999ce560d4b2ec5dc",
@@ -491,9 +501,9 @@
       "patch": "6751618a9791902f1993e10d1c90e38de899a4bbfd6d3d27b538b8e14f8038b8"
     },
     "src/oso_targeting.h": {
-      "after": "ac22264a623126c9014ce30de459e4c06e68362248ff14729f30643288a0ed19",
+      "after": "de7f7f134c6efab147fc4bfdbe52e7e5fabd31a932d54262f8fa89634c6e0001",
       "before": "d3ba34a5a032ca440d6b8313389ac443bf1743416b7ccc2bb9e45d2367638c62",
-      "patch": "5a92c6f80033e6705740658e5b2ce3a53b064b1632094fd382a082a14e15e802"
+      "patch": "86816d78f1a9a7ba61cb21806f1e69a0ef30dd02c90639e26a1b6ee1b2e52fb1"
     },
     "src/oso_teensie_animation.h": {
       "after": "f5ded86aee66f696a08d3f2c3173012851a22e185c9ec2fa3b6664d1af0a28a7",
@@ -588,9 +598,9 @@
       "patch": "2d1b62928d2f8eb0908e47a99c83197c3840d86aae0f92ee3e4b3295dae66af8"
     },
     "src/AI/Procedur.c": {
-      "after": "99f45cd7ba9d71fb496b5b958cfedbfbc384cf7499bac2f259569b065a572838",
+      "after": "9e0521cc09602308964aa442add0fe880ac469acac02c1cf0a54937750a3078b",
       "before": "8cc2e08eb531458882c9423aa1a9e6b6a22316d428cb2098c65e82dea0792d20",
-      "patch": "a1a11465ef67b21d1125e556bdb7ecd085f461371cb29275c53151d9e12b6115"
+      "patch": "9e25210dadf90f6c69052198fa5dfb3f3af9adf4cec0103643ffc7cabed8ea9b"
     },
     "src/GAM/Actions/SectInfo.c": {
       "after": "5b50768aaf8d755fd2bec3d1309d452f3845157213f3dc3e8c04bbeafb71218b",
@@ -607,15 +617,20 @@
       "before": "0123b154c2442e79b21b0b74f07e0b83e1016592a6010de6f81396f6e49f3065",
       "patch": "7b3244be67c8d24f351b21bc70f0b95ba93fd1f5437cefda98c42a8d9497d9d2"
     },
+    "src/GAM/Engine.c": {
+      "after": "8bc67d3255eb359949b103b08eded3b3ab3555c1bda20b380529eea26e409b14",
+      "before": "9c8245747c45eb43c07991e7de6254e4fc3007b8ae06a2d9bc7c530f3e896c39",
+      "patch": "806bfe5a01f1a649b3342ecd34fe13bb21def405a864d68a86000c5dac108e07"
+    },
     "src/GAM/GAM_advset.c": {
-      "after": "7bbc8118e9d0809e4ccc15b925b7f4a1edb2d797e7b8049ae6ba4f966a7e930b",
+      "after": "07fb1b9d66d4274dc5f7fb55b354a0a23e702c279ae2b61c625be8e546d5cc85",
       "before": "f3de29c0fb58b13fcfc1ac348b09e52f84b7fa2067e0f6484bbf866fe27c3f63",
-      "patch": "c773a6f83798f52bcc15ffcbface160f1ffe6436cfdde5ad10a6aa68bdcdb890"
+      "patch": "b54fbf13a030ded993261d33b7e2e2bfee4c254bdca8c04d2b5902d8b364851e"
     },
     "src/GAM/GameEng.c": {
-      "after": "8803c5394190e6c09561272dcfd08f105e95e1cb2474fbaff9605310b8861b6b",
+      "after": "032c236ea919d089729435878fbaab404a67ccdeaca833c68d6058a6a168223e",
       "before": "4fb23f74ccd02ea3db8f87bad8bb79d66c4106bf4e00bf8561228cc22c825f70",
-      "patch": "84bf1433f22b57906c8100a97e4132bf0c78a39617cb1fcf48dc1408d8887283"
+      "patch": "6120741f82a8c18d4ed940abb565cf4a87a263fd423be381a2997a242c7da444"
     },
     "src/GAM/Objinit.c": {
       "after": "82fc01df98b80686e8314ea818c7eb5147479386d6069f452249dd558b944d47",
@@ -678,14 +693,14 @@
       "patch": "7b78126ebe94f6cf724ad7a00bacea68b1ad20ea6835688a46a513b4a7e37ff0"
     },
     "src/oso_bonus_race.h": {
-      "after": "1326b035c67e20526c5dd1495ea6c11b044ca8cc14ab60a21ab91b608728e239",
+      "after": "d0d7f422a6b5207a524e0593eb9a14fd11c19e47893e2aee3c48cee9821499da",
       "before": "0d431e2c606fd5349a41161be44d5767ead0100f5170b8f12a4c81758fe760aa",
-      "patch": "7d19648a2efbed6fdedd82a4efc3eaf960c460c3306b12117594082eaaa7ab48"
+      "patch": "eee5c21924e8611541c9fe782448c2a35409bef60fb49c20409433f3abe5516b"
     },
     "src/oso_camera_follow.h": {
-      "after": "176f56a93fc2ebe84f7565191bdad92f708ad35db0d4efd84d08827496581dbe",
+      "after": "fdd470a01b4ed61f058f49164a3ac38d6d5cb583584be02aca43d2394dea822a",
       "before": "e514817619417695542cf98c795952fa9dbe7b37dacf9e38969f683717d9ad67",
-      "patch": "95c2eafc0bdf4ae8c64db4c45286403064b7e93dfb14eb1ea3f97a36500be7c9"
+      "patch": "f0e5cf6b1ca8f0aa40f2da7b96c8786cc8546f31d7676e58a98db0cf103dbfd2"
     },
     "src/oso_cask.h": {
       "after": "7a2f32468451fa3bf540932f771c0712ee976cc930cdac160d8907825d04e2ee",
@@ -708,14 +723,14 @@
       "patch": "c4dd3cf5243700cb21155598b33826813480126c4c63797e028eb49a5a081c32"
     },
     "src/oso_entities.h": {
-      "after": "e0177d74777ef60f494e67e38bce351008993d5afb80b79bef165cc35bdfa997",
+      "after": "84f12eef523acd989ee92b0b2426185fd2f35c6f510f7208eb7861ed000c4249",
       "before": "f1b835cd152e724f25f8c6496545dfc0d6c4358386cbdcd2855c9b13a981c178",
-      "patch": "6e158dcde6fdb8c5ddd6c4439cb9b654f0882fb16365bfe8084d0d630e32fb2d"
+      "patch": "25580b36cc550429ec0c814da19da56479522d376ab714a23d7fabef8de22a74"
     },
     "src/oso_fire_view.h": {
-      "after": "a7c9fd8e9bb3b530bd35fb1bb49ebbd5afc635d9f48b494f6f962dd422fb4587",
+      "after": "4f1337bf558ac1889eee7401f11030058e011d69048ca321c5b053c66a6bd589",
       "before": "3c2833c32de2aad58dcf18891e2051c793dd47b0735db11ae77c5d479f0863e4",
-      "patch": "0a8f8ded98831a50232ca4defc1562f4debf36c7f6418171c6065661a7a4a121"
+      "patch": "c9a4b33644d13c9a0693461a55acb300e651569983fd8adb91d90ad9501db70a"
     },
     "src/oso_glob20_movie.h": {
       "after": "60f13af3c1d6cc8b6a41ee93244b581101a6476241d2febcd0983c00a7499c10",
@@ -763,9 +778,9 @@
       "patch": "f12896f8a5259daa9d423047221266e0c23d71d76a7fe395c93449614f8a4c69"
     },
     "src/oso_life.h": {
-      "after": "c990c5dd4a8590dcbca19f92c3b1f222703dc2d4307e8ae519d555cca1b23828",
+      "after": "bc4697686d72e01f5cc66c0de28ea343c07a110834cd2359e0ce31a0c4dc47f0",
       "before": "e8af89fd4ccc34481f0f07fe9e2a494a30c714e3d81de72102514631a24f1207",
-      "patch": "b7190bd0749e2ebca1463f9802d4970dbf41058130689522ae1cdb71721e970f"
+      "patch": "067c48c67b0bc2ab0091778842352453215d71bd2b5a34398d8a42f410b9e43c"
     },
     "src/oso_ly_rescue.h": {
       "after": "20c756278ee121762839b9969e772bff9129e588d0b2289caad7a14e8ba38b77",
@@ -783,19 +798,19 @@
       "patch": "c44fce58b31b85ca065509358d9751b3574dc4e613008da49678aefae009406e"
     },
     "src/oso_net.c": {
-      "after": "211e613ab36867c02476ba2debd34b0130d5d917a07b0fcc85dcdc5f16751d60",
+      "after": "643debde858dc946ed6ce47b5ca33144189c5ac550974f016c3293c7134d8278",
       "before": "fe3ddde5f699ebc4c198e8f18a1b17be18d6ac4e2faba47c0c7eaafbec8bd2f9",
-      "patch": "e3724bfed512b25f89145e8a2b192388d7751cd5c96f5e11eed52a8e6ac71894"
+      "patch": "7364ad0ff7e64cba3c42938b894af88196839b90859071c5ad83ad51a4123e34"
     },
     "src/oso_net.h": {
-      "after": "f617ddec61947adc9bf24a9912e283ddc9b54be6fb8b8cd6be2f41afde18c67c",
+      "after": "aa1b6b66997731dd1c36504e9e5599eb8db92b9ce51d048a81d192386d368637",
       "before": "71516ff41f3bce5c74ace8736ffeea35a801b0d1b0ca8a0b9daf0bbb39473993",
-      "patch": "d78a3527928569373d4046911650eecd3376ef6eafbe3ecdb3825b83dc0288d1"
+      "patch": "368fb44ac85d88d67944ced052ac9633e127e1d6d9159758682e8932268c53b7"
     },
     "src/oso_pickups.h": {
-      "after": "e589934827d07be9a28c929ff6e3d0a5cc7a16ca150cf09d53dc4925894f3f4e",
+      "after": "411b90be872e8484180fed6b3df7864e502c974c73119b250312f9ce0edb7924",
       "before": "7b1bb1b18112590baf262a1ec6d362d646e01227b95de1a4322c160a79bd6ad6",
-      "patch": "12feafb95365aec5675687d44c368ce2d08e625605cf36b7d36578374b51b459"
+      "patch": "60aad16e557ef2503dd7221f6329e90d15ab4a988b4f4a2f5d7a256ffa1428db"
     },
     "src/oso_plum_keys.h": {
       "after": "28baf25452b98bed4a7b6a2187301cf9ea8626007f3c25945e115e99b3af6a21",
@@ -863,9 +878,9 @@
       "patch": "32dadd25e5a466a2dc1e1d89222c3d29c82bdd63f67d04608a7531015bb179dd"
     },
     "src/oso_teensie_animation.h": {
-      "after": "bcb6e791c50e635f6f2d35777cf0f68355e249e1af1004a46d49693b45e3f409",
+      "after": "203d2466f31ee35719237bf38d3c1c1e60006268408adcc80ba27d193a3cab3a",
       "before": "aad2328ae9f9ca1d138cad91a3fce49b3ca457f856d2808fa4a62c2c510d81da",
-      "patch": "d8e1b72a0d7ced288ef4387ad40beb77eacd34a134677c155705f6047d0aa09a"
+      "patch": "3b92b81ac3cd651df710bad573f4260c546e30989870b02bb0f507044027bf1b"
     },
     "src/oso_vehicle.h": {
       "after": "b1177a5b74d3c3d07636ded1488a81abc20be55ddda09ea06416c359b7aa151d",
@@ -873,9 +888,9 @@
       "patch": "5c350c7b7fe742756575d965e150146abbb5d318fa7ac4cf20947ba696bfde84"
     },
     "src/oso_view.h": {
-      "after": "cbeaf88c277de6b148646d6e33b8b5aa60c5a39695b5fd403cd4d4a86315394c",
+      "after": "76dd7facd2cdd65650be21cda488500fa322d4e2690b1b80fcc8bf7ce47da9d4",
       "before": "ed0add78620adab5373a18f38677fa20a2ea205695a4f4abbc54c27493475709",
-      "patch": "4593ba67ca0b53b4756cfd48ee2191ed473d55f7c3fcde29b4d15385e5db8a39"
+      "patch": "ae728e34424910b2f793aaa01b6c336dd560ffba69720fb94ccb7cd777a97e7f"
     },
     "src/oso_vulca_movie.h": {
       "after": "084e4ee9147e7728efcc71f9de57ed5befd21340cb9813bb067a9332f8e24cc0",

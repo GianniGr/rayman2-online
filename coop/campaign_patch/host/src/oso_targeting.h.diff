@@ -74,7 +74,7 @@
  #if defined(OSO_COMBAT_TARGETING) && defined(RAYMAN2_REGRESS)
      if (actor && actor==oso_enemy.actor && oso_enemy.spatial_only && oso_enemy.target &&
          query && query==g_stEngineStructure.g_hMainActor &&
-@@ -277,6 +321,321 @@
+@@ -277,13 +321,328 @@
  static void oso_gunner_react(HIE_tdstSuperObject *,int);
  #endif
  
@@ -396,6 +396,14 @@
  static void oso_react_enemy(HIE_tdstSuperObject *so)
  {
  #ifdef RAYMAN2_REGRESS
+     char family[16];
+     const char *path, *level = g_stEngineStructure.szLevelName;
+ #if defined(OSO_RESCUE_REPLAY_H) && defined(OSO_CAGE_LUM_NATIVE_H)
+-    if (oso_replay_wait(so,oso_cp_read_restore)) return;
++    if (oso_replay_wait(so,oso_cp_read_restore) || oso_cp_count_holds(so) || oso_cp_count_turn(so)) return;
+ #endif
+ #if defined(OSO_COMBAT_TARGETING)
+     if (oso_guardian_capture_target.guardian && (!g_stEngineStructure.g_hMainActor ||
 @@ -344,6 +703,28 @@
              slot=captured;
              chosen=recipient;

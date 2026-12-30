@@ -1,0 +1,17 @@
+--- a/src/oso_grapple_progress.h
++++ b/src/oso_grapple_progress.h
+@@ -46,8 +46,12 @@
+          * cannot justify a checkpoint, even on a skipped movie. */
+         if (to==2) p->waiting=1;
+     } else if (actor==48 && family==32 && model==38) {
+-        if (from==1 && to==2 && !p->machine) p->machine=1;
+-        else if (from==2 && to==3 && p->machine && !p->complete && p->panels==7u &&
++        /* It starts over when everybody has left its room, and its I2 counts
++         * the panels afresh. I4 is player 1's last barrel in the air: a hit
++         * goes on to I3, a miss back to I2. */
++        if (from==1 && to==2 && !p->complete) p->machine=1;
++        else if (p->machine && !p->complete && ((from==2 && to==4) || (from==4 && to==2))) return;
++        else if ((from==2 || from==4) && to==3 && p->machine && !p->complete && p->panels==7u &&
+                  p->ly==6 && oso_grapple_world()==0) p->complete=1;
+         else if (!p->complete) p->invalid=1;
+     } else if (family==14 && model==18 && from==2 && to==3) {

@@ -12,7 +12,32 @@
  #ifdef RAYMAN2_REGRESS
  void oso_world(double x, double y, double z);
  
-@@ -41,6 +46,7 @@
+@@ -29,6 +34,24 @@
+ extern unsigned oso_actor_wire_anim(int seat);
+ extern unsigned long oso_owner_id(unsigned index);
+ static unsigned oso_primary_held;
++/* A second keyboard read in the same step can replace a held key
++ * with zero. Remember it only until the ordinary SAMPLES publication. */
++static unsigned oso_apart_polls;
++static unsigned long oso_apart_line;
++static int oso_apart_changed;
++static void oso_apart_poll(const OsoInputAge *a)
++{
++    oso_apart_polls|=a->raw;
++    if (a->generation && a->valid) {
++        if (oso_apart_line && oso_apart_line!=a->generation) oso_apart_changed=1;
++        oso_apart_line=a->generation;
++    }
++}
++int oso_apart_primary(unsigned long connection)
++{
++    if (oso_apart_changed || (oso_apart_line && oso_apart_line!=connection)) return -1;
++    return (oso_primary_held | oso_apart_polls)!=0;
++}
+ const OsoInputAge *oso_primary_axis(void)
+ {
+     return &oso_primary_input;
+@@ -41,6 +64,7 @@
  extern int oso_yellow_count(void);
  extern unsigned oso_seconds_left(void);
  extern unsigned oso_seat_seconds(int slot);
@@ -20,7 +45,14 @@
  extern int oso_player2(double *x, double *y, double *z);
  extern void *oso_player_actor(int seat);
  extern void oso_health_limits(FILE *out, unsigned long tick);
-@@ -166,6 +172,7 @@
+@@ -160,12 +184,14 @@
+     unsigned previous_sampled=oso_primary_input.sampled;
+     uint64_t receipt=0;
+     mask = oso_poll_receipted(&receipt,1,&oso_primary_input,oso_open,"/input1.txt");
++    oso_apart_poll(&oso_primary_input);
+     oso_razor_polled(previous_sampled,receipt);
+     if (!oso_primary_input.age) changed=gs_ulFrame;
+     if (!oso_primary_input.seq || (oso_dead_mask() & 1) || oso_scene_active()) {
          oso_primary_input.sampled = 0;
          return;
      }
@@ -28,7 +60,7 @@
      oso_primary_held=(unsigned)mask;
      for (i = 0; i < 15; ++i)
          if (mask & (1ul << i)) keys[oso_control_scans[i]] = INO_C_ucKeyDown;
-@@ -249,7 +256,7 @@
+@@ -249,7 +275,7 @@
      }
      if (bounded) {
          if (out && tick % 64ul == 0) {
@@ -37,7 +69,7 @@
              out = NULL;
          }
          if (!out) {
-@@ -257,18 +264,18 @@
+@@ -257,18 +283,18 @@
              unsigned long segment = tick / 64ul;
              int ready = oso_world_slot_ready(segment);
              if (!ready) { gs_lFrames = 0; return; }
@@ -60,7 +92,7 @@
                  marked = 1;
              }
          }
-@@ -306,12 +313,23 @@
+@@ -306,12 +332,23 @@
              }
          }
          { extern void oso_razor_movie_check(void); oso_razor_movie_check(); }
@@ -86,7 +118,7 @@
          fprintf(out, "CREDIT %lu %u %u %d\n",tick,oso_lum_contacts(),oso_cage_contacts(),oso_yellow_count());
          oso_health_limits(out,tick);
          if (getenv("OSO_PLAYERS")) {
-@@ -336,6 +354,7 @@
+@@ -336,6 +373,7 @@
                  oso_publish_air(out,tick);
              }
              fprintf(out,"HEADING %lu 1\n",tick);
@@ -94,7 +126,15 @@
              fprintf(out,"SAMPLES %lu",tick);
              for (i=1;i<=4;++i) {
                  unsigned long generation=0, seq=0;
-@@ -361,7 +380,7 @@
+@@ -349,6 +387,7 @@
+                 fprintf(out," %lu %lu",generation,seq);
+             }
+             oso_primary_input.sampled=0;
++            oso_apart_polls=oso_apart_line=oso_apart_changed=0;
+             fputc('\n',out);
+             fprintf(out,"KEYS %lu",tick);
+             for (i=1;i<=4;++i) {
+@@ -361,7 +400,7 @@
              fputc('\n',out);
          }
          if (!oso_life_wiped()) wiped=0;
@@ -103,7 +143,7 @@
              oso_campaign_wipe(tick);
          }
          fprintf(out,"EGATE %lu %d\n",tick,oso_encounter_waiting());
-@@ -374,8 +393,8 @@
+@@ -374,8 +413,8 @@
      if (fflush(out) == 0 && !ferror(out)) { oso_opening_published(); oso_campaign_step(tick); }
      else { oso_last_campaign_tick = 0; oso_cancel_finale(); }
      oso_pace();

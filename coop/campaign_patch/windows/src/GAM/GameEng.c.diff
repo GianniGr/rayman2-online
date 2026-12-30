@@ -1,6 +1,136 @@
 --- a/src/GAM/GameEng.c
 +++ b/src/GAM/GameEng.c
-@@ -298,8 +298,301 @@
+@@ -287,6 +287,129 @@
+ static int oso_manual_zero(void *);
+ #endif
+ #include "../oso_checkpoint.h"
++#ifndef OSO_SCORE_PAGE_H
++#define OSO_SCORE_PAGE_H
++#include "../oso_stage_totals.h"
++
++/* The page after a level (Raycap) reads four numbers of the World object:
++ * [4] and [5], the cages there are and the opened ones, [43] and [44], the
++ * missing Lums and the Lums there are. The Hall of Doors and the level's own
++ * script put them there and nothing saves them. The host starts a new process
++ * for every map and has only their first values on this page, so a complete
++ * level never led to the bonus level. A window has the count of its own
++ * level's start, which is too early for what the host sent afterwards.
++ * Here all four come from the saved array, by the exit the level was left by.
++ * They are left alone when the exit isn't known. */
++typedef struct {
++    unsigned cages,opened,missing,lums;
++} OsoPageNumbers;
++
++/* The exits the page itself has a title for (NIK_Gen_Raycap, macro 1). */
++static const struct { unsigned char exit; const char *section; } oso_page_exits[]={
++    {220,"Learn_60"},{30,"Ski_60"},{137,"Vulca_20"},{135,"Vulca_20"},{18,"Chase_22"},
++    {20,"Ly_10"},{165,"Water_20"},{65,"Rodeo_60"},{205,"GLob_20"},{50,"Whale_10"},
++    {90,"Plum_10"},{75,"Cask_30"},{85,"Nave_20"},{40,"Seat_11"},{41,"Seat_11"},
++    {103,"Earth_30"},{115,"Ly_20"},{230,"Helic_30"},{110,"Helic_30"},{215,"Morb_20"},
++    {225,"Mine_10"},{125,"Mine_10"},{240,"Astro_10"}
++};
++
++static int oso_page_numbers(unsigned exit,const uint32_t *cells,OsoPageNumbers *out)
++{
++    const OsoStageTotals *stage=NULL;
++    unsigned i;
++    for (i=0;i<sizeof oso_page_exits/sizeof *oso_page_exits;++i)
++        if (oso_page_exits[i].exit==exit) stage=oso_stage_totals(oso_page_exits[i].section);
++    if (!cells || !stage || !stage->yellow_total || stage->yellow_total>127) return 0;
++    out->cages=stage->cage_total;
++    out->opened=oso_stage_owned(cells,stage->cage_first,stage->cage_total);
++    out->lums=stage->yellow_total;
++    out->missing=out->lums-oso_stage_owned(cells,stage->yellow_first,stage->yellow_total);
++    return 1;
++}
++
++/* One unsaved number of a script, or NULL if it isn't of this kind. */
++static unsigned char *oso_page_field(HIE_tdstSuperObject *so,unsigned index,unsigned type,unsigned width)
++{
++    tdstEngineObject *obj;
++    AI_tdstMind *mind;
++    AI_tdstDsgMem *mem;
++    AI_tdstDsgVar *model;
++    AI_tdstDsgVarInfo *v;
++    if (!oso_std(so) || !(obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so)) || !obj->h_Brain ||
++        !(mind=obj->h_Brain->p_stMind) || !(mem=mind->p_stDsgMem) || !mem->p_cDsgMemBuffer ||
++        !mem->p_p_stDsgVar || !(model=*mem->p_p_stDsgVar) || !model->p_stDsgVarInfo ||
++        index>=model->ucNbDsgVar) return NULL;
++    v=&model->p_stDsgVarInfo[index];
++    if ((unsigned)v->eDsgVarTypeId!=type || v->eSaveType || width>model->ulSize ||
++        v->ulOffsetInDsgMem>model->ulSize-width) return NULL;
++    return (unsigned char *)mem->p_cDsgMemBuffer+v->ulOffsetInDsgMem;
++}
++
++static HIE_tdstSuperObject *oso_page_script(void)
++{
++    HIE_tdstSuperObject *so;
++    MS_tdxHandleToStandardGame s;
++    char model[16];
++    if (gp_stDynamicWorld) for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=so->hNextBrotherDyn) {
++        if (!(s=oso_std(so)) || s->otObjectPersonalType!=11 || s->otObjectModelType<0) continue;
++        oso_type_label(model,s->otObjectModelType,1);
++        if (!strcmp(model,"NIK_Gen_Raycap")) return so;
++    }
++    return NULL;
++}
++
++/* A window counts only the host's own, complete frame for this page, and only
++ * with the entry the host has sent for this visit: without one the engine keeps
++ * the exit of an earlier level. */
++static int oso_page_cells(uint32_t *out)
++{
++#ifdef OSO_CONTACT_GUEST
++    extern int oso_received_cells(const char *,uint32_t *);
++    extern int oso_entry(unsigned char *,unsigned char *,unsigned char *);
++    unsigned char previous,id,counter;
++    if (!oso_entry(&previous,&id,&counter) || previous!=g_stEngineStructure.ucPreviousLevel) return 0;
++    return oso_received_cells(g_stEngineStructure.szLevelName,out);
++#else
++    SAI_tdxHandleToListEntry cells[OSO_WORLD_CELLS];
++    unsigned i;
++    if (oso_seat() || (!oso_world_cells(cells,0) && !oso_world_cells_in(cells,0,1))) return 0;
++    for (i=0;i<OSO_WORLD_CELLS;++i) memcpy(out+i,cells[i]->p_vDataPointer,4);
++    return 1;
++#endif
++}
++
++/* Before the scripts of every step. The page copies the taken Lums and the
++ * opened cages once, at its start, and counts up to the copies later ([35],
++ * [36]). The copies follow, so that a frame that arrives before the counting
++ * begins isn't too late. */
++static void oso_score_page_tick(void)
++{
++    static const unsigned char index[4]={4,5,43,44};
++    static const unsigned char type[4]={eDsgVarType_Integer,eDsgVarType_Integer,eDsgVarType__128To127,eDsgVarType_0To255};
++    HIE_tdstSuperObject *world,*page;
++    uint32_t cells[OSO_WORLD_CELLS];
++    OsoPageNumbers n;
++    unsigned char *at[4],*lums,*opened;
++    int value[4],taken;
++    unsigned i;
++    if (_stricmp(g_stEngineStructure.szLevelName,"Raycap") ||
++        g_stEngineStructure.eEngineMode!=E_EM_ModePlaying ||
++        (!(world=oso_credit_world()) && !(world=oso_sleeping_world())) || !oso_page_cells(cells) ||
++        !oso_page_numbers(g_stEngineStructure.ucPreviousLevel,cells,&n)) return;
++    for (i=0;i<4;++i)
++        if (!(at[i]=oso_page_field(world,index[i],type[i],i<2 ? 4u : 1u))) return;
++    value[0]=(int)n.cages;
++    value[1]=(int)n.opened;
++    value[2]=(int)n.missing;
++    value[3]=(int)n.lums;
++    for (i=0;i<4;++i) memcpy(at[i],value+i,i<2 ? 4u : 1u);
++    if (!(page=oso_page_script()) || !(lums=oso_page_field(page,35,eDsgVarType_Integer,4)) ||
++        !(opened=oso_page_field(page,36,eDsgVarType_Integer,4))) return;
++    taken=(int)(n.lums-n.missing);
++    memcpy(lums,&taken,4);
++    memcpy(opened,value+1,4);
++}
++#endif
+ #include "../oso_targeting.h"
+ #include "../oso_shell_proxy.h"
+ #include "../oso_ski_view.h"
+@@ -298,8 +421,301 @@
  #include "../oso_water_school.h"
  #include "../oso_mushroom.h"
  #include "../oso_air.h"
@@ -302,7 +432,7 @@
  #define OSO_PLUM_NATIVE_WALK 1
  #define OSO_PLUM_NATIVE_OFFER 1
  #include "../oso_plum_recovery.h"
-@@ -319,12 +612,24 @@
+@@ -319,12 +735,24 @@
      if (oso_plum_gap_guard(hCharacter)) return;
  #endif
      if (oso_life_stopped(hCharacter)) return;
@@ -327,7 +457,94 @@
      oso_razor_driver_scope(NULL);
      if (borrowed) { oso_cinematic_step(NULL); oso_pad_leave(); }
  }
-@@ -842,6 +1147,2095 @@
+@@ -839,9 +1267,2261 @@
+ #include "../oso_join_placement.h"
+ #include "../oso_scaling.h"
+ #include "../oso_view.h"
++/* Whoever isn't drawn for a scene isn't heard in it either.
++ *
++ * A teammate's body is only left out of the drawing (SCT/Sectdraw.c). It goes
++ * on with its own script and movements, and those have sounds. The one a scene
++ * holds is this window's own Rayman; the others stand still, and after a while
++ * they bounce a ball. The movements must go on, so only their volume changes:
++ * the engine has one for every figure. It also counts for sounds that are
++ * already on, and one that lasts is there again afterwards. */
++#ifndef OSO_SCENE_HUSH_H
++#define OSO_SCENE_HUSH_H
++static int oso_local_presentation(void);   /* oso_labels.h: drawing asks the same */
++extern int oso_film_on(void);
++extern int oso_scene_hide_actor(void *actor);
++extern unsigned long oso_scene_visit(void);
++typedef struct {
++    HIE_tdstSuperObject *body;  /* silent now; only a name, it may be gone */
++    unsigned long visit,step;   /* the map it was in, and the engine's own count */
++    uint64_t lease;             /* and whose it was */
++    long before;
++    unsigned clip;
++} OsoHush;
++static OsoHush oso_hush[4];
++static long oso_hush_volume(const void *body)
++{
++    return fn_lGetVolumeForObject((SND_tdxHandle)body,GAM_g_lSoundObjectTypeAnim);
++}
++/* HUSH tick window player movement volume. A row with 0 for each movement that
++ * would have been heard, one at the end. The volume is always the engine's. */
++static void oso_hush_note(int whose,unsigned clip,long volume)
++{
++    const char *path=getenv("OSO_CAMERA_LOG");
++    FILE *out=path && *path ? fopen(path,"ab") : NULL;
++    if (!out) return;
++    fprintf(out,"HUSH %lu %d %d %u %ld\n",oso_snapshot_tick(),oso_seat(),whose,clip,volume);
++    fclose(out);
++}
++/* gone: another body, map or player by now, perhaps at the same address. It
++ * doesn't inherit what this one had: the full volume leaves no entry at all.
++ * What somebody else has set since the last tick stays. */
++static void oso_hush_end(int i,int gone)
++{
++    OsoHush *h=oso_hush+i;
++    if (!oso_hush_volume(h->body))
++        SND_fn_vChangeVolumeSound((SND_tdxHandle)h->body,GAM_g_lSoundObjectTypeAnim,gone ? C_SOUNDVOL_MAXI : h->before);
++    oso_hush_note(i+1,0,oso_hush_volume(h->body));
++    h->body=NULL;
++}
++static void oso_scene_hush_tick(void)
++{
++    unsigned long visit=oso_scene_visit(),step=(unsigned long)GAM_g_ulEngineTrameNumber;
++    int i,seat=oso_seat(),scene=seat>=1 && seat<=4 && oso_local_presentation();
++    HIE_tdstSuperObject *quiet[4];
++    /* First all that ends: two bodies can have changed places. */
++    for (i=0;i<4;++i) {
++        OsoHush *h=oso_hush+i;
++        HIE_tdstSuperObject *so=oso_player_actor(i+1);
++        /* The engine's count begins again when the same map starts over. */
++        int gone=h->body!=so || h->visit!=visit || h->lease!=oso_actor_generation(i+1) || step<h->step;
++        /* The own body is the scene's Rayman, unless this player is out of it. */
++        quiet[i]=so && scene && (i+1!=seat || (oso_film_on() && oso_scene_hide_actor(so))) ? so : NULL;
++        if (h->body && (!quiet[i] || gone)) oso_hush_end(i,gone);
++        h->step=step;
++    }
++    for (i=0;i<4;++i) {
++        OsoHush *h=oso_hush+i;
++        HIE_tdstSuperObject *so=quiet[i];
++        unsigned clip;
++        long now;
++        if (!so) continue;
++        clip=oso_hands_clip(so);
++        now=oso_hush_volume(so);
++        if (h->body && !now && h->clip==clip) continue;
++        if (!h->body || now) {      /* new here, or its script or its rebirth set another one */
++            h->before=now;
++            SND_fn_vChangeVolumeSound((SND_tdxHandle)so,GAM_g_lSoundObjectTypeAnim,0);
++        }
++        h->body=so;
++        h->visit=visit;
++        h->lease=oso_actor_generation(i+1);
++        h->clip=clip;
++        oso_hush_note(i+1,clip,oso_hush_volume(so));
++    }
++}
++#endif
  #include "../oso_camera_follow.h"
  #include "GAM/Actions/CollSet.h"
  #include "../oso_director.h"
@@ -1811,14 +2028,89 @@
 +    by=shape==1 ? oso_ballot_perso(so,2) : so;
 +    return by && oso_ballot_here(by) && (st=oso_std(by)) && (st->ulCustomBits&st->ulSaveCustomBits&GAM_C_CustBitAIUser1);
 +}
++/* The host has put the level's opening film away for good, and its figures
++ * with it. See shared/play/openover2.py. 0: the film plays here all the same. */
++#define OSO_OPEN_OVER 1
++enum { OSO_OPENOVER_MANY=8, OSO_OPENOVER_CALM=30 };
++static struct { HIE_tdstSuperObject *root; unsigned long visit,film; long id[OSO_OPENOVER_MANY]; } oso_openover;
++static OsoEntity oso_openover_rows[OSO_ENTITY_CAP];
++/* The host's complete rows of this tick, or 0. */
++static long oso_openover_read(void)
++{
++    long hp[2],n=0,partial=1;
++    unsigned long stamp=0,tick=oso_snapshot_tick();
++    return OSO_OPEN_OVER && tick && oso_decode_world(oso_world_line(),oso_openover_rows,hp,&stamp,&n,&partial) &&
++           !partial && stamp==tick ? n : 0;
++}
++static int oso_openover_taken(const OsoEntity *e)
++{
++    return ((unsigned)e->flags&(GAM_C_DesactivateAtAll|GAM_C_Always))==GAM_C_DesactivateAtAll;
++}
++static int oso_openover_same(const OsoEntity *e,MS_tdxHandleToStandardGame st)
++{
++    char family[16],model[16];
++    if (st->otObjectPersonalType+1!=e->id || (st->ucMiscFlags&GAM_C_Always)) return 0;
++    oso_type_label(family,st->otObjectFamilyType,0);
++    oso_type_label(model,st->otObjectModelType,1);
++    return !strcmp(family,e->family) && !strcmp(model,e->model);
++}
++static int oso_openover_gone(HIE_tdstSuperObject *so,long n)
++{
++    MS_tdxHandleToStandardGame st=oso_std(so);
++    long i;
++    for (i=0;st && i<n;++i) if (oso_openover_same(oso_openover_rows+i,st)) return oso_openover_taken(oso_openover_rows+i);
++    return 0;
++}
++static int oso_openover_figure(const OsoEntity *e)
++{
++    const char *f=e->family,*m=e->model;
++    return oso_offstage_film(e) && strncmp(f,"Gen_",4) && strncmp(f,"RayM",4) && strncmp(f,"Raym",4) &&
++           strcmp(f,"World") && strcmp(m,"World") && !strstr(f,"Cam") && !strstr(f,"cam") && !strstr(m,"Cam") &&
++           !(strlen(m)>8 && !strncmp(m+3,"_Pir_",5));
++}
++static void oso_openover_cast(void)
++{
++    HIE_tdstSuperObject *so,*next,*second=(HIE_tdstSuperObject *)oso_actor2();
++    MS_tdxHandleToStandardGame st,ray=oso_std(g_stEngineStructure.g_hMainActor);
++    tdstEngineObject *obj;
++    unsigned long tick=oso_snapshot_tick();
++    long n,j;
++    int i,k;
++    if (oso_openover.root!=gp_stDynamicWorld || oso_openover.visit!=oso_afresh.visit || tick<oso_openover.film) {
++        memset(&oso_openover,0,sizeof oso_openover);
++        oso_openover.root=gp_stDynamicWorld;
++        oso_openover.visit=oso_afresh.visit;
++    }
++    if (oso_film_on() || (ray && (ray->ulCustomBits&0x12000ul)==0x12000ul)) { oso_openover.film=tick; return; }
++    if (oso_openover.film && tick-oso_openover.film<OSO_OPENOVER_CALM) return;
++    for (i=0;i<OSO_AFRESH_MANY && !oso_afresh.shut[i];++i) {}
++    if (i==OSO_AFRESH_MANY || oso_openover.id[OSO_OPENOVER_MANY-1] || !(n=oso_openover_read())) return;
++    for (;i<OSO_AFRESH_MANY && !(oso_afresh.shut[i] && oso_openover_gone(oso_afresh.shut[i],n));++i) {}
++    if (i==OSO_AFRESH_MANY) return;
++    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=next) {
++        next=so->hNextBrotherDyn;
++        if (!(st=oso_std(so)) || (st->ucMiscFlags&GAM_C_DesactivateAtAll) || !(st->ucMiscFlags&(GAM_C_Activable|GAM_C_Active))) continue;
++        for (j=0;j<n && oso_openover_rows[j].id!=st->otObjectPersonalType+1;++j) {}
++        if (j==n || !oso_openover_taken(oso_openover_rows+j) || !oso_openover_figure(oso_openover_rows+j) ||
++            !oso_openover_same(oso_openover_rows+j,st)) continue;
++        for (k=0;k<OSO_OPENOVER_MANY && oso_openover.id[k] && oso_openover.id[k]!=oso_openover_rows[j].id;++k) {}
++        if (k==OSO_OPENOVER_MANY || oso_openover.id[k]) continue;
++        obj=(tdstEngineObject *)HIE_fn_hGetSuperObjectObject(so);
++        if (!oso_world_actor(so,second) || oso_offstage_ridden(so) || oso_replicated_enemy(so) ||
++            !obj || !obj->h_3dData || !obj->h_SectInfo) continue;
++        oso_openover.id[k]=oso_openover_rows[j].id;
++        fn_vDesactiveAnObject(obj);
++        oso_afresh_note(so,"CAST");
++    }
++}
 +static void oso_afresh_films(void)
 +{
 +    HIE_tdstSuperObject *so,*next;
 +    MS_tdxHandleToStandardGame st;
 +    unsigned long start;
-+    int i,k,past;
-+    if (!oso_afresh.ready || oso_afresh.visit!=oso_scene_visit() || !oso_woken_here() || oso_afresh.ready<=oso_afresh.visit+OSO_AFRESH_SLOW) return;
-+    past=oso_afresh.ready>oso_afresh.visit+OSO_AFRESH_PAST || oso_film_on();
++    int i,k,past,gone;
++    if (!oso_afresh.ready || oso_afresh.visit!=oso_scene_visit() || !oso_woken_here()) return;
++    past=oso_afresh.ready>oso_afresh.visit+OSO_AFRESH_SLOW && (oso_afresh.ready>oso_afresh.visit+OSO_AFRESH_PAST || oso_film_on());
 +    for (so=gp_stDynamicWorld->hFirstElementDyn;so;so=next) {
 +        next=so->hNextBrotherDyn;
 +        if (!(st=oso_std(so))) continue;
@@ -1828,12 +2120,16 @@
 +            st->ulCustomBits&=~GAM_C_CustBitNoAI;
 +            oso_afresh.shut[i]=NULL;
 +            oso_afresh_note(so,"FREE");
-+        } else if (k>=0 && past && !(st->ulCustomBits&GAM_C_CustBitNoAI) && oso_afresh_self(so) && !oso_woken_named(so,&start)) {
++        } else if (k>=0 && !(st->ulCustomBits&GAM_C_CustBitNoAI) && oso_afresh_self(so) && !oso_woken_named(so,&start) &&
++                   ((gone=oso_openover_gone(so,oso_openover_read())) || past)) {
 +            oso_afresh.shut[k]=so;
 +            st->ulCustomBits|=GAM_C_CustBitNoAI;
 +            oso_afresh_note(so,"SHUT");
++            memset(oso_openover.id,0,sizeof oso_openover.id); /* perhaps another copy's */
++            if (gone) oso_afresh_note(so,"GONE");
 +        }
 +    }
++    oso_openover_cast();
 +}
 +/* Put away by a script in the first steps of this window's copy, by a film
 + * whose end never comes here. See shared/play/openaway.py. */
@@ -2423,7 +2719,7 @@
  #ifdef RAYMAN2_REGRESS
  #include "../oso_wipe_charge.h"
  #endif
-@@ -879,6 +3273,231 @@
+@@ -879,6 +3559,231 @@
  #include "../oso_scene_receipt.h"
  #ifdef RAYMAN2_REGRESS
  #include "../oso_fire_view.h"
@@ -2655,7 +2951,7 @@
  #endif
  #include "../oso_learn_children.h"
  #include "GAM/Always.h"
-@@ -1417,7 +4036,889 @@
+@@ -1417,7 +4322,889 @@
  #include "../oso_colossus.h"
  #include "AI/ActConst.h"
  #include "../oso_collapse.h"
@@ -3545,7 +3841,7 @@
  #include "../oso_earth.h"
  #include "../oso_earth_animation.h"
  #include "../oso_eco_exit.h"
-@@ -1518,6 +5019,224 @@
+@@ -1518,6 +5305,224 @@
  #include "../oso_teensie_escort.h"
  #include "../oso_teensie_portal.h"
  #include "../oso_vent.h"
@@ -3770,7 +4066,7 @@
  #include "../oso_plum_expiry.h"
  #include "../oso_plum_steer.h"
  
-@@ -1541,17 +5260,18 @@
+@@ -1541,17 +5546,18 @@
      int maximum;
      MS_tdxHandleToStandardGame st;
      unsigned long t=oso_snapshot_tick();
@@ -3792,7 +4088,7 @@
          hero->hFatherDyn==gp_stDynamicWorld && hero->hGlobalMatrix &&
          (st=oso_std(hero)) && st->h_SuperObject==hero && !st->otObjectPersonalType &&
          !st->otObjectFamilyType && !st->otObjectModelType &&
-@@ -1604,10 +5324,10 @@
+@@ -1604,10 +5610,10 @@
      }
      if (oso_gw_state(&c)==4 && g_ucNRule==1 && after==a+37 && !(before&HIE_C_Flag_ulHidden)) {
          p427_hide=(P427Hide){(uintptr_t)gp_stDynamicWorld,(uintptr_t)hero,(uintptr_t)caller,
@@ -3805,7 +4101,7 @@
                 old.epoch==oso_snapshot_epoch() && old.visit==oso_scene_visit() &&
                 old.tick<=oso_snapshot_tick() && (old.frame==frame || old.frame+1ul==frame) &&
                 old.world==(uintptr_t)gp_stDynamicWorld && old.hero==(uintptr_t)hero &&
-@@ -1671,16 +5391,16 @@
+@@ -1671,16 +5677,16 @@
          t!=oso_snapshot_tick() || !p427_live(hero) ||
          p427_hide.epoch!=oso_snapshot_epoch() || p427_hide.visit!=oso_scene_visit() ||
          p427_hide.world!=(uintptr_t)gp_stDynamicWorld || p427_hide.hero!=(uintptr_t)hero ||
@@ -3826,7 +4122,7 @@
      pos=POS_fn_vGetTranslationVectorReadOnly(hero->hGlobalMatrix);
      if (pos->xX!=xyz[0] || pos->xY!=xyz[1] || pos->xZ!=xyz[2]) return;
      ctrl=oso_ly_find(80,3,41,"JCP_YAM_GenPoloc_I1");
-@@ -1786,6 +5506,9 @@
+@@ -1786,6 +5792,9 @@
  #endif /* RAYMAN2_HIGH_FRAMERATE */
  
      M_IfCanDoFullStep()
@@ -3836,7 +4132,15 @@
      if (!fn_bIsEngineInPause())
      {
          HIE_tdstSuperObject *hMainChar;
-@@ -1837,10 +5560,23 @@
+@@ -1797,6 +5806,7 @@
+         oso_colossus_tick();
+         oso_eco_tick();
+         oso_teensie_tick();
++        oso_scene_hush_tick();
+         oso_tp_tick();
+         PRF_fn_vStartChrono(PRF_C_ulFctLogic, PRF_C_pvMisc);
+         HIE_fn_vInvalidateAllGlobalMatrices();
+@@ -1837,10 +5847,23 @@
          oso_earth_tick();
          oso_hub_delegate_tick();
          oso_jano_tick();
@@ -3860,7 +4164,14 @@
          oso_scale_enemies();
          oso_cask_tick();
          oso_plum_key_tick();
-@@ -1859,6 +5595,11 @@
+@@ -1853,12 +5876,18 @@
+         oso_water_arrivals();
+         oso_place_late_joiners();
+         oso_cp_first_update();
++        oso_score_page_tick();
+         oso_fr_sync();
+         oso_eco_sync();
+         oso_pr_descent_tick();
  #ifdef OSO_HEALTH_RUNTIME
          oso_cp_health_step();
  #endif
@@ -3872,7 +4183,7 @@
          oso_guide_watch_begin();
  #if defined(RAYMAN2_REGRESS) && defined(OSO_CONTACT_GUEST)
          oso_door_begin();
-@@ -1897,9 +5638,20 @@
+@@ -1897,9 +5926,20 @@
  #endif
          } else oso_step_held_multiplayer();
          } else oso_step_held_multiplayer();
@@ -3893,7 +4204,7 @@
          if (oso_seat()) {
              unsigned long tick=oso_snapshot_tick();
              unsigned pose=oso_movie_pose(tick,51,50);
-@@ -1933,6 +5685,7 @@
+@@ -1933,6 +5973,7 @@
      M_IfCanDoDraw()
      M_IfCanShowLastDraw()
  #ifdef OSO_CONTACT_GUEST
@@ -3901,7 +4212,7 @@
      if (!oso_return_skip_swap(g_stEngineStructure.eEngineMode==E_EM_ModePlaying &&
              !GAM_g_bInGameMenu && !GAM_g_bEngineFrozen &&
              !(GAM_g_ucEnginePass & GAM_C_ucEnginePassHidden) &&
-@@ -2053,6 +5806,7 @@
+@@ -2053,6 +6094,7 @@
                  oso_return_arm();
          }
  #endif
@@ -3909,7 +4220,7 @@
          oso_scene_receipt_begin(hCamera,&stCameraPos);
          SCT_fn_vSendSectorWhereIAmToViewportWithMirror(
              &stCameraPos, GAM_g_hDevice3D, GAM_g_hViewport3D, &g_stEngineStructure.stViewportAttr,
-@@ -2238,6 +5992,7 @@
+@@ -2238,6 +6280,7 @@
              if (oso_keep_occupied_platform(hCharacter)) continue;
              extern int oso_keep_bast_guide(void *);
              if (_hSOCurrentSector && oso_keep_bast_guide(hCharacter)) continue;
@@ -3917,7 +4228,7 @@
              if (hCharacter==oso_keep[0] || hCharacter==oso_keep[1] || hCharacter==oso_keep[2]) continue;
  #ifdef RAYMAN2_REGRESS
              int ri_before=M_GetMSHandle(hCharacter,StandardGame)->ucMiscFlags;
-@@ -2293,6 +6048,7 @@
+@@ -2293,6 +6336,7 @@
  						int ri_before=M_GetMSHandle(hChild,StandardGame)->ucMiscFlags;
  #endif
  						M_UnactivateObject((struct tdstEngineObject_*)HIE_fn_hGetSuperObjectObject(hChild));
@@ -3925,7 +4236,7 @@
  #ifdef RAYMAN2_REGRESS
  						oso_ri_event("DESINIT",NULL,hChild,NULL,ri_before,0);
  #endif
-@@ -2305,6 +6061,7 @@
+@@ -2305,6 +6349,7 @@
  			int ri_before=M_GetMSHandle(hCharacter,StandardGame)->ucMiscFlags;
  #endif
  			M_UnactivateObject((struct tdstEngineObject_*)HIE_fn_hGetSuperObjectObject(hCharacter));
@@ -3933,7 +4244,7 @@
  #ifdef RAYMAN2_REGRESS
  			oso_ri_event("DESINIT",NULL,hCharacter,NULL,ri_before,0);
  #endif
-@@ -2404,6 +6161,7 @@
+@@ -2404,6 +6449,7 @@
      HIE_tdstSuperObject *hOldSector;
      ACP_tdxBool          bInit;
  
@@ -3941,7 +4252,7 @@
      /* 0x00419B90 */
      hActualSector = (HIE_tdstSuperObject *)fn_h_SectInfoGetCurrentSector(
          ((struct tdstEngineObject_ *)HIE_fn_hGetSuperObjectObject(GAM_PC_g_hMainCharacterSO))->h_SectInfo);
-@@ -2464,8 +6222,22 @@
+@@ -2464,8 +6510,22 @@
       * prompt can come from the same actor on the same step. */
      n=strlen(source);
      len=strlen(formatted);
@@ -3965,7 +4276,7 @@
  }
  
  void oso_caption_submit(void *viewport, HIE_tdstSuperObject *parent)
-@@ -2475,6 +6247,7 @@
+@@ -2475,6 +6535,7 @@
      if (viewport!=&g_stEngineStructure.stFixViewportAttr || !parent) return;
      index=TFMT_ucNumberOfCurrentTextAffiche(parent);
      if (index>=MAX_TEXTAFFICHE || g_bFreeTextAfficheBlocs[index]) return;
@@ -3973,7 +4284,7 @@
      tag=oso_caption_tag[index];
      if (tag.page && tag.language==GAM_g_ucCurrentLanguage)
          oso_caption_pages[tag.language][tag.slot]|=1u<<tag.page;
-@@ -2535,3 +6308,384 @@
+@@ -2535,3 +6596,384 @@
  	GAM_knob5(void);
  
  extern void GameEng_knob0(void), GameEng_knob1(void);

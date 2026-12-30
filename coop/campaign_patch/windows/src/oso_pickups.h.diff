@@ -6269,7 +6269,7 @@
  /* Only for a fixed Yellow Lum, after the complete DSG/profile check and
   * the registered empty W42 span. One native turn, including I1 on frame
   * zero. The interpreter still owns If4, strict Less and every transition. */
-@@ -2971,350 +3626,1122 @@
+@@ -2971,350 +3626,1308 @@
             (d2<=(double)(radius*radius) || MTH_fn_fSquareRootOpt((float)d2)<radius);
  }
  
@@ -7209,6 +7209,191 @@
 +    }
 +}
 +
++#include "oso_vehicle.h"
++/* The sounds and the sparkle of a blue or a placed red Lum. The host takes
++ * it, a window only removes its copy. See shared/play/lumsound.py. */
++enum { OSO_LUM_IDS=1024, OSO_LUM_LATELY=60, OSO_LUM_AGAIN=8, OSO_LUM_ROOM=3 };
++typedef struct { unsigned char model,ask,is,sound[2],sparkle,rare,stays,end; } OsoLumTake;
++static const OsoLumTake oso_lum_takes[5]={ /* places in the second step's rule */
++    {0,133,0,{143,0},148,0,0,246},   /* red */
++    {0,158,4,{190,194},201,1,0,246}, /* blue: the other branch of "kind 4?" */
++    {0,158,4,{180,184},168,1,1,246}, /* blue that stays, kind 4 */
++    {1,8,0,{13,0},18,0,0,186},       /* red that flies to the player */
++    {1,33,1,{125,129},133,0,0,186},  /* blue that flies: not red, not yellow */
++};
++/* A map that starts over in place (Engine.c): what stood before is void. */
++static unsigned long oso_lum_restarts;
++void oso_lum_restart(void) { ++oso_lum_restarts; }
++static struct {
++    unsigned long epoch,visit,copy,sparkled;
++    unsigned long stood[OSO_LUM_IDS]; /* when the host last said it stands */
++    unsigned char in[OSO_LUM_IDS];    /* the own player is in this one that stays */
++    int used;
++} oso_lum_book; /* numbers only: no actor and no sound is kept */
++
++static int oso_lum_calm(void)
++{
++    return !oso_scene_active() && !oso_team_wipe() && !oso_reconnecting();
++}
++static int oso_lum_page(long id)
++{
++    if (!oso_lum_calm()) { /* whatever stood before doesn't count after it */
++        if (oso_lum_book.used) memset(&oso_lum_book,0,sizeof oso_lum_book);
++        return 0;
++    }
++    if (!oso_seat() || g_stEngineStructure.eEngineMode!=E_EM_ModePlaying || !oso_snapshot_tick() ||
++        !oso_level() || _stricmp(oso_level(),g_stEngineStructure.szLevelName) || id<1 || id>=OSO_LUM_IDS) return 0;
++    if (oso_lum_book.epoch!=oso_snapshot_epoch() || oso_lum_book.visit!=oso_scene_visit() ||
++        oso_lum_book.copy!=oso_lum_restarts) {
++        memset(&oso_lum_book,0,sizeof oso_lum_book);
++        oso_lum_book.epoch=oso_snapshot_epoch();
++        oso_lum_book.visit=oso_scene_visit();
++        oso_lum_book.copy=oso_lum_restarts;
++    }
++    oso_lum_book.used=1;
++    return 1;
++}
++/* oso_entities.h: the host's row of this tick shows the Lum standing. */
++static void oso_lum_stood(long id,unsigned long tick)
++{
++    if (oso_lum_page(id)) oso_lum_book.stood[id]=tick;
++}
++/* A sound order and the name of its sound. */
++static AI_tdstNodeInterpret *oso_lum_order(tdstEngineObject *obj,unsigned at)
++{
++    AI_tdstNodeInterpret *n=oso_effect_node(obj,2,1,at);
++    return n && oso_lum_is(n,E_ti_Procedure,eProc_SendSoundRequest) &&
++           oso_lum_is(n+1,E_ti_SoundEventRef,OSO_LUM_ANY) ? n : NULL;
++}
++/* Which way this Lum is taken; -1 for any other actor, kind or script. */
++static int oso_lum_way(HIE_tdstSuperObject *so,tdstEngineObject *obj)
++{
++    MS_tdxHandleToStandardGame s=oso_std(so);
++    AI_tdstMind *m=obj && obj->h_Brain ? obj->h_Brain->p_stMind : NULL;
++    AI_tdstNodeInterpret *look[5],*n;
++    const OsoLumTake *t;
++    OsoCreditVars v;
++    char family[16],model[16];
++    int flies,way;
++    if (!s || s->otObjectFamilyType<0 || s->otObjectModelType<0 || s->eInitFlagWhenDeadOrTaken==OI_Always ||
++        s->otObjectPersonalType<0 || s->otObjectPersonalType>=C_AlwaysObjectType ||
++        !m || !m->p_stIntelligence || !m->p_stIntelligence->p_p_stScriptAI) return -1;
++    oso_type_label(family,s->otObjectFamilyType,0);
++    oso_type_label(model,s->otObjectModelType,1);
++    flies=!strcmp(model,"Alw_Lums_Model");
++    if (strcmp(family,"Lums") || (!flies && strcmp(model,"CHR_lums_basic")) ||
++        !oso_lum_looks(*m->p_stIntelligence->p_p_stScriptAI,flies,look)) return -1;
++    oso_credit_vars(so,&v);
++    if (!(flies ? v.alw_schema : v.basic_schema)) return -1;
++    if (v.values[0]==0) way=flies ? 3 : 0;
++    else if (v.values[0]==2) way=flies ? 4 : 1;
++    else if (!flies && v.values[0]==3) way=1;
++    else if (!flies && v.values[0]==4) way=2;
++    else return -1;
++    t=oso_lum_takes+way;
++    if (!(n=oso_effect_node(obj,2,1,t->end)) || n->ucDepth) return -1;
++    if (!(n=oso_effect_node(obj,2,1,t->ask)) || !oso_lum_asks(n,t->is) || !oso_lum_order(obj,t->sound[0]) ||
++        (t->sound[1] && !oso_lum_order(obj,t->sound[1])) || !(n=oso_effect_node(obj,2,1,t->sparkle)) ||
++        !oso_lum_is(n,E_ti_Procedure,eProc_LaunchAGO)) return -1;
++    return way;
++}
++/* The script's own sound, without a place: this Lum is about to go.
++ * 0: none found, 1: asked for, 2: accepted, too. */
++static int oso_lum_send(HIE_tdstSuperObject *so,tdstEngineObject *obj,unsigned at)
++{
++    AI_tdstNodeInterpret *n=at ? oso_lum_order(obj,at) : NULL;
++    AI_tdstGetSetParam value={0};
++    SND_tduRefEvt evt;
++    if (!n) return 0;
++    fn_p_stEvalTree(so,n+1,&value);
++    evt.pstPtr=M_GetSetParam_SoundEvent(&value);
++    if (!evt.pstPtr) return 0;
++    return SND_fn_lSendRequestSound((SND_tdxHandle)SND_C_OBJET_FANTOME,
++                                    GAM_g_lSoundObjectTypeAnim,evt,0,NULL)!=SND_C_EVT_FAILED ? 2 : 1;
++}
++static void oso_lum_tell(HIE_tdstSuperObject *so,tdstEngineObject *obj,long id,int way,int taker,unsigned long tick,
++                         int sparkle)
++{
++    const OsoLumTake *t=oso_lum_takes+way;
++    MTH3D_tdstVector at=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++    int one=0,two=0;
++    FILE *f;
++    if (taker==oso_seat()) {
++        one=oso_lum_send(so,obj,t->sound[0]);
++        two=oso_lum_send(so,obj,t->sound[1]);
++    }
++    if (sparkle) oso_lum_lines(so,obj,taker,&at,2,&t->sparkle,1);
++    if ((f=oso_lum_log())) {
++        fprintf(f,"LUM_SOUND %lu %d %ld %d %d %d %d %d\n",tick,(int)oso_seat(),id,way,taker,(one>0)+(two>0),
++                (one>1)+(two>1),sparkle);
++        fclose(f);
++    }
++}
++static int oso_lum_within(HIE_tdstSuperObject *so,int seat,float reach)
++{
++    HIE_tdstSuperObject *hero=seat ? (HIE_tdstSuperObject *)oso_player_actor(seat) : NULL;
++    return hero && hero->hGlobalMatrix && oso_lum_distance2(so,hero)<(double)reach*reach;
++}
++/* Aboard a shared ride the vehicle takes the Lum, a red one is for everybody
++ * aboard, and the rows leave the riders' own bodies elsewhere: the seat whose
++ * Lum it is in this window. 0: no ride, or not from it. */
++static int oso_lum_aboard(HIE_tdstSuperObject *so,unsigned long tick,float reach)
++{
++    const OsoVehicleFrame *f=oso_vehicle_frame(tick);
++    MTH3D_tdstVector at;
++    double x,y,z;
++    if (!f || f->phase!=2 || !f->pilot) return 0;
++    oso_lum_center(so,&at);
++    x=at.xX-f->xyz[0];
++    y=at.xY-f->xyz[1];
++    z=at.xZ-f->xyz[2];
++    if (!(x*x+y*y+z*z<(double)reach*reach)) return 0;
++    return (oso_vehicle_members(f)&~(unsigned)oso_dead_mask())>>(oso_seat()-1)&1 ? oso_seat() : (int)f->pilot;
++}
++/* oso_entities.h: the host's row says this Lum is gone; its copy here is
++ * removed right after this. */
++static void oso_lum_gone(HIE_tdstSuperObject *so,tdstEngineObject *obj,long id,unsigned long tick)
++{
++    unsigned long stood;
++    float *reach,room;
++    int way,taker;
++    if (!oso_lum_page(id)) return;
++    stood=oso_lum_book.stood[id];
++    oso_lum_book.stood[id]=0;
++    if (!stood || tick<stood || tick-stood>OSO_LUM_LATELY || !so->hGlobalMatrix ||
++        (way=oso_lum_way(so,obj))<0 || oso_lum_takes[way].stays || !(reach=oso_break_real(so,1))) return;
++    room=(way>2 ? 2.f : *reach)+OSO_LUM_ROOM;
++    if (!(taker=oso_lum_aboard(so,tick,room))) {
++        taker=oso_lum_nearest(POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)));
++        if (!oso_lum_within(so,taker,room)) return;
++    }
++    oso_lum_tell(so,obj,id,way,taker,tick,!oso_lum_takes[way].rare || !(tick&3));
++}
++/* A blue one that stays: its own turn, no row. */
++static void oso_lum_stays(HIE_tdstSuperObject *so,tdstEngineObject *obj)
++{
++    MS_tdxHandleToStandardGame s=oso_std(so);
++    unsigned long tick=oso_snapshot_tick();
++    long id=(long)s->otObjectPersonalType+1;
++    float *reach;
++    int nearest,alive,sparkle;
++    if (!oso_lum_page(id) || !so->hGlobalMatrix || oso_lum_way(so,obj)!=2 ||
++        !(reach=oso_break_real(so,1))) return;
++    nearest=oso_lum_nearest(POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so)));
++    alive=nearest && !(oso_dead_mask()>>(oso_seat()-1)&1);
++    if (!alive || !oso_lum_within(so,oso_seat(),*reach)) oso_lum_book.in[id]=0;
++    if (!oso_lum_within(so,nearest,*reach)) return;
++    sparkle=tick<oso_lum_book.sparkled || tick-oso_lum_book.sparkled>=OSO_LUM_AGAIN;
++    if (sparkle) oso_lum_book.sparkled=tick;
++    if (nearest==oso_seat() && !oso_lum_book.in[id]) {
++        oso_lum_book.in[id]=1;
++        oso_lum_tell(so,obj,id,2,nearest,tick,sparkle);
++    } else if (sparkle) {
++        MTH3D_tdstVector at=*POS_fn_p_stGetTranslationVector(HIE_fn_hGetSuperObjectGlobalMatrix(so));
++        oso_lum_lines(so,obj,nearest,&at,2,&oso_lum_takes[2].sparkle,1);
++    }
++}
++
 +static void oso_lum_look(HIE_tdstSuperObject *so)
 +{
 +    static const char *const models[3]={"CHR_lums_basic","Alw_Lums_Model","ARG_SerieRouge"};
@@ -7250,6 +7435,7 @@
 +        }
 +    }
 +    if (kind==1 && i==4) oso_lum_light(so,obj);
++    if (!kind && v.values[0]==4) oso_lum_stays(so,obj);
 +}
 +
 +/* A platform whose script steers a camera by the places of its own parts: a

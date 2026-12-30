@@ -8,16 +8,17 @@
  int oso_controls_delayed(void);
  int oso_link_stalled(void);
  int oso_completed(void);
-@@ -56,6 +57,8 @@
+@@ -56,6 +57,9 @@
  /* Presentation only: copy up to 16 entries from the current complete pair. */
  typedef struct { unsigned long serial; unsigned source,kind; float xyz[3]; } OsoFire;
  unsigned oso_fire_snapshot(OsoFire out[16]);
 +unsigned oso_effect_snapshot(OsoFire out[16]);
 +unsigned oso_bomb_snapshot(OsoFire out[16]);
++unsigned long oso_fire_heard(void); /* the host's tick of the last whole row */
  #ifdef OSO_CONTACT_GUEST
  /* Presentation only. Copy the current complete set on the engine thread. */
  typedef struct { unsigned key,weight; float xyz[3]; } OsoPendingLum;
-@@ -88,6 +91,7 @@
+@@ -88,6 +92,7 @@
  int oso_world_slot_ready(unsigned long segment);
  void oso_sync_credit(void);
  int oso_health(int slot, int *maximum);

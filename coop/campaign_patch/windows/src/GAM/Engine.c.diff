@@ -1,0 +1,10 @@
+--- a/src/GAM/Engine.c
++++ b/src/GAM/Engine.c
+@@ -267,6 +267,7 @@
+         return;
+ 
+     case E_EM_ModePlayerDead:
++        { extern void oso_lum_restart(void); oso_lum_restart(); } /* oso_pickups.h */
+         fn_vDesInitDeadLoop();          /* 0x00403280 */
+         fn_vChangeEngineMode(E_EM_ModeDeadLoop);
+         return;

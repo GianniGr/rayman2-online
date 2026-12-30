@@ -1,5 +1,14 @@
 --- a/src/oso_ly_rescue.h
 +++ b/src/oso_ly_rescue.h
+@@ -11,7 +11,7 @@
+     HIE_tdstSuperObject *world,*inactive,*machine,*thx,*ray,*proxy,*speaker;
+     AI_tdstMind *controller,*movie,*reader;
+     unsigned long frame,token;
+-    unsigned page;
++    unsigned page,via; /* via: #48's step before I3, 2 or 4 */
+     int complete,showing,answered,invalid;
+ } oso_ly;
+ 
 @@ -66,6 +66,24 @@
          !(vars=*mem->p_p_stDsgVar) || vars->ucNbDsgVar!=fields || vars->ulSize!=bytes ||
          !vars->p_stDsgVarInfo || !mem->p_cDsgMemBuffer) return NULL;
@@ -25,7 +34,82 @@
  }
  
  static int oso_ly_rule(AI_tdstMind *m,unsigned rule)
-@@ -385,6 +403,7 @@
+@@ -213,7 +231,8 @@
+ }
+ 
+ /* Only the native r4 rising assignment immediately preceding I2 -> I3.
+- * r5's two-panel/hero shortcut leads to I4 and has no such receipt. */
++ * r5's two-panel/hero shortcut leads to I4 and has no such receipt: there
++ * oso_ly_adopt takes the cast when the movie itself begins. */
+ void oso_ly_bit(void *actor,void *target,void *next,unsigned long before,unsigned long after)
+ {
+     HIE_tdstSuperObject *machine=actor,*thx;
+@@ -234,6 +253,7 @@
+     oso_ly.world=gp_stDynamicWorld;
+     oso_ly.inactive=gp_stInactiveDynamicWorld;
+     oso_ly.machine=machine;
++    oso_ly.via=2;
+     oso_ly.controller=m;
+     oso_ly.thx=thx;
+     oso_ly.movie=movie;
+@@ -280,7 +300,7 @@
+         oso_ly.thx!=oso_ly_find(45,29,35,"SDZ_OLD_THX_Ly2") ||
+         m!=oso_ly_mind(oso_ly.thx,9,120,4147,6,4) ||
+         oso_ly.machine!=oso_ly_find(48,32,38,"SDZ_FX_Bast20") ||
+-        oso_ly.controller!=oso_ly_mind(oso_ly.machine,4,19,64,2,3) ||
++        oso_ly.controller!=oso_ly_mind(oso_ly.machine,4,19,64,oso_ly.via,3) ||
+         !(oso_std(oso_ly.machine)->ulCustomBits&GAM_C_CustBitAIUser1) ||
+         !oso_ly.proxy || oso_ly.proxy!=oso_ly_find(46,30,36,"SDZ_SUN_RayDum_Ly2") ||
+         !oso_ly.speaker || oso_ly.speaker!=oso_ly_find(49,29,39,"SDZ_Ly2_BlaBla") ||
+@@ -324,6 +344,30 @@
+     oso_ly.invalid=1;
+ }
+ 
++/* #45's I6 asks for one thing, #48's bit 28, and has just gone to I4: the
++ * movie plays. Without a receipt (player 1 threw the last barrel, or #48
++ * did not finish in the frame of its bit) nobody would be held or safe.
++ * Take the cast as it stands now; oso_ly_cast checks it as ever. */
++static int oso_ly_adopt(void *actor)
++{
++    HIE_tdstSuperObject *thx=oso_ly_find(45,29,35,"SDZ_OLD_THX_Ly2");
++    HIE_tdstSuperObject *machine=oso_ly_find(48,32,38,"SDZ_FX_Bast20");
++    AI_tdstMind *movie,*m;
++    unsigned via=2;
++    if (!thx || actor!=thx || !machine || !(movie=oso_ly_mind(thx,9,120,4147,6,4))) return 0;
++    if (!(m=oso_ly_mind(machine,4,19,64,via,3)) && !(m=oso_ly_mind(machine,4,19,64,via=4,3))) return 0;
++    oso_ly_reset();
++    oso_ly.world=gp_stDynamicWorld;
++    oso_ly.inactive=gp_stInactiveDynamicWorld;
++    oso_ly.machine=machine;
++    oso_ly.via=via;
++    oso_ly.controller=m;
++    oso_ly.thx=thx;
++    oso_ly.movie=movie;
++    oso_ly.complete=1;
++    return 1;
++}
++
+ /* After progress/EDGE, before the general OLD_THX fallback. A hero reflex
+  * may run later or return before I4r3 finishes; it owns neither boundary. */
+ static int oso_ly_edge(void *actor,OsoRule *r,unsigned long count)
+@@ -341,6 +385,7 @@
+     }
+     if (r->actor==49 && oso_ly_prompt()) oso_ly_caption(actor,r,count);
+     if (r->actor!=45) return !!oso_ly.token;
++    if (!oso_ly.token && r->from==6 && r->to==4 && (!oso_ly.complete || oso_ly.invalid) && !oso_ly_adopt(actor)) return 1;
+     if (!oso_ly_visit() || actor!=oso_ly.thx || r->family!=29 || r->model!=35 || count!=9 ||
+         r->group || r->event[0] || r->destination[0]) return 1;
+     if (oso_ly.token) {
+@@ -356,7 +401,7 @@
+         }
+         return 1;
+     }
+-    if (!oso_ly.complete || oso_ly.invalid || oso_grapple_progress.invalid || oso_cut ||
++    if (!oso_ly.complete || oso_ly.invalid || oso_cut ||
+         oso_scene_id() || oso_movie_actor || oso_scene_destination || r->from!=6 || r->to!=4 ||
+         !oso_ly_playing()) return 1;
+     oso_ly.ray=g_stEngineStructure.g_hMainActor;
+@@ -385,6 +430,7 @@
      AI_tdstComport *c;
      AI_tdstNodeInterpret *n;
  #ifdef OSO_LESSON_HOST
