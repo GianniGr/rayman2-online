@@ -133,8 +133,11 @@ void main()
     }
     if ( (v_Draw.x & C_ulFog) != 0u )
     {
-        g_stShine *= v_Fog;
-        stColor.rgb = mix(unpackUnorm4x8(v_Draw.z).rgb, stColor.rgb, v_Fog);
+        vec4  stFog = unpackUnorm4x8(v_Draw.z);
+        float xFog = clamp(v_Fog, stFog.a, 1.0);
+
+        g_stShine *= xFog;
+        stColor.rgb = mix(stFog.rgb, stColor.rgb, xFog);
     }
     if ( C_bBlended && (v_Draw.x & C_ulSolid) == 0u )
         o_Color = vec4(stColor.rgb * stColor.a + g_stShine, (v_Draw.x & C_ulAdditive) != 0u ? 0.0 : stColor.a);

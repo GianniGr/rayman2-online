@@ -50,3 +50,11 @@ float GLM_fn_xFog(GLM_tdstDraw d, float xZ)
         return d.v_Fog.w;
     return xZ > d.v_Fog.x ? clamp(round((1.0 - (xZ - d.v_Fog.x) * d.v_Fog.y) * 256.0), 0.0, 255.0) / 255.0 : 1.0;
 }
+
+/* for a shader that limits it at each pixel, to y and 1: up to there it changes evenly along the depth, so it is exact between the points */
+vec2 GLM_fn_vPixelFog(GLM_tdstDraw d, float xZ)
+{
+    if ( (d.ulFlags & (C_ulFog | C_ulPixelFog)) != (C_ulFog | C_ulPixelFog) )
+        return vec2(GLM_fn_xFog(d, xZ), 0.0);
+    return vec2(1.0 - (xZ - d.v_Fog.x) * d.v_Fog.y, d.v_Fog.w);
+}

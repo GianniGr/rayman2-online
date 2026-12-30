@@ -15,6 +15,7 @@ invariant gl_Position;
 layout(location = 0) out vec4 v_Tile;       /* in the tile's clip space */
 layout(location = 1) out vec4 v_Position;   /* in camera space, w: the way behind the actor, 1: where the shadow ends */
 layout(location = 2) out float v_Fog;
+layout(location = 3) flat out float v_LeastFog;
 
 void main()
 {
@@ -31,5 +32,7 @@ void main()
     if ( (d.ulFlags & C_ulWave) != 0u )
         cam = GLM_fn_vWave(cam);
     gl_Position = GLM_fn_vToScreen(cam, d.xDepthOffset);
-    v_Fog = GLM_fn_xFog(d, cam.z);
+    vec2 stFog = GLM_fn_vPixelFog(d, cam.z);
+    v_Fog = stFog.x;
+    v_LeastFog = stFog.y;
 }

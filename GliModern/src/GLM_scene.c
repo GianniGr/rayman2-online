@@ -60,6 +60,7 @@
 #define C_ulSolid        0x8000ul
 #define C_ulSoft         0x10000ul
 #define C_ulWater        0x20000ul
+#define C_ulPixelFog     0x40000ul
 #define C_xSoftShare     0.25f       /* of half a sprite's size: so far before a wall it starts to fade */
 #define C_xSoftMax       0.5f
 
@@ -947,7 +948,22 @@ static uint32_t GLM_fn_ulFogColor(const GEO_tdstColor *_p_stColor)
     return (uint32_t)(_p_stColor->xR * 255.0f) | (uint32_t)(_p_stColor->xG * 255.0f) << 8 | (uint32_t)(_p_stColor->xB * 255.0f) << 16;
 }
 
-static void GLM_fn_vMakeFog(GLM_tdstDraw *_p_stDraw, const tdstFogParams *_p_stFog)
+/* R2_FOG=0 in the environment, for tests: the fog is limited at each point, as the original does */
+static long GLM_fn_bPixelFog(void)
+{
+    static long s_bPixelFog = -1;
+
+    if ( s_bPixelFog < 0 )
+    {
+        const char *szValue = SDL_getenv("R2_FOG");
+
+        s_bPixelFog = szValue == NULL || szValue[0] != '0';
+    }
+    return s_bPixelFog;
+}
+
+/* the draw's flags for it */
+static uint32_t GLM_fn_ulMakeFog(GLM_tdstDraw *_p_stDraw, const tdstFogParams *_p_stFog)
 {
     float xNear = _p_stFog->xBlendStart * (1.0f / 255.0f), xFar = _p_stFog->xBlendEnd * (1.0f / 255.0f);
     float xRange = _p_stFog->xDepthEnd - _p_stFog->xDepthStart, xOffset = 0.0f, xSlope = 0.0f;
@@ -975,6 +991,7 @@ static void GLM_fn_vMakeFog(GLM_tdstDraw *_p_stDraw, const tdstFogParams *_p_stF
     _p_stDraw->a4_xFog[2] = _p_stFog->xDepthEnd;
     _p_stDraw->a4_xFog[3] = (float)(long)((1.0f - xFar) * 255.0f) / 255.0f;
     _p_stDraw->ulFogColor = GLM_fn_ulFogColor(&_p_stFog->stColor);
+    return xSlope > 0.0f && xFar != xNear && GLM_fn_bPixelFog() ? C_ulFog | C_ulPixelFog : C_ulFog;
 }
 
 /* R2_SHINE=0 in the environment, for tests: nothing shines */
@@ -1214,8 +1231,7 @@ static long GLM_fn_lAddSprites(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p
         }
         if ( p_stFog != NULL && !(p_stMaterial->ulFlags & GLI_C_ulSceneNoFog) )
         {
-            stDraw.ulFlags |= C_ulFog;
-            GLM_fn_vMakeFog(&stDraw, p_stFog);
+            stDraw.ulFlags |= GLM_fn_ulMakeFog(&stDraw, p_stFog);
         }
         stDraw.xMorphRatio = 0.0f;
         if ( (p_stSprite->ulFlags & SCT_C_ulSceneFacing) && !bNoZTest && stDraw.xDepthOffset == 0.0f && GLM_fn_bSoft() )
@@ -1393,8 +1409,7 @@ static long GLM_fn_lCollect(GLM_tdstFrame *_p_stData, const SCT_tdstScene *_p_st
                 memset(stDraw.a4_xFog, 0, sizeof(stDraw.a4_xFog));
                 if ( p_stSector != NULL && p_stSector->bFog )
                 {
-                    ulObjectFlags |= C_ulFog;
-                    GLM_fn_vMakeFog(&stDraw, &p_stSector->stFog);
+                    ulObjectFlags |= GLM_fn_ulMakeFog(&stDraw, &p_stSector->stFog);
                 }
                 if ( p_stObject->ulFlags & SCT_C_ulSceneWave )
                 {

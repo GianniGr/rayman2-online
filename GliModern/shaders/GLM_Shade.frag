@@ -15,6 +15,7 @@ layout(push_constant) uniform GLM_tdstWhich { GLM_tdstShadow s; } w;
 layout(location = 0) in vec4 v_Tile;
 layout(location = 1) in vec4 v_Position;
 layout(location = 2) in float v_Fog;
+layout(location = 3) flat in float v_LeastFog;
 layout(location = 0) out vec4 o_Color;
 
 /* half the edge's width, of half the tile */
@@ -45,6 +46,6 @@ void main()
     /* the side the camera sees has to face the light */
     vec3 n = cross(stX, stY);
     n *= (dot(n, v_Position.xyz) > 0.0 ? -1.0 : 1.0) * inversesqrt(max(dot(n, n), 1e-20));
-    xDark *= w.s.xShare * smoothstep(0.05, 0.35, -dot(n, w.s.v_Way)) * (1.0 - max(v_Position.w, 0.0)) * v_Fog;
+    xDark *= w.s.xShare * smoothstep(0.05, 0.35, -dot(n, w.s.v_Way)) * (1.0 - max(v_Position.w, 0.0)) * clamp(v_Fog, v_LeastFog, 1.0);
     o_Color = vec4(vec3(1.0 - xDark), 1.0);
 }

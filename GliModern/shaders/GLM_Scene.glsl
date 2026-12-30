@@ -20,6 +20,7 @@
 #define C_ulSolid        0x8000u    /* in the blended list, but nothing of what is behind it shows */
 #define C_ulSoft         0x10000u   /* a sprite that fades where it comes near what is behind it; its xMorphRatio: 1 / how near */
 #define C_ulWater        0x20000u   /* fades where it gets shallow */
+#define C_ulPixelFog     0x40000u   /* each pixel limits the fog, not each point */
 
 
 #define C_ulLightParallel   1u

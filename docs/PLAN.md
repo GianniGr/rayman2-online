@@ -130,10 +130,13 @@ turns it on without it and checks it: whatever the draw sends is looked up in th
 environment goes first): the hand-over and the triangles
 (`GLM_scene.c`) with their textures, start colours, fog, morphs and the wave effect, drawn into the module's own image; the sky after the solid ones, where nothing covers it; then the see-through ones with the sprites, particles and
 tints, sorted one by one as the original's list and drawn at once. The objects' lights are the original's formulas, summed per pixel, all in
-camera space; two differences are meant. Where the original cuts a triangle at the view's edges it mixes the colours in
+camera space; three differences are meant. Where the original cuts a triangle at the view's edges it mixes the colours in
 whole steps and loses up to 7 of 255 at every cut, so large see-through surfaces come out darker and thinner (Ball,
 Whale_05); this renderer's are exact. And the original lights a mirrored part (a left hand made from the right one) with
-a parallel light from the mirrored direction, this renderer from the light's. The pause menu's background is the
+a parallel light from the mirrored direction, this renderer from the light's. And fog starts and ends at its distance, not at
+the next corner (30.12.2026; `R2_FOG=0` in the environment: at the corners): it is even along the depth, so each pixel only
+limits it. Seen where triangles are large: the sky of Ile_10, the water of Nave_15, up to 9 of 255 in a picture's mean;
+nothing measurable in time. The pause menu's background is the
 driver's, drawn before the hand-over and copied under the world. The passes are a fixed list (`GLM_pass.c`): that copy
 where there is one, the scene, the output into the driver's target. The game still walks and sends the main view as always, so its state and
 the animations' clocks stay the same; the Vulkan driver only withholds those draws. When the world is complete (sectors,
