@@ -18,6 +18,7 @@
 #define C_ulAlphaTest    0x2000u
 #define C_ulAdditive     0x4000u    /* blended: the texture's colour is added, not lit */
 #define C_ulSolid        0x8000u    /* in the blended list, but nothing of what is behind it shows */
+#define C_ulSoft         0x10000u   /* a sprite that fades where it comes near what is behind it; its xMorphRatio: 1 / how near */
 
 
 #define C_ulLightParallel   1u

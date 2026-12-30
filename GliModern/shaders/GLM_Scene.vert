@@ -68,6 +68,8 @@ void main()
     v_Color = clamp(round(stStart), 0.0, 255.0) / 255.0;
     v_Beyond = (stStart - clamp(stStart, 0.0, 255.0)) / 255.0;
     v_LightMul = d.v_ColorsMul * (512.0 / 255.0);
+    if ( (d.ulFlags & C_ulSoft) != 0u )
+        v_LightMul.x = d.xMorphRatio;       /* no light is summed on a sprite */
     v_OnScreen = gl_Position.xy / gl_Position.w * 0.5 + 0.5;
     v_Position = stLit;
 

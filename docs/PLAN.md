@@ -197,6 +197,10 @@ comes first and clears the target itself: ending a pass and going on with it cos
   Built in `GLM_bounce.c` (`R2_BOUNCE=0` in the environment: none), without a baked grid or a file: a sector's faces are gathered once into lumps (6-unit cells, six sides, stored
   colour times the texture's mean), an actor's sum over the lumps within 40 units is one light per colour with a way it comes from, taken by the normal in the vertex shader. 2.5 times
   what one throw back gives: once is hardly seen. A sector new in the scene fades in over 32 frames, one that leaves keeps its lumps until a cut. Only a lump's own back hides it.
+- Soft sprites (30.12.2026; `R2_SOFT=0` in the environment: none): a sprite that faces the camera fades over the last quarter of its half size, at most 0.5 units, before what is behind it.
+  Not the ones without a depth test or drawn in front. In frames that have such sprites the blended triangles get a rendering of their own that reads the scene's depth (with samples: the first
+  one's, resolved). Twice the way took the bright middle out of large glows. Medians up to 0.15 ms on the MX130 and 0.5 ms on the Intel UHD, measured at twice the way. Seen seldom, then clearly
+  (the explosions in Vulca_10).
 - No ambient occlusion (built and measured 30.12.2026: half size, 8 places a point, from the depth of the opaque triangles): 1.6 to 2.1 ms a frame more on the MX130, 5 to 6 on the
   Intel UHD, and hardly to be seen (0.01 to 0.2 of 255 in the mean of six levels): the scenery's stored colours have their dark corners, the actors their shadows.
 - Lava and acid give no light of their own (measured 29.12.2026, the 15 levels that have some): the original lights them already, the scenery in its stored

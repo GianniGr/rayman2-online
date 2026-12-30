@@ -9,6 +9,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
 #include "GLM_Scene.glsl"
 layout(constant_id = 0) const bool C_bCutOut = false;
 layout(constant_id = 1) const bool C_bBlended = false;
@@ -16,6 +17,7 @@ layout(constant_id = 2) const bool C_bGlow = false;     /* a glow may reach the 
 layout(set = 0, binding = 2) uniform sampler u_a_Sampler[4];
 layout(set = 0, binding = 3) uniform texture2D u_a_Texture[];
 layout(set = 0, binding = 5) uniform sampler2D u_a_Glow[2];
+layout(set = 0, binding = 6) uniform texture2D u_Depth;     /* what is behind the blended ones, near / z */
 layout(location = 0) in vec4 v_Color;
 layout(location = 1) in vec2 v_UV;
 layout(location = 2) in float v_Fog;
@@ -137,4 +139,6 @@ void main()
         o_Color = vec4(stColor.rgb * stColor.a + g_stShine, (v_Draw.x & C_ulAdditive) != 0u ? 0.0 : stColor.a);
     else
         o_Color = vec4(stColor.rgb + g_stShine, 1.0);
+    if ( C_bBlended && (v_Draw.x & C_ulSoft) != 0u )
+        o_Color *= clamp((f.v_Screen.z / max(texelFetch(u_Depth, ivec2(gl_FragCoord.xy), 0).r, 1e-7) - v_Position.z) * v_LightMul.x, 0.0, 1.0);
 }

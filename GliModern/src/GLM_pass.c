@@ -122,11 +122,12 @@ VkImageView GLM_fn_hGetView(long _lImage)
     return GLM_gs_a_stImage[_lImage].hView;
 }
 
-/* the barrier from an image's last use to this one; what a pass writes it writes whole, so nothing is kept */
-static void GLM_fn_vUseImage(VkCommandBuffer _hCommands, long _lImage, long _bWrite, long _bCopy)
+/* the barrier from an image's last use to this one; what a pass writes it writes whole, so nothing is kept, or it says so. The scene's
+   depth is read as an attachment and by the shader at once */
+static void GLM_fn_vUseImage(VkCommandBuffer _hCommands, long _lImage, long _bWrite, long _bKeep, long _bCopy)
 {
     GLM_tdstImage *p_stImage = &GLM_gs_a_stImage[_lImage];
-    long bDepth = _lImage == GLM_C_lImageDepth || _lImage == GLM_C_lImageShadow;
+    long bDepth = _lImage == GLM_C_lImageDepth || _lImage == GLM_C_lImageDepthOne || _lImage == GLM_C_lImageShadow;
     VkImageLayout eLayout;
     VkPipelineStageFlags2 ulStage;
     VkAccessFlags2 ulAccess;
@@ -136,6 +137,12 @@ static void GLM_fn_vUseImage(VkCommandBuffer _hCommands, long _lImage, long _bWr
         eLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         ulStage = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
         ulAccess = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        if ( _lImage == GLM_C_lImageDepth )
+        {
+            eLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+            ulStage |= VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            ulAccess |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+        }
         if ( p_stImage->eLayout == eLayout )
         {
             return;
@@ -152,6 +159,11 @@ static void GLM_fn_vUseImage(VkCommandBuffer _hCommands, long _lImage, long _bWr
         eLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
         ulStage = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         ulAccess = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        if ( _lImage == GLM_C_lImageDepthOne )
+        {
+            ulStage = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;      /* resolved into: a depth too counts as a colour there */
+            ulAccess = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        }
     }
     else
     {
@@ -160,7 +172,7 @@ static void GLM_fn_vUseImage(VkCommandBuffer _hCommands, long _lImage, long _bWr
         ulAccess = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
     }
     GLI_fn_vVKImageBarrier(_hCommands, p_stImage->hImage, bDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
-                           _bWrite ? VK_IMAGE_LAYOUT_UNDEFINED : p_stImage->eLayout, eLayout,
+                           _bWrite && !_bKeep ? VK_IMAGE_LAYOUT_UNDEFINED : p_stImage->eLayout, eLayout,
                            p_stImage->ulStage, p_stImage->ulAccess, ulStage, ulAccess);
     p_stImage->eLayout = eLayout;
     p_stImage->ulStage = ulStage;
@@ -414,7 +426,8 @@ void GLM_fn_vRunPasses(const GLI_tdstVKHandOver *_p_stFrame, const GLM_tdstPass 
             /* one that is not made has no part in this frame (the resolved picture without anti-aliasing, ..) */
             if ( ((p_stPass->ulReads | p_stPass->ulWrites) & (1u << lImage)) && GLM_gs_a_stImage[lImage].hImage != VK_NULL_HANDLE )
             {
-                GLM_fn_vUseImage(_p_stFrame->hCommands, lImage, (p_stPass->ulWrites & (1u << lImage)) != 0, p_stPass->bCopy);
+                GLM_fn_vUseImage(_p_stFrame->hCommands, lImage, (p_stPass->ulWrites & (1u << lImage)) != 0,
+                                 (p_stPass->ulKeeps & (1u << lImage)) != 0, p_stPass->bCopy);
             }
         }
         p_stPass->p_fn_vRecord(_p_stFrame);

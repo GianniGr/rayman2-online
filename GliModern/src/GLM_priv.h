@@ -26,7 +26,8 @@ void GLM_fn_vCloseScene(void);
 #define GLM_C_lImageShadow      4       /* the actors as their lights see them (GLM_shadow.c) */
 #define GLM_C_lImageGlow        5       /* the light of what glows on its grid (GLM_glow.c) */
 #define GLM_C_lImageGlowWay     6
-#define GLM_C_lNbImages         7
+#define GLM_C_lImageDepthOne    7       /* the depth's first sample, to read; not made without anti-aliasing */
+#define GLM_C_lNbImages         8
 
 /* what an image is drawn over (GLM_fn_vDrawImage) */
 #define GLM_C_lTargetScene      0
@@ -39,6 +40,7 @@ typedef struct GLM_tdstPass_
 {
     const char *szName;
     uint32_t    ulReads, ulWrites;      /* 1 << GLM_C_lImage*; written whole, nothing is kept */
+    uint32_t    ulKeeps;                /* of ulWrites: drawn over what is there */
     long        bCopy;                  /* writes by copies, not by drawing */
     long      (*p_fn_bWanted)(const GLI_tdstVKHandOver *_p_stFrame);    /* NULL: in every frame */
     void      (*p_fn_vRecord)(const GLI_tdstVKHandOver *_p_stFrame);
