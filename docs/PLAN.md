@@ -211,6 +211,9 @@ comes first and clears the target itself: ending a pass and going on with it cos
   behind it, from the scene's depth and the world's up in camera space. Only level water seen from above: a fall lies close to its rock and would vanish. Surface kind `C_lVKSurfaceWater`,
   by texture name; it shines as wet things do. The water without blending (`cine_eau2`, `marais_eau4`) shows no ground, so nothing changes there.
   Costs up to 0.25 ms on the MX130 and 0.4 to 0.8 ms on the Intel UHD (Learn_30, Whale_05, Jail_10).
+- Water mirrors nothing (built and measured 30.12.2026: the scene's picture at half size, 12 steps along the reflection's way through the depth, a weak share that grows towards
+  the horizon): it looked right in Whale_05, was hardly to be seen in Learn_30, and cost 0.5 to 2.3 ms a frame on the MX130 and about 6 on the Intel UHD in Whale_05. Fewer steps or
+  only the flattest angles did not bring it near 0.5. An option for strong cards, if at all.
 - No ambient occlusion (built and measured 30.12.2026: half size, 8 places a point, from the depth of the opaque triangles): 1.6 to 2.1 ms a frame more on the MX130, 5 to 6 on the
   Intel UHD, and hardly to be seen (0.01 to 0.2 of 255 in the mean of six levels): the scenery's stored colours have their dark corners, the actors their shadows.
 - Lava and acid give no light of their own (measured 29.12.2026, the 15 levels that have some): the original lights them already, the scenery in its stored
