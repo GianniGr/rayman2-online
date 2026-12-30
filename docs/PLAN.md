@@ -244,6 +244,8 @@ comes first and clears the target itself: ending a pass and going on with it cos
   | Ultra | on | on | 16 | 150 % | 8 | 15.7 | 55 |
 
   Shadows stay on in Low: they cost little, and without one a jump's end is hard to see (Modern never draws the original's round shadow).
+- Motion vectors (30.12.2026, `GLM_motion.c`; nothing uses them yet but the test switch `R2_MOTION` 1 to 3): what stands still from the depth and both cameras in one step, what
+  moved by itself drawn once more over it with an exact depth test. Sprites and see-through triangles have the motion of what is behind them. Without MSAA only.
 - Water mirrors nothing (built and measured 30.12.2026: the scene's picture at half size, 12 steps along the reflection's way through the depth, a weak share that grows towards
   the horizon): it looked right in Whale_05, was hardly to be seen in Learn_30, and cost 0.5 to 2.3 ms a frame on the MX130 and about 6 on the Intel UHD in Whale_05. Fewer steps or
   only the flattest angles did not bring it near 0.5. An option for strong cards, if at all.
